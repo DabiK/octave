@@ -187,7 +187,7 @@ export class Memory {
           ...(item.from ? { from: item.from.map(from => from.id === row.id ? { ...from, text: "[erased]" } : from) } : {}),
           ...(item.before === row.text ? { before: "[erased]" } : {}) }));
         // Le retour arrière garde les autres faits : un passage en cours doit encore pouvoir s'annuler.
-        const undo = pass.undo && JSON.stringify((JSON.parse(pass.undo) as Undo[]).map(({ created, before, after, page }) => ({
+        const undo = pass.undo && JSON.stringify((JSON.parse(pass.undo) as Undo[]).map(({ created, before, after, page, aside }) => ({ ...(aside ? { aside } : {}),
           ...(created && created.id !== row.id ? { created } : {}), before: before.filter(item => item.id !== row.id).map(item => item.superseded_by === row.id ? { ...item, superseded_by: null } : item),
           after: Object.fromEntries(Object.entries(after).filter(([id]) => id !== row.id)), ...(page ? { page: page.row?.facts.includes(row.id) ? { ...page, row: null } : page } : {}) })));
         // Son résumé et sa notification sont écrits par le modèle : ils peuvent redire le souvenir.

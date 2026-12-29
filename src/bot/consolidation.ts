@@ -135,10 +135,18 @@ export class Consolidation {
     return work.finally(() => { this.running = undefined; });
   }
 
-  /** Dernier échange relu, chez la personne et le bot (`cursor`) ou à l'extérieur (`outside`). Un passage annulé compte, sauf si la personne en relance un. */
-  private last(column: "cursor" | "outside", manual: boolean): number {
-    const statuses = manual ? "('done', 'nothing')" : "('done', 'nothing', 'undone')";
-    return this.store.get<{ last: number | null }>(`SELECT max(${column}) AS last FROM passes WHERE status IN ${statuses}`)?.last ?? 0;
+  /** Dernier échange relu, chez la personne et le bot (`cursor`) ou à l'extérieur (`outside`). Un passage annulé compte : la nuit suivante ne refait pas ce que la personne a défait. */
+  private last(column: "cursor" | "outside"): number {
+    return this.store.get<{ last: number | null }>(`SELECT max(${column}) AS last FROM passes WHERE status IN ('done', 'nothing', 'undone')`)?.last ?? 0;
+  }
+  /** La personne relance un passage : ce que les passages annulés avaient lu redevient à lire. Si celui-ci s'arrête en route, les suivants finissent. */
+  private reopen(): void {
+    this.store.write(() => {
+      this.store.run("UPDATE passes SET cursor = NULL, outside = NULL WHERE status = 'undone'");
+      const tries = { ...this.undone, ...this.unread };
+      this.store.setMeta("unread", Object.keys(tries).length ? JSON.stringify(tries) : undefined);
+      this.store.setMeta("undone", undefined);
+    });
   }
   /** Échanges mis de côté, avec le nombre de nuits où le modèle n'a pas su les lire. */
   private get unread(): Record<string, number> { return this.tries("unread"); }
@@ -153,14 +161,14 @@ export class Consolidation {
   }
 
   /** `left` : échanges qui attendront le passage suivant. */
-  private async night(manual: boolean): Promise<{ batches: Batch[]; cursor: number; outside: number; left: number }> {
+  private async night(): Promise<{ batches: Batch[]; cursor: number; outside: number; left: number }> {
     const stale = this.store.iso(this.store.now() - DAY), batches: Batch[] = [];
     // Un tour en cours arrête la lecture : il sera lu entier la prochaine fois, avec l'origine qu'il aura à la fin.
     const open = this.store.get<{ id: number | null }>("SELECT min(id) AS id FROM exchanges WHERE status = 'open' AND at > ?", stale)!.id ?? Number.MAX_SAFE_INTEGER;
     let left = 0;
     // Un afflux de textes extérieurs ne retarde pas ce que la personne a dit.
     const read = (column: "cursor" | "outside", trust: Trust, where: string): number => {
-      const waiting = `FROM exchanges WHERE id > ? AND id < ? AND ${where}`, from = this.last(column, manual), first = batches.length;
+      const waiting = `FROM exchanges WHERE id > ? AND id < ? AND ${where}`, from = this.last(column), first = batches.length;
       let last = from, volume = 0;
       for (const row of this.store.all<ExchangeRow>(`SELECT * ${waiting} ORDER BY id LIMIT ?`, from, open, BATCH_EXCHANGES * NIGHT_BATCHES)) {
         const size = row.request.length + (row.reply?.length ?? 0);
@@ -178,7 +186,7 @@ export class Consolidation {
     };
     const cursor = read("cursor", "agent", "origin != 'external'"), outside = read("outside", "external", "origin = 'external'");
     // Après un passage annulé, un échange mis de côté peut déjà être dans les lots ci-dessus.
-    const [mine, others] = [this.last("cursor", manual), this.last("outside", manual)], aside = Object.keys({ ...(manual ? this.undone : {}), ...this.unread }).flatMap(id => this.store.all<ExchangeRow>("SELECT * FROM exchanges WHERE id = ?", Number(id)));
+    const [mine, others] = [this.last("cursor"), this.last("outside")], aside = Object.keys(this.unread).flatMap(id => this.store.all<ExchangeRow>("SELECT * FROM exchanges WHERE id = ?", Number(id)));
     for (const row of aside.filter(({ id, origin }) => id <= (origin === "external" ? others : mine)).slice(0, ASIDE)) batches.push({ trust: row.origin === "external" ? "external" : "agent", exchanges: [row], facts: [], again: true });
     for (const batch of batches) {
       const near = new Map<string, FactRow>();
@@ -214,10 +222,11 @@ export class Consolidation {
   }
 
   private async execute(kind: PassKind, { manual = false, signal, started }: { manual?: boolean; signal?: AbortSignal; started?: (pass: BotPass) => void }): Promise<BotPass | undefined> {
-    // Une revue dont aucun fait n'a changé depuis la précédente ne paie pas un second avis identique.
-    const mark = () => { const row = this.store.get<{ last: number | null; total: number | null }>("SELECT max(seq) AS last, sum(version) AS total FROM facts")!; return `${row.last}:${row.total}`; };
+    // Une revue dont aucun fait n'a changé depuis la précédente ne paie pas un second avis identique. Un autre modèle relit ceux que le premier refusait.
+    const mark = () => { const row = this.store.get<{ last: number | null; total: number | null }>("SELECT max(seq) AS last, sum(version) AS total FROM facts")!; return `${row.last}:${row.total}:${Object.keys(this.blind.facts).length}`; };
     const reviewed = `reviewed:${kind}`, same = !manual && this.store.meta(reviewed) === mark();
-    let { batches, cursor, outside, left } = kind === "night" ? await this.night(manual) : { batches: same ? [] : this.review(kind), cursor: null, outside: null, left: 0 };
+    if (kind === "night" && manual) this.reopen();
+    let { batches, cursor, outside, left } = kind === "night" ? await this.night() : { batches: same ? [] : this.review(kind), cursor: null, outside: null, left: 0 };
     if (!manual && !batches.length && kind !== "month") return undefined;
     const id = shortId("p");
     this.store.insert("passes", { id, kind, status: "running", started_at: this.store.iso() });
@@ -330,7 +339,7 @@ export class Consolidation {
 
   /** Garde de côté ce que le modèle n'a pas lu cette nuit. Après trois nuits, l'échange est laissé et la personne le sait. */
   private setAside(pass: string, batches: readonly Batch[], rest: readonly Batch[], unread: readonly ExchangeRow[]): { notes: BotPass["rejected"]; settled: Record<string, number> } {
-    const tries = this.unread, before = { ...this.undone, ...tries }, missed = new Set([...unread, ...rest.flatMap(batch => batch.exchanges)].map(row => row.id)), notes: BotPass["rejected"] = [];
+    const tries = this.unread, before = { ...tries }, missed = new Set([...unread, ...rest.flatMap(batch => batch.exchanges)].map(row => row.id)), notes: BotPass["rejected"] = [];
     for (const { id } of batches.flatMap(batch => batch.exchanges)) if (!missed.has(id)) delete tries[id];
     for (const id of Object.keys(tries)) if (!this.store.get("SELECT 1 FROM exchanges WHERE id = ?", Number(id))) delete tries[id];
     const names = (rows: readonly ExchangeRow[]) => `${plural(rows.length, "exchange")} (${rows.slice(0, 3).map(row => `${row.label}, ${row.at.slice(0, 10)}`).join("; ")}${rows.length > 3 ? "; …" : ""})`;
@@ -344,7 +353,6 @@ export class Consolidation {
       this.store.notify("error", "Part of a conversation was not memorized", reason, { view: "passes", id: pass });
     }
     this.store.setMeta("unread", Object.keys(tries).length ? JSON.stringify(tries) : undefined);
-    this.store.setMeta("undone", undefined);
     const reread = new Set(batches.flatMap(batch => batch.again ? batch.exchanges.map(row => String(row.id)) : []));
     return { notes, settled: Object.fromEntries(Object.entries(before).filter(([id]) => reread.has(id) && !(id in tries))) };
   }
@@ -536,7 +544,7 @@ export class Consolidation {
       const pass = this.pass(id);
       if (!pass.undoable) refuse("Only the most recent pass can be undone.");
       const undo = JSON.parse(this.store.get<PassRow>("SELECT * FROM passes WHERE id = ?", id)!.undo!) as Undo[], aside = Object.assign({}, ...undo.map(item => item.aside)) as Record<string, number>;
-      if (Object.keys(aside).length) this.store.setMeta("undone", JSON.stringify(aside));
+      if (Object.keys(aside).length) this.store.setMeta("undone", JSON.stringify({ ...this.undone, ...aside }));
       const left = this.revert(undo, this.store.iso());
       this.store.run("UPDATE passes SET status = 'undone', undo = NULL, summary = ? WHERE id = ?", left ? `Undone, except ${left} change${left > 1 ? "s" : ""} modified since.` : "Undone.", id);
       return this.pass(id);

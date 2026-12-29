@@ -392,6 +392,41 @@ test("annuler un passage fait relire aussi l'échange d'avant qu'il avait rattra
   assert.deepEqual([memory.search("noix").length, memory.search("trois").length, store.meta("unread"), store.meta("undone")], [1, 1, undefined, undefined]);
 });
 
+test("un passage annulé, puis relancé et coupé par une panne, finit d'être lu les nuits suivantes", async t => {
+  const { exchange, consolidation, ops, clock, facts } = setup(t), model = wary("jamais", true, ops), down = () => { throw new AgentRunError("The model did not answer in time."); };
+  for (let index = 1; index <= 60; index++) exchange(`Fait ${index}`);
+  exchange("Fait venu d'ailleurs", "Vu.", "external");
+  const first = (await consolidation(...often(model)).run("night"))!;
+  consolidation().undo(first.id);
+  clock.now += DAY;
+  assert.equal(await consolidation().run("night"), undefined, "la nuit ne refait pas ce que la personne a défait");
+  await consolidation(model, ...often(down)).run("night", { manual: true });
+  assert.equal(facts().length, 40);
+  clock.now += DAY;
+  await consolidation(...often(model)).run("night");
+  assert.equal(facts().length, 61);
+  assert.equal(await consolidation().run("night"), undefined);
+});
+
+test("un échange rattrapé n'est perdu ni par deux annulations, ni par un souvenir effacé, ni par une relance coupée", async t => {
+  const { memory, exchange, consolidation, ops, clock, facts } = setup(t), down = () => { throw new AgentRunError("The model did not answer in time."); };
+  const night = async (model: Parameters<typeof often>[0], manual = false) => { clock.now += DAY; return (await consolidation(...often(model as () => object)).run("night", { manual }))!; };
+  for (const text of ["Fait thé", "Fait des noix", "Fait du vertige"]) exchange(text);
+  await night(wary("noix", true, (...all) => ops(...all)));
+  // Le premier passage a buté sur les noix. Le vertige bute à son tour, puis passe.
+  exchange("Fait rouge");
+  const second = await night(wary("vertige", true, ops));
+  exchange("Fait bleu"); exchange("Fait jazz");
+  const third = await night(wary("jamais", true, ops));
+  memory.erase((third.operations.find(item => item.op === "add" && item.text.includes("bleu")) as { fact: string }).fact);
+  consolidation().undo(third.id);
+  consolidation().undo(second.id);
+  clock.now += DAY;
+  await consolidation(wary("jamais", true, ops), ...often(down)).run("night", { manual: true });
+  await night(wary("jamais", true, ops));
+  assert.deepEqual([memory.search("noix").length, memory.search("vertige").length, facts().length], [1, 1, 5]);
+});
+
 test("une panne pendant les pages les laisse à la semaine suivante", async t => {
   const { memory, consolidation, ops, clock, store } = setup(t);
   for (const subject of ["a", "b"]) for (const text of ["Alpha", "Bravo", "Charlie", "Delta"]) memory.note({ text: `${text} de ${subject}`, subject }, agent);
