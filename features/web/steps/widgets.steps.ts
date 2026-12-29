@@ -2,6 +2,7 @@
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
+import { WidgetView } from "../pages/widget.ts";
 import { PinnedWidgetsPanel } from "../pages/pinned-widgets.ts";
 import { PastSessionView } from "../pages/past-session.ts";
 import { FakeEngine } from "../support/fake-engine.ts";
@@ -34,6 +35,37 @@ async function expectShown(world: OctaveWorld, selector: string, width: number, 
     return await panel.isWhole(selector) ? "ok" : "bloc rogné";
   }).toBe("ok");
 }
+
+function view(world: OctaveWorld, title: string): WidgetView {
+  return new WidgetView(world.app.thread.widget(title).or(pinned(world).shownWidget(title)));
+}
+
+Given("l'agent qui a montré le widget {texte} avec un champ de texte", function (this: OctaveWorld, title: string) {
+  showWidget(this.engine, title, "<input>");
+});
+
+When("je saisis {texte} dans le widget {texte}", async function (this: OctaveWorld, text: string, title: string) {
+  await view(this, title).input.fill(text);
+});
+
+When("je mets le widget {texte} en plein écran", async function (this: OctaveWorld, title: string) {
+  await view(this, title).expand.click();
+});
+
+Then("le widget {texte} occupe tout l'écran", async function (this: OctaveWorld, title: string) {
+  await expect.poll(() => view(this, title).fillsScreen()).toBe(true);
+  await expect(view(this, title).restore).toBeVisible();
+});
+
+When("je quitte le plein écran du widget {texte}", async function (this: OctaveWorld, title: string) {
+  const widget = view(this, title);
+  await widget.restore.click();
+  await expect(widget.expand).toBeVisible();
+});
+
+Then("le widget {texte} contient la saisie {texte}", async function (this: OctaveWorld, title: string, text: string) {
+  await expect(view(this, title).input).toHaveValue(text);
+});
 
 Given("l'agent qui a épinglé le widget {texte} d'un bloc de {int} pixels de large sur {int} de haut", function (this: OctaveWorld, title: string, width: number, height: number) {
   pinWidget(this.engine, title, blockHtml(width, height));

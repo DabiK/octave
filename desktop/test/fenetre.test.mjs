@@ -253,7 +253,7 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et laisse ses sessio
   assert.equal(app.windows().length, 1);
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
 
-  // Permissions : le presse-papiers en écriture pour la page (boutons Copier), rien d'autre.
+  // Presse-papiers : seule l’écriture est autorisée pour la page (boutons Copier).
   // Le presse-papiers du système est rendu tel qu'il était (tous ses formats), même si l'essai échoue : ses données sont
   // copiées, car les éléments lus peuvent suivre le presse-papiers vivant.
   const clipboardState = () => app.evaluate(async ({ clipboard }) => ({ text: await clipboard.readText(), formats: (await clipboard.read()).flatMap(item => item.types) }));

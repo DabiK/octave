@@ -174,12 +174,29 @@ function WidgetFrame({ widget, state, host, layout }: { widget: WidgetInfo; stat
   );
 }
 
+/** Le navigateur agrandit la section elle-même : le cadre et son script restent en place. */
+function FullscreenButton() {
+  if (!document.fullscreenEnabled) return null;
+  return (
+    <button class="link widget-fullscreen" onClick={event => {
+      const section = event.currentTarget.closest(".widget");
+      if (!section) return;
+      const change = document.fullscreenElement === section ? document.exitFullscreen() : section.requestFullscreen();
+      // Si le navigateur refuse la transition, :fullscreen conserve le bon libellé.
+      void change.catch(() => {});
+    }}>
+      <span>Full screen</span><span>Exit full screen</span>
+    </button>
+  );
+}
+
 /** Contenu d'un widget, que la personne peut masquer : le cadre est alors démonté et son script s'arrête. */
 function WidgetSection({ widget, state, host }: { widget: WidgetInfo; state: AppState; host: WidgetHost }) {
   const [hidden, setHidden] = useState(false);
   return (
     <section class="widget" aria-label={`Widget ${widget.title}`}>
       <header class="widget-head"><span class="ellipsis">{widget.title}</span><span class="grow" />
+        {!hidden && <FullscreenButton />}
         <button class="link" onClick={() => setHidden(!hidden)}>{hidden ? "Show" : "Hide"}</button><Pin host={host} widget={widget} /></header>
       {!hidden && <WidgetFrame widget={widget} state={state} host={host} />}
     </section>
@@ -328,6 +345,7 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
         {host && current && (
           <section key={current.id} id={`${ids}-panel-${current.id}`} class="widget" role="tabpanel" aria-labelledby={`${ids}-tab-${current.id}`}>
             <header class="widget-head"><span class="ellipsis">{current.title}</span><span class="grow" />
+              <FullscreenButton />
               <button class="link" onClick={() => { refocus.current = true; host.pin(current.id, false); }}>Return to thread</button></header>
             <WidgetFrame widget={current} state={state} host={host} layout={{ width: layoutWidth, scale: shown,
               onNatural: width => setNatural(known => known[current.id] === width ? known : { ...known, [current.id]: width }) }} />

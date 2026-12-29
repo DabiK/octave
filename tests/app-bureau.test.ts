@@ -77,15 +77,17 @@ test("la fenêtre ne navigue que dans l'origine du lanceur et n'ouvre ailleurs q
     assert.equal(externalLink(url), undefined, url);
 });
 
-test("la fenêtre refuse toute permission sauf l'écriture du presse-papiers par la page du lanceur", () => {
+test("seul le cadre principal du lanceur peut écrire dans le presse-papiers et passer en plein écran", () => {
   const origin = "http://127.0.0.1:5123";
-  assert.equal(permissionAllowed(origin, "clipboard-sanitized-write", `${origin}/sessions/abc`, true), true);
-  assert.equal(permissionAllowed(origin, "clipboard-sanitized-write", `${origin}/widget-frame.html`, false), false, "un widget, même servi par le lanceur");
-  assert.equal(permissionAllowed(origin, "clipboard-sanitized-write", "null", true), false, "origine opaque");
-  assert.equal(permissionAllowed(origin, "clipboard-sanitized-write", "https://exemple.test/", true), false);
-  for (const permission of ["clipboard-read", "notifications", "media", "geolocation", "fullscreen", "openExternal", "fileSystem", "pointerLock", "hid"])
+  for (const permission of ["clipboard-sanitized-write", "fullscreen"]) {
+    assert.equal(permissionAllowed(origin, permission, `${origin}/sessions/abc`, true), true);
+    assert.equal(permissionAllowed(origin, permission, `${origin}/widget-frame.html`, false), false, "un widget, même servi par le lanceur");
+    assert.equal(permissionAllowed(origin, permission, "null", true), false, "origine opaque");
+    assert.equal(permissionAllowed(origin, permission, "https://exemple.test/", true), false);
+    assert.equal(permissionAllowed(undefined, permission, `${origin}/`, true), false, "avant le premier lien, rien");
+  }
+  for (const permission of ["clipboard-read", "notifications", "media", "geolocation", "automatic-fullscreen", "openExternal", "fileSystem", "pointerLock", "hid"])
     assert.equal(permissionAllowed(origin, permission, `${origin}/`, true), false, permission);
-  assert.equal(permissionAllowed(undefined, "clipboard-sanitized-write", `${origin}/`, true), false, "avant le premier lien, rien");
 });
 
 test("la fenêtre transmet au lanceur les options de npm run gui et trouve node et le dépôt", () => {

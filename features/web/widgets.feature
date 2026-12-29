@@ -9,6 +9,27 @@ Fonctionnalité: Widgets épinglés
   souris ou aux flèches du clavier, sans en changer les proportions : le contenu garde sa mise en page. La taille
   choisie reste dans ce navigateur ; un double-clic sur le bord revient à la taille d'origine.
 
+  Scénario: le plein écran conserve la saisie dans le fil et la taille du widget épinglé au retour
+    Étant donné l'agent qui a montré le widget « Notes » avec un champ de texte
+    Et l'interface ouverte sur la session
+    Quand je saisis « Bonjour » dans le widget « Notes »
+    Et je mets le widget « Notes » en plein écran
+    Alors le widget « Notes » occupe tout l'écran
+    Et le widget « Notes » contient la saisie « Bonjour »
+    Quand je quitte le plein écran du widget « Notes »
+    Alors le fil montre le widget « Notes »
+    Et le widget « Notes » contient la saisie « Bonjour »
+    Quand j'épingle le widget « Notes » du fil
+    Et j'appuie 2 fois sur la flèche droite du clavier, sur le bord des widgets épinglés
+    Alors les widgets épinglés sont à 90 %
+    Quand je mets le widget « Notes » en plein écran
+    Alors le widget « Notes » occupe tout l'écran
+    Quand je saisis « Suite » dans le widget « Notes »
+    Et je quitte le plein écran du widget « Notes »
+    Alors le panneau des widgets épinglés montre seulement le widget « Notes »
+    Et les widgets épinglés sont à 90 %
+    Et le widget « Notes » contient la saisie « Suite »
+
   Scénario: un widget épinglé plus large que le panneau s'y montre en entier, et se réduit sans être déformé
     Étant donné l'agent qui a épinglé le widget « Grille » d'un bloc de 700 pixels de large sur 280 de haut
     Et l'interface ouverte sur la session
