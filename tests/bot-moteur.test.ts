@@ -321,6 +321,17 @@ test("la réponse d'un tour qui a reçu un événement extérieur se relit avec 
   assert.deepEqual(exchanges().map(row => row.origin), ["owner", "external"]);
 });
 
+test("une question posée avec d'autres mots invite à chercher, pas une demande déjà couverte", limit, t => {
+  const { runtime, memory, event, receive } = alone(t), note = (prompt: string) => { const text = runtime.open({ prompt })!; runtime.settle("done", "", []); return text; }, invited = /run memory\.search with synonyms/;
+  assert.doesNotMatch(note("Quel ingrédient éviter dans le gâteau ?"), invited, "rien à chercher dans une mémoire vide");
+  memory.note({ text: "Le fils de Camille est allergique aux arachides", subject: "camille" }, { trust: "agent", author: "agent", label: "Conversation" });
+  assert.match(note("Quel ingrédient éviter dans le gâteau ?"), invited);
+  assert.doesNotMatch(note("Le fils de Camille est allergique ?"), invited);
+  assert.doesNotMatch(note("Merci beaucoup"), invited);
+  receive("h1");
+  assert.doesNotMatch(runtime.open({ prompt: "", source: event("h1", "hook") })!, invited);
+});
+
 test("un objectif bloqué ne repart que sur décision de la personne", limit, t => {
   const { store, clock, call, runtime } = alone(t), goals = new Goals(store), inbound = new Inbound(store);
   const goal = goals.define({ title: "Doc", why: "", doneWhen: "Finie", review: "daily", budget: 5 });

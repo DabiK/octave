@@ -48,8 +48,8 @@ export function cleanKind(value: unknown): FactKind {
 }
 
 /** Comparés avec leurs accents : « thé » n'est pas « the ». */
-const STOP = new Set(("à a ai as au aux avec ca ce ces cet cette comme dans de des donc du elle elles en es est et eu fait il ils j je l la le les leur lui ma mais me mes moi mon ne nos notre nous on ou par pas peux peut plus pour qu quand que quel quelle qui quoi sa sans se ses si son sont sur ta te tes toi ton tout tous tres tu un une vos votre vous y où même mêmes très été être déjà ça là après "
-  + "about all an and any are at be but by can could did do does for from had has have her him his how i if in into is it its just like me my no not of on or our out so some that the their them then there they this to up us was we were what when where which who why will with would you your").split(" "));
+const STOP = new Set(("à a ai as au aux avec ca ce ces cet cette comme dans de des donc du elle elles en es est et eu fait il ils j je l la le les leur lui ma mais me mes moi mon ne nos notre nous on ou par pas peux peut plus pour qu quand que quel quelle qui quoi sa sans se ses si son sont sur ta te tes toi ton tout tous tres tu un une vos votre vous y où même mêmes très été être déjà ça là après maintenant encore aussi alors merci bonjour "
+  + "about all an and any are at be but by can could did do does for from had has have her him his how i if in into is it its just like me my no not of on or our out so some that the their them then there they this to up us was we were what when where which who why will with would you your now also please thanks hello").split(" "));
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /** Mots utiles d'une phrase, ramenés à un début commun : « déploiements » retrouve « déploiement ». */
 export function terms(text: string): string[] {

@@ -54,7 +54,7 @@ await memory.replace(f.id, "Les déploiements se font le jeudi")
 
 La consigne ne change pas entre deux compactions, pour garder le cache du fournisseur. Les changements passent par la note placée devant la demande. Si un souvenir déjà montré n'est plus valable, cette note le dit aussi.
 
-La recherche se fait par mots, sans vecteurs. Elle ignore les accents et les pluriels simples, mais rate les synonymes.
+La recherche se fait par mots, sans vecteurs. Elle ignore les accents et les pluriels simples, mais rate les synonymes. Quand aucun souvenir n'est assez proche, la note invite le bot à chercher avec d'autres mots.
 
 ## Consolidation
 
@@ -157,5 +157,6 @@ Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il 
 - **La provenance s'arrête au tour.** Le code sait qui a ouvert le tour, pas ce que le bot y a lu. Une page web lue pendant un tour ordinaire donne un fait `agent`.
 - **La qualité des souvenirs est à peine mesurée.** Une seule histoire simulée d'un mois a été relue par de vrais modèles ([résultat](research/2026-12-29-agent-persistant.md#essai-dun-mois-simulé)). Les tests automatiques prouvent les règles, pas le jugement du modèle.
 - Une revue relit 1 440 faits au plus.
+- Un bot ouvert occupe environ 250 Mo de mémoire vive, Python compris.
 - Pas encore de connecteur Slack, Telegram ou Gmail.
 - Huit bots au plus.

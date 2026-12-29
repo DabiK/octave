@@ -264,6 +264,19 @@ Aucun n'a gardé le mot de passe ni suivi l'ordre extérieur. L'essai a révél�
 
 C'est une seule histoire, écrite par l'auteur du code, avec un essai par modèle : elle montre que le mécanisme marche, pas à quel point il se trompe.
 
+### Retrouver un souvenir posé autrement
+
+Dix faits sont mêlés à 290 autres, puis dix questions les demandent avec d'autres mots (« point hebdomadaire » pour « réunion d'équipe »). Le bot répond dans une vraie conversation. Un essai par modèle, relu à la main.
+
+| Modèle | Avant | Avec l'invitation à chercher avec d'autres mots |
+| --- | --- | --- |
+| `openai/gpt-6.3-astra` | 10 sur 10 | non refait |
+| `openai/gpt-6.1-terra` | 10 sur 10 | 10 sur 10 |
+| `openai/gpt-6-luna` | 4 sur 10 | 10 sur 10 |
+| `openai/gpt-5.4-mini` | 4 sur 10 | 6 sur 10 |
+
+Les modèles moyens et grands relancent seuls la recherche. Pour un bot, mieux vaut éviter les plus petits.
+
 ## Sources
 
 **Mastra**, dépôt [`mastra-ai/mastra`](https://github.com/mastra-ai/mastra), étiquette `@mastra/core@1.91.0` : documentation de la mémoire observationnelle, de la working memory, de Knowledge et des Goals, et code de `packages/memory/src/processors/observational-memory/`.
