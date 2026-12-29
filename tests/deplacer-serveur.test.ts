@@ -6,9 +6,9 @@ import test from "node:test";
 import { parseMoveArgs, parseOctaveArgs, runOctave, UsageError } from "../bin/octave.ts";
 import type { Launch } from "../bin/octave.ts";
 import { readOrigin } from "../src/move/project.ts";
-import { checkHost } from "../src/move/ssh.ts";
+import { REPLY, checkHost } from "../src/move/ssh.ts";
 import { loadResume } from "../src/session-resume.ts";
-import { readService, serviceStatus } from "../gui/server/service-client.ts";
+import { readService, serviceStatus, stopSession } from "../gui/server/service-client.ts";
 import { limit, reply, saved, server, sessions, simple, start } from "./fixtures/serveur.ts";
 import { openPage, sandbox } from "./fixtures/service.ts";
 
@@ -127,6 +127,10 @@ test("un serveur sans Octave, ou trop ancien, est nommé sans jamais y lancer de
   box.install(`#!/bin/sh\necho "$@" >>${JSON.stringify(trace)}\necho "Usage: octave [--gui]"\n`);
   await assert.rejects(box.move(["--yes"]), /too old to receive a session\. Run octave update there/);
   assert.equal(readFileSync(trace, "utf8"), "--help\n");
+  // Celui-là sait recevoir, mais pas ouvrir la session avec la commande affichée ici à la fin.
+  box.install(`#!/bin/sh\n[ "$1" = --help ] && { echo "octave move"; exit; }\ncat >/dev/null\necho '${REPLY}{"ok":{"protocol":1}}'\n`);
+  await assert.rejects(box.move(["--yes"]), /Run octave update on both/);
+  assert.deepEqual(box.received(), []);
   unlinkSync(join(box.remote, ".local/bin/octave"));
   await assert.rejects(box.move(["--yes"]), /Octave is not installed on serveur/);
 });
@@ -168,6 +172,22 @@ test("une session gardée ouverte par Octave est fermée après accord, puis dé
   assert.match(moved.text, /1 variable\n/);
   const there = join(box.remote, "projet");
   assert.equal((await loadResume(sessions(there), there, page.session, undefined, true)).transcript.sessionId, page.session);
+});
+
+test("une session reprise dans Octave sans nouveau message est fermée après accord, puis sa source est déplacée", { ...limit, timeout: 120_000 }, async t => {
+  const box = server(t), open = sandbox(t), first = open.open(), page = await openPage(await first.link());
+  assert.equal(await page.turn("retiens"), "variable posée");
+  await first.close();
+  await stopSession(readService(open.directory)!, page.session, false);
+  const resumed = await openPage(await open.open({ engine: ["--resume", page.session] }).link());
+  assert.notEqual(resumed.session, page.session);
+  const go = (answers: string[]) => box.move([], answers, { cwd: open.project, service: open.directory });
+  const kept = await go(["non"]);
+  assert.match(kept.questions[0]!, new RegExp(`Session ${resumed.session.slice(0, 8)} is open in Octave\\. Save and close it to continue\\?`));
+  assert.equal((await serviceStatus(readService(open.directory)))!.sessions.length, 1, "un refus ne ferme rien");
+  const moved = await go(["oui", "oui"]);
+  assert.equal(moved.code, 0, moved.text);
+  assert.match(moved.text, /1 variable\n/);
 });
 
 test("les commandes encore en marche sont nommées avant l'accord, puis à l'agent sur le serveur", limit, async t => {
