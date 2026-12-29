@@ -3,8 +3,8 @@
 .wf-panel button { border: 0; background: none; text-align: left; }
 .wf-panel button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .wf-header, .wf-tools, .wf-row, .wf-progress { display: flex; align-items: center; gap: 8px; }
-.wf-header, .wf-tools { padding: 9px 15px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.wf-header { background: var(--panel); min-height: 48px; }
+.wf-header, .wf-tools { padding: 9px 15px; border-bottom: 1px solid transparent; background: var(--dots-bottom); flex-wrap: wrap; }
+.wf-header { min-height: 48px; }
 .wf-header strong { font-size: 14px; font-weight: 580; }
 .wf-panel .wf-entry:hover, .wf-panel .wf-line:enabled:hover { background: var(--hover); }
 .wf-panel .wf-back { padding: 4px 0; font-weight: 550; }
@@ -21,7 +21,7 @@
 .wf-meta, .wf-elapsed, .wf-progress, .wf-caption { font-size: 12px; color: var(--muted); }
 .wf-meta { margin: 3px 0; overflow-wrap: anywhere; }
 /* Ligne d'en-tête du panneau, alignée sur la barre des outils. */
-.wf-archived { margin: 0; padding: 7px 15px; border-bottom: 1px solid var(--line); }
+.wf-archived { margin: 0; padding: 7px 15px; border-bottom: 1px solid transparent; background: var(--dots-bottom); }
 .wf-caption { color: var(--text); }
 .wf-progress { margin: 9px 0 2px; gap: 12px; }
 .wf-segments { display: flex; flex: 1; gap: 3px; border-radius: 3px; overflow: hidden; min-width: 0; }
@@ -52,7 +52,7 @@
 .wf-code span { display: block; padding: 0 8px; }
 .wf-add { color: var(--green); background: color-mix(in srgb,var(--green) 10%,transparent); }
 .wf-del { color: var(--red); background: color-mix(in srgb,var(--red) 10%,transparent); }
-.wf-history { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.wf-history { margin-top: 14px; padding-top: 14px; border-top: 1px solid transparent; background: var(--dots-top); }
 .wf-history summary { cursor: pointer; color: var(--muted); }
 @container tools (max-width: 650px) {
   .wf-header { padding: 6px 10px; }
@@ -86,7 +86,7 @@
 .wf-stage:not(:last-child)::before { top: 41px; bottom: -19px; pointer-events: none; }
 .wf-times { font: 12px var(--mono); color: var(--muted); }
 .wf-branch { margin-left: 23px; border-block: 1px solid var(--line); padding-block: 4px; }
-.wf-report { border-top: 1px solid var(--line); margin-top: 12px; }
+.wf-report { border-top: 1px solid transparent; background: var(--dots-top); margin-top: 12px; }
 .wf-report summary, .wf-call summary { list-style: none; padding: 9px 5px; font-size: 12.5px; border-radius: 6px; cursor: pointer; }
 .wf-report summary { justify-content: space-between; padding: 12px 4px; font-size: 13px; }
 .wf-report summary::-webkit-details-marker, .wf-call summary::-webkit-details-marker { display:none; }

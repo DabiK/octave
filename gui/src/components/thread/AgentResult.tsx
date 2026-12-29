@@ -6,6 +6,7 @@ import { Highlighted } from "../content/Code.tsx";
 import { CopyButton } from "../content/CopyButton.tsx";
 import { Markdown } from "../content/Markdown.tsx";
 import { Check, Warning } from "../content/icons.tsx";
+import { Speck } from "../../particles/Particles.tsx";
 
 /** Une rosace stable par exécution, identique dans la capsule, la liste et le fil. */
 export function AgentMark({ agent }: { agent: AgentInfo }) {
@@ -34,7 +35,7 @@ function agentOutcome(agent: AgentInfo) {
 
 export function AgentStatus({ agent }: { agent: AgentInfo }) {
   const status = agentOutcome(agent);
-  return <span class={`agent-status ${status}`}>{status[0]!.toUpperCase() + status.slice(1)}</span>;
+  return <span class={`agent-status ${status}`}>{working(agent) && <Speck kind="logo" />}{status[0]!.toUpperCase() + status.slice(1)}</span>;
 }
 
 function Artifact({ value }: { value: unknown }) {

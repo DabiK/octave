@@ -18,6 +18,8 @@ export class EngineRelay {
   private protocol?: number;
   /** Widgets renvoyés par le moteur et retenus avant la page, par titre ; absent, ils passent. */
   private heldWidgets?: Map<string, string | Buffer>;
+  /** Retard, en millisecondes, de tout ce qui suit la poignée de main du moteur. */
+  private lag = 0;
 
   /** Installe le relais sur l'onglet avant le chargement de la page (préparation `beforeOpen`). */
   async install(page: Page, engineUrl: string): Promise<void> {
@@ -59,6 +61,7 @@ export class EngineRelay {
       this.heldWidgets.set((frame.widget as { title: string }).title, message);
       return;
     }
+    if (this.lag && frame?.type !== "hello") { setTimeout(() => { if (!connection.cut) connection.page.send(message); }, this.lag); return; }
     connection.page.send(message);
   }
 
@@ -91,6 +94,9 @@ export class EngineRelay {
 
   /** Les prochaines connexions annoncent cette version du protocole à la page. */
   announceProtocol(version: number): void { this.protocol = version; }
+
+  /** Le moteur met du temps à relire la session après sa poignée de main : la page se dessine entre les deux. */
+  slowReplay(): void { this.lag = 400; }
 
   /** Retient les widgets que le moteur envoie, jusqu'à leur remise un par un : la page peut se dessiner entre deux. */
   holdWidgets(): void { this.heldWidgets = new Map(); }

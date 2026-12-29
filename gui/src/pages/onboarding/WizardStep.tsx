@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
+import { LogoBerth, Passage } from "../../particles/Particles.tsx";
 
 export const STEPS = 4;
 
@@ -12,6 +13,8 @@ export function WizardStep({ step, title, lead, aside, actions, children }: {
   useEffect(() => { heading.current?.focus(); }, []);
   return (
     <main class="onboarding">
+      <LogoBerth role="back" id="wizard" />
+      <Passage id={title} />
       <div class={`wizard ${aside ? "" : "alone"}`}>
         <div class="wizard-pane">
           <div class="wizard-top"><span class="brand-small">Octave</span><span class="sub">Step {step} of {STEPS}</span></div>

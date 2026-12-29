@@ -40,6 +40,12 @@ When("le moteur redevient joignable", function (this: OctaveWorld) {
   engineRelay(this).restore();
 });
 
+When("le moteur redevient joignable et relit lentement la session", function (this: OctaveWorld) {
+  const relay = engineRelay(this);
+  relay.slowReplay();
+  relay.restore();
+});
+
 When("le moteur redevient joignable, sans renvoyer encore ses widgets", function (this: OctaveWorld) {
   const relay = engineRelay(this);
   relay.holdWidgets();

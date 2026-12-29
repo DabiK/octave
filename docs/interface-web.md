@@ -124,6 +124,14 @@ Dans **Réglages → Sandbox des sous-agents**, la première ligne indique le pr
 
 La rubrique Apparence des réglages choisit le thème : Système (par défaut, suit le réglage clair ou sombre de l’ordinateur), Sombre ou Clair. Le choix reste dans cette application.
 
+### Particules
+
+Le logo d’Octave est dessiné en points derrière la page : en clair au centre de l’accueil et sur le premier écran de lancement, très pâle derrière le texte courant. Il bouge doucement au repos. Pendant un tour, il ralentit, s’arrête et pâlit, pour que rien de grand ne bouge derrière la réponse. Il s’arrête aussi après 40 secondes sans geste.
+
+Quelques points accompagnent un clic, une frappe, un nouveau message envoyé depuis cette fenêtre et un changement de vue, puis s’effacent en moins d’une seconde. De petits dessins animés signalent ce qui travaille : session, cellule ouverte, agent. Les particules sont décoratives : elles ne reçoivent aucun clic, n’ont pas de nom pour un lecteur d’écran et ne portent aucune information absente du texte.
+
+Si le système demande moins d’animations, tout est dessiné sans bouger et un clic ne lâche rien. En contraste forcé, rien n’est dessiné.
+
 ### Choisir un modèle
 
 Le bouton du modèle, dans la zone de saisie et à l’accueil, ouvre une popup avec une recherche et la liste des modèles des fournisseurs connectés. Chaque groupe commence par le modèle proposé, puis suit les numéros de version décroissants.
@@ -237,6 +245,7 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 | `gui/src/app/` | Coquille de la page, barre latérale et zone principale. `route.ts` lit et compose les adresses. `history.ts` pilote l’historique et écoute `popstate`. `session-route.ts` rapproche la route du moteur de la page et ouvre le journal ou le moteur voulu. |
 | `gui/src/pages/` | Pages Preact : accueil, choix du dossier, premier lancement (`onboarding/`), introduction (`introduction/`), réglages, session passée, et les vues de la session (`session/` : fil, cellules, variables, lots, branches). Elles ne lisent que le store. |
 | `gui/src/components/` | Composants partagés : coquille (`layout/`), fil (`thread/`), contenu (`content/`), fournisseurs (`providers/`). |
+| `gui/src/particles/` | Logo en points et grains. `motion.ts` calcule les positions sans navigateur, `particles.ts` dessine sur deux canvas fixes, `Particles.tsx` donne aux vues leurs repères : `LogoBerth` (place du logo), `Passage` (changement de vue), `Speck` (petit dessin animé). |
 | `gui/src/hooks/`, `lib/`, `preferences/` | Hooks Preact, fonctions sans interface (format, Markdown, coloration, contexte), préférences gardées dans le navigateur (thème, largeurs). |
 | `gui/server/` | Lanceur interne à Electron et serveur local des fichiers construits. |
 

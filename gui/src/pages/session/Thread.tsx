@@ -13,6 +13,8 @@ import { CopyButton } from "../../components/content/CopyButton.tsx";
 import { Markdown } from "../../components/content/Markdown.tsx";
 import { ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
 import { WidgetCard } from "../../components/thread/Widget.tsx";
+import { Speck } from "../../particles/Particles.tsx";
+import { particles } from "../../particles/particles.ts";
 import { wakeLine } from "../../store/widget-labels.ts";
 
 interface Props {
@@ -52,6 +54,7 @@ function CellStep({ cell, onOpen, client }: { cell: Cell; client?: EngineClient;
       </div>
       {open && (
         <div class="step-body" {...fold.body}>
+          {cell.status === "running" && <Speck kind="stream" />}
           <CellCode cell={cell} />
           <CellOutput cell={cell} />
           {onOpen && <button class="link" onClick={onOpen}>Open in Cells</button>}
@@ -240,6 +243,8 @@ function activity(awaited: string[]): string {
   return `${who} ${awaited.length > 1 ? "are" : "is"} working…`;
 }
 
+const Working = ({ text }: { text: string }) => <div class="aside working"><Speck kind="logo" /><span class="glint">{text}</span></div>;
+
 function atEnd(element: HTMLElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 80;
 }
@@ -288,6 +293,12 @@ export function Thread({ client, store, state, live, waiting, updateTarget, onUp
       onUpdateShown?.();
     } else followEnd();
   });
+  // Un message arrive dans le fil : s'il est parti d'ici, des points quittent le bouton d'envoi et dessinent sa bulle.
+  const sent = main && live ? state.lastUserMessageSeq : undefined;
+  useLayoutEffect(() => {
+    const bubble = [...scroller.current?.querySelectorAll(".thread-items > .turn.user > .bubble") ?? []].at(-1);
+    if (sent !== undefined && bubble) particles.deliver(bubble);
+  }, [sent]);
   const empty = items.length === 0 && !streaming && !(main && (history.some(segment => segment.state.thread.length > 0) || historyNote));
   // Fils des sessions reprises : les éléments sans widget restent mémorisés sur la lignée, et chaque widget suit l'état
   // vivant au rendu, sinon son repère mémorisé ; sans hôte de widgets (session passée), les leurs restent des repères ;
@@ -347,8 +358,8 @@ export function Thread({ client, store, state, live, waiting, updateTarget, onUp
         ))}
         {streaming && store && <StreamingResponse key={agentId} store={store} agentId={agentId} onGrow={followEnd} />}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
-          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">{activity(awaited)}</div>}
-          {!main && who && working(who) && !streaming && live && <div class="aside">{who.name} is working…</div>}
+          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <Working text={activity(awaited)} />}
+          {!main && who && working(who) && !streaming && live && <Working text={`${who.name} is working…`} />}
         </>}
       </section>
     </div>

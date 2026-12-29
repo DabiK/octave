@@ -18,6 +18,8 @@ import { createTheme, systemMedia } from "./preferences/theme.ts";
 import { createSidebarWidth } from "./preferences/sidebar-width.ts";
 import { createDetailWidth } from "./preferences/detail-width.ts";
 import { createWidgetScale } from "./preferences/widget-scale.ts";
+import { particles } from "./particles/particles.ts";
+import { LogoBerth } from "./particles/Particles.tsx";
 
 // Avant tout rendu. La feuille de style suit déjà le système avant ce script ; seul un choix contraire au système peut clignoter.
 let storage: Storage | undefined;
@@ -26,6 +28,8 @@ const theme = createTheme(document.documentElement, storage, systemMedia(globalT
 const sidebar = createSidebarWidth(document.documentElement, storage, () => innerWidth);
 const detailWidth = createDetailWidth(document.documentElement, storage);
 const widgetScale = createWidgetScale(storage);
+
+particles.start(document.body);
 
 const root = document.getElementById("app")!;
 const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="octave-${name}"]`)?.content;
@@ -36,6 +40,7 @@ if (location.hash) history.replaceState(history.state, "", location.href.split("
 function Gate() {
   return (
     <main class="gate">
+      <LogoBerth role="back" id="gate" />
       <div class="brand">Octave</div>
       <p>This window no longer has access to the session.</p>
       <p class="muted">Close it, then open Octave again. Run <code>octave service</code> to see the sessions that are still open.</p>

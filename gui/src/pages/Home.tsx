@@ -5,7 +5,8 @@ import type { Settings } from "../protocol/frames.ts";
 import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
 import { ModelPicker } from "../components/providers/ModelPicker.tsx";
 import { EFFORT_CHOICES, EffortSelect, effortLabel } from "../components/providers/Providers.tsx";
-import { ChevronDown, Folder, Prompt, Send } from "../components/content/icons.tsx";
+import { LogoBerth, Passage } from "../particles/Particles.tsx";
+import { ChevronDown, Folder, Send } from "../components/content/icons.tsx";
 import { AttachButton, AttachmentList, useAttachments } from "../components/thread/Attachments.tsx";
 import { FolderChoice } from "./FolderChoice.tsx";
 
@@ -97,8 +98,10 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
   const newcomer = home !== undefined && ![...home.sessions, ...(home.archived ?? []), ...(home.trashed ?? [])].some(session => session.title);
   return (
     <section class={`home ${newcomer ? "newcomer" : ""}`} aria-label="Home">
+      <Passage id="home" />
       <div class="home-hero">
-        {newcomer ? justSetUp && <p class="sub">You’re connected. Last step: a folder and a first message.</p> : <span class="home-mark"><Prompt /></span>}
+        <LogoBerth role="hero" id="home" />
+        {newcomer && justSetUp && <p class="sub">You’re connected. Last step: a folder and a first message.</p>}
         <h1 class="home-title">
           {name ? <>What would you like to create in <span class="home-name" title={folder}>{name}</span>?</> : <>What would you like to create?</>}
         </h1>

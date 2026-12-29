@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { LogoBerth, Passage } from "../../particles/Particles.tsx";
 import { Highlighted } from "../../components/content/Code.tsx";
 import { Close } from "../../components/content/icons.tsx";
 
@@ -60,6 +61,8 @@ function Screen({ title, lead, onClose, footer, children }: { title: string; lea
   useEffect(() => { heading.current?.focus(); }, []);
   return (
     <main class="introduction" aria-label="How Octave works">
+      <LogoBerth role="back" id="introduction" />
+      <Passage id={title} />
       <header class="introduction-head">
         <div class="introduction-top"><span class="brand-small">Octave</span>
           <button class="icon-btn" aria-label="Close introduction" title="Close introduction" onClick={onClose}><Close /></button></div>

@@ -8,6 +8,7 @@ import { agentRows } from "../../store/sessions.ts";
 import { ChevronRight } from "../../components/content/icons.tsx";
 import { AgentMark, AgentStatus, answerPreview } from "../../components/thread/AgentResult.tsx";
 import { Thread } from "./Thread.tsx";
+import { Speck } from "../../particles/Particles.tsx";
 import "./agents.css";
 
 /** Seul le fond s’étire. Le texte garde sa taille et sa netteté pendant les changements de largeur. */
@@ -48,7 +49,7 @@ export function AgentCapsule({ state, onOpen }: { state: AppState; onOpen(): voi
     <div class={`agent-island${active.length ? "" : " settling"}`}>
       <button class="agent-capsule" onClick={onOpen} aria-label={`Show agents · ${shown.map(a => a.name).join(", ")} · ${active.length} running`}>
         <CapsuleSurface />
-        {active.length > 0 && <span class="agent-live" aria-hidden="true"><i /><i /><i /></span>}
+        {active.length > 0 && <Speck kind="logo" />}
         <span class="agent-names">{shown.map(agent => <span key={agent.id} class="agent-chip">
           <AgentMark agent={agent} /><span>{agent.name}</span>
         </span>)}</span>
