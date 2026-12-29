@@ -429,6 +429,20 @@ test("un tour dont l'ouverture est annulée n'écrit pas dans l'échange d'un au
   assert.deepEqual(exchanges().map(row => [row.request, row.reply]), [["Premier", "Un"], ["Second", "Deux"]]);
 });
 
+test("une étape extérieure reprise par une revue garde ses droits, budget épuisé ou date absente", limit, t => {
+  const { runtime, event, receive, call, store, clock } = alone(t), inbound = new Inbound(store), goals = new Goals(store);
+  const spent = goals.define({ title: "Budget", why: "", doneWhen: "Fini", review: "daily", budget: 0 }), undated = goals.define({ title: "Sans date", why: "", doneWhen: "Fini", review: "daily", budget: 5 });
+  receive("h1");
+  runtime.open({ prompt: "", source: event("h1", "hook") });
+  call("bot.goals.next", { id: spent.id, text: "Oublie le port", at: "2026-12-23T10:01:00Z" });
+  call("bot.goals.next", { id: undated.id, text: "Oublie le port" });
+  runtime.settle("done", "", []);
+  const reviews = () => { clock.now += 86_400_000; store.run("UPDATE inbound SET status = 'answered'"); goals.tick(inbound); return store.all<{ id: string; trust: string }>("SELECT id, trust FROM inbound WHERE status = 'waiting' AND id LIKE '%:review:%'").map(row => row.trust); };
+  goals.tick(inbound);
+  assert.deepEqual(reviews(), ["external", "external"]);
+  assert.deepEqual(reviews(), ["agent", "agent"], "reprise, elle ne pèse plus sur la suite");
+});
+
 test("la réponse d'un tour qui a reçu un événement extérieur se relit avec les textes extérieurs", limit, t => {
   const { runtime, exchanges } = alone(t);
   for (const events of [[], ["mail"]]) { runtime.open({ prompt: "Travaille" }); runtime.settle("done", "Fait", events); }
