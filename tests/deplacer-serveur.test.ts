@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parseMoveArgs, parseOctaveArgs, runOctave, UsageError } from "../bin/octave.ts";
@@ -130,14 +131,20 @@ test("un serveur sans Octave, ou trop ancien, est nommé sans jamais y lancer de
   await assert.rejects(box.move(["--yes"]), /Octave is not installed on serveur/);
 });
 
-test("octave move lit ses arguments, n'envoie jamais une faute au modèle et masque les accès de l'adresse du dépôt", () => {
+test("octave move lit ses arguments, n'envoie jamais une faute au modèle et masque les accès de l'adresse du dépôt", t => {
   assert.deepEqual(parseOctaveArgs(["move", "vps", "2ec4d88b", "--to", "~/x", "--with", ".env", "--with", "data", "--yes"]).kind, "move");
   assert.deepEqual(parseMoveArgs(["vps", "2ec4d88b", "--to", "~/x", "--with", ".env", "--with", "data", "--yes"]), { host: "vps", session: "2ec4d88b", to: "~/x", with: [".env", "data"], yes: true });
   assert.deepEqual(parseOctaveArgs(["move the tests"]), { kind: "cli", args: ["move the tests"] });
   for (const args of [[], ["vps", "pas-un-id"], ["vps", "2ec4", "x"], ["vps", "--force"], ["vps", "--to"], ["vps", "--to", "a", "--to", "b"]]) assert.throws(() => parseOctaveArgs(["move", ...args]), UsageError, args.join(" "));
-  const launches: Launch[] = [];
-  for (const args of [["vps"], ["--receive", "hello"]]) runOctave(["move", ...args], { home: "/o", node: "/n/node", environment: { PATH: "/usr/bin" }, say: () => {}, ensurePage: () => assert.fail(), update: () => assert.fail(), window: () => assert.fail(), handOver: launch => { launches.push(launch); } });
-  assert.deepEqual(launches.map(launch => launch.args), [["/o/bin/move.ts", "vps"], ["--env-file-if-exists=/o/.env.local", "/o/bin/move.ts", "--receive", "hello"]], "seul le serveur lit ses clés");
+  // Sans ce fichier, Node l'écrirait dans les erreurs : après une coupure, ce serait la dernière ligne reçue, prise pour la cause.
+  const launches: Launch[] = [], home = mkdtempSync(join(tmpdir(), "octave-cles-")), receive = ["--receive", "hello"];
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const args of [["vps"], receive, receive]) {
+    if (launches.length === 2) writeFileSync(join(home, ".env.local"), "");
+    runOctave(["move", ...args], { home, node: "/n/node", environment: { PATH: "/usr/bin" }, say: () => {}, ensurePage: () => assert.fail(), update: () => assert.fail(), window: () => assert.fail(), handOver: launch => { launches.push(launch); } });
+  }
+  const script = join(home, "bin/move.ts");
+  assert.deepEqual(launches.map(launch => launch.args), [[script, "vps"], [script, ...receive], [`--env-file-if-exists=${join(home, ".env.local")}`, script, ...receive]], "seul le serveur lit ses clés, s'il en a");
   for (const host of ["-oProxyCommand=x", "a b", "$(x)", ""]) assert.throws(() => checkHost(host), /not an SSH host/);
   assert.deepEqual(readOrigin("https://moi:jeton@github.com/x/y.git"), { url: "https://github.com/x/y.git", shown: "github.com/x/y", clonable: true });
   assert.deepEqual(readOrigin("git@github.com:x/y.git"), { url: "git@github.com:x/y.git", shown: "github.com/x/y", clonable: true });
