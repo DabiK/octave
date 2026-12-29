@@ -183,11 +183,25 @@ test("une session reprise dans Octave sans nouveau message est fermée après ac
   assert.notEqual(resumed.session, page.session);
   const go = (answers: string[]) => box.move([], answers, { cwd: open.project, service: open.directory });
   const kept = await go(["non"]);
+  assert.equal(kept.code, 1);
   assert.match(kept.questions[0]!, new RegExp(`Session ${resumed.session.slice(0, 8)} is open in Octave\\. Save and close it to continue\\?`));
   assert.equal((await serviceStatus(readService(open.directory)))!.sessions.length, 1, "un refus ne ferme rien");
   const moved = await go(["oui", "oui"]);
   assert.equal(moved.code, 0, moved.text);
   assert.match(moved.text, /1 variable\n/);
+});
+
+test("nommer une session continuée dans une autre encore ouverte ne ferme rien et ne laisse pas ses messages derrière", { ...limit, timeout: 120_000 }, async t => {
+  const box = server(t), open = sandbox(t), first = open.open(), page = await openPage(await first.link());
+  assert.equal(await page.turn("retiens"), "variable posée");
+  await first.close();
+  await stopSession(readService(open.directory)!, page.session, false);
+  const next = await openPage(await open.open({ engine: ["--resume", page.session] }).link());
+  assert.equal(await next.turn("relis"), "la variable vaut 42");
+  await assert.rejects(box.move([page.session.slice(0, 8), "--yes"], undefined, { cwd: open.project, service: open.directory }),
+    new RegExp(`Session ${page.session.slice(0, 8)} continues in session ${next.session.slice(0, 8)}, which is open in Octave\\. Move ${next.session.slice(0, 8)} instead, or close it first\\.`));
+  assert.deepEqual((await serviceStatus(readService(open.directory)))!.sessions.map(item => item.id), [next.session]);
+  assert.deepEqual(box.received(), []);
 });
 
 test("les commandes encore en marche sont nommées avant l'accord, puis à l'agent sur le serveur", limit, async t => {

@@ -1,7 +1,7 @@
 // `octave move` : poursuivre une session sur un serveur où Octave est installé, avec son code, sa conversation et ses variables.
 // Ce fichier montre ce qui part, demande l'accord et envoie. Avec `--receive`, il est l'autre moitié, sur le serveur.
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -58,6 +58,9 @@ async function closed(command: MoveCommand, root: string, reach: () => Promise<u
   const info = readService(service), status = await serviceStatus(info).catch(error => { if (!saved) throw error; });
   const open = status?.sessions.find(item => item.id === id || saved && item.id && resumedFrom(root, item.id) === id);
   if (saved && !open) return saved;
+  // Avec ses propres messages, elle a aussi sa sauvegarde : la fermer pour envoyer sa source les laisserait ici.
+  if (saved && open?.id && open.id !== id && existsSync(join(root, open.id, "resume/current.json")))
+    throw new AgentRunError(`Session ${id.slice(0, 8)} continues in session ${open.id.slice(0, 8)}, which is open in Octave. Move ${open.id.slice(0, 8)} instead, or close it first.`);
   const short = (open?.id ?? id).slice(0, 8);
   if (!info || !open?.id) throw new AgentRunError(`Session ${short} is still open in a terminal. Close it with /exit, then run this command again.`);
   if (open.running) throw new AgentRunError(`Session ${short} is working. Wait until it finishes, then run this command again.`);
