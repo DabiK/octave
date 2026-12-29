@@ -1,5 +1,5 @@
 // Mouvement des particules, sans navigateur : où se trouve chaque point à un instant donné.
-// Le logo nage au repos, s'apaise jusqu'à l'immobilité pendant un tour, et se défait pour se refaire ailleurs quand on change de vue.
+// Le logo nage au repos, ralentit pendant un tour, s'écarte sous la souris et se défait pour se refaire ailleurs quand on change de vue.
 
 /** Point du logo : son angle et sa distance depuis l'œil, puis deux tirages fixes (ordre de départ, éclat). */
 export interface Point { angle: number; radius: number; order: number; glow: number }
@@ -15,16 +15,15 @@ export const ROLES: Record<Role, { opacity: number; share: number; sway: number;
 };
 /** Pendant un tour, le logo de fond pâlit encore : l'œil reste sur la réponse. */
 export const HUSH = 0.62;
+/** Pendant un tour, part de l'allure qui reste : une dérive qu'on devine, jamais un grand motif qui s'agite derrière le texte qu'on lit. */
+export const LULL = 0.4;
 
 export const FLIGHT = 1050;
 export const RIPPLE = 1300;
 
-/**
- * Allure visée de la nage. Un tour en cours, une fenêtre délaissée ou un système réglé en mouvement réduit l'arrêtent :
- * un grand motif qui bouge derrière un texte qu'on lit donne la nausée.
- */
-export function pace(role: Role, { still, asleep, reduced }: { still: boolean; asleep: boolean; reduced: boolean }): number {
-  return still || asleep || reduced ? 0 : ROLES[role].rate;
+/** Allure visée de la nage. Un tour en cours la ralentit ; une fenêtre délaissée ou un système réglé en mouvement réduit l'arrêtent. */
+export function pace(role: Role, { busy, asleep, reduced }: { busy: boolean; asleep: boolean; reduced: boolean }): number {
+  return asleep || reduced ? 0 : ROLES[role].rate * (busy ? LULL : 1);
 }
 
 /** Rapproche `value` de `goal` sans à-coup, puis s'y pose exactement : une allure nulle arrête le dessin. */
@@ -62,6 +61,15 @@ export function swim(mark: Mark, point: Point, phase: number, sway: number): voi
 }
 
 /**
+ * Le petit logo d'attente : à 24 pixels, la nage du fond ne se verrait pas. Les bras ondulent plus large et plus vite, et une lueur
+ * en fait le tour toutes les deux secondes et demie.
+ */
+export function stir(mark: Mark, point: Point, time: number): void {
+  swim(mark, point, time * 2.4, 0.3);
+  mark.opacity = 0.24 + 0.76 * (0.5 + 0.5 * Math.cos(point.angle - time * 2.5)) ** 2;
+}
+
+/**
  * Trajet du logo entre deux places, `progress` allant de 0 à 1. En vol, chaque point part à son heure, se disperse et se repose.
  * `calm` : rien ne traverse la page. Les points s'éteignent sur place et se rallument à l'arrivée.
  */
@@ -81,12 +89,21 @@ export function travel(mark: Mark, point: Point, rank: number, from: Place, to: 
   mark.opacity = shine * (before + (after - before) * e + fly * 0.12);
 }
 
-/** Place d'un logo parti de `from` vers `to` et interrompu en route : le trajet suivant en repart. */
-export function midway(from: Place, to: Place, progress: number): Place {
+/** Place d'un logo parti de `from` vers `to` et interrompu en route : le trajet suivant en repart. `calm` : il s'éteignait, sans voler. */
+export function midway(from: Place, to: Place, progress: number, calm: boolean): Place {
+  if (calm) {
+    // L'éclat moyen de points partis chacun à son heure : le logo ne se rallume pas d'un coup.
+    const place = progress < 0.5 ? from : to, parts = 9;
+    let light = 0;
+    for (let i = 0; i < parts; i++) light += Math.abs(1 - 2 * clamp((progress - 0.38 * i / (parts - 1)) / 0.62)) / parts;
+    return { ...place, opacity: place.opacity * light };
+  }
   const e = smooth(clamp(progress)), mix = (a: number, b: number) => a + (b - a) * e;
   return { x: mix(from.x, to.x), y: mix(from.y, to.y), size: mix(from.size, to.size), opacity: mix(from.opacity, to.opacity), share: e < 0.5 ? from.share : to.share };
 }
 
+/** Écart que la souris donne aux points du logo, en pixels. */
+export const PART = 20;
 /** Le logo s'écarte autour du pointeur, de `strength` pixels au plus. */
 export function part(mark: Mark, x: number, y: number, strength: number): void {
   const dx = mark.x - x, dy = mark.y - y, square = dx * dx + dy * dy, push = strength * Math.exp(-square / 7200) / (Math.sqrt(square) + 6);

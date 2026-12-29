@@ -19,9 +19,35 @@ Then("le logo est dessiné en points clairs", async function (this: OctaveWorld)
 });
 
 Then("le logo du fond reste dessiné sans bouger", async function (this: OctaveWorld) {
-  // Il ralentit avant de s'arrêter, puis ne repart pas tant que le tour dure.
+  // Une première image peut tomber pendant que la page s'installe.
   await expect.poll(() => particles(this).watchLogo(), { timeout: 8000 }).toEqual({ drawn: true, moved: false });
   expect(await particles(this).watchLogo()).toEqual({ drawn: true, moved: false });
+});
+
+When("le logo du fond a eu le temps de ralentir", async function (this: OctaveWorld) { await this.app.page.waitForTimeout(3000); });
+
+Then("le logo du fond s'écarte sous la souris", async function (this: OctaveWorld) {
+  const { before, after } = await particles(this).pointAtLogo();
+  expect(before).toBeGreaterThan(8);
+  expect(after).toBeLessThan(before / 2);
+});
+
+Then("le petit logo d'attente s'anime à vue d'œil", async function (this: OctaveWorld) {
+  await expect(particles(this).waitingLogo).toBeVisible();
+  expect(await particles(this).waitingLogoChange()).toBeGreaterThan(0.35);
+});
+
+/** Éclat le plus faible du logo pendant l'ouverture des réglages, 1 étant son éclat une fois posé. */
+const dimmest = new WeakMap<OctaveWorld, number>();
+
+When("j'ouvre les réglages en regardant le logo du fond", async function (this: OctaveWorld) {
+  const [lowest] = await Promise.all([particles(this).dimmestLogo(1500), this.app.sidebar.settings.click()]);
+  dimmest.set(this, lowest);
+});
+
+Then("le logo du fond s'est éteint sur place avant de se rallumer", function (this: OctaveWorld) {
+  // En vol, les points restent allumés d'une place à l'autre.
+  expect(dimmest.get(this)).toBeLessThan(0.6);
 });
 
 /** Les grains de l'arrivée dans la vue sont retombés : ceux qu'on compte ensuite viennent du geste. */

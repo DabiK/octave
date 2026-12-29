@@ -489,7 +489,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
   .home-hero > :not(.logo-berth), .home-box, .settings-body > *, .session-panel > .view, .session-panel > .scroll, .panel-start, .introduction-body > *, .wizard-body, .welcome > :not(.logo-berth), .cell-detail > * { animation: arrive 280ms cubic-bezier(.22, .8, .22, 1) backwards; }
   .model-popup, .ctx-panel, .home-menu, .nav-session-menu, .cmd-menu, .peek-panel { animation: arrive 180ms cubic-bezier(.22, .8, .22, 1); }
   @keyframes arrive { from { opacity: 0; transform: translateY(5px); } }
-  .working .glint { background: linear-gradient(90deg, var(--muted) 40%, var(--text) 50%, var(--muted) 60%) 100% 0 / 280% 100%; background-clip: text; -webkit-text-fill-color: transparent; animation: glint 6s linear infinite; }
+  .working .glint { background: linear-gradient(90deg, var(--muted) 40%, var(--text) 50%, var(--muted) 60%) 100% 0 / 280% 100%; background-clip: text; -webkit-text-fill-color: transparent; animation: glint 3.2s linear infinite; }
   @keyframes glint { to { background-position: 0 0; } }
   .brand::before { transition: transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1); }
   .brand:hover::before { transform: rotate(-45deg); }

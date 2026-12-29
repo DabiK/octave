@@ -1,19 +1,27 @@
 # language: fr
 # Particules de la page : le logo d'Octave dessiné en points derrière la session, et les grains lâchés par un geste.
 Fonctionnalité: Particules de la page
-  Le logo d'Octave, fait de points, bouge doucement derrière la page au repos. Pendant un tour, il s'immobilise pour ne
-  pas gêner la lecture. Aucun point ne reçoit de clic. En mouvement réduit, rien ne bouge ; en contraste forcé, rien n'est dessiné.
+  Le logo d'Octave, fait de points, bouge doucement derrière la page et s'écarte sous la souris. Pendant un tour, il pâlit et
+  ralentit sans se figer. Aucun point ne reçoit de clic. En mouvement réduit, rien ne bouge ; en contraste forcé, rien n'est dessiné.
 
-  Scénario: le logo du fond s'immobilise pendant un tour et repart ensuite
+  Scénario: pendant un tour, le logo du fond bouge encore et s'écarte sous la souris
     Étant donné un agent qui écrit « Je relis » en direct puis répond longuement de « Analyse détaillée » à « Fin de l'analyse. »
     Et l'interface ouverte sur la session
     Alors le logo du fond bouge
+    Et le logo du fond s'écarte sous la souris
     Quand j'envoie le message « Lequel ? »
     Alors le fil montre le texte en cours « Je relis »
-    Et le logo du fond reste dessiné sans bouger
+    Quand le logo du fond a eu le temps de ralentir
+    Alors le logo du fond bouge
+    Et le logo du fond s'écarte sous la souris
     Quand l'agent finit le texte en cours
     Alors la session est de nouveau au repos
-    Et le logo du fond bouge
+
+  Scénario: le petit logo d'attente s'anime à vue d'œil
+    Étant donné un agent dont le tour attend sa prochaine décision
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Lequel ? »
+    Alors le petit logo d'attente s'anime à vue d'œil
 
   Scénario: un clic lâche des grains qui ne prennent aucun clic et disparaissent
     Étant donné un agent qui exécute une cellule affichant « 42 » puis répond « La réponse est 42. »
@@ -73,6 +81,13 @@ Fonctionnalité: Particules de la page
     Quand un message « Bonjour » arrive d'une autre fenêtre
     Alors le fil montre mon message « Bonjour »
     Et aucun grain n'apparaît
+
+  Scénario: les réglages s'ouvrent sans rien faire voler
+    Étant donné l'interface ouverte sur la session
+    Quand les grains de l'ouverture sont retombés
+    Et j'ouvre les réglages en regardant le logo du fond
+    Alors le logo du fond s'est éteint sur place avant de se rallumer
+    Et moins de 10 grains apparaissent, sans prendre aucun clic
 
   Scénario: une coupure de connexion ne lâche aucun grain
     Étant donné une connexion entre la page et le moteur qui peut tomber
