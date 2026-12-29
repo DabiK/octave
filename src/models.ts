@@ -18,6 +18,7 @@ import { ProviderUsageMeter, UsageEndpoint, meterStream } from "./provider-usage
 import type { ProviderUsage } from "./provider-usage.ts";
 import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import type { ProviderRetry } from "./model-retry.ts";
+import { shellFetch } from "./shell-headers.ts";
 
 export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
 /** Modèle de décision de `decide` quand l'agent n'en nomme pas. Un modèle de décision ne conduit jamais un agent. */
@@ -371,6 +372,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       ...options, apiKey: undefined, maxTokens: options?.maxTokens ?? model.maxTokens,
       // Même câblage que `pi-coding-agent` : l'option de l'appel d'abord, puis le réglage.
       maxRetries: options?.maxRetries ?? retry().maxRetries, maxRetryDelayMs: options?.maxRetryDelayMs ?? retry().maxRetryDelayMs,
+      fetch: shellFetch(model.provider, options?.headers, options?.fetch),
     }), meter),
     credentialVersion,
     providerUsage: () => meter.snapshot(),
