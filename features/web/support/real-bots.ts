@@ -53,6 +53,9 @@ export class RealBots {
   /** Le moteur tourne, mais son modèle lui est refusé : il le dit au service et garde la conversation. */
   unavailable(name: string, problem: string): void { this.write(this.of(name).at(-1)!.directory, store => store.setMeta("problem", problem)); }
 
+  /** Le bot a déjà beaucoup à dire. */
+  announce(name: string, count: number): void { this.write(this.of(name).at(-1)!.directory, store => { for (let i = 1; i <= count; i++) store.notify("message", `Nouvelle ${i}`, ""); }); }
+
   private write<T>(directory: string, work: (store: BotStore) => T): T {
     const store = new BotStore(directory);
     try { return work(store); } finally { store.close(); }

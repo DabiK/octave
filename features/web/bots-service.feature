@@ -69,3 +69,20 @@ Fonctionnalité: Les bots avec le vrai service
     Quand je choisis « Restart » dans le panneau
     Alors la conversation du bot « Iris » rejoint son nouveau moteur
     Et la vue « Settings » du bot est affichée
+
+  Scénario: remonter toutes les nouvelles, page après page
+    Quand le bot « Iris » a eu 120 nouvelles à dire
+    Et j'ouvre la vue « Activity » du bot
+    Et je remonte ses notifications jusqu'au début
+    Alors le panneau liste 120 notifications
+
+  Scénario: deux bots ne portent pas le même nom
+    Quand je demande un nouveau bot
+    Et je crée le bot « iris »
+    Alors la création répond « A bot is already named iris. »
+    Quand je crée le bot « Orca »
+    Alors la conversation du bot « Orca » est ouverte
+    Quand j'ouvre la vue « Settings » du bot
+    Et je tape « IRIS » dans le réglage « Name » et je valide
+    Alors le panneau refuse avec « A bot is already named IRIS. »
+    Et le réglage « Name » vaut « IRIS »

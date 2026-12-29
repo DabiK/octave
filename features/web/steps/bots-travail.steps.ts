@@ -113,6 +113,11 @@ When("je remonte ses notifications et son trafic jusqu'au début", async functio
   await panel(this).toTheEnd("Older notifications");
   await panel(this).toTheEnd("Older activity");
 });
+When("je remonte ses notifications jusqu'au début", async function (this: OctaveWorld) { await panel(this).toTheEnd("Older notifications"); });
+Then("le panneau liste {int} notifications", async function (this: OctaveWorld, notices: number) {
+  await expect(panel(this).alert).toHaveCount(0);
+  await expect(panel(this).notices).toHaveCount(notices);
+});
 Then("le panneau liste {int} notifications et {int} lignes de trafic", async function (this: OctaveWorld, notices: number, flows: number) {
   await expect(panel(this).alert).toHaveCount(0);
   await expect(panel(this).notices).toHaveCount(notices);

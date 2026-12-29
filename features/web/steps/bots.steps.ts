@@ -144,6 +144,7 @@ Then("la conversation du bot {texte} se rouvre sur une nouvelle session", async 
 });
 When("le moteur du bot {texte} tombe", async function (this: OctaveWorld, name: string) { await realBots(this).crash(name); });
 When("le moteur du bot {texte} n'a plus accès au modèle : {texte}", function (this: OctaveWorld, name: string, problem: string) { realBots(this).unavailable(name, problem); });
+When("le bot {texte} a eu {int} nouvelles à dire", function (this: OctaveWorld, name: string, count: number) { realBots(this).announce(name, count); });
 When("les moteurs ne démarrent plus : {texte}", function (this: OctaveWorld, reason: string) { realBots(this).refusal = reason; });
 When("les moteurs démarrent de nouveau", function (this: OctaveWorld) { realBots(this).refusal = undefined; });
 When("le moteur du bot {texte} garde le modèle {texte} choisi dans la conversation", function (this: OctaveWorld, name: string, model: string) { realBots(this).configured(name, model); });
