@@ -102,6 +102,23 @@ Given("ces sessions connues du lanceur :", function (this: OctaveWorld, table: D
   }
 });
 
+Given("une session {texte} ouverte dans le dossier {texte}", function (this: OctaveWorld, title: string, folder: string) {
+  const launcher = homeLauncher(this);
+  const engine = new FakeEngine({ cwd: launcher.path(folder) });
+  settledTurn(engine, title);
+  launcher.serve("m1", engine, { title, folder });
+});
+
+Given("les journaux des sessions ouvertes sont listés par le lanceur", function (this: OctaveWorld) {
+  const launcher = homeLauncher(this);
+  for (const engine of new Set([this.engine, ...this.engines.values()])) launcher.track(engine);
+});
+
+Given("la session {texte} retient sa prochaine réponse", function (this: OctaveWorld, title: string) {
+  const engine = this.engines.get(homeLauncher(this).servedId(title))!;
+  engine.turn = async (message, turn) => { await turn.wait("réponse"); return `Réponse à ${message}`; };
+});
+
 Given("{int} sessions plus récentes dans le dossier {texte}", function (this: OctaveWorld, count: number, folder: string) {
   const launcher = homeLauncher(this);
   for (let index = 1; index <= count; index++)

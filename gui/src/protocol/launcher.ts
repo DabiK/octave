@@ -8,7 +8,7 @@ import { parseWorkflows } from "./workflows.ts";
 import type { Workflows } from "./workflows.ts";
 
 /** `resumedFrom` : la session reprise par celle-ci, dont elle continue la conversation. */
-export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string }
+export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string; lastActivityAt?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 /** `defaults` : modèle et effort d'une nouvelle session lancée sans choix, tels que le lanceur les calcule. */
 export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; currentName?: string; /** Page ouverte sans projet : il reste à choisir un dossier. */ choosing?: true; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
@@ -25,7 +25,8 @@ export function parseHome(value: unknown): Home | undefined {
     folders: value.folders.filter((item): item is RecentFolder => fields(item) && text(item.path) && text(item.openedAt) && count(item.sessions) && count(item.active)
       && (item.lastAt === undefined || text(item.lastAt))).map(({ path, openedAt, sessions, lastAt, active }) => ({ path, openedAt, sessions, active, ...(lastAt ? { lastAt } : {}) })),
     sessions: value.sessions.filter((item): item is RecentSession => fields(item) && text(item.id) && text(item.folder) && text(item.startedAt) && text(item.status) && text(item.model)
-      && (item.title === undefined || text(item.title))).map(({ id, folder, startedAt, status, model, title, name, resumedFrom }) => ({ id, folder, startedAt, status, model,
+      && (item.title === undefined || text(item.title))).map(({ id, folder, startedAt, status, model, title, name, resumedFrom, lastActivityAt }) => ({ id, folder, startedAt, status, model,
+        ...(text(lastActivityAt) && lastActivityAt ? { lastActivityAt } : {}),
         ...(title ? { title } : {}), ...(text(name) && name ? { name } : {}), ...(sessionId(resumedFrom) ? { resumedFrom } : {}) })),
     ...(value.choosing === true ? { choosing: true as const } : {}),
     ...(text(value.current) ? { current: value.current } : {}),

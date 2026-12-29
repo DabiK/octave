@@ -1,7 +1,7 @@
 // Lanceur simulé de l'accueil et des sessions : dossiers retenus et journaux réels sur disque (gui/server/home.ts),
 // lignes de session aux dates choisies par le scénario, et moteurs simulés servis sous leur identifiant.
 // Il répond à une demande de lancement par un moteur simulé réglé sur cette demande ; la fenêtre de choix de dossier rend le dossier prévu.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { After } from "@cucumber/cucumber";
@@ -77,6 +77,7 @@ export class HomeLauncher implements Supervisor {
   private readonly rows: { session: RecentSession; live: boolean; log?: SessionLog }[] = [];
   private readonly served = new Map<string, { engine: FakeEngine; session: RecentSession }>();
   private readonly open: SessionLog[] = [];
+  private readonly tracked = new Set<string>();
   /** Sessions passées écrites par le scénario, par premier message. */
   private readonly byMessage = new Map<string, string>();
   /** Journaux retenus par le scénario : leur lecture attend `release`, et la page reste « en lecture ». */
@@ -157,13 +158,25 @@ export class HomeLauncher implements Supervisor {
     throw new Error(`Aucun moteur du lanceur ne sert la session « ${title} ».`);
   }
 
+  /** Expose a live journal to the real home reader instead of using a fixed launcher row. */
+  track(engine: FakeEngine): void {
+    const { identity, directory } = engine.log;
+    rememberFolder(this.settings, identity.cwd, new Date(identity.startedAt));
+    const target = join(this.environment.HARNESS_SESSION_LOG_DIR, identity.sessionId);
+    mkdirSync(target, { recursive: true });
+    for (const file of ["session.json", "events.jsonl", "presence.json"]) symlinkSync(join(directory, file), join(target, file));
+    this.tracked.add(identity.sessionId);
+  }
+
   async home(engine: string): Promise<unknown> {
     if (this.silent) await new Promise(() => {});
     if (this.failing) throw new Error("lecture impossible");
     const current = engine === "principal" ? this.world.engine.log.identity.sessionId : this.served.get(engine)?.session.id;
     const real = await readHome(this.settings, this.environment, current);
     const served = [...this.served.values()].map(item => item.session);
-    const sessions = [...real.sessions, ...served, ...this.rows.map(row => row.session)].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    const simulated = [...served.filter(session => !this.tracked.has(session.id)), ...this.rows.map(row => row.session)];
+    const recency = (session: RecentSession) => session.lastActivityAt ?? session.startedAt;
+    const sessions = simulated.length ? [...real.sessions, ...simulated].sort((a, b) => recency(b).localeCompare(recency(a))) : real.sessions;
     const folders = [...real.folders, ...this.folders.filter(folder => !real.folders.some(item => item.path === folder.path))];
     if (engine === "principal" && this.world.withoutProject) return { folders, sessions, choosing: true, live: [], ...(this.defaults ? { defaults: this.defaults } : {}) };
     const folder = engine === "principal" ? this.world.engine.log.identity.cwd : this.served.get(engine)?.session.folder;

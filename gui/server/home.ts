@@ -11,8 +11,14 @@ import type { ModelAccess } from "../../src/models.ts";
 import { readPreferences } from "../../src/preferences.ts";
 import { inspectSession, sessionLogRoot } from "../../src/session-log.ts";
 
-/** `resumedFrom` : la session reprise par celle-ci, dont elle continue la conversation. */
-export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string }
+// Resolve equal timestamps without using the new engine's identity for an idle resumption.
+const activitySession = Symbol("activitySession");
+/** `lastActivityAt` is the last user message, or inherited recency for a continuation without a message. */
+export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string;
+  lastActivityAt?: string; [activitySession]?: string }
+const sessionRecency = (session: RecentSession) => session.lastActivityAt ?? session.startedAt;
+const newestFirst = (a: RecentSession, b: RecentSession) => sessionRecency(b).localeCompare(sessionRecency(a))
+  || (a[activitySession] ?? a.id).localeCompare(b[activitySession] ?? b.id);
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; currentName?: string }
 /** Modèle et effort d'une nouvelle session lancée sans choix. */
@@ -111,8 +117,9 @@ async function readSession(root: string, id: string): Promise<RecentSession> {
   const directory = join(root, id), { size, mtimeMs } = statSync(join(directory, "events.jsonl"));
   const stamp = `${size} ${mtimeMs} ${existsSync(join(directory, "failure.json"))}`, kept = finished.get(directory);
   if (kept?.stamp === stamp) return { ...kept.session };
-  const { identity, status } = await inspectSession(root, id, { tail: 0 }), title = sessionTitle(root, id);
-  const session: RecentSession = { id, folder: resolve(identity.cwd), startedAt: identity.startedAt, status, model: identity.model, ...(title ? { title } : {}), ...origin(identity) };
+  const { identity, status, lastUserMessageAt } = await inspectSession(root, id, { tail: 0 }), title = sessionTitle(root, id);
+  const session: RecentSession = { id, folder: resolve(identity.cwd), startedAt: identity.startedAt, status, model: identity.model,
+    ...(title ? { title } : {}), ...origin(identity), ...(lastUserMessageAt ? { lastActivityAt: lastUserMessageAt } : {}) };
   if (["finished", "error", "cancelled"].includes(status) && (kept || finished.size < MAX_FINISHED)) finished.set(directory, { stamp, session: { ...session } });
   return session;
 }
@@ -123,7 +130,7 @@ async function readSessions(root: string): Promise<RecentSession[]> {
   if (existsSync(root)) for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (entry.isDirectory()) try { sessions.push(await readSession(root, entry.name)); } catch { /* Dossier étranger ou incomplet : pas une session. */ }
   }
-  return sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  return sessions.sort(newestFirst);
 }
 
 /**
@@ -163,21 +170,25 @@ const CONVERSATION_DEPTH = 32;
 export function conversations(sessions: RecentSession[]): RecentSession[] {
   const byId = new Map(sessions.map(session => [session.id, session]));
   const continues = (session: RecentSession) => session.resumedFrom !== undefined && session.resumedFrom !== session.id
-    && (session.title !== undefined || session.status === "active");
+    && (session.lastActivityAt !== undefined || session.title !== undefined || session.status === "active");
   const continued = new Set(sessions.filter(continues).map(session => session.resumedFrom));
   return sessions.filter(session => !continued.has(session.id)).map(session => {
     if (!continues(session)) return session;
     let title = session.title, name = session.name, next = session.resumedFrom;
+    let activity = session.lastActivityAt ? session : undefined, oldest = session;
     const seen = new Set([session.id]);
     while (next !== undefined && !seen.has(next) && seen.size <= CONVERSATION_DEPTH) {
       seen.add(next);
       const origin = byId.get(next);
       if (!origin) break;
       name ??= origin.name;
+      if (origin.lastActivityAt) activity ??= origin;
+      oldest = origin;
       if (origin.title) title = origin.title;
       next = origin.resumedFrom;
     }
-    return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}) };
+    const source = activity ?? oldest;
+    return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}), lastActivityAt: sessionRecency(source), [activitySession]: source.id };
   });
 }
 
@@ -211,12 +222,12 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
       const name = sessionName(directory, row.id);
       if (name) row.name = name;
     }
-    const listed = conversations(rows);
-    folders.push({ path: entry.path, openedAt: entry.openedAt, sessions: listed.length, ...(listed[0] ? { lastAt: listed[0].startedAt } : {}),
+    const listed = conversations(rows).sort(newestFirst);
+    folders.push({ path: entry.path, openedAt: entry.openedAt, sessions: listed.length, ...(listed[0] ? { lastAt: sessionRecency(listed[0]) } : {}),
       active: listed.filter(item => item.status === "active").length });
     sessions.push(...listed);
   }
-  sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  sessions.sort(newestFirst);
   // La session de la page peut être plus ancienne que les trente dernières.
   const currentName = currentId && (sessions.find(row => row.id === currentId)?.name ?? sessionName(directory, currentId));
   return { folders, sessions: sessions.slice(0, MAX_SESSIONS), ...(currentName ? { currentName } : {}) };

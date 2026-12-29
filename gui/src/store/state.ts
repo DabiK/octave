@@ -104,6 +104,8 @@ export interface AppState {
   /** Vrai entre `hello` et `live` : les événements relus racontent le passé et ne changent pas l'activité. */
   replaying: boolean;
   lastSeq: number;
+  /** Journal sequence of the last message received from the user by the main agent. */
+  lastUserMessageSeq?: number;
   title: string;
   agents: Record<string, AgentInfo>;
   agentOrder: string[];

@@ -112,7 +112,7 @@ test("la recherche de la barre latérale filtre les sessions par titre et par do
   state.session = { ...state.session!, cwd: "/Users/moi/Octave" };
   const row = (sessionId: string, folder: string, title?: string) => ({ id: sessionId, folder, startedAt: "2026-11-01", status: "finished", model: "m", ...(title ? { title } : {}) });
   const home = { folders: [], live: [], currentSession: id, sessions: [
-    row("a", "/Users/moi/Octave", "Réparer la compaction"), row("b", "/Users/moi/site-vitrine", "Écrire la page d’accueil"),
+    row(id, "/Users/moi/Octave"), row("a", "/Users/moi/Octave", "Réparer la compaction"), row("b", "/Users/moi/site-vitrine", "Écrire la page d’accueil"),
     row("c", "/Users/moi/site-vitrine"), row("d", "/Users/moi/Octave", "Écrire les tests de reprise"), row("e", "/Users/moi/Octave", "Revoir le Cœur du moteur")] };
   const ids = (query: string, limit?: number) => sessionEntries(state, home, limit, query).map(entry => entry.id);
   assert.deepEqual(ids(""), [id, "a", "b", "c", "d", "e"], "sans recherche, la liste ne change pas");
@@ -135,7 +135,7 @@ test("la recherche de la barre latérale filtre les sessions par titre et par do
   assert.match(css, /\.nav-search input \{[^}]*color: var\(--text\)/);
 });
 
-test("la barre latérale range les sessions par dossier, le dossier de la page en tête", () => {
+test("la barre latérale range les dossiers par activité indépendamment de la session de la page", () => {
   const id = "11111111-2222-4333-8444-555555555555";
   const state = replayJournal(id, "openai/gpt-essai", [{ schemaVersion: 1, sessionId: id, seq: 1, at: "2026-12-01T10:00:00.000Z", type: "user_message",
     data: { excerpt: { text: "Audit du dépôt", truncated: false, redactedChars: 0 } }, agentId: "main" }]);
@@ -149,11 +149,11 @@ test("la barre latérale range les sessions par dossier, le dossier de la page e
       row(id, "/p/octave", "2026-12-01"), row("c", "/p/site/", "2026-11-20")],
   };
   const groups = (query?: string, limit?: number, keep?: string) => folderGroups(state, home, { query, limit, keep }).map(group => [group.name, group.current, group.entries.map(entry => entry.id)]);
-  assert.deepEqual(groups(), [["octave", true, [id, "a"]], ["site", false, ["b", "c"]], ["notes", false, ["d"]], ["vide", false, []]],
-    "le dossier de la page d'abord, puis du plus récemment actif au plus ancien ; un dossier sans session reste là pour en ouvrir une");
-  assert.deepEqual(folderGroups(state, home).map(group => group.path), ["/p/octave", "/p/site", "/p/notes", "/p/vide"], "un chemin terminé par une barre rejoint son dossier");
-  assert.deepEqual(groups("", 1), [["octave", true, [id, "a"]], ["site", false, ["b"]], ["notes", false, ["d"]], ["vide", false, []]], "la limite vaut par dossier");
-  assert.deepEqual(groups("", 1, "c"), [["octave", true, [id, "a"]], ["site", false, ["b", "c"]], ["notes", false, ["d"]], ["vide", false, []]],
+  assert.deepEqual(groups(), [["site", false, ["b", "c"]], ["notes", false, ["d"]], ["vide", false, []], ["octave", true, ["a", id]]],
+    "du plus récemment actif au plus ancien ; un dossier sans session reste là pour en ouvrir une");
+  assert.deepEqual(folderGroups(state, home).map(group => group.path), ["/p/site", "/p/notes", "/p/vide", "/p/octave"], "un chemin terminé par une barre rejoint son dossier");
+  assert.deepEqual(groups("", 1), [["site", false, ["b"]], ["notes", false, ["d"]], ["vide", false, []], ["octave", true, ["a", id]]], "la limite vaut par dossier");
+  assert.deepEqual(groups("", 1, "c"), [["site", false, ["b", "c"]], ["notes", false, ["d"]], ["vide", false, []], ["octave", true, ["a", id]]],
     "la session relue reste dans son dossier au-delà de la limite");
   assert.deepEqual(groups("site"), [["site", false, ["b", "c"]]], "le nom du dossier trouve toutes ses sessions");
   assert.deepEqual(groups("accueil"), [["site", false, ["b"]]]);
@@ -163,11 +163,11 @@ test("la barre latérale range les sessions par dossier, le dossier de la page e
   assert.deepEqual(folderGroups(state, undefined).map(group => [group.path, group.entries.map(entry => entry.id)]), [["/p/octave", [id]]]);
   // Avant que le moteur ne donne son dossier, celui du lanceur sert.
   const early = { ...state, session: { ...state.session!, cwd: "" } };
-  assert.deepEqual(folderGroups(early, { ...home, current: "/p/octave" }).slice(0, 1).map(group => [group.path, group.current, group.entries.map(entry => entry.id)]),
-    [["/p/octave", true, [id, "a"]]], "pas de dossier inconnu au chargement");
+  assert.deepEqual(folderGroups(early, { ...home, current: "/p/octave" }).filter(group => group.current).map(group => [group.path, group.current, group.entries.map(entry => entry.id)]),
+    [["/p/octave", true, ["a", id]]], "pas de dossier inconnu au chargement");
 
   // Repli : au départ, le dossier de la page et celui de la session relue sont dépliés ; pendant une recherche, tous le sont.
-  const [octave, site, notes] = folderGroups(state, home);
+  const [site, notes, , octave] = folderGroups(state, home);
   const open = (folds: Record<string, boolean>, searching: boolean, pastOpen?: string) =>
     [octave!, site!, notes!].map(group => folderOpen(group, { folds, searching, pastOpen }));
   assert.deepEqual(open({}, false), [true, false, false]);
@@ -200,6 +200,51 @@ test("le nom choisi suit la conversation sans rendre une reprise vide durable", 
   const rows = (await home()).sessions;
   assert.equal(rows.find(row => row.id === id)?.name, "Ma conversation");
   assert.equal(rows.find(row => row.id === current)?.name, "Ma reprise");
+});
+
+test("le lanceur classe les conversations par dernier message de l'utilisateur, même après une reprise", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-ordre-")));
+  const settings = join(root, "reglages"), environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  const options = { cwd: root, mode: "chat", model: "openai/gpt-essai", environment } as const;
+  const logs: SessionLog[] = [];
+  t.after(() => { for (const log of logs) log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
+  const time = (second: number) => Date.UTC(2026, 11, 1, 10, 0, second);
+  t.mock.timers.enable({ apis: ["Date"], now: time(1) });
+  rememberFolder(settings, root);
+  const start = (resumedFrom?: string) => {
+    const log = new SessionLog({ ...options, resumedFrom });
+    logs.push(log);
+    return log;
+  };
+  const message = (log: SessionLog, text: string, agent = "main") => {
+    let emit!: (event: unknown) => void;
+    log.onAgent({ subscribe(next: typeof emit) { emit = next; return () => {}; } } as never, agent);
+    emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text }] } });
+  };
+  const first = start(), firstId = first.identity.sessionId;
+  message(first, "Premier échange");
+  first.finish("finished");
+  const second = start(), secondId = second.identity.sessionId;
+  message(second, "Autre conversation");
+  second.finish("finished");
+  t.mock.timers.setTime(time(3));
+  const [otherId, originId] = [firstId, secondId].sort();
+  const resumed = start(originId), resumedId = resumed.identity.sessionId;
+  const order = async () => (await readHome(settings, environment)).sessions.map(row => row.id);
+  assert.deepEqual(await order(), [otherId, resumedId], "ouvrir une reprise ne rajeunit pas sa conversation");
+  t.mock.timers.setTime(time(4));
+  message(resumed, "Mission déléguée", "worker:1");
+  assert.deepEqual(await order(), [otherId, resumedId], "un message destiné à un worker ne rajeunit pas la conversation");
+  t.mock.timers.setTime(time(5));
+  message(resumed, "Suite du premier échange");
+  assert.deepEqual(await order(), [resumedId, otherId]);
+  t.mock.timers.setTime(time(6));
+  const third = start(), thirdId = third.identity.sessionId;
+  message(third, "Troisième conversation");
+  assert.deepEqual(await order(), [thirdId, resumedId, otherId]);
+  t.mock.timers.setTime(time(7));
+  message(resumed, "Encore une question");
+  assert.deepEqual(await order(), [resumedId, thirdId, otherId], "les messages suivants font aussi remonter la conversation");
 });
 
 test("le lanceur indique de quelle session vient une session reprise", { timeout: 60_000 }, async t => {
@@ -278,8 +323,8 @@ test("la barre latérale ne garde que la dernière reprise d'une conversation, s
     .map(entry => [entry.id, entry.title]);
   // Relue sans moteur, la session est close ; sa page la montre vivante, au repos.
   const live = { ...resumed, session: { ...resumed.session!, activity: "idle" as const } };
-  assert.deepEqual(entries(live, conversations(chain)), [[id, "Résume le dépôt"], ["d", "Autre sujet"]]);
-  assert.deepEqual(entries(resumed, conversations(chain)), [[id, "New session"], ["d", "Autre sujet"], ["c", "Résume le dépôt"]],
+  assert.deepEqual(entries(live, conversations(chain)), [["d", "Autre sujet"], [id, "Résume le dépôt"]]);
+  assert.deepEqual(entries(resumed, conversations(chain)), [["d", "Autre sujet"], ["c", "Résume le dépôt"], [id, "New session"]],
     "arrêtée avant son premier message, la session de la page laisse la session reprise à reprendre");
   assert.deepEqual(entries(live, conversations([row(id, "2026-12-05", { resumedFrom: "c", status: "active" }), ...chain])), [[id, "Résume le dépôt"], ["d", "Autre sujet"]],
     "le titre donné par le lanceur sert quand la lignée n'est plus listée");

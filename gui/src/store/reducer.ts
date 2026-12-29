@@ -336,6 +336,7 @@ function journal(state: AppState, event: JournalEvent): void {
         line.push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer: false });
         break;
       }
+      state.lastUserMessageSeq = event.seq;
       // Un second message sous le même tour est une réorientation (`steer`), comme un message pendant un tour réveillé.
       const steer = turnId !== null && state.thread.findLast(item => item.kind === "user" || item.kind === "wake")?.turnId === turnId;
       // Le journal publie les réorientations dans l'ordre de leur lecture : la plus ancienne en attente est celle-ci.
