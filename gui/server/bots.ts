@@ -429,14 +429,16 @@ export class Bots {
   }
 
   /** Bot dont c'est la conversation, à ce jour ou avant une reprise : l'ouvrir comme une session ordinaire lui prendrait ses événements. `session` : ce que `--resume` accepte. */
-  owner(session: string): string | undefined {
+  owner(session: string): string | undefined { return this.conversation(session)?.bot; }
+  /** `root` : dossier des journaux où lire cette session. */
+  conversation(session: string): { bot: string; root: string } | undefined {
     const start = session.replace(/@(complete|python)$/, "").toLowerCase();
-    let owner: string | undefined;
+    let owner: { bot: string; root: string } | undefined;
     if (start) this.each("owner", bot => {
       const inbox = bot.store.meta("inbox"), root = inbox && dirname(inbox);
       if (!root || !existsSync(root)) return;
       const [found, ...others] = readdirSync(root).filter(name => name.startsWith(start));
-      try { if (found && !others.length && lineageRoot(join(root, found)) === inbox) owner = bot.id; } catch { /* Session illisible, donc pas la sienne. */ }
+      try { if (found && !others.length && lineageRoot(join(root, found)) === inbox) owner = { bot: bot.id, root }; } catch { /* Session illisible, donc pas la sienne. */ }
     });
     return owner;
   }

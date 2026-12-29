@@ -79,6 +79,10 @@ test("un bot créé depuis la page apprend, reçoit un hook, consolide, et repre
   ask = client(again);
   await until(async () => await state() === "idle", "le bot revient seul");
   const back = await openPage((await ask({ action: "open", bot: id })).link);
+  // La page montre toute la conversation : elle relit le journal d'avant la reprise.
+  const journal = await post(back.origin, "/api/journal", { launcher: back.access.launcher, session: page.session });
+  assert.equal(journal.status, 200, journal.body);
+  assert.match(journal.body, /Je vis à Lyon depuis 2020/);
   assert.equal(await back.turn("que sais-tu"), "résultat : 42 ['Aime le thé', 'La personne vit à Lyon']", "Python et mémoire sont revenus");
   // Reprise depuis la liste des sessions, la conversation du bot revient avec lui, pas dans un moteur ordinaire.
   await until(async () => await state() === "idle", "repos");
@@ -89,8 +93,8 @@ test("un bot créé depuis la page apprend, reçoit un hook, consolide, et repre
   // `octave --gui --resume`, même avec l'identifiant d'avant la reprise.
   const line = await openPage(await box.open({ engine: ["--resume", page.session.slice(0, 8)] }).link());
   assert.equal(line.session, (await ask({ action: "get", bot: id })).bot.sessionId);
-  const journal = readFileSync(join(box.directory, "service.log"), "utf8");
-  for (const word of ["Lyon", "thé", "Nova", secret!]) assert.equal(journal.includes(word), false, `« ${word} » n'a rien à faire dans le journal du service`);
+  const traces = readFileSync(join(box.directory, "service.log"), "utf8");
+  for (const word of ["Lyon", "thé", "Nova", secret!]) assert.equal(traces.includes(word), false, `« ${word} » n'a rien à faire dans le journal du service`);
   await ask({ action: "remove", bot: id });
   assert.equal(existsSync(join(box.root, "auth", "bots", id)), false);
 });

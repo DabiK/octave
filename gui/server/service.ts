@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import lockfile from "proper-lockfile";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
+import { readJournalIn, SESSION_ID } from "./home.ts";
 import { Engines, parseGuiArgs } from "./launch.ts";
 import { currentRelease } from "./release.ts";
 import type { Release } from "./release.ts";
@@ -82,7 +83,11 @@ async function serve(options: { settings: string; directory: string; page: strin
         const known = request.resume === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(request.resume!);
         return bot ? (await known!.request({ action: "open", bot }) as { engine: string }).engine : engines!.start(request, window);
       },
-      journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window),
+      journal: async (id, window) => {
+        // Le début de la conversation d'un bot, avant ses reprises : son dossier n'est pas un projet de la personne.
+        const known = SESSION_ID.test(id) ? (await bots?.catch(() => undefined))?.conversation(id) : undefined;
+        return known ? readJournalIn(known.root, id) : engines!.journal(id, window);
+      }, pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window),
       bots: async request => (await openBots()).request(request) } });
   // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.
   engines = new Engines({ origins: page.origins, settings, envFile, say: () => {},
