@@ -76,3 +76,10 @@ Fonctionnalité: Objectifs d'un bot
     Alors la décision « Quand deux options se valent, tu veux une recommandation, pas un tableau. » prévient « Proposed after the bot read an outside message. Check it before you accept. »
     Et la décision « Passer l’acompte à 30 % partout » prévient « Written after the bot read an outside message. Check it before you agree. »
     Et le message à envoyer prévient « Written after the bot read an outside message. Check it before you agree. »
+
+  Scénario: une étape prévue après un message extérieur le dit
+    Étant donné le bot « Nestor » a tout écrit après un message extérieur
+    Et la vue « Goals » du bot « Nestor » ouverte
+    Quand j'ouvre « Quitter l’API v2 du prestataire de paiement » dans le panneau
+    Alors le panneau dit « Planned after Nestor read an outside message. Check it, then edit the goal to make it yours. »
+    Et le panneau dit « After an outside message »

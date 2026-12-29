@@ -53,8 +53,9 @@ export class Goals {
     return { id: row.id, title: said(row.title, row.origin), why: row.why && said(row.why, row.origin), doneWhen: said(row.done_when, row.origin), ...(row.deadline ? { deadline: row.deadline } : {}), ...(row.limits ? { limits: said(row.limits, row.origin) } : {}),
       ...((row.status === "claimed" ? row.trust : row.origin) === "external" ? { fromOutside: true } : {}),
       review: row.review, budget: row.budget, status: row.status, createdAt: row.created_at, ...(row.next_text ? { nextStep: { text: said(row.next_text, row.trust), ...(row.next_at ? { at: row.next_at } : {}) } } : {}),
+      ...(row.trust === "external" && (row.status === "active" || row.status === "waiting") && (row.next_text || row.waiting_for) ? { stepFromOutside: true } : {}),
       ...(row.waiting_for ? { waitingFor: said(row.waiting_for, row.trust) } : {}), ...(row.next_review_at ? { nextReviewAt: row.next_review_at } : {}), used: row.used, stalled: row.stalled,
-      log: log.map(({ source, trust, text, ...item }) => ({ ...item, text: said(text, trust), ...(source ? { source } : {}) })) };
+      log: log.map(({ source, trust, text, ...item }) => ({ ...item, text: said(text, trust), ...(source ? { source } : {}), ...(trust === "external" ? { fromOutside: true } : {}) })) };
   }
   list(): BotGoal[] { return this.rows([...OPEN, "done", "dropped"]).reverse().map(row => this.view(row.id)); }
 
@@ -82,7 +83,8 @@ export class Goals {
     return this.store.write(() => {
       if (id === undefined) return this.create(fields, "active", "Created by the owner.");
       const row = this.row(id);
-      this.patch(row.id, { ...fields, origin: "agent", ...(fields.review !== row.review && row.next_review_at ? { next_review_at: this.reviewAt(fields.review as GoalReview) } : {}) });
+      // La page lui montre d'où viennent le but et l'étape : en y touchant, elle les fait siens.
+      this.patch(row.id, { ...fields, origin: "agent", ...(row.status === "claimed" ? {} : { trust: "agent" }), ...(fields.review !== row.review && row.next_review_at ? { next_review_at: this.reviewAt(fields.review as GoalReview) } : {}) });
       this.note(row.id, "status", "The owner changed this goal.");
       return this.view(row.id);
     });

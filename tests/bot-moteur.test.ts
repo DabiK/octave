@@ -482,6 +482,30 @@ test("un envoi ou une fin d'objectif écrits après un message extérieur le dis
   assert.deepEqual([notes("approval"), notes("goal")], [[false, true], [false, true]]);
 });
 
+test("une étape extérieure se voit dans la page, et modifier l'objectif la fait sienne", limit, t => {
+  const { runtime, event, receive, call, store, clock } = alone(t), inbound = new Inbound(store), goals = new Goals(store);
+  const definition = { title: "Doc", why: "", doneWhen: "Finie", review: "daily" as const, budget: 5 }, { id } = goals.define(definition);
+  receive("h1");
+  runtime.open({ prompt: "", source: event("h1", "hook") });
+  call("bot.goals.next", { id, text: "Relis la doc", at: "2026-12-23T10:01:00Z" });
+  runtime.settle("done", "", []);
+  assert.deepEqual([goals.view(id).stepFromOutside, goals.view(id).log[0]!.fromOutside], [true, true]);
+  goals.define(definition, id);
+  assert.equal(goals.view(id).stepFromOutside, undefined);
+  clock.now += 120_000;
+  goals.tick(inbound);
+  assert.deepEqual(store.all<{ trust: string }>("SELECT trust FROM inbound WHERE status = 'waiting'").map(row => row.trust), ["agent"]);
+});
+
+test("un tour ouvert par l'extérieur ne propose pas comme essentiel un souvenir du bot", limit, t => {
+  const { runtime, event, receive, call, memory, store } = alone(t);
+  const known = memory.note({ text: "Port 6432", subject: "atlas" }, { trust: "agent", author: "agent", label: "Conversation" });
+  receive("h1");
+  runtime.open({ prompt: "", source: event("h1", "hook") });
+  call("bot.memory.note", { text: "Port 6432", about: "atlas", essential: true });
+  assert.deepEqual([memory.fact(known.id).essential, store.get("SELECT 1 FROM notifications WHERE kind = 'memory'")], ["no", undefined]);
+});
+
 test("la réponse d'un tour qui a reçu un événement extérieur se relit avec les textes extérieurs", limit, t => {
   const { runtime, exchanges } = alone(t);
   for (const events of [[], ["mail"]]) { runtime.open({ prompt: "Travaille" }); runtime.settle("done", "Fait", events); }

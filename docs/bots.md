@@ -77,6 +77,7 @@ Ce qui protège la mémoire dans la durée :
 - La semaine et le mois repartent des **faits**, jamais d'un résumé précédent.
 - Un texte venu de l'extérieur est relu dans un **appel à part**, qui ne voit pas le reste de la mémoire. Il avance de son côté : mille alertes ne retardent pas ce que la personne a dit.
 - Un échange que le modèle ne sait pas lire est isolé, puis réessayé seul. Après trois nuits, il est laissé et la personne est prévenue. Un fait illisible est isolé de la même façon. Les passages suivants s'en passent, jusqu'à ce qu'il soit corrigé ou que le modèle change.
+- La nuit ne refait pas un passage annulé. Si la personne le relance, tout ce qu'il avait lu redevient à lire, même si cette relance s'arrête en route.
 - Une question témoin distingue ce texte refusé d'un modèle en panne. En cas de panne, rien n'est laissé : la nuit garde ce qui est déjà lu et la suivante reprend juste après.
 - Un passage ne retire jamais plus d'un cinquième des faits (ou dix, si la mémoire est petite).
 - Un fait modifié pendant l'appel du modèle n'est pas écrasé.
@@ -134,7 +135,7 @@ Un objectif a un critère de réussite, un rythme de revue et un nombre de tours
 
 Il ne peut modifier ni le but, ni le critère, ni les limites.
 
-Un objectif proposé ou annoncé fini, un souvenir proposé comme essentiel et un message à envoyer le disent quand le tour a lu un texte extérieur : dans la notification comme dans la page. L'accord de la personne les fait siens.
+Un objectif proposé ou annoncé fini, un souvenir proposé comme essentiel et un message à envoyer le disent quand le tour a lu un texte extérieur : dans la notification comme dans la page. L'accord de la personne les fait siens. La prochaine étape et le journal d'un objectif le disent aussi ; tant que la personne n'a pas modifié ou repris l'objectif, les étapes qui en découlent gardent cette origine.
 
 ## Où sont les données
 

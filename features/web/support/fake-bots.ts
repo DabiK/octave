@@ -124,7 +124,7 @@ export class FakeBots {
     const { bot, facts, activity } = this.named(name);
     for (const fact of facts) if (fact.essential === "proposed") fact.trust = "external";
     for (const item of activity) if (item.type === "out") item.fromOutside = true;
-    for (const goal of bot.goals) if (goal.status === "claimed") goal.fromOutside = true;
+    for (const goal of bot.goals) if (goal.status === "claimed") goal.fromOutside = true; else if (goal.nextStep) { goal.stepFromOutside = true; if (goal.log[0]) goal.log[0].fromOutside = true; }
     this.touch();
   }
   /** Un passage qui n'a rien changé, et ce que le modèle n'a pas su lire. */

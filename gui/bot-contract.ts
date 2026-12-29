@@ -143,6 +143,8 @@ export interface BotGoal extends GoalDefinition {
   /** Proposé, ou dit fini, pendant un tour qui a lu un texte venu de l'extérieur : à relire avant d'accepter. */
   fromOutside?: true;
   nextStep?: { text: string; at?: string };
+  /** Prochaine étape ou attente écrite pendant un tour qui a lu un texte venu de l'extérieur. Modifier ou reprendre l'objectif la fait sienne. */
+  stepFromOutside?: true;
   waitingFor?: string;
   nextReviewAt?: string;
   /** Tours utilisés depuis la dernière revue. */
@@ -150,7 +152,7 @@ export interface BotGoal extends GoalDefinition {
   /** Revues de suite sans preuve nouvelle. À trois, le bot demande quoi faire. */
   stalled: number;
   /** Du plus récent au plus ancien, 100 au plus. */
-  log: { at: string; kind: "evidence" | "step" | "review" | "status"; text: string; source?: string }[];
+  log: { at: string; kind: "evidence" | "step" | "review" | "status"; text: string; source?: string; fromOutside?: true }[];
 }
 
 // ---------------------------------------------------------------- Automatisations : crons et hooks

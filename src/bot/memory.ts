@@ -83,7 +83,8 @@ export class Memory {
       const known = this.same(text, subject);
       if (known) {
         this.confirm(known, origin);
-        if (input.essential) this.setEssential(this.fact(known.id), origin.trust === "owner" ? "yes" : "proposed");
+        // Un tour ouvert par l'extérieur ne pousse pas vers l'essentiel un souvenir plus sûr que lui.
+        if (input.essential && (origin.trust !== "external" || known.trust === "external")) this.setEssential(this.fact(known.id), origin.trust === "owner" ? "yes" : "proposed");
         return this.fact(known.id);
       }
       const row = this.insert({ text, subject, kind }, origin);

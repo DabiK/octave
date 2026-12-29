@@ -92,8 +92,8 @@ const pass = shape<BotPass>({
 const goal = shape<BotGoal>({
   title: text, why: text, doneWhen: text, deadline: maybe(text), limits: maybe(text), review: word<GoalReview>({ daily: true, weekly: true, monthly: true }), budget: number, fromOutside: maybe(only(true)),
   id: text, status: word<GoalStatus>({ proposed: true, active: true, waiting: true, paused: true, claimed: true, done: true, dropped: true }), createdAt: text,
-  nextStep: maybe(shape<{ text: string; at?: string }>({ text, at: maybe(text) })), waitingFor: maybe(text), nextReviewAt: maybe(text), used: number, stalled: number,
-  log: list(shape<BotGoal["log"][number]>({ at: text, kind: word<BotGoal["log"][number]["kind"]>({ evidence: true, step: true, review: true, status: true }), text, source: maybe(text) })),
+  nextStep: maybe(shape<{ text: string; at?: string }>({ text, at: maybe(text) })), stepFromOutside: maybe(only(true)), waitingFor: maybe(text), nextReviewAt: maybe(text), used: number, stalled: number,
+  log: list(shape<BotGoal["log"][number]>({ at: text, kind: word<BotGoal["log"][number]["kind"]>({ evidence: true, step: true, review: true, status: true }), text, source: maybe(text), fromOutside: maybe(only(true)) })),
 });
 
 const trigger = either<AutomationTrigger, "type">("type", {

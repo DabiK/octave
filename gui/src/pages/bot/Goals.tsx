@@ -16,7 +16,7 @@ const closed = (goal: BotGoal) => goal.status === "done" || goal.status === "dro
 
 export function Goals({ desk }: { desk: Desk }) {
   const { bot, bots, panel, go } = desk;
-  const act = useBotAct(bots);
+  const act = useBotAct(bots, `${bot.id}/goals`, panel.item);
   const [draft, setDraft] = useKept<GoalDefinition>(`${bot.id}/goal`);
   const [past, setPast] = useState(false);
   const asks = (goal: BotGoal) => goal.status === "claimed" || goal.status === "proposed" || stuck(goal);
@@ -68,6 +68,7 @@ function Goal({ goal, desk, act, open, onToggle, onSave }: { goal: BotGoal; desk
         </div>
       </div>
       {status === "proposed" && goal.fromOutside && <p class="goal-stall">{OUTSIDE}</p>}
+      {goal.stepFromOutside && <p class="goal-stall">Planned after {bot.name} read an outside message. Check it, then edit the goal to make it yours.</p>}
       <dl class="goal-now">
         <div><dt>{main[0]}</dt><dd>{main[1]}{step?.at && status === "active" && <span class="sub"> {inline(moment(step.at, now, zone))}</span>}</dd></div>
         {!closed(goal) && status !== "proposed" && <div><dt>{REVIEWS[goal.review].since}</dt><dd>{goal.budget <= 12 && <span class="pips" aria-hidden="true">{Array.from({ length: goal.budget }, (_, i) => <i key={i} class={i < goal.used ? "" : "left"} />)}</span>}{goal.used} of {goal.budget}</dd></div>}
@@ -82,7 +83,7 @@ function Goal({ goal, desk, act, open, onToggle, onSave }: { goal: BotGoal; desk
           {goal.limits && <><dt>Limits</dt><dd>{goal.limits}</dd></>}
           <dt>Review</dt><dd>{REVIEWS[goal.review].every}, up to {plural(goal.budget, "turn")} in between</dd>
         </dl>
-        {goal.log.length > 0 && <ol class="log" aria-label="History">{goal.log.map((item, i) => <li key={i} class={item.kind}><span title={moment(item.at, now, zone)}>{brief(item.at, now, zone)}</span><span>{LOG[item.kind]}</span><span>{item.text}{item.source && <span class="sub source">{item.source}</span>}</span></li>)}</ol>}
+        {goal.log.length > 0 && <ol class="log" aria-label="History">{goal.log.map((item, i) => <li key={i} class={item.kind}><span title={moment(item.at, now, zone)}>{brief(item.at, now, zone)}</span><span>{LOG[item.kind]}</span><span>{item.text}{item.source && <span class="sub source">{item.source}</span>}{item.fromOutside && <span class="sub source">After an outside message</span>}</span></li>)}</ol>}
         {!closed(goal) && (dropping ? <Confirm text="Drop this goal? Its history stays, and the bot stops working on it." yes="Drop the goal" busy={act.busy !== undefined} onNo={() => setDropping(false)} onYes={async () => { if (await set("drop")) setDropping(false); }} />
           : <div class="fact-actions"><button type="button" class="btn" onClick={() => { act.clear(); setDraft(written(goal)); }}>Edit</button>{blocked && button("Pause", "pause")}<button type="button" class="link erase" onClick={() => setDropping(true)}>Drop this goal</button></div>)}
       </div>}
