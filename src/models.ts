@@ -24,7 +24,7 @@ export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
 /** Modèle de décision de `decide` quand l'agent n'en nomme pas. Un modèle de décision ne conduit jamais un agent. */
 export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
 /** Modèle que `advise` interroge quand ni la session ni le lancement n'en choisissent un autre. */
-export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.2-sol";
+export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.3-astra";
 /** Modèle proposé à la première connexion d'un fournisseur. Une interface le montre et le laisse changer ; le moteur ne le choisit jamais seul. */
 export const SUGGESTED_MODELS: Readonly<Record<(typeof PROVIDERS)[number]["id"], string>> = {
   openai: "openai/gpt-6.2-sol", anthropic: "anthropic/claude-opus-5-6", "opencode-go": DEFAULT_MODEL,

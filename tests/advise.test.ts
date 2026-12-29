@@ -18,7 +18,7 @@ import { SessionLog } from "../src/session-log.ts";
 import { loadResume } from "../src/session-resume.ts";
 
 const catalog = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" }, { usage: { fetch: async () => new Response(null, { status: 503 }) } });
-const executor = "opencode-go/deepseek-v4.1-flash", other = "openai/gpt-6.3-astra";
+const executor = "opencode-go/deepseek-v4.1-flash", other = "openai/gpt-6.2-sol";
 let seq = 0;
 
 type Step = { code: string; thinking?: string; text?: string; yieldMs?: number; failed?: boolean } | { text: string };
@@ -97,7 +97,7 @@ print('lu')` },
   ], calls), { secrets: ["secret-de-test-123"], onTrace: event => traces.push(event) });
   await session.run("Corrige le parseur");
 
-  assert.equal(DEFAULT_ADVISOR_MODEL, "openai/gpt-6.2-sol");
+  assert.equal(DEFAULT_ADVISOR_MODEL, "openai/gpt-6.3-astra");
   const advisor = calls.filter(call => call.model === DEFAULT_ADVISOR_MODEL);
   outputs(advisor.at(-1)!.messages);
   assert.match(outputs(calls.at(-1)!.messages).at(-1)!, /Écris d'abord un test/);
@@ -108,7 +108,7 @@ print('lu')` },
   assert.doesNotMatch(mission, /ligne 1000|raisonnement privé|secret-de-test-123/, "la carte ne contient ni sorties, ni raisonnement, ni secret");
   assert.match(advisor[0]!.system, /You are the advisor/);
   assert.match(calls[0]!.system, /await advise\(/);
-  assert.match(calls[0]!.system, /openai\/gpt-6\.2-sol/);
+  assert.match(calls[0]!.system, /openai\/gpt-6\.3-astra/);
   const admitted = traces.find(event => event.type === "child_admitted")!;
   assert.deepEqual([admitted.kind, admitted.name, admitted.model, admitted.objective], ["advisor", "advisor", DEFAULT_ADVISOR_MODEL, "Par où commencer ?"]);
 });
@@ -480,7 +480,7 @@ except ValueError as error:
   const lone = await AgentSession.start({ ...withoutKey, stream: failing }, executor, undefined, { cwd: folder(t) });
   t.after(() => lone.close());
   await lone.run("Avance");
-  assert.match(outputs(calls.at(-1)!.messages).at(-1)!, /échec : .*openai\/gpt-6\.2-sol/);
+  assert.match(outputs(calls.at(-1)!.messages).at(-1)!, /échec : .*openai\/gpt-6\.3-astra/);
   assert.doesNotMatch(calls.at(-1)!.system, /await advise\(/, "sans accès au modèle, la consigne ne propose pas l'advisor");
 });
 
@@ -497,7 +497,7 @@ test("un advisor sans conseil ou au-delà de la limite d'enfants lève une erreu
         print('échec :', error)` }, { text: "fini" }], calls), { childLimits: { children: 1, concurrent: 1 } });
   await session.run("Avance");
   const shown = outputs(calls.at(-1)!.messages).at(-1)!;
-  assert.match(shown, /échec : Advisor openai\/gpt-6\.2-sol returned no advice \(status blocked\)/);
+  assert.match(shown, /échec : Advisor openai\/gpt-6\.3-astra returned no advice \(status blocked\)/);
   assert.equal(shown.match(/échec : /g)?.length, 2, shown);
   assert.equal(calls.filter(call => call.model === DEFAULT_ADVISOR_MODEL).length, 1, "le second appel est refusé avant tout modèle");
   assert.deepEqual(readdirSync(temporary).filter(name => name.startsWith("harness-advise-")), []);

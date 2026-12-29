@@ -121,7 +121,7 @@ test("la page change l'advisor d'une vraie session et reçoit le nouveau réglag
   const peer = new Peer();
   hub.attach(peer);
   await until(() => peer.of("settings").length === 1);
-  assert.equal(peer.of("settings")[0]!.settings.advisor, "openai/gpt-6.2-sol");
+  assert.equal(peer.of("settings")[0]!.settings.advisor, "openai/gpt-6.3-astra");
   hub.handle(peer, JSON.stringify({ type: "configure", id: "a", advisor: "openai/gpt-4.1-mini" }));
   await until(() => peer.ack("a") !== undefined);
   assert.deepEqual(peer.ack("a"), { type: "ack", id: "a", ok: true });

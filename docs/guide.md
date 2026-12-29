@@ -344,12 +344,12 @@ print(advice)
 
 L’agent retrouve cette fonction sans la connaître : `print(advise)` nomme l’advisor actif ou dit qu’il est indisponible, `help(advise)` donne le détail, `print(task)` la rappelle et [`discover`](discovery.md) la propose. Quand l’advisor est coupé ou sans accès, ces rappels disparaissent.
 
-L’advisor est `openai/gpt-6.2-sol` par défaut. `/advisor provider/modèle` le change pour la session, `/advisor off` le coupe, dans le terminal comme dans la page. Pour changer le défaut des prochaines sessions, ajoutez `"advisor": "provider/modèle"` à `preferences.json`. Sans accès au modèle choisi, les consignes ne proposent pas `advise`. Les filtres du [routage](routage-workers.md) ne s’appliquent pas à l’advisor, puisque son modèle est choisi explicitement.
+L’advisor est `openai/gpt-6.3-astra` par défaut. `/advisor provider/modèle` le change pour la session, `/advisor off` le coupe, dans le terminal comme dans la page. Pour changer le défaut des prochaines sessions, ajoutez `"advisor": "provider/modèle"` à `preferences.json`. Sans accès au modèle choisi, les consignes ne proposent pas `advise`. Les filtres du [routage](routage-workers.md) ne s’appliquent pas à l’advisor, puisque son modèle est choisi explicitement.
 
 Les workers héritent de l’advisor de leur parent. `task.spawn` et `task.run` acceptent un autre choix pour un worker :
 
 ```python
-r = await task.run("Corrige la migration", advisor="openai/gpt-6.3-astra")   # ou advisor="off"
+r = await task.run("Corrige la migration", advisor="openai/gpt-6.2-sol")   # ou advisor="off"
 ```
 
 Seul un worker capable de déléguer peut consulter un advisor : les workers d’un worker, un worker lancé avec `authorize=` et tous les workers sous `--max-depth 1` n’ont pas `advise`. Leur donner un `advisor=` autre que `off` lève une erreur.
