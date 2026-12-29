@@ -1086,6 +1086,18 @@ test("quitter quand le service ne répond plus ne prétend pas que la session co
   }
 });
 
+test("quitter avant le raccordement dit que la session continue si le service la garde", timeout, async t => {
+  const { log, tui } = await engine(t, model => response(model, [text("fin")]));
+  for (const closes of [false, true]) {
+    const client = tui(undefined, undefined, { leaveBlank: async () => closes, listen() {} } as unknown as Sessions);
+    client.screen.type("/exit");
+    assert.equal(await client.done, 0);
+    assert.ok(!client.sockets[0]?.socket.frames.some(frame => frame.type === "live"), "pas encore raccordée");
+    const line = `Session still running. Come back with: octave --resume ${log.identity.sessionId.slice(0, 8)}\r\n`;
+    if (closes) assert.doesNotMatch(client.screen.output, /Come back/); else assert.ok(client.screen.output.endsWith(line), client.screen.output.slice(-120));
+  }
+});
+
 test("un message rendu après une coupure puis envoyé comme consigne ne revient pas une seconde fois", timeout, async t => {
   let end = () => {};
   const working = new Promise<void>(resolve => { end = resolve; });

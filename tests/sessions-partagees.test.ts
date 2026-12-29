@@ -278,11 +278,13 @@ test("le terminal referme en partant la session vierge qu'il a créée, jamais c
   // La page peut y garder un message commencé, que le service ne voit pas.
   const window = box.open(), page = await openPage(await window.link());
   await window.close();
+  // Tant que le service ne l'a pas vue partir, sa session n'est pas libre pour ce terminal.
+  await until(async () => !(await serviceStatus(readService(box.directory)))!.windows, "fenêtre fermée");
   const joined = terminal(t, box);
   await joined.see(/\/sessions to open another session/);
   joined.type("/exit");
   assert.equal(await joined.done, 0);
-  assert.ok(joined.screen.output.endsWith(`Session still running. Come back with: octave --resume ${page.session.slice(0, 8)}\r\n`));
+  assert.match(joined.screen.output.slice(-120), new RegExp(`Session still running\\. Come back with: octave --resume ${page.session.slice(0, 8)}\r\n$`));
   assert.deepEqual((await sessions(box)).map(item => item.id), [page.session]);
 });
 
