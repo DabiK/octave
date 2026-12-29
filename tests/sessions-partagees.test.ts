@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
@@ -344,6 +344,26 @@ test("un code qui change sans cesse ne fait pas redémarrer le service sans fin"
   await assert.rejects(client.done, /still runs another version after three restarts/);
   assert.equal(client.said.filter(line => line === "Restarting the background service.").length, 3);
   assert.deepEqual(client.questions, []);
+});
+
+test("un projet déplacé reprend sa session dans l'écran partagé avec --resume id --here", timeout, async t => {
+  const box = sandbox(t), first = terminal(t, box), moved = join(box.root, "ailleurs");
+  await first.see(/\/sessions to open another session/);
+  first.type("retiens");
+  await first.see(/Turn · /);
+  const id = (await sessions(box))[0]!.id!;
+  first.type("/exit");
+  assert.equal(await first.done, 0);
+  await stopSession(readService(box.directory)!, id, false);
+  renameSync(box.project, moved);
+  const client = terminal(t, box, { cwd: moved, flags: ["--resume", id.slice(0, 8), "--here"] });
+  await client.see(/variable posée/);
+  client.type("relis");
+  await client.see(/la variable vaut 42/);
+  // Elle est au service, comme les autres : le terminal peut se fermer.
+  client.type("/exit");
+  assert.equal(await client.done, 0);
+  assert.equal((await sessions(box))[0]!.folder, moved);
 });
 
 test("un service d'une autre version : le terminal le remplace s'il est vide, sinon demande et sauvegarde d'abord", timeout, async t => {

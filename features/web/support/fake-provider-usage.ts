@@ -4,7 +4,7 @@ import type { ModelConsumption, ProviderLimits, ProviderQuota, ProviderUsage, Qu
 import type { OctaveWorld } from "./world.ts";
 
 /** Ligne d'un tableau de fenêtres du scénario ; une cellule vide est un champ absent. */
-export interface WindowRow { fenêtre: string; unité?: string; utilisé?: string; limite?: string; restant?: string; "remise à zéro dans"?: string; état?: string; âge?: string }
+export interface WindowRow { fenêtre: string; unité?: string; utilisé?: string; limite?: string; restant?: string; "remise à zéro dans"?: string; état?: string; âge?: string; minutes?: string; id?: string }
 export interface ConsumptionRow { modèle: string; appels: string; entrée: string; sortie: string; "cache lu": string }
 type Entry = ProviderUsage["providers"][number];
 
@@ -24,7 +24,8 @@ const number = (text: string | undefined) => text ? Number(text.replace(",", "."
 function quotaWindow(row: WindowRow, index: number, unit: QuotaWindow["unit"]): QuotaWindow {
   const reset = row["remise à zéro dans"];
   // Aucune validation ici : une fenêtre mal formée part telle quelle, et la page doit l'écarter.
-  return { id: `fenetre-${index}`, label: row.fenêtre, unit: row.unité ? UNITS[row.unité] ?? unit : unit,
+  return { id: row.id || `fenetre-${index}`, label: row.fenêtre, unit: row.unité ? UNITS[row.unité] ?? unit : unit,
+    ...(row.minutes ? { windowMinutes: Number(row.minutes) } : {}),
     ...(number(row.utilisé) !== undefined ? { usedPercent: number(row.utilisé) } : {}),
     ...(number(row.limite) !== undefined ? { limit: number(row.limite) } : {}),
     ...(number(row.restant) !== undefined ? { remaining: number(row.restant) } : {}),

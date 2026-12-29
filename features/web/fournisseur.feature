@@ -2,8 +2,8 @@
 # Fournisseur du modèle tel que la page le montre : indicateur de la zone de saisie et panneau des quotas et de la consommation.
 Fonctionnalité: Quotas et consommation du fournisseur dans la page
   À côté de l'indicateur de contexte, un second indicateur nomme le fournisseur du modèle de la session, avec la part
-  utilisée de sa fenêtre la plus entamée. Un clic ouvre ses quotas, tels que le fournisseur les a annoncés ou que son
-  point d'usage les a donnés, puis la consommation de la session par modèle. La page n'invente ni fenêtre ni chiffre :
+  utilisée de sa fenêtre la plus entamée ou, pour ChatGPT, les parts sur cinq heures et la semaine si elles sont connues.
+  Un clic ouvre ses quotas, tels que le fournisseur les a annoncés ou que son point d’usage les a donnés, puis la consommation de la session par modèle. La page n'invente ni fenêtre ni chiffre :
   sans limite reçue, elle le dit. Dans les textes attendus, « … » tient la place d'un nombre qui dépend de l'heure.
 
   Scénario: la page range les fenêtres de quota et la consommation du fournisseur
@@ -24,7 +24,7 @@ Fonctionnalité: Quotas et consommation du fournisseur dans la page
       | gpt-autre | 1      | 10     | 5      | 0        |
       | mauvais   | -1     | 1      | 1      | 0        |
     Et l'interface ouverte sur la session
-    Alors l'indicateur du fournisseur affiche « ChatGPT · 75% »
+    Alors l'indicateur du fournisseur affiche « ChatGPT »
     Quand j'ouvre le panneau du fournisseur
     Alors le panneau du fournisseur titre « Provider limits · received … s ago »
     Et le panneau du fournisseur montre ces fenêtres :
@@ -38,12 +38,43 @@ Fonctionnalité: Quotas et consommation du fournisseur dans la page
       | gpt-essai | 3 calls  | 119.2 k | 118 k         | 300    |
       | gpt-autre | 1 call   | 10      | 0             | 5      |
 
-  Scénario: le panneau du fournisseur dit qu'aucune limite n'est encore arrivée
+  Scénario: l'indicateur ChatGPT distingue la semaine et les cinq heures des limites de débit
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et des limites annoncées par ChatGPT il y a 10 secondes :
+      | fenêtre               | id              | unité    | minutes | utilisé | limite | restant | remise à zéro dans |
+      | Week                  | codex:secondary | pourcent | 10080   | 61      |        |         | 3 jours            |
+      | 5 hours               | codex:primary   | pourcent | 300     | 24      |        |         | 2 h 04             |
+      | Requests (rate limit) | requests        | requêtes |         |         | 100    | 1       |                    |
+    Et l'interface ouverte sur la session
+    Alors l'indicateur du fournisseur affiche « ChatGPT · 5h 24% · Week 61% »
+    Quand j'ouvre le panneau du fournisseur
+    Alors le panneau du fournisseur propose de gérer les quotas dans ChatGPT
+    Et le panneau du fournisseur montre ces fenêtres :
+      | fenêtre               | détail                      |
+      | 5 hours               | 24% used · resets in 2 h …  |
+      | Week                  | 61% used · resets in 3 days |
+      | Requests (rate limit) | 1 / 100 remaining           |
+
+  Scénario: les quotas du compte précédent disparaissent même quand la session reste au repos
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et une page dont on peut avancer l'horloge
+    Et des limites annoncées par ChatGPT il y a 10 secondes :
+      | fenêtre | id              | unité    | minutes | utilisé |
+      | Week    | codex:secondary | pourcent | 10080   | 61      |
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le panneau du fournisseur
+    Alors l'indicateur du fournisseur affiche « ChatGPT · Week 61% »
+    Quand une autre session change le compte ChatGPT et que 31 secondes passent
+    Alors l'indicateur du fournisseur affiche « ChatGPT »
+    Et le panneau du fournisseur dit « Check ChatGPT for weekly and 5-hour limits where applicable. »
+
+  Scénario: le panneau du fournisseur donne accès aux quotas ChatGPT avant le premier appel
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
     Et aucune limite ni consommation reçue des fournisseurs
     Et l'interface ouverte sur la session
     Quand j'ouvre le panneau du fournisseur
-    Alors le panneau du fournisseur dit « This provider has not reported any limits yet. They appear after the first call if the provider sends them. »
+    Alors le panneau du fournisseur propose de gérer les quotas dans ChatGPT
+    Et le panneau du fournisseur dit « Check ChatGPT for weekly and 5-hour limits where applicable. »
     Et le panneau du fournisseur dit « No calls to this provider since engine startup. »
     Et l'indicateur du fournisseur affiche « ChatGPT »
 

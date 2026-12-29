@@ -223,6 +223,14 @@ npm run serve -- --resume UUID
 
 `--resume` accepte un identifiant complet ou un préfixe unique. Sans identifiant, Octave choisit la sauvegarde valide la plus récente du dossier courant. Si une version plus récente est écartée, le démarrage indique son identifiant court et la raison. Fermez la session source avant de la reprendre et relancez la commande depuis son dossier de travail.
 
+Si le projet a été renommé ou déplacé avec son dossier `.harness-state/`, ajoutez `--here` pour poursuivre la session là où il se trouve maintenant :
+
+```sh
+octave --resume UUID --here
+```
+
+L’identifiant est obligatoire : le refus d’une reprise ordinaire donne celui de la session la plus récente et son ancien dossier. La session d’origine n’est pas réécrite. La nouvelle note l’ancien dossier dans `relocatedFrom` de son `session.json`, garde la même lignée et se reprend ensuite sans `--here`. L’avis de reprise indique au principal l’ancien et le nouveau dossier, ainsi que le système s’il a changé : les chemins absolus de la conversation et des variables restaurées désignent toujours l’ancien dossier, et Octave ne les corrige pas. Si la session s’arrête avant la première réponse, l’avis revient à la reprise suivante. La page web retrouve le fil, le titre et le nom de la conversation déplacée. Les droits privés et l’appartenance à l’utilisateur courant restent exigés.
+
 La reprise applique l’effort, la compaction, `--subagents` et `--max-depth` sauvegardés, sauf `--effort` donné au lancement. Les anciennes sessions sans réglage de compaction la laissent désactivée. Le lancement ChatGPT reprend le modèle OpenAI sauvegardé ou sélectionne Sol si le fournisseur était différent. Le lancement général reprend le modèle sauvegardé sauf si `--model` ou `PI_MODEL` est défini. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. Si la reprise porte une demande interrompue, les réglages sont enregistrés à la fin du premier tour. La fermeture attend la publication.
 
 Le chat et le moteur détaché enregistrent chaque demande du principal sur disque avant de confirmer son acceptation. Le dossier privé se trouve sous `.harness-state/sessions/<UUID>/` par défaut. Le registre `requests/` de la session d’origine contient les demandes et les résultats complets, y compris les remises structurées. Ces fichiers peuvent contenir des données sensibles en clair. Conservez les dossiers de la lignée ensemble. Une seule instance à la fois peut y écrire. Les commandes ponctuelles et les benchmarks ne créent pas ces points de reprise.
@@ -238,6 +246,33 @@ Le dernier tour enregistré et l’état de la sauvegarde sont indiqués dans l�
 Dans `resume/`, `current.json` indique la dernière publication et `previous.json` la copie complète de secours si elle existe. La dernière génération qui contient Python est gardée aussi. Chaque nouvelle génération contient `transcript.json`, `history.json`, `integrity.json` et, si la copie a réussi, `python/`. Les fichiers et les dossiers sont synchronisés avant nettoyage. Les anciennes sauvegardes sans empreinte restent lisibles. Ces copies locales ne protègent pas contre la perte du disque.
 
 Reprendre une session recharge l’état Python sauvegardé, ce qui exécute du code. Ne reprenez que vos propres sessions. Octave refuse les fichiers et dossiers de reprise accessibles à d’autres utilisateurs ou passant par un lien symbolique, et vérifie de nouveau les entrées avant de charger l’état Python. Les noms commençant par `_` ne sont jamais sauvegardés. L’avis de reprise indique au principal si la sauvegarde Python est absente et, lorsqu’elle existe, cite jusqu’à 64 noms non restaurés suivis du nombre de noms omis. Il accompagne le premier message utilisateur jusqu’au premier appel réussi du principal, puis reste dans le transcript de ce tour. Les workers, les checkpoints nommés et l’espace partagé repartent à vide. Les événements de l’ancien journal ne sont pas rejoués. Le nouveau journal indique la provenance et le résultat de la reprise dans `session_resumed`, que le moteur transmet lors de la relecture.
+
+### Déplacer une session sur un serveur
+
+```sh
+octave move mon-serveur
+```
+
+La commande poursuit la dernière session du dossier sur un serveur où Octave est déjà installé, avec son code, sa conversation, ses variables Python, ses pièces jointes et ses échéances. Ajoutez le début d’un identifiant pour en choisir une autre : `octave move mon-serveur 2ec4d88b`.
+
+`mon-serveur` est un raccourci de `~/.ssh/config`, ou `utilisateur@adresse`. Octave utilise votre `ssh`, avec ses clés et ses confirmations : il ne lit ni clé ni phrase secrète, et aucun port ne s’ouvre sur le serveur. Pour passer par Tailscale, donnez un raccourci dont l’adresse est celle du serveur sur Tailscale.
+
+Octave affiche d’abord ce qui part, les commandes qui se sont arrêtées avec la session et ce qui reste ici, puis attend votre accord.
+
+- **Session ouverte.** Octave s’assure d’abord que le serveur répond, puis ferme avec votre accord une session gardée ouverte par le service, qu’elle vienne de l’app ou de `octave`. Quittez vous-même celle de `octave --chat` avec `/exit`. Un tour en cours n’est jamais interrompu.
+- **Code.** Le serveur clone l’adresse `origin` avec son propre accès, puis reçoit par SSH les commits non poussés, l’index et les fichiers modifiés, supprimés ou nouveaux. S’il ne peut pas cloner, il reçoit par SSH la branche courante et son historique, sans les étiquettes. Un mot de passe ou un jeton placé dans l’adresse n’est pas envoyé. Une panne de Git arrête le déplacement.
+- **Sans Git.** Tout le dossier part, sauf `node_modules`, `.venv`, `venv`, `__pycache__`, et ce que la règle suivante laisse ici.
+- **Fichiers laissés ici.** Les fichiers ignorés par Git, les dépôts imbriqués et les fichiers au nom de secret que Git ne suit pas : `.env` et ses variantes, `.netrc`, `.npmrc`, `.pgpass`, clés SSH, `.pem`, `.key`, `.p12` et `.pfx`. Octave ne lit pas le contenu des fichiers : un secret placé ailleurs part avec le sien. Chaque liste cite jusqu’à 12 noms, puis le nombre des autres, mais nomme toujours les fichiers au nom de secret. Octave propose ensuite d’ajouter ce qui reste ici. `--with .env` fait de même sans question, et se répète. Un dépôt imbriqué ajouté ainsi part entier, avec sa configuration.
+- **Destination.** Le dossier porte le nom du projet, dans le dossier personnel du serveur, avec un numéro si ce nom est pris. `--to dossier` en choisit un autre. Un dossier qui contient déjà quelque chose n’est jamais modifié.
+- **Ce qui ne suit pas.** Les sous-modules, les fichiers Git LFS, les autres branches locales, les remisages (`git stash`), les étiquettes non poussées, les hooks, le réglage d’une extraction partielle (le serveur reçoit tous les fichiers), les paquets installés, les onglets et les connexions du navigateur, et la connexion aux modèles. Connectez le modèle une fois sur le serveur avec `/login`.
+
+À la fin, Octave donne la commande `ssh` qui ouvre la session sur le serveur. Elle y continue si la connexion tombe. Au premier message, l’agent apprend le nouveau dossier, le nouveau système et les commandes qui tournaient lors de la dernière sauvegarde. Il ne les relance pas de lui-même.
+
+Tout s’assemble sur le serveur dans un dossier provisoire `.octave-move-…`, à côté de la destination. Octave y relit la session et exige la même sauvegarde qu’au départ avant de donner au dossier son nom définitif. Un échec, une coupure ou Ctrl+C avant cette étape ne laisse pas de projet incomplet, et la session reste utilisable ici. Une fois commencée, la dernière étape se termine sur le serveur même si la connexion tombe. Octave demande alors au serveur où elle en est, et vous prévient s’il ne peut pas le savoir. Si la connexion se coupe au point que le nettoyage échoue, la commande donne le chemin du dossier provisoire à supprimer.
+
+La session d’origine n’est pas effacée. Un fichier `moved.json` y note le serveur et la date, et une reprise ici le rappelle. Rien ne synchronise ensuite les deux copies : ne poursuivez que l’une d’elles.
+
+`--yes` déplace sans question. Sans terminal, la commande affiche le plan et s’arrête si `--yes` manque.
 
 ## Sous le capot
 

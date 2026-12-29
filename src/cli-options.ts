@@ -10,14 +10,16 @@ import { MAX_MODEL_RETRIES, MAX_MODEL_RETRY_WAIT } from "./preferences.ts";
 import { EFFORT_LEVELS } from "./models.ts";
 import { LIMITS } from "./session.ts";
 
+const HERE_USAGE = "Usage: --resume id --here (only once). It continues in this folder a session saved in another one.";
+
 /** Options precede the positional request; its text is preserved verbatim. */
-export function parseSubagentsArgs(input: string[]): { args: string[]; subagents: SubagentPolicy; subagentsExplicit?: true; maxDepth?: 1 | 2; resume?: { id?: string }; compaction?: CompactMode; modelRetries?: number; modelRetryMaxWait?: number;
+export function parseSubagentsArgs(input: string[]): { args: string[]; subagents: SubagentPolicy; subagentsExplicit?: true; maxDepth?: 1 | 2; resume?: { id?: string; here?: true }; compaction?: CompactMode; modelRetries?: number; modelRetryMaxWait?: number;
   /** Modèle et effort choisis au lancement : ils passent avant PI_MODEL, la reprise et les préférences. */
   model?: string; effort?: (typeof EFFORT_LEVELS)[number] } {
   const args: string[] = [];
   let subagents: SubagentPolicy = "enabled", seen = false;
   let maxDepth: 1 | 2 | undefined;
-  let resume: { id?: string } | undefined;
+  let resume: { id?: string; here?: true } | undefined, here = false;
   let compaction: CompactMode | undefined;
   const retry: { modelRetries?: number; modelRetryMaxWait?: number } = {};
   const choice: { model?: string; effort?: (typeof EFFORT_LEVELS)[number] } = {};
@@ -28,6 +30,11 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
       if (resume) throw new AgentRunError("Usage: --resume [id] (only once).");
       const id = input[i + 1];
       resume = id !== undefined && !id.startsWith("--") ? { id: input[++i] } : {};
+      continue;
+    }
+    if (arg === "--here") {
+      if (here) throw new AgentRunError(HERE_USAGE);
+      here = true;
       continue;
     }
     if (args[0] === "--serve" && (arg === "--port" || arg === "--allow-origin" || arg === "--widgets") && input[i + 1] && !input[i + 1]!.startsWith("--")) {
@@ -65,6 +72,10 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
     if (seen || !["on", "off"].includes(value ?? "")) throw new AgentRunError("Usage: --subagents on|off (only once, before the request).");
     subagents = value === "off" ? "disabled" : "enabled";
     seen = true;
+  }
+  if (here) {
+    if (!resume?.id) throw new AgentRunError(HERE_USAGE);
+    resume.here = true;
   }
   return { args, subagents, ...(maxDepth ? { maxDepth } : {}), ...(resume ? { resume, ...(seen ? { subagentsExplicit: true } : {}) } : {}),
     ...(compaction ? { compaction } : {}), ...retry, ...choice };

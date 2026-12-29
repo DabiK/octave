@@ -211,6 +211,7 @@ Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le l
 | `octave --chat` | Chat dans son propre processus, sans service (comme `npm run chat`) |
 | `octave --chat --chatgpt` | Chat avec les seules connexions ChatGPT, sans clé API (comme `npm run chatgpt`) |
 | `octave --gui` | [Interface](docs/interface-web.md) dans la [fenêtre Octave](docs/app-bureau.md) ; sa première session travaille dans le dossier courant. |
+| `octave move SERVEUR` | Poursuivre une session sur un serveur, [avec son code, sa conversation et ses variables](docs/guide.md#déplacer-une-session-sur-un-serveur) |
 | `octave service` | Sessions restées ouvertes après la fermeture de la fenêtre : [les voir, les arrêter](docs/app-bureau.md#service-darrière-plan) |
 | `octave update` | Mise à jour d’Octave |
 | `octave doctor` | Bilan : ce qui est prêt et ce qui manque, sans rien installer |

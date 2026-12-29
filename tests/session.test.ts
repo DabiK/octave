@@ -191,7 +191,7 @@ await task.finish(dict(status="done", artifact=[worker.artifact, branch.artifact
 await task.finish(dict(status="done", artifact="off", checks=[], remaining=[]))`, "child-cell-" + prompts.length);
   } }, parentModel, undefined, {
     discovery: false, widgets: true, resourceDiscovery: "none", maxModelCalls: 1,
-    resume: { versionDirectory: tmpdir(), snapshot: null, skipped: [], history: old.runtime.captureHistory(),
+    resume: { savedIn: process.cwd(), versionDirectory: tmpdir(), snapshot: null, skipped: [], running: [], history: old.runtime.captureHistory(),
       transcript: { schemaVersion: 1, sessionId: "saved", providerSessionId: old.agent.sessionId!,
         model: parentModel, effort: "low", subagents: "enabled", maxDepth: 2, python: null, turns: 1,
         savedAt: new Date().toISOString(), messages } },

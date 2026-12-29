@@ -89,8 +89,9 @@ export interface QuotaWindow {
 export interface ProviderQuota { source: "usage-endpoint"; at: string; windows: QuotaWindow[]; reason?: string }
 export interface ProviderLimits { at: string; status: number; windows: QuotaWindow[]; other: { name: string; value: string }[] }
 export interface ModelConsumption { model: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number }
+export type PlanLimit = "plan-or-app" | "workspace";
 /** Analytique des fournisseurs : limites vues et consommation par modèle depuis le lancement du moteur. */
-export interface ProviderUsage { providers: { id: string; limits?: ProviderLimits; quota?: ProviderQuota; models: ModelConsumption[] }[] }
+export interface ProviderUsage { providers: { id: string; planLimit?: PlanLimit; limits?: ProviderLimits; quota?: ProviderQuota; models: ModelConsumption[] }[] }
 export interface PythonVariable { name: string; type: string; preview: string }
 /** Variables d'un agent : relues à la demande, ou enregistrées à la fermeture de son Python (`closed`). */
 export interface VariablesSnapshot { variables: PythonVariable[]; omitted: number; closed: boolean; at: string }
@@ -295,6 +296,7 @@ function providerUsage(value: unknown): ProviderUsage | undefined {
     if (!isFields(provider) || !text(provider.id)) return;
     const limits = provider.limits, quota = providerQuota(provider.quota);
     return { id: provider.id, ...(quota ? { quota } : {}),
+      ...(provider.id === "openai" && (provider.planLimit === "plan-or-app" || provider.planLimit === "workspace") ? { planLimit: provider.planLimit } : {}),
       ...(isFields(limits) && text(limits.at) && typeof limits.status === "number" ? { limits: { at: limits.at, status: limits.status, windows: list(limits.windows, quotaWindow),
         other: list(limits.other, header => isFields(header) && text(header.name) && text(header.value) ? { name: header.name, value: header.value } : undefined) } } : {}),
       models: list(provider.models, model => isFields(model) && text(model.model) && [model.calls, model.input, model.output, model.cacheRead, model.cacheWrite].every(count)

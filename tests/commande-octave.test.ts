@@ -28,10 +28,10 @@ function temporary(t: TestContext): string {
 
 test("octave lit ses arguments : sessions partagées par défaut, --gui n'importe où, update et doctor avec leurs seules options, le reste au moteur", () => {
   assert.deepEqual(parseOctaveArgs([]), { kind: "chat", args: [] });
-  for (const args of [["--resume"], ["--resume", "2ec4d88b", "--compaction", "off"], ["--model", "openai/gpt-6.3-astra", "--effort", "low"], ["--subagents", "off", "--resume"]])
+  for (const args of [["--resume"], ["--resume", "2ec4d88b", "--compaction", "off"], ["--model", "openai/gpt-6.3-astra", "--effort", "low"], ["--subagents", "off", "--resume"], ["--resume", "2ec4d88b", "--here", "--effort", "low"]])
     assert.deepEqual(parseOctaveArgs(args), { kind: "chat", args }, args.join(" "));
   // Une demande, une option inconnue ou une valeur oubliée restent au moteur, qui sait les refuser.
-  for (const args of [["--model", "openai/gpt-6.3-astra", "Présente ce dépôt."], ["--resume", "2ec4d88b", "suite"], ["--effort"], ["--serve"], ["--attach"], ["--debug"]])
+  for (const args of [["--model", "openai/gpt-6.3-astra", "Présente ce dépôt."], ["--resume", "2ec4d88b", "suite"], ["--effort"], ["--here"], ["--serve"], ["--attach"], ["--debug"]])
     assert.deepEqual(parseOctaveArgs(args), { kind: "cli", args }, args.join(" "));
   assert.deepEqual(parseOctaveArgs(["--help"]), { kind: "help" });
   assert.deepEqual(parseOctaveArgs(["-h"]), { kind: "help" });

@@ -83,7 +83,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
                   <Provider provider={provider} step={state.auth[provider.id]} client={client} place={settings.storage} />
                   <details class="usage-fold">
                     <summary class="sub">Quotas and usage for {provider.name}</summary>
-                    <ProviderAnalytics usage={state.providerUsage} providerId={provider.id} error={usage.error} live={live} />
+                    <ProviderAnalytics usage={state.providerUsage} providerId={provider.id} connection={provider.connection} error={usage.error} live={live} />
                   </details>
                 </div>
               )),

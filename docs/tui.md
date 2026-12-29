@@ -120,7 +120,8 @@ de reprise que le chat.
 
 Tout passe par le terminal : aucun navigateur ni port ouvert n’est nécessaire sur le
 serveur, ni Electron ni page construite non plus. Installez avec `scripts/install.sh --sans-bureau
---sans-chromium`, puis lancez `octave` depuis le projet. Une connexion SSH qui tombe ferme la TUI et laisse les
+--sans-chromium`, puis lancez `octave` depuis le projet. Pour y poursuivre une session commencée ici, voyez
+[`octave move`](guide.md#déplacer-une-session-sur-un-serveur). Une connexion SSH qui tombe ferme la TUI et laisse les
 sessions travailler : relancez `octave`, puis `/sessions`. `octave service` montre ce qui tourne sans ouvrir l’écran.
 Le service ne redémarre pas de lui-même après un redémarrage du serveur ; `octave --resume` reprend alors la dernière
 sauvegarde.

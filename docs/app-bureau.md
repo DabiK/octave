@@ -60,7 +60,7 @@ Le point d’entrée et `npm run gui --` acceptent les mêmes options.
 | Option | Effet |
 | --- | --- |
 | `--cwd dossier` | Dossier de travail de la première session. Par défaut, le dossier courant, sauf la racine `/` (app ouverte par le Finder) : la page [demande alors un dossier](#ouvrir-sans-projet). |
-| `--port N`, `--resume [id]`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2`, `--model fournisseur/modèle`, `--effort niveau` | Transmises au lanceur, comme avec `npm run gui --`. |
+| `--port N`, `--resume [id]`, `--resume id --here`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2`, `--model fournisseur/modèle`, `--effort niveau` | Transmises au lanceur, comme avec `npm run gui --`. |
 
 Exemple : `node ~/octave/desktop/start.mjs --resume --model openai/gpt-4.1`.
 

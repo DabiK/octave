@@ -57,6 +57,16 @@ def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=
     return result
 
 
+def _running_commands():
+    """Commands this kernel started that will stop with it, in launch order."""
+    module = sys.modules.get('rlm.bash')
+    if module is None:
+        return []
+    with module._live_lock:
+        handles = [handle for handle in module._activity_handles.values() if type(handle) is module.BashHandle]
+    return [' '.join(handle.command.split())[:300] for handle in handles if handle.running][:32]
+
+
 def snapshot_for_resume(directory, team, compaction):
     rebound = (*FACADES, 'sys', 'bind_shared', 'SharedConflict', 'SharedPermissionError', 'SharedValueError')
     if 'harness_reminder' in sys.modules and _namespace().get('reminder') is sys.modules['harness_reminder'].reminder:
@@ -113,13 +123,14 @@ def snapshot_for_resume(directory, team, compaction):
         sys.path = path
     private = sorted(name for name in _namespace() if isinstance(name, str) and name.startswith('_')
                      and name not in _INTERNAL_NAMES and not name.startswith('_harness_'))
-    if private:
-        with file_guard.suppress(), open(os.path.join(directory, 'manifest.json'), 'r+') as output:
-            manifest = json.load(output)
-            manifest['skipped'].extend({'name': name, 'reason': 'private name'} for name in private)
-            output.seek(0)
-            json.dump(manifest, output)
-            output.truncate()
+    with file_guard.suppress(), open(os.path.join(directory, 'manifest.json'), 'r+') as output:
+        manifest = json.load(output)
+        manifest['skipped'].extend({'name': name, 'reason': 'private name'} for name in private)
+        # Même vide : une sauvegarde sans cette liste, plus ancienne, ne dit pas ce qui tournait.
+        manifest['running'] = _running_commands()
+        output.seek(0)
+        json.dump(manifest, output)
+        output.truncate()
 
 
 def snapshot():

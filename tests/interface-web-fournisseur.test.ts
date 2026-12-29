@@ -472,3 +472,85 @@ test("la page affiche l’âge propre de la fenêtre conservée après une répo
   assert.equal(view.windows.find(w => w.id === "codex:secondary")?.detail, "99% used · received 4 min ago");
   assert.equal(view.windows.find(w => w.id === "codex:primary")?.detail, "20% used");
 });
+
+test("seul un refus explicite du plan ChatGPT traverse la trame, sans le message du fournisseur", async () => {
+  const model = createModelAccess().resolve("openai/gpt-4.1-mini", { requireAuth: false });
+  const meter = new ProviderUsageMeter();
+  const run = async (code?: string, switchAccount = false) => {
+    const stream = meterStream((model, _context, options) => {
+      if (switchAccount) {
+        meter.resetLimits("openai");
+        void options?.onResponse?.({ status: 200, headers: { "x-codex-primary-used-percent": "87" } }, model);
+      }
+      if (!code) return respond(model, counts(1, 1));
+      const events = createAssistantMessageEventStream();
+      const error = { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id, stopReason: "error",
+        errorMessage: `SECRET ${code}`, timestamp: 1, usage: counts(0, 0) } as AssistantMessage;
+      events.push({ type: "error", reason: "error", error });
+      events.end();
+      return events;
+    }, meter);
+    await (await stream(model, context())).result();
+    await tick();
+    const json = JSON.stringify({ type: "provider_usage", request: "test", usage: meter.snapshot() });
+    assert.ok(!json.includes("SECRET"));
+    const frame = parseFrame(json);
+    assert.ok(frame?.type === "provider_usage");
+    return frame.usage.providers[0]?.planLimit;
+  };
+  assert.equal(await run("429 rate_limit_exceeded"), undefined);
+  assert.equal(await run("subscription_sharing_usage_limit_exceeded"), "plan-or-app");
+  assert.equal(providerChip(providerView(meter.snapshot(), "openai", at, "oauth"), "ChatGPT"), "ChatGPT · Limit reached");
+  assert.equal(providerView(meter.snapshot(), "openai", at, "key").plan, undefined);
+  assert.equal(await run(), undefined);
+  assert.equal(await run("subscription_sharing_workplace_individual_usage_limit_exceeded"), "workspace");
+  meter.resetLimits("openai");
+  assert.equal(meter.snapshot().providers[0]?.planLimit, undefined);
+  assert.equal(await run("subscription_sharing_usage_limit_exceeded", true), undefined);
+  assert.equal(meter.snapshot().providers[0]?.limits, undefined, "réponse d’un ancien compte");
+});
+
+test("l’abonnement ChatGPT ne résume que les durées annoncées non échues", () => {
+  const meter = new ProviderUsageMeter();
+  meter.response("openai", 200, {
+    "x-codex-spark-primary-used-percent": "98", "x-codex-spark-primary-window-minutes": "300",
+    "x-codex-primary-used-percent": "0", "x-codex-primary-window-minutes": "10080",
+    "x-codex-secondary-used-percent": "45", "x-codex-secondary-window-minutes": "300", "x-codex-secondary-reset-at": String(at / 1000 + 60),
+    "x-ratelimit-limit-tokens": "100", "x-ratelimit-remaining-tokens": "1",
+  }, at);
+  const usage = meter.snapshot();
+  const chip = (now: number) => providerChip(providerView(usage, "openai", now, "oauth"), "ChatGPT");
+  assert.equal(chip(at), "ChatGPT · 5h 45% · Week 0%");
+  assert.equal(chip(at + 60_000), "ChatGPT · Week 0%");
+  assert.equal(providerChip(providerView(usage, "openai", at, "key"), "OpenAI"), "OpenAI · 99%");
+  meter.resetLimits("openai");
+  meter.response("openai", 200, { "x-openai-primary-used-percent": "20", "x-openai-primary-window-minutes": "300" }, at);
+  assert.equal(providerChip(providerView(meter.snapshot(), "openai", at, "oauth"), "ChatGPT"), "ChatGPT · 5h 20%");
+});
+
+test("un changement de compte ChatGPT dans une autre session invalide les quotas et les réponses en vol", async () => {
+  let account = "first";
+  const meter = new ProviderUsageMeter(() => account);
+  const model = createModelAccess().resolve("openai/gpt-4.1-mini", { requireAuth: false });
+  const stream = meterStream((model, _context, options) => {
+    void options?.onResponse?.({ status: 200, headers: { "x-codex-primary-used-percent": "87" } }, model);
+    return respond(model, counts(1, 1));
+  }, meter);
+  await (await stream(model, context())).result();
+  await tick();
+  meter.chatGPTResult("error", "subscription_sharing_usage_limit_exceeded");
+  assert.equal(meter.snapshot().providers[0]?.limits?.windows[0]?.usedPercent, 87);
+  account = "second";
+  const next = meter.snapshot().providers[0]!;
+  assert.equal(next.limits, undefined);
+  assert.equal(next.planLimit, undefined);
+  assert.equal(next.models[0]?.calls, 1, "le compteur local reste celui du moteur");
+  const late = meterStream((model, _context, options) => {
+    account = "third";
+    void options?.onResponse?.({ status: 200, headers: { "x-codex-primary-used-percent": "34" } }, model);
+    return respond(model, counts(1, 1));
+  }, meter);
+  await (await late(model, context())).result();
+  await tick();
+  assert.equal(meter.snapshot().providers[0]?.limits, undefined);
+});

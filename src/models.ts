@@ -201,10 +201,10 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   models.setProvider(githubCopilotProvider());
   // Lu à chaque appel : la ligne de commande fixe ce réglage après la création de l'accès.
   const retry = (): ProviderRetry => ({ ...DEFAULT_PROVIDER_RETRY, ...options.retry });
-  const meter = new ProviderUsageMeter();
-  const versions = new Map<string, number>();
-  const credentialVersion = (provider: string) => createHash("sha256").update(`${versions.get(provider) ?? 0} ${options.account?.(provider) ?? ""}`).digest("hex");
-  const renewed = (provider: string) => { meter.resetLimits(provider); versions.set(provider, (versions.get(provider) ?? 0) + 1); };
+  const meter = new ProviderUsageMeter(options.account
+    ? () => createHash("sha256").update(options.account?.("openai") ?? "").digest("hex")
+    : undefined);
+  const credentialVersion = (provider: string) => createHash("sha256").update(`${meter.generation(provider)} ${options.account?.(provider) ?? ""}`).digest("hex");
   // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
   const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
   const configured = new Set<string>(environmentKeys.map(({ provider }) => provider));
@@ -287,14 +287,14 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       // La seule saisie que Pi demande pour Copilot est un domaine GitHub Enterprise ; vide, il prend github.com.
       await models.login(provider, "oauth", provider === "github-copilot" ? { ...interaction, prompt: async () => "" } : interaction, options.login);
-      renewed(provider);
+      meter.resetLimits(provider);
       configured.add(provider);
     },
     async logout(provider, signal) {
       if (!logins.includes(provider)) throw new AgentRunError(`Usage: /logout [${logins.join("|")}]`);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
-      renewed(provider);
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
@@ -303,7 +303,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const value = savedKey(provider, key);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.login(provider, "api_key", { signal, prompt: async () => value, notify() {} }, options.login);
-      renewed(provider);
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.add(provider);
     },
@@ -317,7 +317,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (provider !== "openai-codex" && !PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Unknown provider: ${provider}.`);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
-      renewed(provider);
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
@@ -368,13 +368,14 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       ? models.getAvailableOfType("classifier", undefined, { signal: options.signal })
       : models.getModelsOfType("classifier"),
     async classify(model, context, options) {
+      const generation = meter.generation(model.provider);
       const own = options?.onResponse;
       // Même câblage que `stream` : clé du fournisseur, essais du réglage, en-têtes de limite et usage comptés.
       const result = await models.classify(model, context, {
         ...options, apiKey: undefined,
         maxRetries: options?.maxRetries ?? retry().maxRetries, maxRetryDelayMs: options?.maxRetryDelayMs ?? retry().maxRetryDelayMs,
         async onResponse(response, requested) {
-          try { meter.response(model.provider, response.status, response.headers); } catch { /* Voir `ProviderUsageMeter.response`. */ }
+          try { if (generation === meter.generation(model.provider)) meter.response(model.provider, response.status, response.headers); } catch { /* Voir `ProviderUsageMeter.response`. */ }
           await own?.(response, requested);
         },
       });
@@ -391,8 +392,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     credentialVersion,
     providerUsage: () => meter.snapshot(),
     async readProviderUsage() {
-      const usage = meter.snapshot();
       const quota = configured.has("opencode-go") ? await goUsage.read().catch(() => undefined) : undefined;
+      const usage = meter.snapshot();
       if (!quota) return usage;
       const seen = usage.providers.find(provider => provider.id === "opencode-go");
       if (seen) seen.quota = quota; else usage.providers.push({ id: "opencode-go", quota, models: [] });
