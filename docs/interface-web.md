@@ -74,6 +74,12 @@ Le menu du dossier liste les dossiers déjà ouverts, avec leur nombre de conver
 
 Chaque session écrit son journal dans `.harness-state/sessions` de son dossier, sauf `HARNESS_SESSION_LOG_DIR`. Ce dossier n’est pas exclu de Git dans les autres projets : ajoutez-le à leur `.gitignore` si besoin.
 
+## Joindre des fichiers à un message
+
+À l’accueil ou dans le fil, utilisez le trombone **Attach files** pour ouvrir le sélecteur de fichiers du système, déposez des fichiers sur la zone de saisie ou collez-y une image. Vous pouvez retirer une pièce avant l’envoi ou envoyer une image seule. La limite est de huit fichiers et de 12 Mio au total par message. Les pièces jointes restent en mémoire dans l’onglet jusqu’à l’envoi : si vous rechargez la page, il faut les sélectionner à nouveau. Elles ne peuvent pas accompagner une commande `/` ni réorienter un tour en cours.
+
+Le moteur conserve les originaux dans un sous-dossier privé de la session pour que Python puisse les lire, y compris après une reprise. Le fil indique leurs noms, sans leur contenu. Pour un modèle qui accepte les images, jusqu’à quatre images PNG ou JPEG sont aussi transmises au premier appel du tour, redimensionnées si nécessaire. Les autres fichiers restent accessibles à l’agent par leur chemin.
+
 ## Ce que la page montre
 
 - **Barre latérale** : les sessions avec leur état, rangées par dossier. Le champ **Rechercher** garde les sessions dont le titre ou le nom du dossier contient chacun des mots tapés, sans tenir compte des majuscules ni des accents. Pendant une recherche, les dossiers trouvés sont dépliés. Quand le champ se vide, chaque dossier retrouve son état d’avant. Seuls restent ceux qui ont une session trouvée ou dont le nom correspond. La recherche parcourt aussi les sessions au-delà des quinze d’un dossier, dans la limite des trente plus récentes que le lanceur connaît. **Échap** vide le champ. Le bord droit de la barre se tire pour l’élargir ou la resserrer, de 200 à 480 pixels. Le fil garde toujours au moins 480 pixels : dans une fenêtre étroite, la barre se resserre sans oublier la largeur choisie, qu’elle retrouve quand la fenêtre s’élargit. Un simple clic sur le bord ne change rien. Au clavier, on peut aussi le régler avec les flèches, **Début** et **Fin**. Un double-clic revient à la largeur d’origine. La largeur reste dans cette application.

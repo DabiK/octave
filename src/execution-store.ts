@@ -18,6 +18,7 @@ export type RequestSource = "btw" | "event";
 export interface Receipt {
   key: string; prompt: string; acceptedAt: string; settings: ResumeSettings; turn: number;
   turnId?: string;
+  bundleId?: string;
   /** Origine d'une demande venue de l'hôte et non de la personne. */
   source?: RequestSource;
   operations: Operation[];
@@ -159,7 +160,7 @@ export class ExecutionStore {
     if (privateEntry(this.owner, false, true) && read(this.owner).token === this.token) rmSync(this.owner);
   }
 
-  admit(id: string, prompt: string, settings: ResumeSettings, turn: number, base?: ResumeBase, lookupOnly = false, source?: RequestSource) {
+  admit(id: string, prompt: string, settings: ResumeSettings, turn: number, base?: ResumeBase, lookupOnly = false, source?: RequestSource, bundleId?: string) {
     // Les anciens clients utilisaient un compteur local. Seuls les UUID sont stables entre deux sessions.
     const key = digest(SESSION_ID_PATTERN.test(id) ? id : settings.sessionId + "/" + id);
     const path = join(this.path, key + ".json");
@@ -167,13 +168,13 @@ export class ExecutionStore {
       const row = receipt(this.path, key);
       // Préparé mais jamais ouvert, un événement a pu absorber d'autres occurrences manquées depuis.
       const renewed = row.prepared && row.source === "event";
-      if (row.prompt !== prompt && !renewed || row.source !== source) throw new AgentRunError("This ID is already associated with another request.");
+      if (row.bundleId !== bundleId || !bundleId && row.prompt !== prompt && !renewed || row.source !== source) throw new AgentRunError("This ID is already associated with another request.");
       if (!row.prepared) return { duplicate: true, row };
     }
     if (lookupOnly) return;
     const priorLocal = latestReceipt(this.directory)?.key;
     const previous = priorLocal ?? base?.pending?.key ?? base?.transcript.requestKey;
-    const row: Receipt = { key, prompt, ...(source ? { source } : {}), acceptedAt: new Date().toISOString(), settings, turn, operations: [], previous };
+    const row: Receipt = { key, prompt, ...(bundleId ? { bundleId } : {}), ...(source ? { source } : {}), acceptedAt: new Date().toISOString(), settings, turn, operations: [], previous };
     if (base) {
       const version = basename(base.versionDirectory);
       if (version !== "0") row.origin = { sessionId: basename(dirname(dirname(base.versionDirectory))), version, ...(!base.snapshot ? { textOnly: true } : {}) };

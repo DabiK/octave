@@ -124,6 +124,10 @@ export class SessionLog {
   private readonly calls = new Map<string, string>();
   /** Origine du réveil du principal : son premier message vient de l'hôte, pas de la personne. */
   private wake?: Wake;
+  private attachmentMessage?: { prompt: string; display: string };
+
+  /** Keep private paths out of the thread without parsing or rewriting arbitrary user text. */
+  markAttachments(message?: { prompt: string; display: string }) { this.attachmentMessage = message; }
   private sequence = 0;
   private turn = 0;
   private turnId: string | null = null;
@@ -297,7 +301,11 @@ export class SessionLog {
           if (wake) {
             this.wake = undefined;
             if (wake !== "btw") this.record("widgets" in wake ? "widget_wake" : "event_wake", wake, agentId);
-          } else this.record("user_message", { excerpt: this.excerpt(publicText(withoutResumeNotice(event.message.content))) }, agentId);
+          } else {
+            const text = publicText(withoutResumeNotice(event.message.content));
+            const display = this.attachmentMessage?.prompt === text ? this.attachmentMessage.display : text;
+            this.record("user_message", { excerpt: this.excerpt(display) }, agentId);
+          }
         }
         if (event.type === "message_end" && event.message.role === "assistant") {
           const text = publicText(event.message.content);

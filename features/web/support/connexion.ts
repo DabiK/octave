@@ -36,7 +36,7 @@ export class EngineRelay {
   private fromPage(connection: Connection, message: string | Buffer): void {
     if (connection.cut) return;
     const command = parse(message);
-    if (command?.type === "send" && this.nextSend) {
+    if ((command?.type === "send" || command?.type === "send_files") && this.nextSend) {
       const fate = this.nextSend;
       this.nextSend = undefined;
       if (fate === "lost") { void this.close(connection); return; }
@@ -142,7 +142,7 @@ export function engineRelay(world: OctaveWorld): EngineRelay {
 
 /** Comme le vrai moteur, le faux enregistre chaque demande admise : la relecture du journal en garde la trace. */
 export function recordRequests(world: OctaveWorld): void {
-  const admit = ((id: string, prompt: string) => ({ duplicate: false, row: { key: id, prompt } })) as unknown as FakeSession["admit"];
+  const admit = ((id: string, prompt: string, lookupOnly = false) => lookupOnly ? undefined : { duplicate: false, row: { key: id, prompt } }) as unknown as FakeSession["admit"];
   world.engine.bind({ admit });
 }
 

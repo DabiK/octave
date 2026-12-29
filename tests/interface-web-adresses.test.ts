@@ -172,6 +172,11 @@ test("le premier message est réservé au moteur et au journal lancés, même ap
   assert.equal(takePending("m2", first), undefined);
   assert.equal(takePending("m2", second), "/btw question privée");
   assert.equal(takePending("m2", second), undefined);
+  const attachments = [{ name: "notes.txt", type: "text/plain", size: 1, data: "YQ==", digest: "test" }];
+  await launcher.open("/projet", { message: "Lis", attachments });
+  await launcher.open("/projet", { resume: second, restoreView: true });
+  assert.equal(saved.size, 0);
+  assert.deepEqual(takePending("m2", second), { text: "Lis", attachments });
   link = origin + "/?moteur=m2" + hash;
   await launcher.open("/projet");
   assert.deepEqual(calls.at(-1), [link, false]);

@@ -6,6 +6,7 @@ import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
 import { ModelPicker } from "../components/providers/ModelPicker.tsx";
 import { EFFORT_CHOICES, EffortSelect, effortLabel } from "../components/providers/Providers.tsx";
 import { ChevronDown, Folder, Prompt, Send } from "../components/content/icons.tsx";
+import { AttachButton, AttachmentList, useAttachments } from "../components/thread/Attachments.tsx";
 import { FolderChoice } from "./FolderChoice.tsx";
 
 /** Premiers messages proposés à qui n'a encore rien demandé : nom, ce qu'on y voit, message. */
@@ -35,6 +36,7 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
   const [menu, setMenu] = useState(false);
   const [typing, setTyping] = useState(false);
   const [busy, setBusy] = useState<"new" | "pick">();
+  const attachments = useAttachments(busy === "new");
   const [failure, setFailure] = useState<string>();
   const picker = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -76,9 +78,9 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
   };
   const submit = async () => {
     setMenu(false);
-    if (!folder.trim() || busy) return;
+    if (!folder.trim() || busy || !attachments.canSend(message)) return;
     setBusy("new"); setFailure(undefined);
-    try { await launcher.open(folder.trim(), { message, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }); }
+    try { await launcher.open(folder.trim(), { message, attachments: attachments.files, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }); }
     catch (cause) { setFailure(reason(cause, "Could not start session.")); }
     finally { setBusy(undefined); }
   };
@@ -141,12 +143,14 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
             </>
           )}
         </div>
-        <div class="composer home-input">
+        <div class={`composer home-input${attachments.dragging ? " dropping" : ""}`} {...attachments.dropZone}>
+          <AttachmentList selection={attachments} />
           <label class="sr-only" for="accueil-message">First message (optional)</label>
-          <textarea id="accueil-message" ref={input} rows={3} value={message} placeholder="What would you like to do?"
+          <textarea id="accueil-message" ref={input} onPaste={attachments.paste} rows={3} value={message} placeholder="What would you like to do?"
             onInput={event => setMessage(event.currentTarget.value)}
             onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(); } }} />
           <div class="composer-bar">
+            <AttachButton selection={attachments} />
             <div class="grow" />
             {settings ? (
               <>
@@ -160,7 +164,7 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
               <span class="meta" title="New session defaults">{shortModel(defaults.model)} · {effortLabel[defaults.effort] ?? defaults.effort}</span>
             )}
             <button class="round primary" type="submit" aria-label="New session" title={folder.trim() ? `New session in ${folder.trim()}` : "Choose a folder first"}
-              disabled={!folder.trim() || busy !== undefined}><Send /></button>
+              disabled={!folder.trim() || busy !== undefined || attachments.reading}><Send /></button>
           </div>
         </div>
         <div class="home-note sub" role={failure ? "alert" : "status"}>

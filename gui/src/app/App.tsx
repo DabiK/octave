@@ -354,7 +354,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                   {tip === 1 && state.cellCount > 0 && <Tip number={1} onEnd={endTips} onNext={() => { setTip(2); openView("variables", "main"); }} />}
                   {tip === 3 && <Tip number={3} onEnd={endTips} onNext={endTips} />}
                   <AgentCapsule key={sessionId} state={state} onOpen={() => openAgents()} />
-                  <Composer onBtw={() => openView("btw")} engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+                  <Composer key={sessionId} onBtw={() => openView("btw")} engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
                     takeDrafts={() => store.takeDrafts()} />
                 </Boundary>
               )}

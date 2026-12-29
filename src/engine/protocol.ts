@@ -1,3 +1,4 @@
+import { validAttachments, type Attachment } from "../attachments.ts";
 import { selector } from "../routing/config.ts";
 import { isSandboxProfile, type SandboxProfile } from "../child-sandbox.ts";
 import type { SandboxResult } from "../infra/gondolin-setup.ts";
@@ -27,7 +28,8 @@ export interface EngineBranches {
 
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
-export type EngineCommand = { type: "send" | "steer"; id: string; text: string } | { type: "interrupt"; id: string }
+export type EngineCommand = { type: "send" | "steer"; id: string; text: string }
+  | { type: "send_files"; id: string; text: string; attachments: Attachment[] } | { type: "interrupt"; id: string }
   | { type: "background"; id: string; agentId: string; cellId: string }
   | { type: "answer"; id: string; question: string; text: string }
   /** POC des widgets : événement `octave.emit` d'un widget, remis au Python du principal. */
@@ -104,6 +106,11 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if (value.type === "background" && typeof value.agentId === "string" && typeof value.cellId === "string")
     return { type: "background", id, agentId: value.agentId, cellId: value.cellId };
   if (value.type === "interrupt") return { type: "interrupt", id };
+  // A distinct command prevents older engines from accepting the text but silently dropping files.
+  if (value.type === "send_files" && typeof value.text === "string") {
+    if (!validAttachments(value.attachments)) return { type: "ack", id, ok: false, reason: "Invalid attachments. Select up to 8 files (12 MiB total)." };
+    return { type: "send_files", id, text: value.text, attachments: value.attachments };
+  }
   if ((value.type === "send" || value.type === "steer") && typeof value.text === "string") return { type: value.type, id, text: value.text };
   const fields = value as Record<string, unknown>, field = (name: string) => typeof fields[name] === "string" ? fields[name] as string : undefined;
   if (value.type === "widget_event" && typeof fields.widget === "string" && typeof fields.name === "string")

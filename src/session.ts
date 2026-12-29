@@ -4,6 +4,7 @@ import type { KernelLauncher } from "./ports/kernel.ts";
 import { localKernelRoot } from "./infra/local-kernel.ts";
 import { startAuthorizer } from "./infra/python-authorizer.ts";
 import { ForkWorkspace } from "./fork-workspace.ts";
+import type { Attachment } from "./attachments.ts";
 import { UserChannel } from "./user-channel.ts";
 import { WidgetBoard } from "./widgets.ts";
 import { Reminders } from "./reminders.ts";
@@ -556,10 +557,10 @@ export class AgentSession {
       maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const };
   }
 
-  admit(id: string, prompt: string, lookupOnly = false, source?: RequestSource) {
+  admit(id: string, prompt: string, lookupOnly = false, source?: RequestSource, bundleId?: string) {
     if (!this.options.resumeSave || !this.store || !this.saver) return;
     try {
-      return this.store.admit(id, prompt, this.settings(this.options.resumeSave.sessionId), this.saver.turns + 1, this.options.resume, lookupOnly, source);
+      return this.store.admit(id, prompt, this.settings(this.options.resumeSave.sessionId), this.saver.turns + 1, this.options.resume, lookupOnly, source, bundleId);
     } catch (error) {
       if (error instanceof AgentRunError) throw error;
       throw new AgentRunError("Could not save the request. Check disk space and permissions.");
@@ -659,7 +660,7 @@ export class AgentSession {
   }
 
   /** L'historique Pi et le namespace Python survivent tant que la session est utilisable. */
-  async runTurn(prompt: string, signal?: AbortSignal, admitted?: Receipt, source?: "btw" | { event: InboxEvent }): Promise<string> {
+  async runTurn(prompt: string, signal?: AbortSignal, admitted?: Receipt, source?: "btw" | { event: InboxEvent }, attachments?: Attachment[]): Promise<string> {
     const event = typeof source === "object" ? source.event : undefined;
     try {
       if (this.active) throw new AgentRunError("A request is already running.");
@@ -710,8 +711,14 @@ export class AgentSession {
         role: "user", timestamp: source ? 0 : Date.now(),
         content: this.resumeNotice ? [{ type: "text", text: this.resumeNotice + "\n\n" }, { type: "text", text: prompt }] : prompt,
       } : undefined;
-      try { answer = await runPrompt(this.agent, user ?? prompt, turn.completion); }
+      try {
+        if (attachments && this.model.input.includes("image")) await this.runtime.images.prepareUser(attachments);
+        signal?.throwIfAborted();
+        if (this.closed || turn.interrupted) throw new AgentRunError("Turn interrupted.");
+        answer = await runPrompt(this.agent, user ?? prompt, turn.completion);
+      }
       finally {
+        this.runtime.images.clearUser();
         this.user.clear();
         this.agent.clearSteeringQueue();
         // Tant qu'aucune réponse n'a abouti, l'avis sera rattaché à la prochaine tentative.

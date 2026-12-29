@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { WebSocket as WsClient } from "ws";
+import { prepareAttachment } from "../gui/attachments.ts";
 import { parseGuiArgs } from "../gui/server/launch.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { restoredDraft } from "../gui/src/lib/format.ts";
@@ -17,6 +18,7 @@ import { initialState, queueSteer, reduce, takeReturnedSteers } from "../gui/src
 import type { AppState } from "../gui/src/store/state.ts";
 import { createStore } from "../gui/src/store/store.ts";
 import { EngineHub } from "../src/engine/hub.ts";
+import { parseCommand } from "../src/engine/protocol.ts";
 import type { EngineCommand } from "../src/engine/protocol.ts";
 import { startEngineServer } from "../src/engine/server.ts";
 import { SessionLog } from "../src/session-log.ts";
@@ -870,4 +872,61 @@ test("le journal distingue la fin du tour de l'échec tardif d'une cellule en ar
     event(8, "cell_backgrounded", { cellId: "cell-1" })]);
   assert.equal(cell.status, "error");
   assert.equal(state.cellOrder.length, 1);
+});
+
+test("les pièces jointes suivent la file et distinguent les renvois sans remplir le stockage de l’onglet", timeout, async t => {
+  tabStorage(t);
+  const h = harness();
+  h.client.start();
+  const send = async (data: string) => h.client.send("lis", [await prepareAttachment("a", data)]);
+  const first = send("YWJj");
+  await until(() => h.client.queued, t.signal);
+  goLive(h.last());
+  const firstFrame = h.last().sent[0]!;
+  assert.deepEqual(firstFrame.attachments, [{ name: "a", data: "YWJj" }]);
+  assert.ok(!sessionStorage.getItem("octave:envois:s1")?.includes("YWJj"));
+  h.advance(10000);
+  assert.equal((await first).ok, false);
+  const other = send("ZA==");
+  await until(() => h.last().sent.length === 2, t.signal);
+  const id = h.last().sent[1]!.id;
+  assert.notEqual(id, firstFrame.id);
+  h.last().frame({ type: "ack", id, ok: true });
+  assert.ok((await other).ok);
+  void send("YWJj");
+  await until(() => h.last().sent.length === 3, t.signal);
+  assert.equal(h.last().sent[2]!.id, firstFrame.id);
+  h.client.close();
+});
+
+test("le moteur refuse une pièce jointe invalide sans accepter le message seul", () => {
+  const file = { name: "note.txt", data: "YWJj" };
+  for (const attachments of [[], Array(9).fill(file), [{ ...file, data: "bad!" }], [{ ...file, name: "../note" }],
+    [{ ...file, name: "..\\note" }], [{ ...file, name: "a\nb" }], [file, { ...file, data: "A".repeat(16 * 1024 * 1024) }]]) {
+    const response = parseCommand(JSON.stringify({ type: "send_files", id: "m", text: "lis", attachments }));
+    assert.ok(response.type === "ack" && !response.ok);
+  }
+});
+
+test("la relecture confirme aussi un renvoi avec pièces jointes dès le clic hors ligne", timeout, async t => {
+  const h = harness();
+  h.client.start();
+  goLive(h.last());
+  const files = [await prepareAttachment("a.txt", "YWJj")];
+  const first = h.client.send("lis", files);
+  await until(() => h.last().sent.length > 0, t.signal);
+  const requestId = h.last().sent[0]!.id;
+  h.advance(10000);
+  assert.equal((await first).ok, false);
+  h.last().close();
+  const retry = h.client.send("lis", files);
+  assert.ok(h.client.queued);
+  h.advance(500);
+  h.last().open();
+  h.last().frame(hello());
+  h.last().frame(event(1, "request_accepted", { requestId }));
+  h.last().frame({ type: "live", seq: 1 });
+  assert.deepEqual(await retry, { ok: true });
+  assert.deepEqual(h.last().sent, []);
+  h.client.close();
 });

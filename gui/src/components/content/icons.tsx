@@ -17,6 +17,7 @@ export const Book = () => <Icon size={16}><path d="M12 6.5C10 5 7 4.5 3 5v14c4-.
 export const Branch = () => <Icon size={16}><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="8" r="2" /><path d="M6 7v10M18 10c0 4-6 3-6 7" /></Icon>;
 export const Warning = ({ size = 16 }: { size?: number }) => <Icon size={size}><path d="M12 4l9 16H3zM12 10v4M12 17h.01" /></Icon>;
 export const Stop = () => <Icon><rect x="7" y="7" width="10" height="10" rx="1.5" /></Icon>;
+export const Paperclip = () => <Icon size={17}><path d="m20.5 11.5-8.8 8.8a6 6 0 0 1-8.5-8.5l9.5-9.5a4 4 0 0 1 5.7 5.7l-9.5 9.5a2 2 0 0 1-2.8-2.8l8.8-8.8" /></Icon>;
 export const Send = () => <Icon size={16}><path d="M12 19V5M6 11l6-6 6 6" /></Icon>;
 export const Search = () => <Icon><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></Icon>;
 export const Star = () => <Icon><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" /></Icon>;

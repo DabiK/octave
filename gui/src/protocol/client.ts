@@ -1,6 +1,7 @@
 // Client du protocole moteur, sans interface : connexion, reprise par `since`, file d'envoi et accusés.
 // Il ne lit ni n'écrit aucun état d'affichage. Socket, horloge et minuteries sont injectables pour les tests.
 import { ENGINE_PROTOCOL, SCHEMA_VERSION, parseFrame } from "./frames.ts";
+import type { Attachment, PreparedAttachment } from "../../attachments.ts";
 import type { Command, ControlRequest, Frame } from "./frames.ts";
 
 export interface SocketLike {
@@ -43,6 +44,7 @@ export const LOST = "Connection lost before acknowledgment.";
 export const UNCONFIRMED = "The engine did not confirm delivery. Check the thread before sending again.";
 export const CANCELLED = "Send cancelled.";
 
+interface Draft { text: string; key: string; attachments?: Attachment[] }
 interface Pending { command: Command; resolve(outcome: Outcome): void; timer: unknown }
 interface Unconfirmed { id: string; resolve(outcome: Outcome): void; seen: boolean }
 
@@ -54,7 +56,7 @@ export interface EngineClient {
   readonly queued: boolean;
   start(): void;
   /** Lance un tour. Hors ligne, le message attend la reconnexion (un seul à la fois). */
-  send(text: string): Promise<Outcome>;
+  send(text: string, attachments?: PreparedAttachment[]): Promise<Outcome>;
   steer(text: string): Promise<Outcome>;
   answer(question: string, text: string): Promise<Outcome>;
   /** POC des widgets : événement `octave.emit`, remis au Python du principal. `gesture` : il suit un geste dans le cadre. */
@@ -83,7 +85,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let sessionId: string | undefined, greeted = false, started = false, finished = false;
   const results = new Set<string>();
   const pending = new Map<string, Pending>();
-  let queued: { text: string; resolve(outcome: Outcome): void } | undefined;
+  let queued: Draft & { resolve(outcome: Outcome): void } | undefined;
   let unconfirmed: Unconfirmed[] = [];
   // Même onglet après rechargement ou reprise. Le brouillon incertain ne part que sur envoi explicite.
   const drafts = new Map<string, Map<string, string>>();
@@ -154,7 +156,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       clearTimer(entry.timer);
       pending.delete(id);
       // Un envoi sans accusé a peut-être lancé un tour : la relecture le dira. Les autres commandes n'ont de sens que sur l'instant.
-      if (entry.command.type === "send") unconfirmed.push({ id: entry.command.id, resolve: entry.resolve, seen: false });
+      if (entry.command.type === "send" || entry.command.type === "send_files") unconfirmed.push({ id: entry.command.id, resolve: entry.resolve, seen: false });
       else entry.resolve({ ok: false, reason: LOST, uncertain: true });
     }
     attempt++;
@@ -189,6 +191,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (sessionId !== undefined && sessionId !== frame.sessionId) {
         // Le curseur envoyé appartenait à l'ancienne session : on repart de zéro sur une connexion neuve.
         sessionId = frame.sessionId;
+        if (queued?.attachments) {
+          queued.resolve({ ok: false, reason: "Session changed. Attachments were not sent." });
+          queued = undefined;
+        }
         lineageId = undefined;
         seq = 0;
         results.clear();
@@ -222,7 +228,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           if (match) match.seen = true;
           if (typeof id === "string") {
             const entry = pending.get(id);
-            if (entry?.command.type === "send") {
+            if (entry?.command.type === "send" || entry?.command.type === "send_files") {
               clearTimer(entry.timer);
               pending.delete(id);
               entry.resolve({ ok: true });
@@ -233,7 +239,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
               items.delete(text);
               save();
               // Remis en file faute de confirmation, il vient de l'avoir : le laisser partir lancerait un second tour.
-              if (!match && queued?.text === text) { queued.resolve({ ok: true }); queued = undefined; }
+              if (!match && queued?.key === text) { queued.resolve({ ok: true }); queued = undefined; }
             }
           }
         }
@@ -288,15 +294,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }, timeout) };
     pending.set(command.id, entry);
   }
-  function submit(text: string, resolve: (outcome: Outcome) => void) {
+  function submit({ text, key, attachments }: Draft, resolve: (outcome: Outcome) => void) {
     const { items, save } = draftsFor(lineageId ?? sessionId!);
-    const id = items.get(text) ?? crypto.randomUUID();
+    const id = items.get(key) ?? crypto.randomUUID();
     if (pending.has(id)) { resolve({ ok: false, reason: "Sending." }); return; }
-    items.set(text, id);
+    items.set(key, id);
     save();
-    transmit({ type: "send", id, text }, outcome => {
-      if (items.get(text) === id && outcome.ok) {
-        items.delete(text);
+    transmit(attachments ? { type: "send_files", id, text, attachments } : { type: "send", id, text }, outcome => {
+      if (items.get(key) === id && outcome.ok) {
+        items.delete(key);
         save();
       }
       resolve(outcome);
@@ -307,7 +313,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const next = queued;
     if (!next || status.phase !== "live") return;
     queued = undefined;
-    submit(next.text, next.resolve);
+    submit(next, next.resolve);
   }
   function immediate(build: (id: string) => Command): Promise<Outcome> {
     if (finished || status.phase !== "live") return Promise.resolve({ ok: false, reason: OFFLINE });
@@ -323,11 +329,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       started = true;
       connect();
     },
-    send(text) {
+    send(text, attachments) {
+      // Match the ordered bundle without putting file names or bytes in sessionStorage.
+      const key = attachments?.length ? "\0files:" + JSON.stringify([text, ...attachments.map(file => file.digest)])
+        : text.startsWith("\0") ? "\0" + text : text;
+      const draft: Draft = { text, key };
+      if (attachments?.length) draft.attachments = attachments.map(({ name, data }) => ({ name, data }));
       if (finished || status.phase === "stopped") return Promise.resolve({ ok: false, reason: OFFLINE });
-      if (status.phase === "live") return new Promise(resolve => submit(text, resolve));
+      if (status.phase === "live") return new Promise(resolve => submit(draft, resolve));
       if (queued) return Promise.resolve({ ok: false, reason: "A message is already waiting for reconnection." });
-      return new Promise(resolve => { queued = { text, resolve }; });
+      return new Promise(resolve => { queued = { ...draft, resolve }; });
     },
     steer: text => immediate(id => ({ type: "steer", id, text })),
     answer: (question, text) => immediate(id => ({ type: "answer", id, question, text })),

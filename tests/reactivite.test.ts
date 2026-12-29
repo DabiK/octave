@@ -11,6 +11,8 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createModelAccess } from "../src/models.ts";
+import { EngineHub } from "../src/engine/hub.ts";
+import { SessionLog } from "../src/session-log.ts";
 import { AgentSession } from "../src/session.ts";
 
 const catalog = createModelAccess({ OPENAI_API_KEY: "test" });
@@ -526,4 +528,55 @@ test("un worker attend son calcul synchrone passé en arrière-plan sans relance
   assert.ok(accepted);
   assert.equal(step, 5);
   for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
+});
+
+test("Les pièces jointes sont lisibles par Python, les pixels ne vont qu'au premier appel du modèle", async t => {
+  const root = folder(t), log = new SessionLog({ root, model: selector, mode: "chat", environment: {} });
+  const traces: unknown[] = [], images: string[][] = [], frames: string[] = [];
+  const stream: StreamFn = (model, context) => {
+    images.push(context.messages.flatMap(m => m.role === "user" && Array.isArray(m.content)
+      ? m.content.flatMap(block => block.type === "image" ? [block.mimeType] : []) : []));
+    return reply(model, images.length === 1 ? "print('ok')" : undefined);
+  };
+  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { cwd: root,
+    resumeSave: { directory: log.directory, sessionId: log.identity.sessionId }, onAgent: log.onAgent, onTrace: e => traces.push(e) });
+  const hub = new EngineHub(session, log), peer = { send(json: string) { frames.push(json); }, close() {}, buffered() { return 0; } };
+  try {
+    hub.attach(peer);
+    const data = readFileSync("assets/octave-logo.png").toString("base64");
+    const files = [{ name: "logo.png", data }, { name: "notes.txt", data: "YWJj" }];
+    const send = (attachments = files) => hub.handle(peer, JSON.stringify({ type: "send_files", id: log.identity.sessionId, text: "Compare", attachments }));
+    send();
+    await hub.waitForTurn();
+    assert.deepEqual(images, [["image/png"], []]);
+    const history = session.agent.state.messages;
+    const content = history.find(m => m.role === "user")?.content;
+    const prompt = typeof content === "string" ? content : content?.[0]?.type === "text" ? content[0].text : "";
+    const path = JSON.parse(prompt.split("Attachment directory: ").at(-1)!);
+    const result = await session.runtime.execute(`from pathlib import Path\nprint((Path(${JSON.stringify(path)}) / '2-notes.txt').read_text())`);
+    assert.equal(result.stdout.trim(), "abc");
+    assert.equal(readFileSync(join(path, "1-logo.png")).toString("base64"), data);
+    send();
+    await hub.waitForTurn();
+    assert.equal(images.length, 2);
+    assert.equal(JSON.parse(frames.at(-1)!).type, "result");
+    send([{ name: "notes.txt", data: "ZA==" }]);
+    assert.equal(JSON.parse(frames.at(-1)!).ok, false);
+    const events = readFileSync(log.path, "utf8");
+    assert.match(events, /notes\.txt/);
+    assert.ok(!events.includes(path));
+    assert.ok(!JSON.stringify([traces, history, frames, events]).includes(data.slice(0, 100)));
+  } finally { hub.close("Fin"); await session.close(); log.finish("finished"); }
+});
+
+test("interrompre la préparation des pièces jointes empêche tout appel au modèle", async t => {
+  let calls = 0;
+  const stream: StreamFn = model => { calls++; return reply(model); };
+  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { cwd: folder(t) });
+  try {
+    t.mock.method(session.runtime.images, "prepareUser", async () => { session.interrupt(); });
+    const run = session.runTurn("Regarde", undefined, undefined, undefined, [{ name: "a.png", data: "YQ==" }]);
+    await assert.rejects(run, /interrupted/);
+    assert.equal(calls, 0);
+  } finally { await session.close(); }
 });

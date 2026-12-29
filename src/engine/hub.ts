@@ -1,3 +1,4 @@
+import { bundleId, saveAttachments, type Attachment } from "../attachments.ts";
 import type { BtwFork } from "../btw.ts";
 import type { BtwItem } from "./protocol.ts";
 import { MAX_CELL_CHARS } from "../python-runtime.ts";
@@ -59,7 +60,7 @@ export class EngineHub {
   private unavailableReason?: string;
   private readonly relay: EngineLiveRelay;
   private pending?: Promise<void>;
-  private command?: { id: string; text: string; receipt?: Receipt };
+  private command?: { id: string; text: string; bundle?: string; attachments?: Attachment[]; receipt?: Receipt };
   private turnId?: string;
   /** Présent tant qu'un tour demandé attend la fin d'une inspection : la session ne le connaît pas encore, l'arrêt passe par ici. */
   private waiting?: AbortController;
@@ -577,7 +578,7 @@ export class EngineHub {
       }
       return;
     }
-    if (command.type !== "send" && command.type !== "steer" && command.type !== "answer" && command.type !== "interrupt") { this.controlCommand(peer, command as EngineControlCommand); return; }
+    if (command.type !== "send" && command.type !== "send_files" && command.type !== "steer" && command.type !== "answer" && command.type !== "interrupt") { this.controlCommand(peer, command as EngineControlCommand); return; }
     const { id } = command;
     if (command.type === "interrupt") {
       const pending = this.pending;
@@ -614,7 +615,9 @@ export class EngineHub {
     }
     // Les compteurs des anciens clients ne sont uniques que sur leur propre connexion.
     const requestId = SESSION_ID_PATTERN.test(id) ? id : `${this.peers.get(peer)?.generation}/${id}`;
-    if (this.pending && this.command?.id === requestId && this.command.text === command.text) {
+    const attachments = command.type === "send_files" ? command.attachments : undefined;
+    const bundle = attachments && bundleId(command.text, attachments);
+    if (this.pending && this.command?.id === requestId && this.command.text === command.text && this.command.bundle === bundle) {
       this.send(peer, { type: "ack", id, ok: true });
       return;
     }
@@ -622,8 +625,16 @@ export class EngineHub {
       : this.pending ? "A request is already in progress." : undefined;
     if (reason || !session) { this.send(peer, { type: "ack", id, ok: false, reason: reason ?? "Session closed." }); return; }
     let admission: ReturnType<AgentSession["admit"]>;
-    try { admission = session.admit?.(requestId, command.text, !!this.unavailableReason); }
-    catch (error) {
+    let saved: ReturnType<typeof saveAttachments> | undefined;
+    try {
+      // Look up an earlier receipt first, even after a restart. Never acknowledge before saving the files.
+      admission = session.admit?.(requestId, command.text, !!this.unavailableReason || !!attachments, undefined, bundle);
+      if (attachments && !admission && !this.unavailableReason) {
+        saved = saveAttachments(this.log.directory, command.text, attachments);
+        admission = session.admit?.(requestId, saved.prompt, false, undefined, bundle);
+      }
+    } catch (error) {
+      saved?.discard();
       this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Request not recorded." });
       return;
     }
@@ -638,9 +649,10 @@ export class EngineHub {
       this.send(peer, { type: "ack", id, ok: false, reason: this.unavailableReason });
       return;
     }
-    this.command = { id: requestId, text: command.text, receipt: admission?.row };
+    if (saved) this.log.markAttachments({ prompt: saved.prompt, display: saved.display });
+    this.command = { id: requestId, text: command.text, bundle, attachments, receipt: admission?.row };
     if (admission) this.log.accept(id);
-    this.startTurn(session, command.text, admission?.row);
+    this.startTurn(session, saved?.prompt ?? command.text, admission?.row);
     this.send(peer, { type: "ack", id, ok: true });
   }
 
@@ -718,7 +730,7 @@ export class EngineHub {
     const mark = event ? { events: [{ id: event.id, source: event.source }] } : wake === "btw" ? wake : widgets;
     if (mark) this.log.markWake(mark);
     try {
-      const answer = await session.runTurn(text, signal, receipt, wake === "btw" || typeof wake === "object" && "event" in wake ? wake : undefined);
+      const answer = await session.runTurn(text, signal, receipt, wake === "btw" || typeof wake === "object" && "event" in wake ? wake : undefined, this.command?.attachments);
       const task = session.result && wireCopy(session.result, value => this.log.mask(value)) as TaskResult;
       result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer), ...(task ? { task } : {}) };
     } catch (error) {
@@ -730,6 +742,7 @@ export class EngineHub {
       result = { type: "result", turnId, ok: false, reason: this.log.mask(reason) };
     } finally {
       if (mark) this.log.markWake(undefined);
+      if (this.command?.attachments) this.log.markAttachments();
     }
     const seq = this.log.lastSeq;
     const previous = this.results.get(seq);

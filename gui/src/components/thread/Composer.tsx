@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { takePending } from "../../protocol/launcher.ts";
+import type { FirstMessage } from "../../protocol/launcher.ts";
+import { AttachButton, AttachmentList, useAttachments } from "./Attachments.tsx";
 import { CANCELLED } from "../../protocol/client.ts";
 import type { ConnectionStatus, EngineClient } from "../../protocol/client.ts";
 import { useDraft } from "../../hooks/index.ts";
@@ -28,6 +30,7 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
   const [panel, setPanel] = useState<"context" | "provider">();
   const live = connection.phase === "live", turn = session?.activity === "turn", closed = session?.activity === "closed";
   const stopped = connection.phase === "stopped";
+  const attachments = useAttachments(!!waiting || closed || stopped, session?.id);
   const settings = state.settings, changing = useRequest(client);
   const text = draft.value;
   const input = useRef<HTMLTextAreaElement>(null);
@@ -39,7 +42,7 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
   // sans effet différé qui rouvrirait la liste après un Échap rapide.
   const [chosen, setChosen] = useState({ text, index: 0 });
   const [dismissed, setDismissed] = useState<string>();
-  const suggestions = closed || stopped || dismissed === text ? [] : suggestCommands(text);
+  const suggestions = closed || stopped || attachments.files.length || attachments.reading || dismissed === text ? [] : suggestCommands(text);
   const highlighted = suggestions[Math.min(chosen.text === text ? chosen.index : 0, suggestions.length - 1)];
   // Une information liée au tour ne survit pas à ce tour ; un refus reste jusqu'au prochain envoi.
   useEffect(() => { setNotice(current => current?.bad ? current : undefined); }, [session?.activity]);
@@ -128,28 +131,32 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
   };
 
   /** `first` : premier message de l'accueil. `raw` : envoyer la saisie telle quelle, même si elle commence par « / ». */
-  const submit = (first?: string, raw = false) => {
-    const message = first ?? text.trim();
-    if (!message || waiting || closed || stopped) return;
+  const submit = (first?: FirstMessage, raw = false) => {
+    const message = typeof first === "object" ? first.text : first ?? text.trim();
+    const files = typeof first === "object" ? first.attachments : attachments.files;
+    if ((!message && !files.length) || !attachments.canSend(message, live && turn)) return;
     // Une commande, tapée ou venue de l'accueil, ne part jamais à l'agent : ni message, ni réorientation, ni attente hors ligne.
     if (!raw && command(message, first !== undefined)) return;
     const mode = live ? (turn ? "steer" : "send") : "queued";
     setNotice(undefined);
     setWaiting(mode);
-    if (!first) draft.show("");
-    void (mode === "steer" ? client.steer(message) : client.send(message)).then(outcome => {
+    if (first === undefined) draft.show("");
+    // Garder les fichiers jusqu'à l'accusé de réception : un refus ou « Edit » les rend avec le texte.
+    if (typeof first === "object") attachments.replace(files);
+    void (mode === "steer" ? client.steer(message) : client.send(message, files)).then(outcome => {
       setWaiting(undefined);
       if (outcome.ok) {
-        if (!first) draft.forget();
+        if (first === undefined) draft.forget();
+        if (files.length) attachments.replace([]);
         if (mode === "steer") onSteered?.(message);
         return;
       }
-      draft.restore(message);
+      if (message) draft.restore(message);
       if (outcome.reason !== CANCELLED) setNotice({ text: `${outcome.reason} Your message is back in the composer.`, bad: true });
     });
   };
   // Le premier message de l'accueil suit le même traitement des refus qu'un envoi depuis le fil.
-  const ready = live && session?.activity === "idle" && settings?.available === true && !waiting;
+  const ready = live && session?.activity === "idle" && settings?.available === true && !waiting && !attachments.reading && !attachments.files.length;
   useEffect(() => {
     if (!ready || !session) return;
     const pending = takePending(engine, session.id);
@@ -163,7 +170,8 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
   if (waiting === "queued") return (
     <section class="composer-wrap" aria-label="Composer">
       <div class="composer held">
-        <span class="grow-wide">Your message is saved as a draft and will be sent when you reconnect.</span>
+        <span class="grow-wide">{attachments.files.length ? "Attachments are held in this tab until you reconnect."
+          : "Your message is saved as a draft and will be sent when you reconnect."}</span>
         <button class="btn" onClick={() => client.unqueue()}>Edit</button>
         <span class="chip static warn-text">Offline</span>
       </div>
@@ -202,9 +210,10 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
           ))}
         </ul>
       )}
-      <div class="composer">
+      <div class={`composer${attachments.dragging ? " dropping" : ""}`} {...attachments.dropZone}>
+        <AttachmentList selection={attachments} />
         <label class="sr-only" for="message">Message</label>
-        <textarea id="message" ref={input} rows={2} value={text} placeholder={placeholder} disabled={closed || stopped}
+        <textarea id="message" ref={input} onPaste={attachments.paste} rows={2} value={text} placeholder={placeholder} disabled={closed || stopped}
           aria-autocomplete="list" aria-controls={highlighted ? "commandes" : undefined} aria-activedescendant={highlighted ? `commande-${highlighted.name}` : undefined}
           onInput={event => { latest.current = event.currentTarget.value; setDismissed(undefined); draft.set(event.currentTarget.value); }}
           onKeyDown={event => {
@@ -222,6 +231,7 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
             if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
           }} />
         <div class="composer-bar">
+          <AttachButton selection={attachments} />
           {settings ? (
             <>
               <ModelPicker id="saisie-modele" label="Session model" value={settings.model} settings={settings} client={client} disabled={!live || turn || changing.busy}
@@ -241,7 +251,7 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
           <ProviderGauge state={state} client={client} live={live} shown={panel === "provider"} setShown={shown => setPanel(shown ? "provider" : undefined)} />
           <button class="round" aria-label="Stop turn" title="Stop turn" disabled={!live || !turn} onClick={stop}><Stop /></button>
           <button class="round primary" aria-label={turn && live ? "Steer" : "Send"} title={turn && live ? "Steer turn" : "Send"}
-            disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={() => submit()}><Send /></button>
+            disabled={(!text.trim() && !attachments.files.length) || attachments.locked} onClick={() => submit()}><Send /></button>
         </div>
       </div>
     </section>
