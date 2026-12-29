@@ -30,8 +30,8 @@ test("une première tentative compte, même ratée ; un refus de quota ou un dé
 
 test("un essai fini sur une coupure se rejoue ; s'il a repris seul ou fermé l'appel lui-même, il compte", () => {
   const ok = { status: 200, end: "completed" }, cut = { status: 0, end: "relay_failure" };
-  for (const last of [cut, { status: 503 }, { status: 200 }]) assert.equal(endsOnCut([ok, last]), true, JSON.stringify(last));
-  for (const calls of [[], [ok], [cut, ok], [ok, { status: 0, end: "client_closed" }], [ok, { status: 400 }]]) assert.equal(endsOnCut(calls), false, JSON.stringify(calls));
+  for (const last of [cut, { status: 503 }, { status: 200 }, { status: 200, end: "failed:server_error" }, { status: 200, end: "error:" }]) assert.equal(endsOnCut([ok, last]), true, JSON.stringify(last));
+  for (const calls of [[], [ok], [cut, ok], [ok, { status: 0, end: "client_closed" }], [ok, { status: 400 }], [ok, { status: 200, end: "failed:context_length_exceeded" }], [ok, { status: 200, end: "incomplete" }]]) assert.equal(endsOnCut(calls), false, JSON.stringify(calls));
   assert.deepEqual((["valid", "ungraded", "no-call", "quota", "cut"] as const).map(result => replay(result, 1, 1)), ["no", "no", "now", "later", "later"]);
   assert.equal(replay("no-call", 2, 2), "no");
   assert.deepEqual([replay("cut", 3, 0), replay("cut", 4, 0), replay("quota", 4, 0)], ["later", "no", "no"]);

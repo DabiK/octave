@@ -31,10 +31,11 @@ export function makePlan(models: readonly string[] = MODELS, tasks: readonly str
   }));
 }
 
-/** Le dernier appel n'a pas eu de réponse complète, par la faute du réseau ou du fournisseur. Un outil qui ferme lui-même l'appel n'est pas coupé. */
+/** Le dernier appel n'a pas eu de réponse complète, par la faute du réseau ou du fournisseur.
+ * Un outil qui ferme lui-même l'appel, ou dont la requête est refusée pour son contenu, n'est pas coupé. */
 export function endsOnCut(calls: readonly Pick<CallRow, "status" | "end">[]): boolean {
   const last = calls.at(-1);
-  return !!last && (last.end === "relay_failure" || last.status >= 500 || (last.status === 200 && !last.end));
+  return !!last && (last.end === "relay_failure" || last.status >= 500 || (last.status === 200 && (!last.end || /^(?:failed|error):(?:$|server_|rate_limit|slow_down|overloaded)/.test(last.end))));
 }
 
 export type Verdict = "valid" | "no-call" | "quota" | "cut" | "ungraded";

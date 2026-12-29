@@ -64,8 +64,8 @@ export function report(runs: readonly RunRow[], calls: readonly CallRow[]): stri
   }
   if (shared.length) {
     const of = (tool: Tool, model?: string) => shared.filter(row => row.tool === tool && (!model || row.model === model));
-    text.push("### Ensemble des tâches communes", table(["", "Appels", "Coût API", "Coût si tout jeton neuf est écrit en cache", "Jetons neufs"], TOOLS.map(tool =>
-      [tool, add(of(tool), row => row.calls), dollars(add(of(tool), row => row.usd)), dollars(add(of(tool), row => row.written)), `${(add(of(tool), row => row.fresh) / 1e6).toFixed(2)} M`])));
+    text.push("### Ensemble des tâches communes", table(["", "Réussites", "Appels", "Coût API", "Coût si tout jeton neuf est écrit en cache", "Jetons lus", "Jetons neufs"], TOOLS.map(tool =>
+      [tool, `${of(tool).filter(row => row.reward === 1).length}/${of(tool).length}`, add(of(tool), row => row.calls), dollars(add(of(tool), row => row.usd)), dollars(add(of(tool), row => row.written)), `${(add(of(tool), row => row.input) / 1e6).toFixed(1)} M`, `${(add(of(tool), row => row.fresh) / 1e6).toFixed(2)} M`])));
     text.push(table(["Rapport par tâche", "Coût", "Temps", "Jetons lus", "Coût plus bas"], TOOLS.filter(tool => tool !== "octave").map(tool => {
       const pairs = of("octave").map(own => ({ own, other: shared.find(row => row.tool === tool && row.model === own.model && row.task === own.task)! }));
       const compare = (pick: (row: Measured) => number) => ratio(pairs.map(({ own, other }) => ({ task: own.task, own: pick(own), other: pick(other) })));
@@ -78,7 +78,7 @@ export function report(runs: readonly RunRow[], calls: readonly CallRow[]): stri
       const first = own.filter(row => shared.every(other => other.model !== row.model || other.task !== row.task || other.startedAt >= row.startedAt)).length;
       return [tool, minutes(wait), minutes(add(own, row => row.seconds) - wait), `${(add(own, row => row.gaps) / Math.max(1, add(own, row => row.between))).toFixed(1)} s`, `${(100 * mean(overlap)).toFixed(0)} %`, `${first}/${own.length}`];
     })));
-    const thousands = (values: number[]) => `${(median(values) / 1e3).toFixed(0)} k`;
+    const thousands = (values: number[]) => `${(median(values) / 1e3).toFixed(1)} k`;
     // Le premier appel d'OpenCode sert au titre de la session : il ne dit rien de son contexte de départ.
     text.push(table(["Contexte médian", "", "Premier appel", "Au plus haut"], models.flatMap(model => TOOLS.filter(tool => of(tool, model).length).map(tool =>
       [model, tool, thousands(of(tool, model).map(row => row.first)), thousands(of(tool, model).map(row => row.peak))]))));
