@@ -115,6 +115,12 @@ export class Memory {
     return this.store.all<FactRow>("SELECT * FROM facts WHERE status = 'active' AND subject = ?", subject).find(row => fold(row.text) === wanted);
   }
 
+  /** Le même fait, retiré depuis `at`. */
+  removed(text: string, at: string): boolean {
+    const bare = (text: string) => fold(text).replace(/[\s.!…]+$/u, ""), wanted = bare(text);
+    return this.store.all<FactRow>("SELECT * FROM facts WHERE status = 'forgotten' AND valid_to >= ?", at).some(row => bare(row.text) === wanted);
+  }
+
   insert(fact: { text: string; subject: string; kind: FactKind; mergedFrom?: string[] }, origin: Origin): FactRow {
     const id = shortId("f"), at = this.store.iso();
     this.store.insert("facts", { id, text: fact.text, subject: fact.subject, kind: fact.kind, trust: origin.trust, author: origin.author, created_at: at, valid_from: at,
