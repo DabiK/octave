@@ -31,12 +31,24 @@ test("le résumé sépare l'attente du modèle, les écritures de cache et le co
   // 20 s d'attente sur 120 s ; 3 s entre la fin du premier appel et le début du second.
   assert.match(line(text, "| octave | 0.3 min"), /\| 0\.3 min \| 1\.7 min \| 3\.0 s \|/);
   // Tous les jetons neufs comptés comme écrits en cache : 0,20 $ devient 0,25 $.
-  assert.match(line(text, "| octave | 2 |"), /\| 0\.20 \$ \| 0\.25 \$ \| 0\.10 M \|/);
-  assert.match(line(text, "| gpt-6.2-sol | octave"), /\| 40 k \| 60 k \|/);
+  assert.match(line(text, "| octave | 1/1 | 2 |"), /\| 0\.20 \$ \| 0\.25 \$ \| 0\.1 M \| 0\.10 M \|/);
+  assert.match(line(text, "| gpt-6.2-sol | octave"), /\| 40\.0 k \| 60\.0 k \|/);
 });
 
 test("un essai à rejouer reste hors des tableaux", () => {
   const text = report([run("octave", { verdict: "cut" }), run("codex"), run("opencode")], [call("octave", 12, 1), call("codex", 12, 1), call("opencode", 12, 1)]);
   assert.match(text, /0 tâches communes/);
   assert.match(text, /Essais écartés : 1\./);
+});
+
+test("le résumé donne l'intervalle entre tâches, le temps partagé et l'ordre de passage", () => {
+  const kea = [run("octave"), run("codex", { startedAt: at(40) }), run("opencode", { startedAt: at(200) })];
+  const etree = (["octave", "codex", "opencode"] as const).map((tool, index) => run(tool, { task: "etree-xml-diff-patch", id: `${tool}-2`, startedAt: at(1_000 - index * 200) }));
+  const costs: [string, number, number][] = [["octave", 12, 100_000], ["codex", 42, 200_000], ["opencode", 202, 100_000], ["octave-2", 1_002, 200_000], ["codex-2", 802, 100_000], ["opencode-2", 602, 200_000]];
+  const text = report([...kea, ...etree], costs.map(([id, second, input]) => call(id, second, input)));
+  // Moitié prix sur une tâche, double sur l'autre : la moyenne est neutre et l'intervalle couvre les deux.
+  assert.match(line(text, "| octave / codex"), /^\| octave \/ codex \| × 1\.00 \(0\.50 à 2\.00\) .*\| 1\/2 \|$/);
+  // Sur `kea`, Octave et Codex partagent 30 de leurs 60 secondes ; sur `etree`, aucun recouvrement.
+  assert.match(line(text, "| octave | 0.3 min"), /\| 25 % \| 1\/2 \|$/);
+  assert.match(line(text, "| opencode | 0.3 min"), /\| 0 % \| 1\/2 \|$/);
 });
