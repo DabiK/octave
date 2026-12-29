@@ -1,6 +1,12 @@
 # TUI Octave — conversation et inspection
 
-`npm run chatgpt` ouvre une session ChatGPT sans clé API. La première connexion se fait avec `/login openai`. Le lancement général `npm run chat` ouvre la conversation persistante avec le Principal. Le fournisseur,
+`octave`, lancé depuis un projet, retrouve la dernière session encore ouverte de ce dossier qu’aucune autre fenêtre
+n’affiche, sinon en commence une. Les sessions vivent dans le
+[service d’arrière-plan](app-bureau.md#service-darrière-plan), le même que celui de l’app : elles continuent quand
+l’écran se ferme, et se retrouvent [d’un côté comme de l’autre](#sessions).
+
+Le reste de cette page vaut aussi pour le chat local, qui garde son moteur dans son propre processus et s’arrête avec
+lui. `npm run chatgpt` ouvre une session ChatGPT sans clé API. La première connexion se fait avec `/login openai`. Le lancement général `npm run chat` ouvre la conversation persistante avec le Principal. Le fournisseur,
 le modèle et l’effort peuvent être réglés au repos avec les commandes ci-dessous.
 Le mode one-shot et l’entrée pipée restent disponibles.
 
@@ -21,6 +27,30 @@ rétablit le modèle, l’effort, `--subagents` et `--max-depth`, avec priorité
 la valeur sauvegardée. `/model` et `/effort` mettent à jour le point de reprise
 disponible, même après le dernier tour. `/new` ouvre une autre conversation et
 l’ancienne sauvegarde reste disponible.
+
+## Sessions
+
+| Commande | Effet |
+| :--- | :--- |
+| `/sessions` | Liste les sessions récentes et toutes celles qui sont ouvertes, app comprise. Tapez pour filtrer, **Entrée** ouvre. |
+| **Tab** dans la liste | Renomme, ferme, archive ou met à la corbeille la session choisie |
+| `/new` · `/new ../site` | Nouvelle session dans ce dossier, ou dans un autre |
+| `octave --resume ID` | Reprend une session dès le lancement ; sans identifiant, la dernière du dossier |
+| `/exit` · **Ctrl+D** | Quitte l’écran, la session continue |
+
+Chaque ligne dit si la session travaille (`running`), attend (`open`) ou est sauvegardée. **Archive and Trash**, en bas
+de la liste, montre les sessions rangées et les restaure. Passer d’une session à l’autre n’interrompt rien : un tour
+continue et un message commencé attend votre retour. Si vous partez avant, le terminal le rend sous « Not sent »,
+ou « Not confirmed » s’il était parti sans que le moteur le confirme. Une
+session créée ici où rien n’a été dit se ferme quand vous la quittez. En sortant, le terminal donne la commande qui
+ramène à la session.
+Fermer une session la sauvegarde et libère sa mémoire ; un tour en cours s’arrête d’abord avec **Ctrl+C**.
+
+Une session créée ici apparaît d’elle-même dans la barre latérale de l’app, et inversement. Les deux peuvent afficher
+la même session en même temps. Un widget se regarde dans l’app : l’écran dit seulement qu’il existe.
+
+Si le service en cours vient d’une autre version d’Octave et garde des sessions, `octave` demande avant de les
+sauvegarder et de le remplacer, et dit si un tour serait interrompu. Refuser ne change rien.
 
 ## Lire le bilan des tokens
 
@@ -80,8 +110,8 @@ Renvoyer un message non confirmé ne le fait jamais traiter deux fois.
 
 Les commandes sont celles du chat local : `/model`, `/effort`, `/advisor`, `/login`,
 `/logout`, `/compact`, `/vars`, `/context`, `/lots`, `/branches` et `/session` agissent
-sur le moteur. Seules `/new` et `/skills` restent locales : la TUI explique alors quoi
-faire. À l’attache, l’en-tête dit si un compte manque ou si l’accès est refusé.
+sur le moteur. Seule `/skills` reste locale. `/new` et `/sessions` demandent le service : la TUI dit alors de lancer
+`octave`. À l’attache, l’en-tête dit si un compte manque ou si l’accès est refusé.
 En quittant, le terminal rappelle que la session continue et comment y revenir.
 Si le moteur a été lancé avec `--resume`, la TUI attachée affiche le même bilan
 de reprise que le chat.
@@ -89,9 +119,11 @@ de reprise que le chat.
 ## Travailler sur un serveur
 
 Tout passe par le terminal : aucun navigateur ni port ouvert n’est nécessaire sur le
-serveur. Lancez `npm run serve` dans `tmux` ou un autre gestionnaire de sessions, puis
-rejoignez-le avec `node src/cli.ts --attach` depuis le même dossier. Une connexion SSH
-qui tombe ferme la TUI et laisse le moteur travailler.
+serveur, ni Electron ni page construite non plus. Installez avec `scripts/install.sh --sans-bureau
+--sans-chromium`, puis lancez `octave` depuis le projet. Une connexion SSH qui tombe ferme la TUI et laisse les
+sessions travailler : relancez `octave`, puis `/sessions`. `octave service` montre ce qui tourne sans ouvrir l’écran.
+Le service ne redémarre pas de lui-même après un redémarrage du serveur ; `octave --resume` reprend alors la dernière
+sauvegarde.
 
 - **Se connecter.** `/login` affiche l’adresse à ouvrir sur votre propre appareil, et le
   code à y saisir si le fournisseur en demande un. Pour ChatGPT, la dernière page ne se
@@ -307,7 +339,7 @@ conservés restent disponibles : cliquer ne ressuscite pas le kernel.
 
 ## Autres commandes et compatibilité
 
-`/new` attend la fermeture de l’ancien contexte puis crée un Python neuf et un autre
+Dans le chat local, `/new` attend la fermeture de l’ancien contexte puis crée un Python neuf et un autre
 journal. Les anciennes vues sont marquées comme archives. `/skills` affiche le
 catalogue de la session.
 `/settings` ouvre les réglages d’affichage : thème, signes, animation, durées des outils et

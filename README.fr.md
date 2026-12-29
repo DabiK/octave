@@ -186,7 +186,7 @@ Sur macOS ou Linux, installez Git, Node.js 24 ou plus récent, npm, [uv](https:/
 git clone https://github.com/DabiK/octave.git
 cd octave
 scripts/install.sh
-octave --chat --chatgpt
+octave
 ```
 
 `scripts/install.sh` installe les dépendances (`npm ci`), puis écrit la commande `octave` dans `~/.local/bin` (`OCTAVE_BIN_DIR=…` pour un autre dossier). Cette commande fige le chemin de Node et celui du dépôt : elle marche depuis n’importe quel dossier, même là où Node n’est pas dans le PATH (Node installé par nvm, par exemple). Si ce dossier manque au PATH, le script donne la ligne à ajouter. Il ne remplace jamais une autre commande `octave`, comme celle de GNU Octave, ni sans `--force` celle d’une autre copie d’Octave encore présente. Relancez-le après avoir déplacé le dépôt ou changé de Node.
@@ -206,7 +206,9 @@ Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le l
 
 | Commande | Effet |
 | --- | --- |
-| `octave` | Chat dans le terminal, avec les clés du `.env.local` d’Octave (comme `npm run chat`) |
+| `octave` | Terminal, sur la dernière session encore ouverte du dossier, sinon une nouvelle. `/sessions` [liste et ouvre](docs/tui.md#sessions) aussi celles de l’app. Quitter les laisse travailler. |
+| `octave --resume [ID]` | Reprend une session, la dernière du dossier par défaut |
+| `octave --chat` | Chat dans son propre processus, sans service (comme `npm run chat`) |
 | `octave --chat --chatgpt` | Chat avec les seules connexions ChatGPT, sans clé API (comme `npm run chatgpt`) |
 | `octave --gui` | [Interface](docs/interface-web.md) dans la [fenêtre Octave](docs/app-bureau.md) ; sa première session travaille dans le dossier courant. |
 | `octave service` | Sessions restées ouvertes après la fermeture de la fenêtre : [les voir, les arrêter](docs/app-bureau.md#service-darrière-plan) |
@@ -413,7 +415,7 @@ L’agent choisit les extraits à afficher. Les valeurs des variables restent da
 | Aller à une commande, un agent ou une cellule | **Ctrl+G** |
 | Afficher l’aide ou interrompre le tour | **F1** · **Ctrl+C** |
 
-Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve` et laissez ce terminal ouvert. Depuis un second terminal, utilisez `node src/cli.ts --attach`. Vous pouvez fermer ce client et le reconnecter sans interrompre le travail. Les connexions et les réglages se font aussi depuis ce client, [sur un serveur par SSH](docs/tui.md#travailler-sur-un-serveur) compris.
+`octave` garde ses sessions dans le [service d’arrière-plan](docs/app-bureau.md#service-darrière-plan), partagé avec l’app. Fermer le terminal n’interrompt rien : relancez `octave`, puis `/sessions`. Tout se fait depuis le terminal, [sur un serveur sans écran](docs/tui.md#travailler-sur-un-serveur) compris. Pour lancer un moteur seul et le rejoindre, voir le [moteur détaché](docs/guide.md#moteur-détaché).
 
 `npm run gui` reconstruit l’interface, lance le moteur et ouvre la [fenêtre Octave](docs/app-bureau.md) avec Electron.
 

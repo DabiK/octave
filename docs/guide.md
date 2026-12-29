@@ -152,9 +152,10 @@ L’en-tête donne le sujet et l’état de la session. La ligne au-dessus de la
 | `/compact status` | Afficher l’occupation, l’état de publication et l’usage de la dernière synthèse |
 | `/compact [consigne]` | Demander une synthèse avant le prochain appel du principal |
 | `/skills` | Voir les skills découverts dans le projet |
-| `/new` | Fermer le contexte et repartir avec un Python neuf |
+| `/sessions` | Avec `octave`, [lister, ouvrir et gérer](tui.md#sessions) les sessions du terminal et de l’app |
+| `/new` | Repartir avec un Python neuf. Avec `octave`, l’ancienne session reste ouverte et `/new DOSSIER` change de projet ; dans le chat local, son contexte se ferme. |
 | `/settings` | Régler l'affichage pour ce lancement |
-| `/exit` · `/quit` | Fermer les agents et quitter |
+| `/exit` · `/quit` | Quitter. Avec `octave`, la session continue ; dans le chat local, ses agents se ferment. |
 
 Les vues des workers fermés restent consultables sous forme de copies. `/vars` effectue une inspection locale, sans appel modèle. Les pensées internes ne sont pas affichées.
 
@@ -168,10 +169,10 @@ Le répertoire courant devient celui du Python et des commandes. Lancez Octave d
 
 ```sh
 cd /chemin/du/projet
-octave --chat --chatgpt
+octave
 ```
 
-La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le chat avec les clés ; `octave --gui` ouvre l’interface dans la fenêtre Octave sur ce dossier. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
+La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le terminal sur la dernière session encore ouverte du dossier, sinon sur une nouvelle ; `octave --gui` ouvre l’interface dans la fenêtre Octave sur ce dossier. Les deux partagent [les mêmes sessions](tui.md#sessions). `octave --chat` garde le chat dans son propre processus, sans service ; `octave --chat --chatgpt` n’y utilise que les connexions ChatGPT. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
 
 À chaque appel, le principal et ses workers reçoivent dans le prompt système le modèle utilisé, la date locale, le répertoire courant du Python, la racine de l’espace de travail et la présence d’un dépôt Git. La racine est le dossier le plus proche contenant un fichier ou un dossier `.git`, ou le répertoire courant hors dépôt. Un changement de dossier avec `os.chdir()` est visible dès l’appel suivant.
 
