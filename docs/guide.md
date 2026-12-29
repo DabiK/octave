@@ -42,7 +42,7 @@ Le résultat apparaît sous la cellule. **Ctrl+T** déplie le code et **Ctrl+O**
 
 ### Autres fournisseurs et clés API
 
-`npm run chat` conserve le lancement général. Il accepte aussi les connexions ChatGPT. Pour utiliser une clé, copiez [`.env.example`](../.env.example) dans `.env.local` et renseignez le fournisseur choisi. Après `/logout`, une clé d’environnement peut redevenir active dans ce mode.
+`npm run chat` conserve le lancement général. Il accepte aussi les connexions ChatGPT et GitHub Copilot. Pour utiliser une clé, copiez [`.env.example`](../.env.example) dans `.env.local` et renseignez le fournisseur choisi. Après `/logout`, une clé d’environnement peut redevenir active dans ce mode.
 
 ```sh
 npm run chat
@@ -65,6 +65,7 @@ Avec `npm run chat` et `npm run serve`, `--model fournisseur/modèle` et `--effo
 | `mistral/<modèle>` | Clé enregistrée depuis la page, sinon `MISTRAL_API_KEY` |
 | `openai/<modèle>` | Connexion `/login openai`, sinon `OPENAI_API_KEY` |
 | `openai-codex/<modèle>` | Connexion `/login openai-codex` |
+| `github-copilot/<modèle>` | Connexion `/login github-copilot`, ou depuis la page |
 
 ```sh
 # Catalogue local, sans appel fournisseur
@@ -80,7 +81,7 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage. Un spawn peut demander un autre niveau, par exemple `thinking='low'`, que Pi adapte de la même façon au modèle du worker.
 
-Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné, ou la description de la clé chez OpenRouter, dont le catalogue est public. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
+Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné, ou la description de la clé chez OpenRouter, dont le catalogue est public. Avec une connexion ChatGPT ou GitHub Copilot, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
 
 ### Erreurs du fournisseur et nouveaux essais
 
@@ -139,7 +140,7 @@ L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal
 | `/help` | Commandes et raccourcis disponibles |
 | `/answer q1 texte` | Répondre en cours de tour par un texte libre ou le numéro d’une option, en TUI locale ou attachée |
 | `/steer consigne` | Réorienter le principal pendant le tour en cours, en TUI locale ou attachée |
-| `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT |
+| `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT ou GitHub Copilot |
 | `/advisor` | Au repos, consulter ou changer le modèle auquel les agents demandent conseil avec `/advisor provider/modèle`, ou le couper avec `/advisor off`. |
 | `/model` · `/effort` | Au repos, ouvrir le sélecteur ou choisir directement avec `/model provider/modèle`. Consulter l’effort avec `/effort` ou choisir un niveau affiché avec `/effort niveau`. |
 | `/agents` · `/agent nom` | Naviguer entre le principal et les workers |

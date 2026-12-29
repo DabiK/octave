@@ -17,7 +17,7 @@ test("catalogues locaux et clés propres à OpenAI / OpenCode Go, sans choix imp
   assert.deepEqual(empty.list({ configuredOnly: true }), []);
   assert.throws(() => empty.resolve(goModel), /Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY/);
   assert.throws(() => empty.resolve(openaiModel), /OPENAI_API_KEY is missing/);
-  assert.throws(() => empty.resolve("cohere/large"), /Provider cohere is not configured\. Supported providers: anthropic, google, mistral, openai, openai-codex, opencode-go, openrouter, xai\./);
+  assert.throws(() => empty.resolve("cohere/large"), /Provider cohere is not configured\. Supported providers: anthropic, github-copilot, google, mistral, openai, openai-codex, opencode-go, openrouter, xai\./);
   assert.throws(() => empty.resolve("opencode-go/not-a-model"), /Unknown model/);
   const goOnly = createModelAccess({ OPENCODE_GO_API_KEY: "test-go" });
   assert.equal(goOnly.resolve(goModel).provider, "opencode-go");

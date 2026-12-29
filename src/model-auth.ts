@@ -34,9 +34,12 @@ export function hasModelAuth(directory: string): boolean {
   } catch (error) { if (error instanceof ModelAuthDirectoryError) throw error; throw storageError(); }
 }
 
-const credentialMetadata = new Set(["type", "expires", "scopes", "clientId"]);
+/** Les deux connexions ChatGPT, seules visibles en mode ChatGPT. */
+export const CHATGPT_LOGINS: readonly string[] = ["openai", "openai-codex"];
+/** Champs publics des identifiants. Pi range avec la connexion Copilot les modèles du compte : les masquer effacerait leur nom partout. */
+const credentialMetadata = new Set(["type", "expires", "scopes", "clientId", "availableModelIds", "availableClassifierModelIds", "enterpriseUrl"]);
 export async function createModelAuth(directory = modelAuthDirectory(), onSecrets?: (values: readonly string[]) => void, { oauthOnly = false } = {}):
-Promise<{ credentials: CredentialStore; account(provider: string): string | undefined; login: LoginOptions; oauthOnly: boolean }> {
+Promise<{ credentials: CredentialStore; account(provider: string): string | undefined; copilotModels(): readonly string[] | undefined; login: LoginOptions; oauthOnly: boolean }> {
   const root = authRoot(directory);
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -111,29 +114,37 @@ Promise<{ credentials: CredentialStore; account(provider: string): string | unde
         return result;
       } finally { await release(); }
     }
-    // Le mode ChatGPT ne présente jamais une clé stockée à Pi, même après /logout.
-    const visible = (value?: Credential) => oauthOnly && value?.type !== "oauth" ? undefined : value;
+    // Le mode ChatGPT ne présente jamais à Pi une clé stockée ni une autre connexion, même après /logout.
+    const visible = (provider: string, value?: Credential) => oauthOnly && (value?.type !== "oauth" || !CHATGPT_LOGINS.includes(provider)) ? undefined : value;
     const credentials: CredentialStore = {
-      async read(provider, options) { options?.signal?.throwIfAborted(); return visible(read()[provider]); },
-      async list(options) { options?.signal?.throwIfAborted(); return Object.entries(read()).filter(([, value]) => visible(value)).map(([providerId, value]) => ({ providerId, type: value.type })); },
+      async read(provider, options) { options?.signal?.throwIfAborted(); return visible(provider, read()[provider]); },
+      async list(options) { options?.signal?.throwIfAborted(); return Object.entries(read()).filter(([providerId, value]) => visible(providerId, value)).map(([providerId, value]) => ({ providerId, type: value.type })); },
       modify(provider, fn, options) { return locked(async check => {
         const data = read();
-        const next = await fn(visible(data[provider]));
+        const next = await fn(visible(provider, data[provider]));
         options?.signal?.throwIfAborted();
         check();
         if (next !== undefined) { data[provider] = next; write(data); }
-        return visible(data[provider]);
+        return visible(provider, data[provider]);
       }, options); },
-      delete(provider, options) { return locked(async () => { const data = read(); if (!visible(data[provider])) return; delete data[provider]; write(data); }, options); },
+      delete(provider, options) { return locked(async () => { const data = read(); if (!visible(provider, data[provider])) return; delete data[provider]; write(data); }, options); },
     };
     await credentials.list();
     /** Compte ou clé en place, relu sur disque : une autre session a pu le changer. Un jeton renouvelé garde le même compte.
-     *  La connexion ChatGPT d'`openai` ne nomme pas le compte : le client émis à chaque connexion en tient lieu. */
+     *  La connexion ChatGPT d'`openai` ne nomme pas le compte : le client émis à chaque connexion en tient lieu.
+     *  Celle de Copilot non plus : le jeton GitHub, qui ne change qu'à la connexion, en tient lieu. */
     const account = (provider: string) => {
-      try { const stored = visible(read()[provider]); return stored?.type === "oauth" ? String(stored.accountId ?? stored.clientId ?? "") : stored?.key; }
+      try { const stored = visible(provider, read()[provider]); return stored?.type === "oauth" ? String(stored.accountId ?? stored.clientId ?? (provider === "github-copilot" ? stored.refresh : "")) : stored?.key; }
       catch { return undefined; }
     };
-    return { credentials, account, oauthOnly, login: { agentName: "Harness", getDeviceId() {
+    /** Relus sur disque, comme le compte. Sans connexion lisible, aucun modèle n'est ouvert. */
+    const copilotModels = (): readonly string[] | undefined => {
+      try {
+        const stored = visible("github-copilot", read()["github-copilot"]), ids: unknown = stored?.type === "oauth" ? stored.availableModelIds : [];
+        return Array.isArray(ids) ? ids.map(String) : undefined;
+      } catch { return []; }
+    };
+    return { credentials, account, copilotModels, oauthOnly, login: { agentName: "Harness", getDeviceId() {
       const path = join(root, "device-id");
       try {
         createPrivateFile(path, randomUUID());

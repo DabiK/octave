@@ -8,7 +8,7 @@ import type { ChatUI } from "./chat-ui.ts";
 import { CHAT_HELP } from "./chat-commands.ts";
 import { inspectPython, inspectPythonValue } from "./chat-python.ts";
 import { terminalText } from "./chat-cells.ts";
-import { EFFORT_LEVELS } from "./models.ts";
+import { EFFORT_LEVELS, LOGIN_PROVIDERS } from "./models.ts";
 import type { ManagedModelAccess } from "./models.ts";
 
 const help = CHAT_HELP;
@@ -117,12 +117,14 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
             if (!options.modelAccess) throw new AgentRunError("Login is not configured for this chat.");
             if (!terminal || !options.ui) throw new AgentRunError("/login requires the interactive TUI. Run npm run chat in a terminal.");
             const provider = arg || "openai";
-            if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /login [openai|openai-codex]");
+            const logins = options.modelAccess.logins ?? LOGIN_PROVIDERS;
+            if (!logins.includes(provider)) throw new AgentRunError(`Usage: /login [${logins.join("|")}]`);
+            const copilot = provider === "github-copilot", account = copilot ? "GitHub Copilot" : "ChatGPT";
             const login = new AbortController();
             const signal = AbortSignal.any([options.signal, login.signal]);
             const ui = options.ui;
             let connected = false;
-            ui.beginLogin(() => login.abort());
+            ui.beginLogin(() => login.abort(), account);
             try {
               await options.modelAccess.login(provider, { signal,
                 prompt: prompt => ui.promptLogin(prompt, signal),
@@ -137,10 +139,11 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
               });
               signal.throwIfAborted();
               connected = true;
-              note(`Connected to ChatGPT (${provider}). Use /model to choose a model. Usage counts toward your subscription limits.`);
+              note(`Connected to ${account} (${provider}). Use /model to choose a model. Usage counts toward your subscription limits.`);
             } catch (error) {
               options.signal.throwIfAborted();
               note(login.signal.aborted ? "Login cancelled." : error instanceof AgentRunError ? error.message
+                : copilot ? "Login failed. Check your network and that your GitHub account has GitHub Copilot, then retry /login github-copilot."
                 : "Login failed. Check your network, ChatGPT authorization and port 1455 availability, then retry /login.");
             } finally { ui.endLogin(); }
             if (connected && session.agent.state.model.provider === provider) await checkAccess();

@@ -474,8 +474,9 @@ test("ChatGPT se connecte par une seule entrée", timeout, async t => {
   const control = createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory, signal: new AbortController().signal });
   const settings = await control.settings();
   assert.deepEqual(settings.providers.map(provider => [provider.id, provider.name, provider.method]), [["openai", "ChatGPT", "oauth"], ["anthropic", "Claude", "key"], ["opencode-go", "OpenCode Go", "key"],
-    ["openrouter", "OpenRouter", "key"], ["google", "Gemini", "key"], ["xai", "Grok", "key"], ["mistral", "Mistral", "key"]]);
-  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["anthropic", "google", "mistral", "openai", "opencode-go", "openrouter", "xai"]);
+    ["openrouter", "OpenRouter", "key"], ["google", "Gemini", "key"], ["xai", "Grok", "key"], ["mistral", "Mistral", "key"],
+    ["github-copilot", "GitHub Copilot", "oauth"]]);
+  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["anthropic", "github-copilot", "google", "mistral", "openai", "opencode-go", "openrouter", "xai"]);
   // Une session reprise sur un modèle openai-codex reste résolue par le moteur.
   assert.equal(real.resolve("openai-codex/gpt-5.6-sol", { requireAuth: false }).provider, "openai-codex");
 });
@@ -489,7 +490,7 @@ test("le moteur propose un modèle par fournisseur et dit si les décisions typ�
     session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), signal: new AbortController().signal }).settings();
   const bare = await read({});
   // Un seul modèle proposé par fournisseur, celui que la ligne de commande prend déjà sans choix ou avec --chatgpt.
-  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-6", "google/gemini-4-argon", "mistral/mistral-large-4", "openai/gpt-6.2-sol",
+  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-6", "github-copilot/gpt-6.2-sol", "google/gemini-4-argon", "mistral/mistral-large-4", "openai/gpt-6.2-sol",
     "opencode-go/deepseek-v4.1-flash", "openrouter/deepseek/deepseek-v4.1-flash", "xai/grok-4.7"]);
   assert.deepEqual(bare.decisions, { model: "opencode-go/jev-1.14", name: bare.decisions?.name, available: false });
   assert.ok(bare.decisions?.name);

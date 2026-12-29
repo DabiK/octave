@@ -46,7 +46,7 @@ OCTAVE_MODEL_RETRIES and OCTAVE_MODEL_RETRY_MAX_WAIT set the same options. OCTAV
 OCTAVE_CONTEXT_WINDOW sets a smaller compaction window for testing, in tokens.
 OCTAVE_WIDGETS=on|off enables or disables agent widgets (ui.show) in the engine, overriding --widgets.
 PI_MODEL=provider/model (default ${DEFAULT_MODEL}). An unprefixed ID selects OpenAI.
-For openai, use /login openai (ChatGPT) or OPENAI_API_KEY. For openai-codex, use /login openai-codex.
+For openai, use /login openai (ChatGPT) or OPENAI_API_KEY. For openai-codex, use /login openai-codex. For github-copilot, use /login github-copilot.
 opencode-go uses OPENCODE_GO_API_KEY first, then OPENCODE_API_KEY.
 anthropic uses ANTHROPIC_API_KEY, openrouter OPENROUTER_API_KEY, google GEMINI_API_KEY, xai XAI_API_KEY and mistral MISTRAL_API_KEY. Logins are stored in HARNESS_AUTH_DIR (default ~/.harness).
 Chat starts without a key so you can use /login. Authentication is required before any call. Octave loads .env.local if present.
@@ -191,7 +191,7 @@ async function main(): Promise<void> {
   let unsubscribe: (() => void) | undefined;
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: cancel,
-    maskCellText: text => log?.mask(text) ?? text, models: () => access.list({ configuredOnly: true }) }) : undefined;
+    maskCellText: text => log?.mask(text) ?? text, models: () => access.list({ configuredOnly: true }), logins: access.logins }) : undefined;
   for (const note of skippedResumes) {
     if (ui) ui.note(note);
     else process.stderr.write(`${note}\n`);
