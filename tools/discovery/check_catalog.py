@@ -23,7 +23,7 @@ FACADES = {
     "schedule": {"Schedule": "schedule"},
     "shared": {"Shared": "shared", "_Lots": "shared.lots", "_LotView": "lots"},
     "task": {"TaskLifecycle": "task", "ManagerTask": "task", "Task": "task", "Team": "team"},
-    "ui": {"UI": "ui", "Widget": "widget", "FlowWidget": "flow"},
+    "ui": {"UI": "ui", "Widget": "widget", "FlowWidget": "flow", "ViewWidget": "view"},
     "user": {"User": "user", "Question": "question"},
     "web": {"Web": "web"},
 }

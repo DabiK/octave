@@ -1239,14 +1239,18 @@ test("l’aide du principal suit la connexion à la page et la prise en charge d
   } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true, discovery: true, subagents: "disabled" });
   t.after(() => session.close());
   await session.runTurn("avant");
-  assert.equal((await session.runtime.execute("assert discover('ui.list') and not discover('ui.show')")).status, "ok");
-  assert.doesNotMatch(systems[0]!, /await ui.show|await ui.flow/);
+  assert.equal((await session.runtime.execute("assert discover('ui.list') and not discover('ui.show') and not discover('ui.view')")).status, "ok");
+  assert.doesNotMatch(systems[0]!, /await ui.show|await ui.view|await ui.flow/);
   assert.match((await session.runtime.execute("print(ui)")).stdout, /unavailable/);
   assert.equal((await session.runtime.execute("await ui.show('<p>x</p>')")).status, "error");
   session.widgets!.connect(() => {});
   await session.runTurn("page");
-  assert.equal((await session.runtime.execute("assert discover('ui.show') and not discover('widget.wake_on')")).status, "ok");
-  assert.match(systems[1]!, /await ui.show.*@w.on.*await ui.flow/);
+  assert.equal((await session.runtime.execute("assert discover('ui.show') and discover('ui.view') and not discover('widget.wake_on')")).status, "ok");
+  // L'agent suit la première primitive qu'il lit : les composants d'abord, le HTML libre pour ce qu'ils ne savent pas dessiner.
+  assert.match(systems[1]!, /await ui\.view.*await ui\.flow.*await ui\.show.*@w\.on/);
+  assert.doesNotMatch(systems[1]!.slice(0, systems[1]!.indexOf("await ui.view")), /ui\.show/);
+  assert.match(systems[1]!, /compares figures, offers options, lists points to decide on or follows live progress[^.]*ui\.view/);
+  assert.match(systems[1]!, /To handle a click in ui\.view or ui\.show/);
   assert.doesNotMatch(systems[1]!, /starts a widget-initiated turn/);
   const displayed = await session.runtime.execute("w = await ui.show('<p>x</p>')\nprint(ui)");
   assert.equal(displayed.status, "ok", displayed.error?.evalue);
@@ -1254,6 +1258,6 @@ test("l’aide du principal suit la connexion à la page et la prise en charge d
   session.widgets!.connect(() => {}, () => {});
   await session.runTurn("réveil");
   assert.equal((await session.runtime.execute("assert discover('widget.wake_on')")).status, "ok");
-  assert.match(systems[2]!, /wake=.*starts a widget-initiated turn/);
+  assert.match(systems[2]!, /wake=\['name'\] in ui\.view or ui\.show.*starts a widget-initiated turn/, "ui.flow n'accepte pas wake");
   assert.match((await session.runtime.execute("print(ui)")).stdout, /wake=.*starts a turn/);
 });

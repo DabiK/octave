@@ -163,6 +163,7 @@ _HANDLES = {
     "job": "job = await process.start(command)",
     "widget": "widget = await ui.show(html)",
     "flow": "flow = await ui.flow(spec)",
+    "view": "view = await ui.view(spec, data)",
     "question": "question = await user.ask(text)",
     "lots": "async with shared.lots(space, *ids) as lots:",
 }
@@ -187,7 +188,7 @@ def _card(row, profile):
             )
         card["usage"] += " Check shared.permissions for each space."
     family = name.split(".")[0]
-    constructor = {"widget": "ui.show", "flow": "ui.flow"}.get(family)
+    constructor = {"widget": "ui.show", "flow": "ui.flow", "view": "ui.view"}.get(family)
     if constructor and not profile._visible(constructor):
         card["usage"] += " Requires an existing handle."
     elif handle := _HANDLES.get(family):
@@ -223,9 +224,9 @@ class Discovery:
         self._tags = set()
         self._widgets = widgets
         if not widgets:
-            self._tags.update(("ui", "widget", "flow"))
+            self._tags.update(("ui", "widget", "flow", "view"))
         else:
-            self._tags.update(("ui.show", "ui.flow", "widget.wake_on", "widget.wake_off"))
+            self._tags.update(("ui.show", "ui.flow", "ui.view", "widget.wake_on", "widget.wake_off"))
         if not reminders:
             self._tags.add("reminder")
         if not schedules:
@@ -315,9 +316,9 @@ def configure(discovery, images, interface, widgets="off", advisor=None):
         return
     tags = discovery._tags
     if discovery._widgets:
-        tags.update(("ui.show", "ui.flow", "widget.wake_on", "widget.wake_off"))
+        tags.update(("ui.show", "ui.flow", "ui.view", "widget.wake_on", "widget.wake_off"))
         if widgets in ("display", "wake"):
-            tags.difference_update(("ui.show", "ui.flow"))
+            tags.difference_update(("ui.show", "ui.flow", "ui.view"))
         if widgets == "wake":
             tags.difference_update(("widget.wake_on", "widget.wake_off"))
     if images:

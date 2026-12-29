@@ -1051,6 +1051,35 @@ assert w._dropped_reason is None, w._dropped_reason`);
   await next.close();
 });
 
+test("une vue en composants reprise garde ses composants, ses données et son gestionnaire", limit, async t => {
+  const { start, load } = setup(t);
+  const scripts = [`rows = [{"titre": "Une file vidée deux fois", "avis": None}]
+w = await ui.view([{"title": "Relecture"}, {"list": "rows", "label": "titre", "choice": "avis", "actions": ["Corriger"], "emit": "avis"}], {"rows": rows})
+@w.on("avis")
+async def noter(e):
+    rows[e["value"]["index"]]["avis"] = e["value"]["action"]
+    await w.update({"rows": rows})`];
+  const old = await start(model => scripts.length ? cell(model, scripts.shift()!) : reply(model), { widgets: true });
+  old.session.widgets!.connect(() => {});
+  await old.session.runTurn("montre");
+  const shown = old.session.widgets!.list()[0]!;
+  await old.close();
+
+  const next = await start(model => reply(model, "OK"), { widgets: true, resume: await load(old.id) });
+  next.session.widgets!.connect(() => {});
+  assert.deepEqual(next.session.widgets!.list()[0]!.data, shown.data);
+  next.session.widgets!.deliver(shown.id, "avis", { index: 0, label: "Une file vidée deux fois", action: "Corriger" }, true);
+  const check = await next.session.runtime.execute(`import asyncio
+for _ in range(100):
+    if rows[0]["avis"]: break
+    await asyncio.sleep(0.02)
+assert type(w).__name__ == "ViewWidget" and rows[0]["avis"] == "Corriger", rows
+await w.redraw([{"title": "Relecture finie"}])`);
+  assert.equal(check.status, "ok", check.error?.traceback.join(""));
+  assert.deepEqual(next.session.widgets!.list()[0]!.data, { view: [{ title: "Relecture finie" }], data: { rows: [{ titre: "Une file vidée deux fois", avis: "Corriger" }] } });
+  await next.close();
+});
+
 test("un FlowWidget repris garde spec, étape et états, et un gestionnaire non copiable est seulement nommé", limit, async t => {
   const { start, load } = setup(t);
   const scripts = [`class Impossible:

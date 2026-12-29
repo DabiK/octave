@@ -1,7 +1,7 @@
 // Widgets d'agent du faux moteur : le vrai tableau des widgets (WidgetBoard), branché au hub comme dans la session.
 // Un widget montré avant l'ouverture de la page lui est rejoué par le hub ; un widget montré après lui arrive en direct.
 import { WidgetBoard } from "../../../src/widgets.ts";
-import type { WidgetState } from "../../../src/widgets.ts";
+import type { WidgetEvent, WidgetState } from "../../../src/widgets.ts";
 import type { FakeEngine } from "./fake-engine.ts";
 
 const boards = new WeakMap<FakeEngine, WidgetBoard>();
@@ -39,8 +39,8 @@ document.querySelector("button").addEventListener("click", () => octave.emit(${J
 }
 
 /** L'agent montre un widget dans le fil, hors de toute cellule : le vrai tableau l'ouvre et son journal garde `widget_shown`. */
-export function showWidget(engine: FakeEngine, title: string, html: string): WidgetState {
-  const { id } = board(engine).handle({ type: "ui.show", title, html, data: null, cell: null }, new AbortController().signal) as { id: string };
+export function showWidget(engine: FakeEngine, title: string, html: string, data: unknown = null): WidgetState {
+  const { id } = board(engine).handle({ type: "ui.show", title, html, data, cell: null }, new AbortController().signal) as { id: string };
   const widget = board(engine).list().find(item => item.id === id);
   if (!widget) throw new Error(`Widget « ${title} » introuvable après affichage.`);
   engine.trace({ type: "widget_shown", agentId: "main", widgetId: widget.id, cellId: widget.cellId, title: widget.title,
@@ -63,6 +63,21 @@ export function restoreWidget(engine: FakeEngine, widget: { id: string; title: s
 /** L'agent ferme un widget ouvert, comme `await w.close()` : le vrai tableau émet sa trame de fermeture. */
 export function closeWidget(engine: FakeEngine, id: string): void {
   board(engine).handle({ type: "ui.close", id }, new AbortController().signal);
+}
+
+/** L'agent renvoie la donnée d'un widget, comme `await w.update(data)`. */
+export function updateWidget(engine: FakeEngine, id: string, data: unknown): void {
+  board(engine).handle({ type: "ui.update", id, data }, new AbortController().signal);
+}
+
+/** L'agent prend ces événements dans un gestionnaire, comme `w.on(name)` : il les traite sans tour, jusqu'à la fermeture du widget. */
+export function listenWidget(engine: FakeEngine, id: string, names: string[], handler: (event: WidgetEvent) => void): void {
+  const widgets = board(engine), { signal } = new AbortController();
+  widgets.handle({ type: "ui.listen", id, names }, signal);
+  const next = async (): Promise<void> => {
+    for (;;) handler(await (widgets.handle({ type: "ui.next", id }, signal) as WidgetEvent | Promise<WidgetEvent>));
+  };
+  next().catch(() => { /* Widget fermé avec le scénario : l'écoute s'arrête. */ });
 }
 
 /** Bloc de taille fixe, comme une rangée de cartes qui ne se replie pas. */
