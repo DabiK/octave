@@ -285,6 +285,8 @@ export async function runEngineTui(info: EngineInfo, options: {
 
   function finish(code: number): void {
     if (finished) return;
+    // Hors liaison, le terminal rendu garde la saisie et les derniers avis : ce qui n'a pas eu d'accusé s'y lit.
+    if (!live || code === 1) for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) ui.refused(text, "Not confirmed by the engine.");
     exitCode = code; finished = true; attached(); stop.abort(); connection?.close(); ui.endInput();
   }
   function endInput(): void { ui.endInput(); }
@@ -505,8 +507,6 @@ export async function runEngineTui(info: EngineInfo, options: {
         unanswered.push(...answers.values()); answers.clear(); reopened = new Set();
         ui.resetAgentStreams();
       }, failed() {
-        // Le terminal rendu garde la saisie et les derniers avis : ce qui n'est pas parti s'y lit.
-        for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) ui.refused(text, "Not confirmed by the engine.");
         finish(1);
       } });
     for await (const line of ui.messages()) {

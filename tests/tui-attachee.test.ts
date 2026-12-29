@@ -1027,6 +1027,21 @@ test("un message tapé avant la fin du raccordement attend le moteur, et revient
   assert.match(remaining, /Engine connection unavailable\./);
 });
 
+test("quitter pendant une coupure rend le message que le moteur n'a pas confirmé", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("fin")]));
+  const client = tui();
+  await client.ready();
+  const { socket } = client.sockets[0]!, { screen } = client;
+  socket.send = () => { socket.close(); };
+  screen.type("message incertain");
+  await until(() => screen.output.includes("reconnecting"), "coupure affichée");
+  screen.type("/exit");
+  assert.equal(await client.done, 0);
+  const remaining = stripTerminalSequences(screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l")));
+  assert.match(remaining, /Not confirmed by the engine\./);
+  assert.match(remaining, /│ +message incertain/);
+});
+
 test("un message rendu après une coupure puis envoyé comme consigne ne revient pas une seconde fois", timeout, async t => {
   let end = () => {};
   const working = new Promise<void>(resolve => { end = resolve; });
