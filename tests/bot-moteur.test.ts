@@ -343,6 +343,25 @@ test("un objectif bloqué ne repart que sur décision de la personne", limit, t 
   assert.equal(goals.view(goal.id).status, "active");
 });
 
+test("un accord met l'objectif au travail tout de suite, sans attendre la première revue", limit, t => {
+  const { store, clock } = alone(t), goals = new Goals(store), inbound = new Inbound(store);
+  const wakes = () => { clock.now += 1000; goals.tick(inbound); return store.all<{ prompt: string }>("SELECT prompt FROM inbound WHERE origin = 'goal'").length; };
+  const proposed = goals.propose({ title: "Doc", doneWhen: "Finie", review: "monthly", budget: 5 });
+  assert.equal(wakes(), 0, "rien ne démarre sans accord");
+  goals.act(proposed.id, "accept");
+  assert.equal(wakes(), 1);
+  assert.equal(wakes(), 1, "un seul réveil par décision");
+  goals.claim(proposed.id, "Elle est là");
+  goals.act(proposed.id, "decline");
+  assert.equal(wakes(), 2);
+  goals.act(proposed.id, "pause");
+  assert.equal(wakes(), 2);
+  goals.act(proposed.id, "resume");
+  assert.equal(wakes(), 3);
+  goals.define({ title: "Autre", why: "", doneWhen: "Finie", review: "monthly", budget: 5 });
+  assert.equal(wakes(), 4);
+});
+
 test("après une compaction, un souvenir périmé est encore signalé et un souvenir valable revient", limit, t => {
   const { runtime, memory } = alone(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
   const port = memory.note({ text: "Le serveur Atlas écoute sur le port 5433", subject: "atlas" }, agent), langue = memory.note({ text: "Le serveur Atlas tourne à Paris", subject: "atlas" }, agent);

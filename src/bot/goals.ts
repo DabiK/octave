@@ -7,6 +7,7 @@ import { oneLine, shortId } from "./store.ts";
 import type { BotStore, Row } from "./store.ts";
 
 const MAX_GOALS = 32, LOG_SHOWN = 100, STALLED = 3, TEXT_CHARS = 1000;
+const FIRST = "Choose the first step and take it now if you can.";
 const REVIEW_DAYS: Record<GoalReview, number> = { daily: 1, weekly: 7, monthly: 30 };
 const OPEN: readonly GoalStatus[] = ["proposed", "active", "waiting", "paused", "claimed"];
 const refuse = (message: string): never => { throw new AgentRunError(message); };
@@ -58,6 +59,9 @@ export class Goals {
   }
   private reviewAt(review: GoalReview): string { return this.store.iso(this.store.now() + REVIEW_DAYS[review] * 86_400_000); }
 
+  /** Un accord met au travail tout de suite : la première revue peut être dans un mois. */
+  private now(step: string): Row { return { next_text: step, next_at: this.store.iso(), trust: "agent" }; }
+
   /** Créé ou modifié par la personne. Une modification garde le journal et le dit. */
   define(input: GoalDefinition, id?: string): BotGoal {
     const fields = definition(input as never);
@@ -72,7 +76,8 @@ export class Goals {
   private create(fields: Row, status: GoalStatus, reason: string): BotGoal {
     if (this.rows().length >= MAX_GOALS) refuse(`A bot can have up to ${MAX_GOALS} open goals.`);
     const id = shortId("g");
-    this.store.insert("goals", { id, ...fields, status, created_at: this.store.iso(), next_review_at: status === "active" ? this.reviewAt(fields.review as GoalReview) : null });
+    this.store.insert("goals", { id, ...fields, status, created_at: this.store.iso(), next_review_at: status === "active" ? this.reviewAt(fields.review as GoalReview) : null,
+      ...(status === "active" ? this.now(FIRST) : {}) });
     this.note(id, "status", reason);
     return this.view(id);
   }
@@ -83,12 +88,12 @@ export class Goals {
       const row = this.row(id), to = (status: GoalStatus, reason: string, change: Row = {}) => { this.patch(row.id, { status, ...change }); this.note(row.id, "status", reason); };
       const active = { next_review_at: this.reviewAt(row.review), used: 0, stalled: 0, waiting_for: null }, ended = { next_at: null, next_review_at: null, waiting_for: null };
       if (row.status === "done" || row.status === "dropped") refuse("This goal is closed.");
-      if (action === "accept" && row.status === "proposed") to("active", "The owner accepted this goal.", active);
+      if (action === "accept" && row.status === "proposed") to("active", "The owner accepted this goal.", { ...active, ...this.now(FIRST) });
       else if (action === "accept" && row.status === "claimed") to("done", "The owner confirmed that this goal is done.", ended);
       else if (action === "decline" && row.status === "proposed") to("dropped", "The owner declined this goal.", ended);
-      else if (action === "decline" && row.status === "claimed") to("active", "The owner says this goal is not done yet.", active);
+      else if (action === "decline" && row.status === "claimed") to("active", "The owner says this goal is not done yet.", { ...active, ...this.now("The owner says it is not done yet. Find what is missing and continue.") });
       else if (action === "pause" && (row.status === "active" || row.status === "waiting")) to("paused", "The owner paused this goal.", { next_review_at: null });
-      else if (action === "resume" && (row.status === "paused" || row.status === "waiting")) to("active", "The owner resumed this goal.", active);
+      else if (action === "resume" && (row.status === "paused" || row.status === "waiting")) to("active", "The owner resumed this goal.", { ...active, ...this.now("Look at where this goal stands and continue.") });
       else if (action === "drop") to("dropped", "The owner dropped this goal.", ended);
       else refuse(`This goal is ${row.status}. This action does not apply.`);
       this.store.settleNotifications(row.id);

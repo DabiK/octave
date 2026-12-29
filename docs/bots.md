@@ -124,7 +124,7 @@ Par défaut, **chaque envoi vers l'extérieur attend un accord**. Un réglage pe
 
 Un objectif a un critère de réussite, un rythme de revue et un nombre de tours permis entre deux revues.
 
-1. Le bot propose un objectif, ou la personne le définit. Rien ne démarre sans son accord.
+1. Le bot propose un objectif, ou la personne le définit. Rien ne démarre sans son accord. Dès qu'il est donné, le bot se met au travail.
 2. À la date d'une étape, il se réveille, avance, note une preuve et fixe la suite.
 3. À chaque revue, il fait le point. **Après trois revues sans preuve nouvelle**, il s'arrête et demande quoi faire. Seule la personne le relance.
 4. Il annonce la fin avec une preuve. La personne confirme.
