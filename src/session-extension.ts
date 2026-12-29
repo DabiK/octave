@@ -1,0 +1,29 @@
+import type { InboxEvent } from "./event-inbox.ts";
+
+/**
+ * Ce qu'un hôte ajoute au principal d'une session enregistrée : des façades Python, une consigne et une note jointe à chaque demande.
+ * La session ne sait rien de son contenu. Une panne de l'extension ne doit ni refuser un tour ni en perdre la réponse : elle les absorbe.
+ */
+export interface SessionExtension {
+  /** Module Python et noms qu'il donne au principal. */
+  readonly facades: { module: string; names: readonly string[] };
+  start(session: { /** Dossier commun aux reprises, où se trouve la boîte d'événements. */ root: string; sessionId: string; resumed: boolean }): void;
+  handles(type: string): boolean;
+  /** `events` : sources des événements extérieurs remis à ce tour. */
+  handle(data: Record<string, unknown>, events: readonly string[]): unknown;
+  /** Placée à la fin de la consigne. Elle ne change qu'avec `refresh`, pour garder le cache du fournisseur. */
+  instructions(): string;
+  /** Le contexte vient d'être résumé : la consigne peut changer sans coût de plus. */
+  refresh(): void;
+  /** Note de l'hôte pour cette demande, ou rien. Elle reste dans le transcript, avant le texte de la demande. */
+  open(turn: { prompt: string; source?: "btw" | InboxEvent }): string | undefined;
+  /** Correction de la personne pendant le tour. */
+  corrected(text: string): void;
+  /** La personne a changé le modèle ou l'effort de cette session, entre deux tours. */
+  configured(choice: { model?: string; effort?: string }): void;
+  /** `withdrawn` : le modèle n'a rien répondu, la demande a quitté le transcript et reviendra. */
+  settle(outcome: "done" | "failed" | "interrupted" | "withdrawn", answer: string | undefined, events: readonly string[]): void;
+  close(): void;
+}
+
+export const EXTENSION_NOTICE_PREFIX = "[Host note for this turn:";

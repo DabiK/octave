@@ -57,6 +57,7 @@ import { Worker, correctionText } from "./worker.ts";
 import type { WorkerPhase } from "./worker.ts";
 
 import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
+import type { SessionExtension } from "./session-extension.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 import { environmentSecrets } from "./secrets.ts";
 import { checkResumeFiles, limitResumeNames, readPreviousArchives, resumeCompaction, resumeDelegation } from "./session-resume.ts";
@@ -75,6 +76,8 @@ interface Profile {
   widgets?: boolean;
   /** Échéances durables : le principal d'une session enregistrée. */
   schedules?: boolean;
+  /** Façades d'une extension d'hôte. */
+  hostFacades?: SessionExtension["facades"];
   report?: boolean;
   sandbox?: "parent" | "child";
   authorize?: boolean;
@@ -115,6 +118,8 @@ function bootstrap(profile: Profile, model: Model<Api>) {
     reminders && "from harness_reminder import reminder\nreminder.__class__._available = True",
     // Comme `observe` : une variable de l'agent portant ce nom garde la priorité.
     principal && schedules && "__import__('harness_schedule').schedule.__class__._available = True\nif 'schedule' not in sys.modules['__main__'].__dict__: from harness_schedule import schedule",
+    principal && profile.hostFacades && `__import__('${profile.hostFacades.module}')._enable()\n`
+      + profile.hostFacades.names.map(name => `if '${name}' not in sys.modules['__main__'].__dict__: from ${profile.hostFacades!.module} import ${name}`).join("\n"),
     "from harness_shell import bash, environment",
     "from harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError",
     `shared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`,
@@ -253,6 +258,8 @@ export interface SessionOptions {
   widgetSaveSpacingMs?: number;
   /** Horloge des échéances, en millisecondes ; `Date.now` par défaut. */
   now?: () => number;
+  /** Extension d'hôte du principal. Elle demande une session enregistrée (`resumeSave`). */
+  extension?: SessionExtension;
 }
 
 function traceHooks(options: SessionOptions, agentId: string) {
@@ -295,7 +302,7 @@ export class AgentSession {
   private mainInstructions = (model: Model<Api>, shadowed = this.discoveryShadowed) => agentInstructions(this.profile.role, {
     ...this.profile, discovery: this.profile.discovery && !shadowed, displayChars: this.runtime.displayChars, completion: true,
     objective: this.compaction?.options.objective, resources: this.resources.prompt,
-    schedules: this.events?.connected, widgetMode: this.widgets?.mode, user: this.user.mode, images: model.input.includes("image"),
+    extension: this.options.extension?.instructions(), schedules: this.events?.connected, widgetMode: this.widgets?.mode, user: this.user.mode, images: model.input.includes("image"),
     ...this.modelCards(model, this.mainAdvisor()),
   });
 
@@ -406,6 +413,8 @@ export class AgentSession {
   static async start(access: ModelAccess, selector: string, signal?: AbortSignal, options: SessionOptions = {}): Promise<AgentSession> {
     if (options.maxDepth !== undefined && ![1, 2].includes(options.maxDepth)) throw new AgentRunError("maxDepth must be 1 or 2.");
     if (options.subagents !== undefined) subagentPolicy(options.subagents);
+    const { extension } = options;
+    if (extension && !options.resumeSave) throw new AgentRunError("A session extension requires a saved session.");
     options = { ...options, ...resumeDelegation(options.resume?.transcript, options.subagents, options.maxDepth) };
     if (options.resume) resumeCompaction(options.resume.transcript, options.compaction ? "on" : "off");
     const mailbox = new TeamMailbox(options.teamReminderEvery, options.onTrace && (event => options.onTrace?.(event)));
@@ -422,7 +431,10 @@ export class AgentSession {
     const compaction = options.compaction ? new CompactionService({ ...options.compaction, contextWindow: options.compaction.contextWindow ?? model.contextWindow },
       [...environmentSecrets(process.env), ...(options.secrets ?? [])],
       checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal, { internal: Boolean(options.compaction?.percentages) }),
-      options.onTrace && (event => options.onTrace?.({ ...event, agentId: "main" })),
+      (options.onTrace || extension) && (event => {
+        if (event.type === "compaction_finished") extension?.refresh();
+        options.onTrace?.({ ...event, agentId: "main" });
+      }),
       () => session?.agent.state.messages ?? [], previous?.archives) : undefined;
     let creation: Parameters<ReplObserver>[0] | undefined;
     const hooks = traceHooks(compaction || options.resume && options.onTrace ? { ...options, onTrace(event) {
@@ -446,6 +458,8 @@ export class AgentSession {
         const opened = session, store = session.store = await ExecutionStore.open(options.resumeSave.directory);
         session.sessionEvents = new SessionEvents(store, { now: options.now, trace: options.onTrace, onDeliverable: () => opened.turn.events.wake() });
         session.profile.schedules = true;
+        extension?.start({ root: store.root, sessionId: options.resumeSave.sessionId, resumed: options.resume !== undefined });
+        if (extension) session.profile.hostFacades = extension.facades;
         session.saver = new ResumeSaver({ ...options.resumeSave, widgetDelayMs: options.widgetSaveDelayMs, widgetMaxWaitMs: options.widgetSaveMaxWaitMs, widgetSpacingMs: options.widgetSaveSpacingMs },
           opened.resumeHost(store, options.resumeSave.sessionId), runtime, session.widgets, options.resume);
       }
@@ -622,6 +636,7 @@ export class AgentSession {
     this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
     if (changed) this.saver?.settingsChanged();
     this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, advisor, ...this.thinking });
+    if (settings.model || settings.effort) this.options.extension?.configured({ ...(settings.model ? { model: `${model.provider}/${model.id}` } : {}), ...(settings.effort ? { effort } : {}) });
   }
 
   private resolveAdvisor(selector: unknown): string {
@@ -700,22 +715,23 @@ export class AgentSession {
       this.saver?.schedule();
       throw error;
     }
-    const { turn, saver } = this;
+    const { turn, saver } = this, { extension } = this.options, note = extension?.open({ prompt, ...(source ? { source: event ?? "btw" } : {}) });
+    const typed = [...(note ? [{ type: "text" as const, text: note }] : []), { type: "text" as const, text: prompt }];
     saver?.beginTurn();
     const started = Date.now();
     const abort = () => this.abort();
     const { messages } = this.agent.state, before = messages.length;
     let withdrawn: typeof messages = [];
-    let done = false;
+    let done = false, reply: string | undefined;
     try {
       signal?.addEventListener("abort", abort, { once: true });
       // Pi libère le streaming à la fin du prompt. Ses transports filtrent
       // les réponses assistant en erreur ou interrompues à la conversion fournisseur.
       let answer: string;
       // Les messages synthétiques de l'hôte portent la date 0, y compris au premier tour après reprise.
-      const user: UserMessage | undefined = this.resumeNotice || source ? {
+      const user: UserMessage | undefined = this.resumeNotice || source || note ? {
         role: "user", timestamp: source ? 0 : Date.now(),
-        content: this.resumeNotice ? [{ type: "text", text: this.resumeNotice + "\n\n" }, { type: "text", text: prompt }] : prompt,
+        content: this.resumeNotice ? [{ type: "text", text: this.resumeNotice + "\n\n" }, ...typed] : note ? typed : prompt,
       } : undefined;
       try {
         if (attachments && this.model.input.includes("image")) await this.runtime.images.prepareUser(attachments);
@@ -728,7 +744,7 @@ export class AgentSession {
         this.user.clear();
         this.agent.clearSteeringQueue();
         // Tant qu'aucune réponse n'a abouti, l'avis sera rattaché à la prochaine tentative.
-        if (user && this.resumeNotice) user.content = [{ type: "text", text: prompt }];
+        if (user && this.resumeNotice) user.content = typed;
         this.runtime.endTurn();
         turn.settle();
         for (const child of turn.workers.values()) this.cancel(child);
@@ -743,7 +759,7 @@ export class AgentSession {
       if (this.closed || turn.interrupted) throw new AgentRunError("Execution interrupted.");
       if (turn.receipt) turn.receipt.result = { ok: true, text: answer, ...(this.result ? { task: this.result } : {}) };
       done = true;
-      return answer;
+      return reply = answer;
     } catch (error) {
       if (turn.receipt) turn.receipt.result = { ok: false, reason: error instanceof AgentRunError ? error.message : "Turn interrupted or failed." };
       if (turn.receipt && this.events?.unanswered && !turn.interrupted) turn.receipt.unanswered = true;
@@ -779,6 +795,7 @@ export class AgentSession {
           saver.endTurn();
           if (this.closed) void this.close().catch(() => { /* close() garde la promesse de fermeture. */ });
         }
+        extension?.settle(turn.interrupted ? "interrupted" : done ? "done" : withdrawn.length ? "withdrawn" : "failed", reply, this.events?.outside ?? []);
         this.events?.end(turn.interrupted ? "interrupted" : done ? "done" : "failed");
         turn.close();
         saver?.schedule();
@@ -798,6 +815,7 @@ export class AgentSession {
     }
     this.agent.steer(correction(text));
     this.turn.correct(text);
+    this.options.extension?.corrected(text);
     this.runtime.correctWait();
   }
 
@@ -823,7 +841,7 @@ export class AgentSession {
   }
 
   close(): Promise<void> {
-    this.closing ??= this.shutdown().finally(() => this.store?.close());
+    this.closing ??= this.shutdown().finally(() => { this.options.extension?.close(); this.store?.close(); });
     return this.closing;
   }
 
@@ -965,6 +983,13 @@ export class AgentSession {
       if (owner) throw new AgentRunError("Only the main agent can use widgets.");
       if (!this.widgets) throw new AgentRunError("Widgets are disabled. They require a GUI-launched engine with OCTAVE_WIDGETS set to a value other than off or left unset.");
       return this.widgets.handle(data, signal);
+    }
+    // Avant `schedule.` : une extension peut tenir elle-même les échéances.
+    if (typeof data.type === "string" && this.options.extension?.handles(data.type)) {
+      signal.throwIfAborted();
+      if (owner) throw new AgentRunError("Only the main agent can use this service.");
+      if (this.stopped) throw new AgentRunError("Session closed.");
+      return this.options.extension.handle(data, this.events?.outside ?? []);
     }
     if (!owner && typeof data.type === "string" && data.type.startsWith("reminder.")) {
       return this.reminderRequest(data, signal, this.turn.reminders, sourceCell);

@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { AgentRunError } from "./agent-run.ts";
+import { EXTENSION_NOTICE_PREFIX } from "./session-extension.ts";
 import type { ResumeBase } from "./session-resume.ts";
 
 /** L'avis de reprise est le premier bloc texte du message utilisateur, jusqu'au premier message complet du modèle. */
@@ -8,12 +9,15 @@ const legacyPrefix = "[Reprise de session :";
 export const PYTHON_RESUME_MISSING = "Python variables were not restored (the last save could not copy them)";
 export const COMPACTION_ARCHIVE_MISSING = "previous compaction archive unavailable";
 
-/** Contenu tapé par l'utilisateur, sans l'avis de reprise que l'hôte y a rattaché. */
+/** Contenu tapé par l'utilisateur, sans l'avis de reprise ni la note que l'hôte y a rattachés. */
 export function withoutResumeNotice<T extends AgentMessage["content"]>(content: T): T {
-  if (Array.isArray(content) && content.length > 1 && content[0]?.type === "text"
-    && (content[0].text.startsWith(RESUME_NOTICE_PREFIX) || content[0].text.startsWith(legacyPrefix))
-    && content[0].text.endsWith("]\n\n")) return content.slice(1) as T;
-  return content;
+  if (!Array.isArray(content)) return content;
+  let at = 0;
+  for (const prefixes of [[RESUME_NOTICE_PREFIX, legacyPrefix], [EXTENSION_NOTICE_PREFIX]]) {
+    const block = content[at];
+    if (at < content.length - 1 && block?.type === "text" && prefixes.some(prefix => block.text.startsWith(prefix)) && block.text.endsWith("]\n\n")) at++;
+  }
+  return at ? content.slice(at) as T : content;
 }
 
 /** Ce que le modèle apprend au premier message d'une reprise : ce qui revient, ce qui est perdu, et la demande interrompue. */
