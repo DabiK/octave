@@ -55,10 +55,8 @@ When("je commence à ajouter le souvenir {texte}", async function (this: OctaveW
   await panel(this).button("Add a memory").click();
   await panel(this).newFact.fill(text);
 });
-Then("le souvenir en cours d'ajout reste {texte}", async function (this: OctaveWorld, text: string) {
-  await expect(panel(this).newFact).toHaveValue(text);
-  await expect(panel(this).newFact).toBeFocused();
-});
+Then("le souvenir en cours d'ajout reste {texte}", async function (this: OctaveWorld, text: string) { await expect(panel(this).newFact).toHaveValue(text); });
+Then("je peux continuer à écrire le souvenir", async function (this: OctaveWorld) { await expect(panel(this).newFact).toBeFocused(); });
 When("le bot {texte} note {texte}", async function (this: OctaveWorld, name: string, text: string) {
   const read = this.app.page.waitForResponse(response => response.url().endsWith("/api/bots") && !!response.request().postData()?.includes('"action":"memory"'));
   fakeBots(this).learn(name, [text]);

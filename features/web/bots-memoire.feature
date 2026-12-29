@@ -114,3 +114,47 @@ Fonctionnalité: Mémoire d'un bot
     Quand le service sait de nouveau lire la mémoire
     Et je choisis « Try again » dans le panneau
     Alors le panneau du bot montre « 48 memories. »
+
+  Scénario: l'adresse d'un souvenir ancien le montre ouvert
+    Étant donné la vue « Memory » du bot « Nestor » ouverte
+    Quand j'ouvre l'adresse du souvenir « Le gîte de la Combe ferme en janvier. » du bot « Nestor »
+    Alors ce souvenir est ouvert sous mes yeux
+
+  Scénario: un passage mène au souvenir qu'il a appris
+    Étant donné la vue « Consolidation » du bot « Nestor » ouverte
+    Quand je choisis le passage « Nightly pass, 18 December »
+    Et j'ouvre « Quatre réservations sur dix viennent du mobile. » depuis ce passage
+    Alors la vue « Memory » du bot est affichée
+    Et ce souvenir est ouvert sous mes yeux
+
+  Scénario: une correction en cours reste sous le curseur quand le bot apprend autre chose
+    Étant donné la vue « Memory » du bot « Nestor » ouverte
+    Quand j'ouvre le souvenir « L’acompte est de 30 % pour tous les lieux. »
+    Et je commence à le corriger en « L’acompte est de 35 % »
+    Et le bot « Nestor » note 12 faits d'un coup
+    Alors la correction saisie reste « L’acompte est de 35 % »
+    Et je peux continuer à écrire la correction
+
+  Scénario: le premier souvenir qu'on écrit reste quand le bot note le sien
+    Étant donné le bot « Iris » qui vient d'être créé
+    Et la vue « Memory » du bot « Iris » ouverte
+    Quand je commence à ajouter le souvenir « Le lundi, l’équipe commence à 10 h. »
+    Et le bot « Iris » note « Le projet s’appelle Escale. »
+    Alors le panneau du bot montre « 1 memory. »
+    Et le souvenir en cours d'ajout reste « Le lundi, l’équipe commence à 10 h. »
+    Et je peux continuer à écrire le souvenir
+
+  Scénario: un souvenir en cours d'ajout attend le retour d'une autre vue
+    Étant donné la vue « Memory » du bot « Nestor » ouverte
+    Quand je commence à ajouter le souvenir « Le lundi, l’équipe commence à 10 h. »
+    Et j'appuie sur Échap
+    Et j'ouvre la vue « Goals » du bot
+    Et j'ouvre la vue « Memory » du bot
+    Alors le souvenir en cours d'ajout reste « Le lundi, l’équipe commence à 10 h. »
+
+  Scénario: parcourir toute une grande mémoire
+    Étant donné le bot « Iris » qui vient d'être créé
+    Et la vue « Memory » du bot « Iris » ouverte
+    Quand le bot « Iris » note 648 faits d'un coup
+    Et je demande tous ses souvenirs, jusqu'au dernier
+    Alors sa mémoire liste 648 souvenirs
