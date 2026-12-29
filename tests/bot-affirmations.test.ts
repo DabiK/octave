@@ -23,7 +23,9 @@ test("la même valeur écrite autrement est reconnue", () => {
     ["Hier on a livré", "livré le 2026-11-30"], ["lundi prochain", "2026-12-07"], ["on vient de livrer", "livré le 2026-12-01"]] as const) assert.equal(invented(text, [source], near), undefined, `${source} → ${text}`);
   for (const [source, text] of [["Le timeout est de 5m", "Le timeout est de 5 minutes"], ["Rétention de 7d", "Rétention de 7 jours"], ["Limite mémoire 512M", "Limite mémoire de 512 Mo"], ["heap of 4g", "heap of 4 GB"], ["tous les 15 jours", "toutes les deux semaines"], ["une semaine", "7 jours"],
     ["remise de 10 % en moins", "remise de 10 %"], ["il fait moins 5 degrés", "il fait -5 °C"], ["12'500 CHF", "12 500 CHF"], ["Nestor et Iris", "les deux bots"], ["un serveur web et un serveur de fichiers", "deux serveurs"], ["180 lbs", "180 lb"], ["Le train de 100 km/h", "100 kmh"], ["un serveur neuf", "le serveur est neuf"],
-    ["Écris à jean.dupont@acme.fr", "Son adresse est jean.dupont@acme.fr."]] as const) assert.equal(invented(text, [source], near), undefined, `${source} → ${text}`);
+    ["Écris à jean.dupont@acme.fr", "Son adresse est jean.dupont@acme.fr."],
+    ["Mon fils et ma fille vont à l'école", "deux enfants, un fils et une fille"], ["We support postgres and mysql", "two databases: postgres and mysql"], ["Le bureau est à Lyon, l'usine à Lille", "deux sites, Lyon et Lille"], ["Recette :\n-500 g de farine\n-250 ml de lait", "500 g de farine et 250 ml de lait"],
+    ["Réessaie sur les codes 502,503,504", "Les codes 502, 503 et 504"], ["Voir les tickets 120 125", "tickets 120 et 125"], ["lodash 4.17.21", "lodash@4.17.21"], ["Le CA évolue de -10 %", "Le CA a diminué de 10 %"], ["Traffic changed by -20%", "Traffic declined by 20%"], ["3 heures sur trois cartes GPU", "3 GPU pendant 3 heures"]] as const) assert.equal(invented(text, [source], near), undefined, `${source} → ${text}`);
 });
 
 test("une valeur changée est refusée", () => {
@@ -36,7 +38,8 @@ test("une valeur changée est refusée", () => {
     assert.ok(invented(text, [source], near), `${source} → ${text}`);
   for (const [source, text] of [["5 millions d'euros", "5 millions de dollars"], ["La marge est de -10 %, au moins c'est clair", "La marge est de 10 %"], ["Le solde est de -500 euros", "Le solde est de 500 euros"], ["The balance is -$500", "The balance is $500"], ["Il fait -5 °C sous l'abri", "Il fait 5 °C"],
     ["L'équipe compte cinq personnes", "L'équipe compte neuf personnes"], ["Il a des enfants", "Il a deux enfants"], ["J'ai un chat", "Il a deux chats"], ["Il fait 200 °C", "Il fait 200 °F"], ["Il pèse 180 lbs", "Il pèse 180 kg"], ["Dose de 5 ml", "Dose de 5 l"], ["Dose de 5 µg", "Dose de 5 mg"], ["60 mph", "60 km/h"],
-    ["Le loyer est de 800 SEK", "Le loyer est de 800 €"], ["900 dirhams", "900 euros"], ["Sales numbers: 250,000 this year", "Sales reached 250 this year"], ["Code 150 000", "Code 150"], ["jean.dupont@acme.fr", "jean.durand@acme.fr"], ["user@example.com", "admin@example.com"], ["une vingtaine d'euros", "20 $"]] as const)
+    ["Le loyer est de 800 SEK", "Le loyer est de 800 €"], ["900 dirhams", "900 euros"], ["Sales numbers: 250,000 this year", "Sales reached 250 this year"], ["Code 150 000", "Code 150"], ["jean.dupont@acme.fr", "jean.durand@acme.fr"], ["user@example.com", "admin@example.com"], ["une vingtaine d'euros", "20 $"], ["un délai de 14 jours", "un délai de 15 jours"], ["un délai de 15 jours", "un délai de 14 jours"],
+    ["Le solde est de -500 €", "Le solde est de 500 €"], ["100 SEK", "100 NOK"]] as const)
     assert.ok(invented(text, [source], near), `${source} → ${text}`);
 });
 
