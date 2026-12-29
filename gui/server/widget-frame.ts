@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { FLOW_RUNTIME, KIT_CSS } from "./widget-flow.ts";
+import { VIEW_CSS, VIEW_RUNTIME } from "./widget-view.ts";
 
 // Les polices de l'app, intégrées : le cadre n'a droit qu'aux sources data: (font-src) et ne peut rien charger de l'app.
 function embeddedFont(family: string, file: string): string {
@@ -46,6 +47,7 @@ const runtime = String.raw`(() => {
   window.addEventListener("error", event => report(event.error || event.message));
   window.addEventListener("unhandledrejection", event => report(event.reason));
 ${FLOW_RUNTIME}
+${VIEW_RUNTIME}
   const octave = Object.freeze({
     get data() { return data; },
     get theme() { return theme; },
@@ -71,6 +73,7 @@ ${FLOW_RUNTIME}
     },
     draft(text) { post({ type: "draft", text: String(text).slice(0, 4096) }); },
     flow(target, spec) { return createFlow(target, spec); },
+    view(target, payload) { return createView(target, payload); },
   });
   Object.defineProperty(window, "octave", { value: octave });
   function applyTheme(next) {
@@ -170,6 +173,7 @@ export const WIDGET_FRAME_HTML = `<!doctype html>
   *, *::before, *::after { box-sizing: border-box; }
   code, pre { font-family: var(--mono); font-size: 12.5px; }
 ${KIT_CSS}
+${VIEW_CSS}
   #octave-errors:empty { display: none; }
   #octave-errors { margin-top: 8px; padding: 6px 8px; border: 1px solid var(--red); border-radius: 6px; color: var(--red); font: 12px/1.4 var(--mono); white-space: pre-wrap; }
 </style></head>

@@ -4,7 +4,9 @@ import collections
 import contextvars
 import gc
 import inspect
+import decimal
 import json
+import math
 import re
 import traceback
 import weakref
@@ -28,6 +30,7 @@ _SDK = """Widget JavaScript SDK (global octave object):
 - octave.draft(text): suggest text in the composer immediately after a click or keypress in the widget (once every 2 s).
   This fills an empty composer. Otherwise the user chooses whether to use the draft. The user always sends it.
 - octave.flow(element | selector, spec): draw a step-by-step flow diagram (same spec as ui.flow). Returns {step, steps, goTo(n), next(), prev(), update(spec), status(id, 'running'|'done'|'error'|null), pulse(from, to, label)}.
+- octave.view(element | selector, {view, data}): draw components of ui.view inside your HTML. Returns {update({view, data})}.
 - octave.theme and CSS variables --bg --panel --raised --line --text --muted --faint --green --red --amber --sans --mono (light or dark),
   plus colors --o-blue --o-violet --o-teal --o-orange --o-yellow --o-slate --o-green --o-red.
 - Built-in styles matching the interface: button, .o-card, .o-row, .o-stack, .o-muted, .o-tag, .o-dot (.ok .err .run),
@@ -87,16 +90,12 @@ class _VerifySink:
         return size
 
 
-def _revive(cls, widget_id, title, flow=None):
+def _revive(cls, widget_id, title, kept=None):
     """Recreate a handle without a host request or active listener. __setstate__ restores its state."""
     handle = cls.__new__(cls)
     Widget.__init__(handle, {"id": widget_id, "title": title})
-    if flow is not None:
-        spec, step, step_rev, status = flow
-        handle._spec = spec
-        handle._step = step
-        handle._step_rev = step_rev
-        handle._status = dict(status)
+    if kept is not None:
+        handle._restore(kept)
     _rearmed_pending.append(weakref.ref(handle))
     return handle
 
@@ -164,14 +163,12 @@ class Widget:
         if not _resume_copy:
             raise TypeError("This widget belongs to the current session and cannot be transferred")
         _reductions += 1
-        flow = None
-        if isinstance(self, FlowWidget):
-            flow = (self._spec, self._step, self._step_rev, self._status)
+        kept_state = self._kept()
         if _resume_no_handlers:
             state = {"handlers": {}, "dropped": list(self._handlers), "wake": sorted(self._wake)}
             if self._handlers:
                 state["droppedReason"] = "handler was not saved because the variable could not be copied with its handlers"
-            return (_revive, (type(self), self.id, self.title, flow), state)
+            return (_revive, (type(self), self.id, self.title, kept_state), state)
         if _verifying:
             # Pendant la vérification d'un gestionnaire, une poignée atteinte par cycle se réduit sans rien vérifier.
             return (_revive, (type(self), self.id, self.title, None), None)
@@ -220,8 +217,12 @@ class Widget:
                             used += sink.written
             finally:
                 _verifying = False
-        return (_revive, (type(self), self.id, self.title, flow),
+        return (_revive, (type(self), self.id, self.title, kept_state),
                 {"handlers": kept, "dropped": dropped, "wake": sorted(self._wake)})
+
+    def _kept(self):
+        """State a subclass needs after a resume, handed back to _restore. None for a plain widget."""
+        return None
 
     def __setstate__(self, state):
         if state is not None:
@@ -394,10 +395,37 @@ class Widget:
         return await host_request("ui.close", {"id": self.id})
 
 
-_FLOW_HTML = """<div id="flow"></div><script>
-const flow = octave.flow("#flow", octave.data);
-octave.on("data", d => flow.update(d));
+
+
+def _reject(problems, what):
+    """Raise the first spec errors as a list, or return if there are none."""
+    if problems:
+        raise ValueError(f"Invalid {what}:\n- " + "\n- ".join(problems[:20]))
+
+
+async def _show(html, title, data, pin, wake=None):
+    """Open a widget below the current cell. Every ui method that displays something goes through here."""
+    return await host_request("ui.show", {"html": html, "title": title, "data": data, "pin": bool(pin), "cell": current_cell_id(),
+                                          "wake": _wake_names(wake)})
+
+
+def _mount(renderer):
+    """HTML of a widget drawn by the toolkit: octave.<renderer> receives the data now and on each update."""
+    return f"""<div id="root"></div><script>
+const drawn = octave.{renderer}("#root", octave.data);
+octave.on("data", d => drawn.update(d));
 </script>"""
+
+
+class SpecWidget(Widget):
+    """Widget drawn by the toolkit from a validated spec. The handle keeps the spec and sends it again with each change."""
+
+    def _data(self):
+        raise NotImplementedError
+
+    async def _send(self):
+        return await Widget.update(self, self._data())
+
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _STATES = ("running", "done", "error")
 
@@ -508,7 +536,7 @@ def check_flow(spec):
     return problems
 
 
-class FlowWidget(Widget):
+class FlowWidget(SpecWidget):
     """Flow diagram handle. Change steps, set node status or redraw the diagram."""
 
     def __init__(self, info, spec):
@@ -522,6 +550,13 @@ class FlowWidget(Widget):
         return (f"FlowWidget(id={self.id!r}, title={self.title!r}): await w.goto(n), await w.status(id, 'running'|'done'|'error'|None), "
                 "await w.redraw(spec), @w.on('name') def f(e): …, await w.next_event(), await w.pin(True), await w.close()")
 
+    def _kept(self):
+        return self._spec, self._step, self._step_rev, self._status
+
+    def _restore(self, kept):
+        self._spec, self._step, self._step_rev, status = kept
+        self._status = dict(status)
+
     def _data(self):
         # status part toujours, même vide, pour effacer la dernière marque ; stepRev ne change qu'à une demande d'étape,
         # pour qu'une marque ou une nouvelle spec ne ramène pas la personne à l'étape de l'agent.
@@ -531,17 +566,12 @@ class FlowWidget(Widget):
             data["stepRev"] = self._step_rev
         return data
 
-    async def _send(self):
-        return await Widget.update(self, self._data())
-
     async def update(self, data):
         """Merge updates. 'step' and 'status' control the diagram. Other keys extend the validated spec."""
         if not isinstance(data, dict):
             raise TypeError("FlowWidget.update expects a dict. Use await w.redraw(spec) to replace the entire diagram")
         spec = {**self._spec, **{key: value for key, value in data.items() if key not in ("step", "status", "stepRev")}}
-        problems = check_flow(spec)
-        if problems:
-            raise ValueError("Invalid diagram:\n- " + "\n- ".join(problems[:20]))
+        _reject(check_flow(spec), "diagram")
         self._spec = spec
         if "step" in data:
             self._step = None if data["step"] is None else int(data["step"])
@@ -568,11 +598,310 @@ class FlowWidget(Widget):
 
     async def redraw(self, spec):
         """Replace the spec (nodes, edges, steps) after the same validation as ui.flow."""
-        problems = check_flow(spec)
-        if problems:
-            raise ValueError("Invalid diagram:\n- " + "\n- ".join(problems[:20]))
+        _reject(check_flow(spec), "diagram")
         self._spec = {key: value for key, value in spec.items() if key not in ("step", "status", "stepRev")}
         return await self._send()
+
+
+# Composants de ui.view : nature de la valeur principale, options propres et aide. OPTIONS décrit chaque option une seule fois,
+# SHARED celles que tout composant à lignes accepte. Le contrôle et help(ui.view) sortent de ces tables ; le cadre dessine
+# les mêmes noms (gui/server/widget-view.ts, ce qu'un test vérifie). Une option finissant par * est requise.
+_ITEMS = {"value": "column", "progress": "share", "children": "children", "actions": "labels", "choice": "column"}
+COMPONENTS = {
+    "title": ("text", {}, "heading"),
+    "text": ("text", {}, "paragraph with **bold**, `code` and - lists"),
+    "code": ("text", {}, "code block, written as is, or '{name}' alone for a value"),
+    "cards": ("rows", _ITEMS, "tiles side by side, value in large type"),
+    "list": ("rows", _ITEMS, "items one under another, one open at a time"),
+    "bars": ("rows", {"value*": "size"}, "horizontal bars from zero"),
+    "dots": ("rows", {"value*": "number"}, "one line per label, one dot per row, on a shared axis"),
+    "treemap": ("rows", {"value*": "size"}, "blocks sized by value. A file path shows its file name"),
+    "button": ("text", {"emit*": "event"}, "button"),
+    "columns": ("views", {"widths": "widths"}, "2 or 3 lists of components side by side, stacked when narrow. widths e.g. [2, 1]"),
+}
+SHARED = {"label*": "column", "note": "column", "badge": "column", "color": "column", "state": "state", "hollow": "flag",
+          "group": "column", "tabs": "column", "emit": "event", "title": "text", "unit": "text", "digits": "digits"}
+OPTIONS = {
+    "label": "name of the row", "value": "number to draw", "note": "small print, on hover in dots and treemap", "badge": "short mark, on hover in dots",
+    "color": "one color per value, the same across the view", "state": "'running', 'done', 'error' or None",
+    "hollow": "empties the mark when true", "group": "heading above rows that share it", "tabs": "one tab per value, filters the rows",
+    "emit": "event name sent on click", "title": "text above", "unit": "text after the value", "digits": "decimals of the value",
+    "progress": "0 to 1, adds a gauge", "children": "components drawn in each item. Their texts and data keys read the row first, then data",
+    "actions": "button labels, sent through emit. Until its choice is stored, a row whose shown text changes is asked again. A number in value or progress may tick", "choice": "action chosen, stored by your handler. In a list, a settled item closes and the next one opens. '' asks again",
+}
+_TEMPLATE = re.compile(r"\{([^{}]+)\}")
+_DEPTH = 6  # imbrication au-delà de laquelle une spec boucle ou ne se lit plus
+
+
+_EXACT = 2**53  # au-delà, JavaScript arrondit un entier : il reste un nom, plus une mesure
+
+
+def _finite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return abs(value) <= _EXACT if isinstance(value, int) else math.isfinite(value)
+
+
+def _scalar(value):
+    return value is None or isinstance(value, (str, bool, int)) or _finite(value)
+
+
+def _brief(value):
+    """Short form of a faulty value: its type for a container, a bounded excerpt otherwise."""
+    text = type(value).__name__ if isinstance(value, (list, dict, tuple, set)) else repr(value)
+    return text if len(text) <= 60 else text[:57] + "…"
+
+
+_CELLS = {  # ce qu'une option attend de sa colonne : contrôle, puis formulation dans l'erreur
+    "column": (_scalar, "text or numbers"),
+    "flag": (_scalar, "true or false"),
+    "number": (_finite, "numbers"),
+    "size": (lambda value: _finite(value) and value >= 0, "numbers of at least 0"),
+    "share": (lambda value: _finite(value) and -1e-9 <= value <= 1 + 1e-9, "numbers from 0 to 1"),  # un calcul arrondi reste permis
+    "state": (lambda value: value in _STATES, "'running', 'done', 'error' or None"),
+}
+
+
+def _names(names):
+    return ", ".join(_brief(name)[1:-1] if isinstance(name, str) else _brief(name) for name in list(names)[:20]) + (", …" if len(names) > 20 else "")
+
+
+def _check_text(text, data, literal=False):
+    """Error for a {name} of a text that cannot be inserted, or None. An unknown name stays as written, unless it is the whole text.
+    A literal text, code, only reads {name} when it is the whole text."""
+    if data is None or literal and not _TEMPLATE.fullmatch(text.strip()):
+        return None
+    alone = _TEMPLATE.fullmatch(text.strip())
+    if alone and alone[1] not in data:
+        return f"{_brief(alone[1])} is not in data (keys: {_names(data)})"
+    bad = next((name for name in _TEMPLATE.findall(text) if name in data and not _scalar(data[name])), None)
+    return bad and f"{{{bad}}} must be text or a number, found {_brief(data[bad])}"
+
+
+def _check_option(kind, value, key, rows, data):
+    """Error for one option of a component, or None."""
+    if kind == "text":
+        problem = _check_text(value, data) if isinstance(value, str) else "must be text"
+        return problem and f" {problem}"
+    if kind == "digits":
+        return None if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 6 else " must be an integer from 0 to 6"
+    if kind == "event":
+        return None if isinstance(value, str) and _NAME.match(value) else " must be an event name of 1 to 64 characters"
+    if kind == "labels":
+        valid = isinstance(value, list) and 1 <= len(value) <= 6 and all(isinstance(item, str) and item.strip() for item in value)
+        return None if valid else " must be a list of 1 to 6 labels"
+    if not isinstance(value, str) or not value:
+        return " must be a column name"
+    if not rows:
+        return None  # vue en direct partie vide : les colonnes se contrôlent dès la première ligne
+    columns = list(dict.fromkeys(name for row in rows for name in row))
+    # Un gabarit « {ok} sur 16 » assemble des colonnes ; les options numériques, d'état et de drapeau en nomment une seule.
+    names = _TEMPLATE.findall(value) if kind == "column" and "{" in value else [value]
+    missing = next((name for name in names if name not in columns), None)
+    if missing is not None:
+        return f": {_brief(missing)} is not a column of {_brief(key)} (columns: {_names(columns)})"
+    fits, expected = _CELLS[kind]
+    for name in names:
+        for i, row in enumerate(rows):
+            if row.get(name) is not None and not fits(row[name]):
+                return f": {_brief(name)} must hold {expected}, found {_brief(row[name])} in row {i}"
+    return None
+
+
+def _component_names(component):
+    """Component names in a dict, one when it is valid. title also names an option of rows components."""
+    names = [key for key in component if key in COMPONENTS]
+    others = [key for key in names if key != "title"]
+    if others and all(COMPONENTS[key][0] == "rows" for key in others) or not others and len(component) > 1:
+        return others
+    return names
+
+
+def _check_children(children, rows, data, path, depth):
+    """Errors of the components drawn in each item, for the first row they do not fit."""
+    if not isinstance(children, list) or not children:
+        return [f"{path}: expected a nonempty list of components"]
+    if not rows:
+        return _check_components(children, None, path, depth)
+    for i, row in enumerate(rows):
+        problems = _check_components(children, {**data, **row}, path, depth, row)
+        if problems:
+            return [f"{problem} (item {i})" for problem in problems]
+    return []
+
+
+def _check_components(spec, data, path, depth=1, row=None):
+    """Errors of a list of components. data is None while the rows that will hold it are unknown."""
+    if depth > _DEPTH:
+        return [f"{path}: components nest {_DEPTH} levels deep at most"]
+    problems = []
+    for i, component in enumerate(spec):
+        where = f"{path}[{i}]"
+        if not isinstance(component, dict) or not component:
+            problems.append(f"{where}: expected a dict with a key naming the component")
+            continue
+        names = _component_names(component)
+        if len(names) != 1:
+            problems.append(f"{where}: {' and '.join(names)} are separate components, write one dict each" if names
+                            else f"{where}: unknown component {_brief(next(k for k in component if k != 'title'))}. Expected {', '.join(COMPONENTS)}")
+            continue
+        name, = names
+        value = component[name]
+        main, own, _ = COMPONENTS[name]
+        options = {**SHARED, **own} if main == "rows" else own
+        inside, where, rows = where, f"{where} {name}", None
+        if main == "text":
+            problem = _check_text(value, data, name == "code") if isinstance(value, str) and value.strip() else "nonempty text required"
+            if problem:
+                problems.append(f"{where}: {problem}")
+        elif main == "views":
+            if not isinstance(value, list) or not 2 <= len(value) <= 3 or not all(isinstance(column, list) for column in value):
+                problems.append(f"{where}: expected 2 or 3 lists of components")
+            else:
+                for j, column in enumerate(value):
+                    problems += _check_components(column, data, f"{inside}.columns[{j}]", depth + 1, row)
+                widths = component.get("widths")
+                if widths is not None and not (isinstance(widths, list) and len(widths) == len(value) and all(_finite(w) and w > 0 for w in widths)):
+                    problems.append(f"{where}: widths must be {len(value)} positive numbers")
+        elif not isinstance(value, str):
+            problems.append(f"{where}: expected the key of data that holds the rows, found a {type(value).__name__}")
+            continue
+        elif data is not None and value not in data:
+            problems.append(f"{where}: {_brief(value)} is not in data (keys: {_names(data)})")
+            continue
+        elif data is not None and not (row is not None and row.get(value, 0) is None):  # une ligne sans ce détail ne le dessine pas
+            rows = data[value]
+            if not isinstance(rows, list) or not all(isinstance(item, dict) for item in rows):
+                problems.append(f"{where}: {_brief(value)} must be a list of dicts")
+                continue
+        known = {option.rstrip("*"): kind for option, kind in options.items()}
+        for option in options:
+            if option.endswith("*") and component.get(option[:-1]) is None:
+                problems.append(f"{where}: {option[:-1]} is required")
+        for option, given in component.items():
+            if option == name:
+                continue
+            if option not in known:
+                problems.append(f"{where}: unknown option {_brief(option)}. Expected {', '.join(known) or 'none'}")
+            elif known[option] == "children" and given is not None:
+                problems += _check_children(given, rows, data or {}, f"{inside}.children", depth + 1)
+            elif given is not None and known[option] != "widths":
+                problem = _check_option(known[option], given, value, rows, data)
+                if problem:
+                    problems.append(f"{where}: {option}{problem}")
+        if component.get("actions") is not None and component.get("emit") is None:
+            problems.append(f"{where}: actions need emit")
+    return problems
+
+
+def check_view(spec, data):
+    """Return a list of view errors, empty if the view can be drawn."""
+    if not isinstance(data, dict):
+        return ["data must be a dict of named values"]
+    if not isinstance(spec, list) or not spec:
+        return ["spec must be a nonempty list of components"]
+    return _check_components(spec, data, "spec")
+
+
+def _short(value):
+    """A value as a text shows it: whole numbers as they are, others to 2 decimals, or 3 digits below 1. The frame does the same."""
+    if value is None or isinstance(value, (str, bool)):
+        return "" if value is None else str(value) if isinstance(value, str) else str(value).lower()
+    if value == int(value):
+        return str(int(value))
+    places = 2 if abs(value) >= 1 else min(20, 2 - math.floor(math.log10(abs(value))))
+    # Arrondi de l'écriture décimale, comme le navigateur : 1.005 donne 1.01, là où un format Python donne 1.00.
+    rounded = decimal.Decimal(repr(value)).quantize(decimal.Decimal(1).scaleb(-places), decimal.ROUND_HALF_UP)
+    return f"{rounded:f}".rstrip("0").rstrip(".")
+
+
+def _fill(text, data):
+    """Insert values of data into a text, as the frame does. Unknown names stay as written, None inserts nothing."""
+    return _TEMPLATE.sub(lambda m: _short(data[m[1]]) if m[1] in data and _scalar(data[m[1]]) else m[0], text)
+
+
+def _checked_view(spec, data):
+    """The view as the frame will read it, copied so that later changes to the caller's rows wait for an update."""
+    problems = check_view(spec, data)
+    _reject(problems, "view")
+    copy = {}
+    for key, value in [*data.items(), (None, spec)]:
+        try:
+            # Un identifiant plus grand que ce que JavaScript sait compter part en texte, sinon deux voisins se confondraient.
+            copy[key] = json.loads(json.dumps(value, allow_nan=False), parse_int=lambda digits: int(digits) if abs(int(digits)) <= _EXACT else digits)
+        except (TypeError, ValueError, RecursionError) as error:
+            problems.append(f"{'spec' if key is None else f'data {_brief(key)}'} cannot be sent: {error}")
+    _reject(problems, "view")
+    return copy.pop(None), copy
+
+
+def _view_title(spec, data):
+    text = next((component["title"] for component in spec if _component_names(component) == ["title"]), "View")
+    return _fill(text, data).strip()[:120] or "View"
+
+
+def _component_help(name):
+    main, options, text = COMPONENTS[name]
+    return f"- {name}: {', '.join([main, *options])}. {text[0].upper()}{text[1:]}"
+
+
+VIEW_SPEC = """Example:
+w = await ui.view([{'title': 'Octave costs {gap}% less'},
+                   {'bars': 'totals', 'label': 'tool', 'value': 'cost', 'unit': '$', 'color': 'tool'}],
+                  {'gap': 21, 'totals': [{'tool': 'Octave', 'cost': 14.69}, …]})
+One key of each dict names the component. Its value is a text, or for rows the key of data that holds a list of dicts.
+""" + "\n".join(map(_component_help, COMPONENTS)) + f"""
+Every rows component also accepts {', '.join(SHARED)} (* required). An option names a column,
+or builds a text from several: 'note': '{{ok}} of 16'. {{name}} in a text, title or unit inserts a value of data.
+""" + "\n".join(f"- {name}: {text}" for name, text in OPTIONS.items()) + """
+A list to settle, with components in each item:
+{'list': 'findings', 'label': 'name', 'choice': 'verdict', 'actions': ['Fix', 'Skip'], 'emit': 'review', 'children': [{'text': '{why}'}, {'code': '{patch}'}]}
+@w.on('review')
+async def f(e): findings[e['value']['index']]['verdict'] = e['value']['action']; await w.update({'findings': findings})
+Clicks send {'index', 'label'} of the row, 'action' for actions and 'parent' inside an item. A button sends the item that holds it, or None."""
+
+
+class ViewWidget(SpecWidget):
+    """Handle to a view built from components. Change its data or its components."""
+
+    def __init__(self, info, spec, data):
+        super().__init__(info)
+        self._restore((spec, data))
+
+    def __repr__(self):
+        return (f"ViewWidget(id={self.id!r}, title={self.title!r}): await w.update({{…}}) replaces the given keys of data, await w.redraw(spec) changes the components, "
+                "@w.on('name') def f(e): …, await w.next_event(), await w.pin(True), await w.close()")
+
+    def _kept(self):
+        return self._spec, self._values
+
+    def _restore(self, kept):
+        self._spec, self._values = kept
+        self._turn = asyncio.Lock()  # une cellule et un gestionnaire peuvent écrire en même temps : chacun part de l'envoi précédent
+
+    def _data(self):
+        return {"view": self._spec, "data": self._values}
+
+    async def _change(self, data, spec=None):
+        async with self._turn:
+            before = self._kept()
+            self._spec, self._values = _checked_view(self._spec if spec is None else spec, {**self._values, **data})
+            try:
+                return await self._send()
+            except Exception:
+                self._spec, self._values = before  # un envoi refusé ne bloque pas les suivants
+                raise
+
+    async def update(self, data):
+        """Replace the given keys of the view's data and keep the others. The components stay as they are. Returns the version."""
+        if not isinstance(data, dict):
+            raise TypeError("ViewWidget.update expects a dict of named values")
+        return await self._change(data)
+
+    async def redraw(self, spec, data=None):
+        """Replace the components of the view, with the data it already has plus the given keys. Returns the version."""
+        return await self._change(data or {}, spec)
+
 
 
 class UI:
@@ -594,12 +923,12 @@ class UI:
                 "@w.on('name') def f(e): … responds automatically to octave.emit, even after your turn. "
                 + wake +
                 "await w.update(data), await w.next_event(), w.events(), await w.pin(), await w.close(), await ui.list(), await ui.close(id). "
+                "w = await ui.view(spec, data) assembles cards, lists, bars, dots and treemaps from Python data without writing HTML. "
                 "w = await ui.flow(spec) draws a step-by-step flow diagram without writing HTML. "
-                "Use help(ui.show) for the octave JavaScript SDK and help(ui.flow) for the diagram spec.")
+                "Use help(ui.show) for the octave JavaScript SDK, help(ui.view) for the components and help(ui.flow) for the diagram spec.")
 
     async def show(self, html, title="Widget", data=None, pin=False, wake=None):
-        return Widget(await host_request("ui.show", {"html": html, "title": title, "data": data, "pin": bool(pin), "cell": current_cell_id(),
-                                                     "wake": _wake_names(wake)}))
+        return Widget(await _show(html, title, data, pin, wake))
 
     show.__doc__ = ("Requires a connected web interface. Display a widget. html is a fragment (div, svg, style, script) rendered in an isolated iframe "
                     "below the current cell. data (JSON) supplies the initial data. If supported by the engine, wake lists event names that start "
@@ -607,21 +936,25 @@ class UI:
                     "a turn. Returns a Widget handle.\n\n" + _SDK)
 
     async def flow(self, spec, title=None, step=None, pin=False):
-        problems = check_flow(spec)
-        if problems:
-            raise ValueError("Invalid diagram:\n- " + "\n- ".join(problems[:20]))
+        _reject(check_flow(spec), "diagram")
         data = {key: value for key, value in spec.items() if key != "stepRev"}
         if step is not None:
             data["step"] = int(step)
         if data.get("step") is not None:
             data["stepRev"] = 0  # même clé que les données suivantes : une marque d'état ne passe pas pour une demande d'étape
-        info = await host_request("ui.show", {"html": _FLOW_HTML, "title": title or spec.get("title") or "Diagram", "data": data,
-                                              "pin": bool(pin), "cell": current_cell_id()})
-        return FlowWidget(info, data)
+        return FlowWidget(await _show(_mount("flow"), title or spec.get("title") or "Diagram", data, pin), data)
 
     flow.__doc__ = ("Requires a connected web interface. Display a step-by-step flow diagram matching the interface theme below the current cell, with nodes, "
                     "edges, moving packets, step text and ‹ › navigation. The spec is validated before sending. Errors "
                     "identify the step and IDs involved. Returns a FlowWidget handle (goto, status, redraw).\n\n" + FLOW_SPEC)
+
+    async def view(self, spec, data=None, title=None, pin=False, wake=None):
+        spec, data = _checked_view(spec, {} if data is None else data)
+        return ViewWidget(await _show(_mount("view"), title or _view_title(spec, data), {"view": spec, "data": data}, pin, wake), spec, data)
+
+    view.__doc__ = ("Requires a connected web interface. Display cards, lists, bars, dots and treemaps assembled from Python data, "
+                    "without writing HTML. The view is checked before sending. It is a widget like those of ui.show (same pin, wake "
+                    "and handlers). Returns a ViewWidget handle (update, redraw).\n\n" + VIEW_SPEC)
 
     async def list(self):
         """Open widgets: id, title, pinned, version, cellId, pending (unread events), handlers (names handled by w.on),
