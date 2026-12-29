@@ -22,7 +22,7 @@ import type { EngineAccess, Supervisor } from "./static.ts";
 const usage = `Usage: npm run gui -- [--cwd folder] [--choose-folder] [--port N] [engine options]
   --choose-folder  Open without a project and choose its folder in the window
   --port N    Local interface port (default: any available port)
-  Engine options: --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2, --model provider/model, --effort level
+  Engine options: --resume [id], --resume id --here, --compaction on|off, --subagents on|off, --max-depth 1|2, --model provider/model, --effort level
   OCTAVE_WIDGETS=off disables agent widgets (enabled by default)`;
 
 export function parseGuiArgs(args: string[]): { port?: number; chooseFolder?: true; engine: string[] } {
@@ -38,6 +38,8 @@ export function parseGuiArgs(args: string[]): { port?: number; chooseFolder?: tr
     else if (removedGuiOption(arg) || arg === "--serve" || arg === "--allow-origin" || arg === "--widgets" || arg === "--stop-with-stdin" || arg === "--chat" || arg === "--attach") throw new Error(usage);
     else engine.push(arg);
   }
+  const resumed = engine[engine.indexOf("--resume") + 1];
+  if (engine.includes("--here") && (!engine.includes("--resume") || !resumed || resumed.startsWith("--"))) throw new Error(usage);
   return { port, ...(chooseFolder ? { chooseFolder } : {}), engine };
 }
 
@@ -51,7 +53,7 @@ export function engineArgs(envFile: string, cli: string, origins: readonly strin
 
 /** Options du moteur sans la reprise demandée, avec ou sans identifiant de session. */
 export function withoutResume(flags: readonly string[]): string[] {
-  return flags.filter((arg, index) => arg !== "--resume" && !(flags[index - 1] === "--resume" && !arg.startsWith("--")));
+  return flags.filter((arg, index) => arg !== "--resume" && arg !== "--here" && !(flags[index - 1] === "--resume" && !arg.startsWith("--")));
 }
 
 /** Lit l'adresse et le jeton publiés par le moteur. Le fichier est privé (0600) et n'est lu que par le même utilisateur. */

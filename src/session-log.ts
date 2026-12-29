@@ -33,6 +33,12 @@ export interface SessionIdentity {
   schemaVersion: 1; sessionId: string; pid: number; processStarted: string | null; processStartedUtc?: string | null;
   cwd: string; startedAt: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy;
   resumedFrom?: string;
+  /** Dossier de la session reprise, tel qu'elle l'a noté, quand celle-ci se poursuit dans un autre. */
+  relocatedFrom?: string;
+}
+/** Dossier où la session reprise doit avoir été enregistrée : le même, sauf déplacement noté. */
+export function sourceFolder(identity: { cwd?: unknown; relocatedFrom?: unknown }): unknown {
+  return identity.relocatedFrom ?? identity.cwd;
 }
 export interface SessionEvent {
   schemaVersion: 1; sessionId: string; seq: number; at: string; turnId: string | null;
@@ -139,7 +145,9 @@ export class SessionLog {
   private finalStatus?: FinalStatus;
   private readonly onFailure?: () => void;
 
-  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy; environment?: NodeJS.ProcessEnv; secrets?: Iterable<string>; resumedFrom?: string; onFailure?: () => void }) {
+  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy; environment?: NodeJS.ProcessEnv; secrets?: Iterable<string>; resumedFrom?: string;
+    /** Dossier noté par la session reprise. */
+    savedIn?: string; onFailure?: () => void }) {
     const cwd = resolve(options.cwd ?? process.cwd());
     const environment = options.environment ?? process.env;
     this.addSecrets([...environmentSecrets(environment), ...(options.secrets ?? [])]);
@@ -153,6 +161,7 @@ export class SessionLog {
     this.identity = { schemaVersion: 1, sessionId, pid: process.pid, ...ownStart(), cwd: this.clean(cwd),
       startedAt: new Date().toISOString(), mode: options.mode, model: this.clean(options.model), subagents: subagentPolicy(options.subagents),
       ...(options.resumedFrom === undefined ? {} : { resumedFrom: options.resumedFrom }) };
+    if (options.savedIn !== undefined && options.savedIn !== this.identity.cwd) this.identity.relocatedFrom = options.savedIn;
     writeFileSync(join(this.directory, "session.json"), JSON.stringify(this.identity, null, 2) + "\n", { flag: "wx", mode: 0o600, flush: true });
     this.fd = openSync(this.path, "wx", 0o600);
     if (!this.identity.resumedFrom) this.recordStarted();

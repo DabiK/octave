@@ -220,6 +220,14 @@ npm run serve -- --resume UUID
 
 `--resume` accepte un identifiant complet ou un préfixe unique. Sans identifiant, Octave choisit la sauvegarde valide la plus récente du dossier courant. Si une version plus récente est écartée, le démarrage indique son identifiant court et la raison. Fermez la session source avant de la reprendre et relancez la commande depuis son dossier de travail.
 
+Si le projet a été renommé ou déplacé avec son dossier `.harness-state/`, ajoutez `--here` pour poursuivre la session là où il se trouve maintenant :
+
+```sh
+octave --chat --resume UUID --here
+```
+
+L’identifiant est obligatoire : le refus d’une reprise ordinaire donne celui de la session la plus récente et son ancien dossier. La session d’origine n’est pas réécrite. La nouvelle note l’ancien dossier dans `relocatedFrom` de son `session.json`, garde la même lignée et se reprend ensuite sans `--here`. L’avis de reprise indique au principal l’ancien et le nouveau dossier, ainsi que le système s’il a changé : les chemins absolus de la conversation et des variables restaurées désignent toujours l’ancien dossier, et Octave ne les corrige pas. Si la session s’arrête avant la première réponse, l’avis revient à la reprise suivante. La page web retrouve le fil, le titre et le nom de la conversation déplacée. Les droits privés et l’appartenance à l’utilisateur courant restent exigés.
+
 La reprise applique l’effort, la compaction, `--subagents` et `--max-depth` sauvegardés, sauf `--effort` donné au lancement. Les anciennes sessions sans réglage de compaction la laissent désactivée. Le lancement ChatGPT reprend le modèle OpenAI sauvegardé ou sélectionne Sol si le fournisseur était différent. Le lancement général reprend le modèle sauvegardé sauf si `--model` ou `PI_MODEL` est défini. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. Si la reprise porte une demande interrompue, les réglages sont enregistrés à la fin du premier tour. La fermeture attend la publication.
 
 Le chat et le moteur détaché enregistrent chaque demande du principal sur disque avant de confirmer son acceptation. Le dossier privé se trouve sous `.harness-state/sessions/<UUID>/` par défaut. Le registre `requests/` de la session d’origine contient les demandes et les résultats complets, y compris les remises structurées. Ces fichiers peuvent contenir des données sensibles en clair. Conservez les dossiers de la lignée ensemble. Une seule instance à la fois peut y écrire. Les commandes ponctuelles et les benchmarks ne créent pas ces points de reprise.

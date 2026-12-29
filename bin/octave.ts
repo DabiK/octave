@@ -15,7 +15,7 @@ export const usage = `Usage: octave [--gui [options] | service | update | doctor
   octave                    Start a terminal chat in the current directory (same as npm run chat)
   octave --chat --chatgpt   Chat using only ChatGPT accounts (same as npm run chatgpt)
   octave --gui [options]    Open the Octave desktop app with the first session in the current directory
-      --port N, --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2,
+      --port N, --resume [id] [--here], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level (same options as npm run gui)
                             Closing the window keeps its sessions open in the background
   octave service            Show the background service and its open sessions

@@ -11,14 +11,16 @@ import { parseEnv } from "node:util";
 import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "../../src/models.ts";
 import type { ModelAccess } from "../../src/models.ts";
 import { readPreferences } from "../../src/preferences.ts";
-import { inspectSession, sessionLogRoot } from "../../src/session-log.ts";
+import { inspectSession, sessionLogRoot, sourceFolder } from "../../src/session-log.ts";
 
 // Resolve equal timestamps without using the new engine's identity for an idle resumption.
 const activitySession = Symbol("activitySession");
 const restoredAt = Symbol("restoredAt");
+/** Dossier où la session reprise a été lancée : un autre que celui-ci après `--resume id --here`. */
+const originFolder = Symbol("originFolder");
 /** `lastActivityAt` is the last user message, or inherited recency for a continuation without a message. */
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string;
-  lastActivityAt?: string; [activitySession]?: string; [restoredAt]?: string }
+  lastActivityAt?: string; [activitySession]?: string; [restoredAt]?: string; [originFolder]?: string }
 const sessionRecency = (session: RecentSession) => session.lastActivityAt ?? session.startedAt;
 const newestFirst = (a: RecentSession, b: RecentSession) => sessionRecency(b).localeCompare(sessionRecency(a))
   || (a[activitySession] ?? a.id).localeCompare(b[activitySession] ?? b.id);
@@ -122,7 +124,8 @@ async function readSession(root: string, id: string): Promise<RecentSession> {
   if (kept?.stamp === stamp) return { ...kept.session };
   const { identity, status, lastUserMessageAt } = await inspectSession(root, id, { tail: 0 }), title = sessionTitle(root, id);
   const session: RecentSession = { id, folder: resolve(identity.cwd), startedAt: identity.startedAt, status, model: identity.model,
-    ...(title ? { title } : {}), ...origin(identity), ...(lastUserMessageAt ? { lastActivityAt: lastUserMessageAt } : {}) };
+    ...(title ? { title } : {}), ...origin(identity), ...(lastUserMessageAt ? { lastActivityAt: lastUserMessageAt } : {}),
+    [originFolder]: resolve(String(sourceFolder(identity))) };
   if (["finished", "error", "cancelled"].includes(status) && (kept || finished.size < MAX_FINISHED)) finished.set(directory, { stamp, session: { ...session } });
   return session;
 }
@@ -136,14 +139,35 @@ async function readSessions(root: string): Promise<RecentSession[]> {
   return sessions.sort(newestFirst);
 }
 
+/** Session reprise par `row`, si elle vient bien du dossier que `row` a noté. Elle se range avec la conversation qui la continue. */
+function originOf(row: RecentSession, found: RecentSession | undefined): RecentSession | undefined {
+  return found && found.folder === row[originFolder] ? { ...found, folder: row.folder } : undefined;
+}
+
+/** Sessions d'autres dossiers que celles-ci continuent, de proche en proche. */
+function relocatedOrigins(sessions: RecentSession[], listed: RecentSession[]): RecentSession[] {
+  const byId = new Map(listed.map(row => [row.id, row])), own = new Set(sessions.map(row => row.id)), seen = new Set<string>();
+  const origins: RecentSession[] = [];
+  for (let row of sessions) while (row.resumedFrom && !seen.has(row.resumedFrom)) {
+    const found = originOf(row, byId.get(row.resumedFrom));
+    if (!found) break;
+    seen.add(found.id);
+    if (!own.has(found.id)) origins.push(found);
+    row = found;
+  }
+  return origins;
+}
+
 /**
  * Sessions d'un dossier, lues dans son journal. Avec HARNESS_SESSION_LOG_DIR commun, seules celles lancées dans ce dossier.
+ * `origins` : celles d'un autre dossier qu'elles continuent après un déplacement, pour le fil et le titre seulement.
  * `roots` : les dossiers de journaux déjà lus, pour ne lire qu'une fois celui que plusieurs dossiers partagent.
  */
-export async function folderSessions(folder: string, environment: NodeJS.ProcessEnv = process.env, roots = new Map<string, RecentSession[]>()): Promise<{ root: string; sessions: RecentSession[] }> {
+export async function folderSessions(folder: string, environment: NodeJS.ProcessEnv = process.env, roots = new Map<string, RecentSession[]>()): Promise<{ root: string; sessions: RecentSession[]; origins: RecentSession[] }> {
   const root = sessionLogRoot(folder, environment), listed = roots.get(root) ?? await readSessions(root).catch(() => []);
   roots.set(root, listed);
-  return { root, sessions: listed.filter(item => item.folder === folder) };
+  const sessions = listed.filter(item => item.folder === folder);
+  return { root, sessions, origins: relocatedOrigins(sessions, listed) };
 }
 
 /** Une session de ce dossier, sans lire les autres, ou `undefined`. */
@@ -166,6 +190,11 @@ export async function knownSession(directory: string, id: unknown, environment: 
     for (const folder of filed) {
       if (recent.has(folder)) continue;
       const session = await folderSession(folder, id, environment);
+      if (session) return session;
+    }
+    const roots = new Map<string, RecentSession[]>();
+    for (const folder of new Set([...recent, ...filed])) {
+      const session = (await folderSessions(folder, environment, roots)).origins.find(row => row.id === id);
       if (session) return session;
     }
   }
@@ -205,10 +234,18 @@ function conversationEntry(session: RecentSession, byId: Map<string, RecentSessi
  * Une ligne par conversation. Une reprise qui a reçu son premier message, ou dont le moteur tourne encore, continue la session
  * qu'elle a reprise : celle-ci s'efface, et la reprise prend le titre du premier message de la conversation. Une reprise
  * abandonnée avant tout message (rien à reprendre sur disque) ne masque rien : la session d'origine reste à reprendre.
+ * `origins` : sessions d'un autre dossier. Elles relient une reprise à sa conversation, sans avoir de ligne ici.
  */
-export function conversations(sessions: RecentSession[], restorations?: ReadonlyMap<string, string>): RecentSession[] {
-  const byId = new Map(sessions.map(session => [session.id, session]));
-  const continued = new Set(sessions.filter(continues).map(session => session.resumedFrom));
+export function conversations(sessions: RecentSession[], restorations?: ReadonlyMap<string, string>, origins: RecentSession[] = []): RecentSession[] {
+  const byId = new Map([...sessions, ...origins].map(session => [session.id, session]));
+  const elsewhere = new Map(origins.map(session => [session.id, session])), continued = new Set<string>();
+  for (const session of sessions) {
+    let row: RecentSession | undefined = session;
+    while (row?.resumedFrom && continues(row) && !continued.has(row.resumedFrom)) {
+      continued.add(row.resumedFrom);
+      row = elsewhere.get(row.resumedFrom);
+    }
+  }
   return sessions.filter(session => !continued.has(session.id)).map(session => conversationEntry(session, byId, restorations));
 }
 
@@ -304,14 +341,14 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
   for (const [path, openedAt] of recent) {
     try { if (!statSync(path).isDirectory()) continue; } catch { continue; }
     // Une reprise reste dans le dossier de la session qu'elle reprend : les conversations se regroupent par dossier.
-    const { sessions: rows } = await folderSessions(path, environment, roots);
-    const namedRows = rows.map(named);
-    const listed = conversations(namedRows, restorations).filter(row => {
+    const { sessions: rows, origins } = await folderSessions(path, environment, roots);
+    const namedRows = rows.map(named), namedOrigins = origins.map(named);
+    const listed = conversations(namedRows, restorations, namedOrigins).filter(row => {
       const collection = collections.get(row.id)?.collection;
       return (collection === undefined || collection === "sessions") && (openedAt !== undefined || row[restoredAt] !== undefined);
     });
     if (collections.size) {
-      const byId = new Map(namedRows.map(row => [row.id, row]));
+      const byId = new Map([...namedRows, ...namedOrigins].map(row => [row.id, row]));
       // Keep an explicitly restored ancestor reachable if all its continuations are still filed.
       const visible = new Set(listed.map(row => row.id));
       const candidates = namedRows.filter(row => restorations.has(row.id) && !visible.has(row.id));
@@ -340,11 +377,13 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
     const row = await folderSession(folder, id, environment);
     if (!row) continue;
     const byId = new Map([[id, named(row)]]);
-    let next = continues(row) ? row.resumedFrom : undefined;
+    const root = sessionLogRoot(folder, environment);
+    let child = row, next = continues(row) ? row.resumedFrom : undefined;
     while (next && !byId.has(next) && byId.size <= CONVERSATION_DEPTH) {
-      const parent = await folderSession(folder, next, environment);
+      const parent = originOf(child, await readSession(root, next).catch(() => undefined));
       if (!parent) break;
       byId.set(next, named(parent));
+      child = parent;
       next = parent.resumedFrom;
     }
     collect(conversationEntry(byId.get(id)!, byId), collection);

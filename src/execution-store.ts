@@ -3,7 +3,7 @@ import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, wr
 import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { AgentRunError } from "./agent-run.ts";
-import { SESSION_ID_PATTERN, ownStart, sameProcess } from "./session-log.ts";
+import { SESSION_ID_PATTERN, ownStart, sameProcess, sourceFolder } from "./session-log.ts";
 import { privateEntry } from "./private-entry.ts";
 import type { InboxEvent } from "./event-inbox.ts";
 import type { ResumeBase, ResumeSettings } from "./session-resume.ts";
@@ -57,7 +57,7 @@ export function publish(path: string, value: unknown) {
 export function lineageRoot(directory: string): string {
   privateEntry(dirname(directory), true);
   const root = dirname(directory), seen = new Set<string>();
-  let id = basename(directory), cwd: string | undefined;
+  let id = basename(directory), cwd: unknown;
   for (;;) {
     if (!SESSION_ID_PATTERN.test(id) || seen.has(id)) throw new AgentRunError("Invalid session lineage.");
     seen.add(id);
@@ -68,6 +68,7 @@ export function lineageRoot(directory: string): string {
     if (identity.sessionId !== id || identity.cwd !== cwd) throw new AgentRunError("Inconsistent session lineage.");
     if (!identity.resumedFrom) return dir;
     id = identity.resumedFrom;
+    cwd = sourceFolder(identity);
   }
 }
 const registry = (directory: string) => join(lineageRoot(directory), "requests");
