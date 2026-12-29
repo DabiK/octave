@@ -420,7 +420,7 @@ Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve`
 ## Models and access
 
 - **With ChatGPT**, `npm run chatgpt` uses the sign-in saved by Octave and ignores API keys. Choose a model with `/model` and adjust reasoning effort with `/effort`.
-- **With an API key**, copy [`.env.example`](.env.example) to `.env.local`, add your key, and select a model with `PI_MODEL`. Run `npm run chat`. The default model is `opencode-go/deepseek-v4.1-flash`.
+- **With an API key**, copy [`.env.example`](.env.example) to `.env.local`, add your key (OpenAI, Claude, OpenCode Go, OpenRouter, Gemini, Grok or Mistral), and select a model with `PI_MODEL`. Run `npm run chat`. The default model is `opencode-go/deepseek-v4.1-flash`.
 
 [Configure providers and credential precedence](docs/guide.md#modèles-et-accès)
 

@@ -18,7 +18,7 @@ import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { createModelAuth } from "../src/model-auth.ts";
-import { createModelAccess, thinkingPolicy } from "../src/models.ts";
+import { createModelAccess, PROVIDERS, thinkingPolicy } from "../src/models.ts";
 import { readPreferences, writePreferences } from "../src/preferences.ts";
 import { AgentSession } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
@@ -216,14 +216,14 @@ test("une clé enregistrée débloque les envois sans entrer dans le journal", t
   hub.attach(peer);
   await until(() => peer.of("settings").length === 1);
   const before = peer.of("settings")[0]!.settings;
-  assert.deepEqual([before.available, before.reason, before.providers.map(provider => provider.connection)], [false, "Accès non configuré pour opencode-go.", ["none", "none", "none"]]);
+  assert.deepEqual([before.available, before.reason, before.providers.map(provider => provider.connection)], [false, "Accès non configuré pour opencode-go.", PROVIDERS.map(() => "none")]);
   assert.equal(before.models.some(item => item.connected), false);
   hub.handle(peer, JSON.stringify({ type: "send", id: "s0", text: "bonjour" }));
   assert.equal(peer.ack("s0")?.ok, false);
 
   hub.handle(peer, JSON.stringify({ type: "set_key", id: "k0", provider: "openai", key }));
   await until(() => peer.ack("k0") !== undefined);
-  assert.deepEqual(peer.ack("k0"), { type: "ack", id: "k0", ok: false, reason: "Only anthropic and opencode-go accept a saved key." });
+  assert.deepEqual(peer.ack("k0"), { type: "ack", id: "k0", ok: false, reason: "Only anthropic, opencode-go, openrouter, google, xai, and mistral accept a saved key." });
   hub.handle(peer, JSON.stringify({ type: "set_key", id: "k1", provider: "opencode-go", key: "trop court" }));
   await until(() => peer.ack("k1") !== undefined);
   assert.equal(peer.ack("k1")?.ok, false);
@@ -473,8 +473,9 @@ test("ChatGPT se connecte par une seule entrée", timeout, async t => {
   const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model, "max") };
   const control = createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory, signal: new AbortController().signal });
   const settings = await control.settings();
-  assert.deepEqual(settings.providers.map(provider => [provider.id, provider.name, provider.method]), [["openai", "ChatGPT", "oauth"], ["anthropic", "Claude", "key"], ["opencode-go", "OpenCode Go", "key"]]);
-  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["anthropic", "openai", "opencode-go"]);
+  assert.deepEqual(settings.providers.map(provider => [provider.id, provider.name, provider.method]), [["openai", "ChatGPT", "oauth"], ["anthropic", "Claude", "key"], ["opencode-go", "OpenCode Go", "key"],
+    ["openrouter", "OpenRouter", "key"], ["google", "Gemini", "key"], ["xai", "Grok", "key"], ["mistral", "Mistral", "key"]]);
+  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["anthropic", "google", "mistral", "openai", "opencode-go", "openrouter", "xai"]);
   // Une session reprise sur un modèle openai-codex reste résolue par le moteur.
   assert.equal(real.resolve("openai-codex/gpt-5.6-sol", { requireAuth: false }).provider, "openai-codex");
 });
@@ -488,7 +489,8 @@ test("le moteur propose un modèle par fournisseur et dit si les décisions typ�
     session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), signal: new AbortController().signal }).settings();
   const bare = await read({});
   // Un seul modèle proposé par fournisseur, celui que la ligne de commande prend déjà sans choix ou avec --chatgpt.
-  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-6", "openai/gpt-6.2-sol", "opencode-go/deepseek-v4.1-flash"]);
+  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-6", "google/gemini-4-argon", "mistral/mistral-large-4", "openai/gpt-6.2-sol",
+    "opencode-go/deepseek-v4.1-flash", "openrouter/deepseek/deepseek-v4.1-flash", "xai/grok-4.7"]);
   assert.deepEqual(bare.decisions, { model: "opencode-go/jev-1.14", name: bare.decisions?.name, available: false });
   assert.ok(bare.decisions?.name);
   assert.equal((await read({ OPENCODE_GO_API_KEY: "test-only" })).decisions?.available, true);

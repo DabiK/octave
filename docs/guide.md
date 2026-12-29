@@ -59,6 +59,10 @@ Avec `npm run chat` et `npm run serve`, `--model fournisseur/modèle` et `--effo
 | :--- | :--- |
 | `opencode-go/<modèle>` | `OPENCODE_GO_API_KEY`, sinon `OPENCODE_API_KEY` |
 | `anthropic/<modèle>` | Clé enregistrée depuis la page, sinon `ANTHROPIC_API_KEY` |
+| `openrouter/<marque>/<modèle>` | Clé enregistrée depuis la page, sinon `OPENROUTER_API_KEY` |
+| `google/<modèle>` | Clé enregistrée depuis la page, sinon `GEMINI_API_KEY` |
+| `xai/<modèle>` | Clé enregistrée depuis la page, sinon `XAI_API_KEY` |
+| `mistral/<modèle>` | Clé enregistrée depuis la page, sinon `MISTRAL_API_KEY` |
 | `openai/<modèle>` | Connexion `/login openai`, sinon `OPENAI_API_KEY` |
 | `openai-codex/<modèle>` | Connexion `/login openai-codex` |
 
@@ -76,7 +80,7 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage. Un spawn peut demander un autre niveau, par exemple `thinking='low'`, que Pi adapte de la même façon au modèle du worker.
 
-Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
+Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné, ou la description de la clé chez OpenRouter, dont le catalogue est public. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
 
 ### Erreurs du fournisseur et nouveaux essais
 

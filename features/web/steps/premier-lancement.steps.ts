@@ -81,9 +81,16 @@ When("l'autorisation de ChatGPT aboutit", function (this: OctaveWorld) {
   this.engine.open(AUTHORIZED);
 });
 
-When("j'ajoute une clé OpenCode Go depuis le premier lancement", async function (this: OctaveWorld) {
-  await onboarding(this).askKey("OpenCode Go");
-  await onboarding(this).saveKey("OpenCode Go", "cle-d-essai");
+When(/^j'ajoute une clé (OpenCode Go|OpenRouter) depuis le premier lancement$/, async function (this: OctaveWorld, provider: string) {
+  await onboarding(this).askKey(provider);
+  await onboarding(this).saveKey(provider, "cle-d-essai");
+});
+
+Then("le premier lancement demande sa clé à chaque fournisseur :", async function (this: OctaveWorld, table: DataTable) {
+  for (const { fournisseur, clé } of table.hashes() as { fournisseur: string; clé: string }[]) {
+    await onboarding(this).askKey(fournisseur);
+    await expect(onboarding(this).keyField(fournisseur)).toHaveAttribute("placeholder", `Paste your ${clé}`);
+  }
 });
 
 When("j'ouvre le champ de clé de Claude depuis le premier lancement", async function (this: OctaveWorld) {
@@ -117,7 +124,7 @@ When("je colle une clé pour Claude et je la fais vérifier", async function (th
   await onboarding(this).saveKey("Claude", "cle-claude-d-essai");
 });
 
-Then(/^le premier lancement montre (ChatGPT|Claude|OpenCode Go) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
+Then(/^le premier lancement montre (ChatGPT|Claude|OpenCode Go|OpenRouter) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
   await expect(onboarding(this).providerState(provider)).toHaveText(state);
   await expect(onboarding(this).continueButton).toBeEnabled();
 });
@@ -164,7 +171,7 @@ Then("la liste n'a montré que {texte} après le clic", function (this: OctaveWo
   expect(shown.get(this)).toEqual([model]);
 });
 
-Then(/^le premier lancement dit avoir choisi « ([^»]*) » chez (ChatGPT|Claude)$/, async function (this: OctaveWorld, name: string, provider: string) {
+Then(/^le premier lancement dit avoir choisi « ([^»]*) » chez (ChatGPT|Claude|OpenRouter)$/, async function (this: OctaveWorld, name: string, provider: string) {
   await expect(onboarding(this).picked).toHaveText(`Octave picked ${name} from ${provider}, which you just connected.`);
 });
 

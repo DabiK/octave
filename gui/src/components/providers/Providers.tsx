@@ -10,9 +10,14 @@ const about: Record<string, string> = {
   openai: "Sign in with your ChatGPT subscription in your browser. Your account permissions and quotas apply.",
   anthropic: "API key from the Claude Console, scoped to one workspace. Billed by usage, separately from a Claude subscription.",
   "opencode-go": "API key. DeepSeek models, billed by usage.",
+  openrouter: "One API key for models from many providers. Billed by usage with your OpenRouter credits.",
+  google: "API key from Google AI Studio. Separate from a Gemini subscription.",
+  xai: "API key from the xAI Console. Billed by usage, separately from a Grok or X subscription.",
+  mistral: "API key from the Mistral console. Billed by usage.",
 };
 /** Nom d'usage de la clé, rappelé dans le champ où la coller. */
-const keyName: Record<string, string> = { anthropic: "ANTHROPIC_API_KEY", "opencode-go": "OPENCODE_GO_API_KEY" };
+const keyName: Record<string, string> = { anthropic: "ANTHROPIC_API_KEY", "opencode-go": "OPENCODE_GO_API_KEY",
+  openrouter: "OPENROUTER_API_KEY", google: "GEMINI_API_KEY", xai: "XAI_API_KEY", mistral: "MISTRAL_API_KEY" };
 const connectionLabel: Record<ProviderAccess["connection"], string> = {
   oauth: "Connected", key: "Key saved", environment: "Key from environment", none: "Not connected",
 };

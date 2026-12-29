@@ -83,6 +83,30 @@ Fonctionnalité: Premier lancement d'Octave
       | Advisor    | Needs ChatGPT     |
       | Decisions  | Needs OpenCode Go |
 
+  Scénario: chaque fournisseur à clé nomme la clé qu'il attend
+    Étant donné un moteur dont aucun fournisseur n'est connecté
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je commence la configuration
+    Alors le premier lancement demande sa clé à chaque fournisseur :
+      | fournisseur | clé                 |
+      | Claude      | ANTHROPIC_API_KEY   |
+      | OpenCode Go | OPENCODE_GO_API_KEY |
+      | OpenRouter  | OPENROUTER_API_KEY  |
+      | Gemini      | GEMINI_API_KEY      |
+      | Grok        | XAI_API_KEY         |
+      | Mistral     | MISTRAL_API_KEY     |
+
+  Scénario: une clé OpenRouter ouvre un modèle dont l'identifiant garde la marque
+    Étant donné un moteur réglé sur le modèle « opencode-go/deepseek-v4.1-flash », sans aucun fournisseur connecté
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je commence la configuration
+    Et j'ajoute une clé OpenRouter depuis le premier lancement
+    Alors le premier lancement montre OpenRouter « Key saved »
+    Quand je continue vers le choix du modèle par défaut
+    Alors le premier lancement montre comme choix le modèle « openrouter/anthropic/claude-essai » et l'effort « Max »
+    Et le premier lancement dit avoir choisi « Anthropic: Claude Essai » chez OpenRouter
+    Et le modèle « openrouter/anthropic/claude-essai » est réglé pour cette session et les suivantes
+
   Scénario: dans une fenêtre étroite, le champ garde la largeur d'une clé
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Et une fenêtre étroite comme un téléphone
