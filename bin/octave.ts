@@ -1,7 +1,7 @@
 // Commande `octave`, écrite par scripts/install.sh : chat, interface web, service d'arrière-plan, déplacement d'une session, mise à jour ou bilan, depuis n'importe quel dossier.
 // Le script installé fige Node et le dépôt ; ici, tout chemin vient de l'emplacement de ce fichier, jamais du PATH.
 // Le processus devient ensuite la commande lancée (execve) : Ctrl+C, signaux et code de sortie vont directement à elle.
-import { realpathSync, writeSync } from "node:fs";
+import { existsSync, realpathSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { removedGuiOption } from "../desktop/rules.mjs";
@@ -162,7 +162,7 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
   }
   if (command.kind === "move") {
     // Seul le serveur lit ses clés, pour dire si le modèle de la session y est connecté.
-    const keys = command.args[0] === "--receive" ? [`--env-file-if-exists=${join(home, ".env.local")}`] : [];
+    const file = join(home, ".env.local"), keys = command.args[0] === "--receive" && existsSync(file) ? [`--env-file-if-exists=${file}`] : [];
     runtime.handOver({ file: node, args: [...keys, join(home, "bin/move.ts"), ...command.args],
       env: { ...withNodeFallback(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node } });
     return 0;
