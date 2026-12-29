@@ -24,12 +24,13 @@ export function Memory({ desk }: { desk: Desk }) {
   const { bots, bot, panel, go, zone, now } = desk;
   const { subject, item } = panel;
   const all = useBotData(bots, bot.id, () => allFacts(bots, bot.id));
-  const act = useBotAct(bots, `${bot.id}/memory`, `${panel.subject ?? ""}/${panel.item ?? ""}`);
   const [query, setQuery] = useState("");
   const [asked, setAsked] = useState("");
   const [kind, setKind] = useState<FactKind | "">("");
   const [status, setStatus] = useState<FactStatus>("active");
   const [essential, setEssential] = useState(false);
+  // Une recherche commencée pendant l'appel compte comme être parti ailleurs.
+  const act = useBotAct(bots, `${bot.id}/memory`, JSON.stringify([subject, item, query, kind, status, essential]));
   const [pages, setPages] = useState(1);
   const [whole, setWhole] = useState(false);
   /** Pages lues au-delà de ce que montre la carte. */

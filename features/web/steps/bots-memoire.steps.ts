@@ -50,6 +50,12 @@ When("j'enregistre le souvenir, et le service tarde à répondre", async functio
   await panel(this).root.getByLabel("About", { exact: true }).fill("lieux");
   await panel(this).button("Remember it").click();
 });
+Then("le souvenir {texte} ne s'ouvre pas par-dessus ma recherche", async function (this: OctaveWorld, text: string) {
+  // L'ajout est fini quand son formulaire se ferme.
+  await expect(panel(this).newFact).toHaveCount(0);
+  await expect(panel(this).fact(text)).toHaveCount(0);
+  expect(new URL(this.app.page.url()).hash).not.toContain("f_");
+});
 Then("la correction saisie reste {texte}", async function (this: OctaveWorld, text: string) { await expect(panel(this).correction).toHaveValue(text); });
 When("je commence à le corriger en {texte}", async function (this: OctaveWorld, text: string) {
   await panel(this).factButton(subject(this), "Correct").click();

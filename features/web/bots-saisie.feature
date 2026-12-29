@@ -42,6 +42,14 @@ Fonctionnalité: Saisies et réponses lentes d'un bot
     Et le service répond enfin à « remember »
     Alors sa mémoire montre le sujet « Équipe » et ses 4 souvenirs
 
+  Scénario: un ajout lent ne remplace pas la recherche commencée entre-temps
+    Étant donné la vue « Memory » du bot « Nestor » ouverte
+    Quand je commence à ajouter le souvenir « Le parking ferme à 22 h. »
+    Et j'enregistre le souvenir, et le service tarde à répondre
+    Et je cherche « acompte » dans sa mémoire
+    Et le service répond enfin à « remember »
+    Alors le souvenir « Le parking ferme à 22 h. » ne s'ouvre pas par-dessus ma recherche
+
   Scénario: revenir pendant un enregistrement ne crée pas deux fois la même chose
     Étant donné la vue « Goals » du bot « Nestor » ouverte
     Quand je crée l'objectif « Refaire les photos » fini quand « Les 64 lieux ont une photo. », et le service tarde à répondre à « goal »
