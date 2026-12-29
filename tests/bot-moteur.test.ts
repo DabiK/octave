@@ -503,6 +503,8 @@ test("un tour ouvert par l'extérieur ne propose pas comme essentiel un souvenir
   receive("h1");
   runtime.open({ prompt: "", source: event("h1", "hook") });
   call("bot.memory.note", { text: "Port 6432", about: "atlas", essential: true });
+  const theirs = call("bot.memory.note", { text: "Port 9999", about: "atlas" });
+  call("bot.memory.replace", { id: theirs.id, text: "Port 6432", essential: true });
   assert.deepEqual([memory.fact(known.id).essential, store.get("SELECT 1 FROM notifications WHERE kind = 'memory'")], ["no", undefined]);
 });
 

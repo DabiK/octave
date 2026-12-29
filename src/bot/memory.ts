@@ -83,14 +83,18 @@ export class Memory {
       const known = this.same(text, subject);
       if (known) {
         this.confirm(known, origin);
-        // Un tour ouvert par l'extérieur ne pousse pas vers l'essentiel un souvenir plus sûr que lui.
-        if (input.essential && (origin.trust !== "external" || known.trust === "external")) this.setEssential(this.fact(known.id), origin.trust === "owner" ? "yes" : "proposed");
+        if (input.essential) this.keep(this.fact(known.id), origin);
         return this.fact(known.id);
       }
       const row = this.insert({ text, subject, kind }, origin);
-      if (input.essential) this.setEssential(row, origin.trust === "owner" ? "yes" : "proposed");
+      if (input.essential) this.keep(row, origin);
       return this.fact(row.id);
     });
+  }
+
+  /** La personne garde, le bot propose. Un tour ouvert par l'extérieur ne pousse pas vers l'essentiel un souvenir plus sûr que lui. */
+  private keep(row: FactRow, { trust }: Origin): void {
+    if (trust !== "external" || row.trust === "external") this.setEssential(row, trust === "owner" ? "yes" : "proposed");
   }
 
   /** Redit : la personne lui donne sa confiance, et un passage annulé ensuite ne le retire plus. */
@@ -135,7 +139,7 @@ export class Memory {
       const essential = input.essential ?? old.essential === "yes";
       if (text === old.text && subject === old.subject && kind === old.kind) {
         if (origin.trust === "owner" && old.trust !== "owner") this.patch(old, { trust: "owner" });
-        if (essential && (origin.trust !== "external" || old.trust === "external")) this.setEssential(this.fact(old.id), origin.trust === "owner" ? "yes" : "proposed");
+        if (essential) this.keep(this.fact(old.id), origin);
         return this.fact(old.id);
       }
       // Une correction de casse ou d'accent est une nouvelle valeur, pas le même fait redit.
@@ -143,7 +147,7 @@ export class Memory {
       if (known) this.confirm(known, origin);
       // Une valeur finit à l'instant où la suivante commence : l'historique distingue ainsi un remplacement d'un doublon retiré.
       this.patch(old, { status: "superseded", valid_to: known ? this.store.iso() : fresh.created_at, superseded_by: fresh.id, essential: "no" });
-      if (essential) this.setEssential(this.fact(fresh.id), origin.trust === "owner" ? "yes" : "proposed");
+      if (essential) this.keep(this.fact(fresh.id), origin);
       return this.fact(fresh.id);
     });
   }
