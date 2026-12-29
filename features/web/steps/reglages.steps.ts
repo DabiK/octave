@@ -43,6 +43,18 @@ When(/^je clique sur « ([^»]*) » pour (ChatGPT|OpenCode Go|GitHub Copilot) da
   await settings(this).providerButton(provider, button).click();
 });
 
+When("je double-clique sur « Sign in » pour GitHub Copilot dans les réglages", async function (this: OctaveWorld) {
+  const box = await settings(this).providerButton("GitHub Copilot", "Sign in").boundingBox();
+  if (!box) throw new Error("Bouton « Sign in » introuvable.");
+  const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+  // Le second clic arrive quand le bouton est devenu « Cancel », au même endroit.
+  await this.app.page.mouse.click(...at);
+  await expect(settings(this).providerButton("GitHub Copilot", "Cancel")).toBeVisible();
+  await this.app.page.mouse.move(...at);
+  await this.app.page.mouse.down({ clickCount: 2 });
+  await this.app.page.mouse.up({ clickCount: 2 });
+});
+
 Then(/^les réglages refusent pour (ChatGPT|OpenCode Go|GitHub Copilot) : « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, reason: string) {
   await expect(settings(this).providerAlert(provider)).toHaveText(reason);
 });

@@ -55,6 +55,18 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
     Quand l'autorisation de GitHub Copilot aboutit
     Alors les réglages montrent GitHub Copilot « Connected »
     Et le bouton « Disconnect » de GitHub Copilot a le focus dans les réglages
+    # La connexion aboutie ne doit pas revenir comme une connexion en cours.
+    Quand je clique sur « Disconnect » pour GitHub Copilot dans les réglages
+    Alors les réglages montrent GitHub Copilot « Not connected »
+    Et le bouton « Sign in » de GitHub Copilot a le focus dans les réglages
+
+  Scénario: un double-clic lance la connexion sans l'annuler
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages des fournisseurs
+    Et je double-clique sur « Sign in » pour GitHub Copilot dans les réglages
+    Et l'autorisation de GitHub Copilot aboutit
+    Alors les réglages montrent GitHub Copilot « Connected »
 
   Scénario: les réglages ne règlent que les défauts des prochaines sessions
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés

@@ -66,7 +66,7 @@ export function Provider({ provider, step, client, place, card }: {
   // changer de place, ce qui lui retire le focus dans un navigateur sans `moveBefore`. Le bouton principal le reprend, sauf s'il est parti ailleurs.
   const expected = useRef<boolean | undefined>(undefined);
   const refocus = () => { if (document.activeElement === document.body) opener.current?.focus(); };
-  useEffect(() => { if (step?.state === "failed" && expected.current !== undefined) { refocus(); expected.current = undefined; } }, [step?.state]);
+  useEffect(() => { if (step?.state === "failed" && expected.current !== undefined) { refocus(); expected.current = undefined; } }, [step]);
   useEffect(() => {
     if (expected.current === undefined || askKey || request.busy) return;
     refocus();
@@ -99,7 +99,11 @@ export function Provider({ provider, step, client, place, card }: {
         </div>
         {!card && place && <span class="pill plain">Global · {place}</span>}
         {provider.method === "oauth" && <button class="btn" ref={opener} disabled={signingIn ? step?.state === "done" : request.busy}
-          onClick={() => { if (signingIn) void request.run({ type: "login_cancel" }); else change(connected ? "logout" : "login"); }}>
+          onClick={event => {
+            // « Sign in » devient « Cancel » sous le pointeur : le second clic d'un double-clic n'annule pas ce que le premier a lancé.
+            if (event.detail > 1) return;
+            if (signingIn) void request.run({ type: "login_cancel" }); else change(connected ? "logout" : "login");
+          }}>
           {signingIn ? "Cancel" : connected ? "Disconnect" : step?.state === "failed" ? "Try again" : "Sign in"}
         </button>}
         {/* Un seul bouton pour les deux états : l'accusé peut arriver avant la connexion, et le bouton garde alors le focus. */}
