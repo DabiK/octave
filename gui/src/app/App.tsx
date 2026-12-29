@@ -42,6 +42,7 @@ import type { SidebarWidthControl } from "../preferences/sidebar-width.ts";
 import { SidebarResizer } from "../components/layout/SidebarResizer.tsx";
 import type { DetailWidthControl } from "../preferences/detail-width.ts";
 import type { WidgetScaleControl } from "../preferences/widget-scale.ts";
+import { LogoBerth, Passage } from "../particles/Particles.tsx";
 import { NotFound } from "../pages/NotFound.tsx";
 import { navigate } from "./history.ts";
 import { useOtherSession, usePageRoute } from "./session-route.ts";
@@ -307,6 +308,9 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
         </Boundary>
         <div class="session-workspace">
           <div ref={chat} class="session-chat">
+            {/* Pendant un tour, le logo du fond s'immobilise : rien de grand ne bouge derrière la réponse qu'on lit. */}
+            <LogoBerth role="back" id={`${sessionId}/${child?.id ?? ""}`} still={state.session?.activity === "turn"} />
+            <Passage id={`${page === "session" ? sessionId : ""}/${child?.id ?? ""}`} />
             <header class="topbar session-bar">
               <div class="session-tools">
                 <h1 class="title ellipsis">{child ? <><span class="muted">{title || "New session"} › </span>{child.name}</> : title || "New session"}</h1>

@@ -165,8 +165,8 @@ export const WIDGET_FRAME_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Widget</title>
 <style>
   ${FONTS}
-  :root { --bg: #161616; --panel: #1C1C1B; --raised: #262625; --line: #2C2C2A; --line-strong: #3A3A37; --text: #EDEDEA; --muted: #A1A19B;
-    --faint: #6F6F6A; --green: #4CC38A; --red: #F08A80; --amber: #E8B45A;
+  :root { --bg: #0B0B0A; --panel: #121211; --raised: #20201E; --line: #252523; --line-strong: #3A3A37; --text: #EDEDEA; --muted: #A5A59D;
+    --faint: #82827B; --green: #4CC38A; --red: #FF8A77; --amber: #EFB06C;
     --sans: "Geist Variable", system-ui, -apple-system, sans-serif; --mono: "Geist Mono Variable", ui-monospace, monospace; }
   html, body { margin: 0; background: transparent; }
   body { color: var(--text); font: 14px/1.5 var(--sans); overflow-x: auto; }

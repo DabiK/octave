@@ -1,3 +1,4 @@
+import { LogoBerth } from "../particles/Particles.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Folder } from "../components/content/icons.tsx";
 import { folderName, plural } from "../lib/format.ts";
@@ -15,6 +16,7 @@ export function FolderChoice({ folders, picking, failure, unread, onRetry, onPic
   useEffect(() => { if (shown) input.current?.focus(); }, [shown]);
   return (
     <section class="onboarding folder-choice" aria-label="Home">
+      <LogoBerth role="back" id="folder" />
       <div class="wizard alone">
         <div class="wizard-pane">
           <div class="wizard-body">

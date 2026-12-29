@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Braces, Branch, Chat, Close, Expand, Folder, Layers, PanelRight, People, Plus, Prompt, Restore, Workflow } from "../content/icons.tsx";
+import { Passage } from "../../particles/Particles.tsx";
 import type { PanelTab, PanelView } from "../../app/panel-tabs.ts";
 
 const views = {
@@ -76,6 +77,7 @@ export function SessionPanel({ view, hidden, tabs = ["agents"], returnTab, cells
         </button>
         <button class="icon-btn" aria-label="Close panel" title="Close panel (Esc)" onClick={onClose}><PanelRight /></button>
       </header>
+      {!hidden && <Passage id={view} />}
       {choosing && <div class="panel-start">
         <section aria-label="Open">
           <h2>Open</h2>

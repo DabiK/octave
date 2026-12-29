@@ -18,6 +18,19 @@ export function CompactSelect({ id, value, automatic, origin, disabled, onChange
   );
 }
 
+const RING = 18;
+/** Contexte occupé, sur un anneau de dix-huit points. */
+function Ring({ percent }: { percent: number | undefined }) {
+  if (percent === undefined) return null;
+  const lit = Math.min(RING, Math.ceil(percent / 100 * RING)), dots = (count: number) => `${"0 1 ".repeat(count)}0 ${RING - count}`;
+  return (
+    <svg class="ctx-ring" viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="7.6" pathLength={RING} stroke-dasharray="0 1" />
+      {lit > 0 && <circle cx="10" cy="10" r="7.6" pathLength={RING} stroke-dasharray={dots(lit)} transform="rotate(-90 10 10)" />}
+    </svg>
+  );
+}
+
 /** Indicateur de contexte de la zone de saisie. Un clic ouvre la répartition du contexte du principal et le seuil du compactage automatique. */
 export function ContextGauge({ state, client, live, shown, setShown }: { state: AppState; client: EngineClient; live: boolean; shown: boolean; setShown(shown: boolean): void }) {
   const read = useRequest(client), change = useRequest(client);
@@ -41,7 +54,7 @@ export function ContextGauge({ state, client, live, shown, setShown }: { state: 
   const threshold = context?.compaction.compactAt ?? policy?.compactAt;
   return (
     <div class="ctx">
-      <button class={`chip ctx-toggle ${shown ? "on" : ""}`} aria-expanded={shown} title="Context sent to the model" onClick={() => setShown(!shown)}>{gaugeLabel(session)}</button>
+      <button class={`chip ctx-toggle ${shown ? "on" : ""}`} aria-expanded={shown} title="Context sent to the model" onClick={() => setShown(!shown)}><Ring percent={gauge?.percent ?? session.contextPercent} />{gaugeLabel(session)}</button>
       {shown && (
         <section class="ctx-panel" aria-label="Main agent context">
           <div class="ctx-head">

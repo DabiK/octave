@@ -3,6 +3,7 @@ import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { agentRows } from "../store/sessions.ts";
 import { Agents } from "./session/Agents.tsx";
 import { useState } from "preact/hooks";
+import { LogoBerth, Passage } from "../particles/Particles.tsx";
 import { folderName } from "../lib/format.ts";
 import { useLineage } from "../hooks/index.ts";
 import type { Journal, Launcher } from "../protocol/launcher.ts";
@@ -27,6 +28,8 @@ export function Past({ name, collection, journal, state, launcher, agentId, agen
   return (
     <div class="session-workspace">
       <div class="session-chat">
+        <LogoBerth role="back" id={journal.session.id} />
+        <Passage id={journal.session.id} />
         <header class="topbar">
           {/* Une reprise fermée avant tout message ne continue rien : elle garde le titre de sa ligne. */}
           <h1 class="title ellipsis">{name ?? (journal.session.title ? lineage.title ?? journal.session.title : undefined) ?? (state.title || "Session without messages")}</h1>

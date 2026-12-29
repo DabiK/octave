@@ -1,13 +1,17 @@
 import { useEffect, useState } from "preact/hooks";
 import type { EngineClient } from "../../protocol/client.ts";
 import type { AppState } from "../../store/state.ts";
-import { isOpaqueType, OPAQUE_TYPE, sizeOf } from "../../lib/format.ts";
+import { countOf, isOpaqueType, OPAQUE_TYPE, sizeOf } from "../../lib/format.ts";
+import { pileWidth } from "../../particles/motion.ts";
 import { useRequest } from "../../hooks/use-request.ts";
 import { DetailResizer } from "../../components/layout/DetailResizer.tsx";
 import type { DetailWidthControl } from "../../preferences/detail-width.ts";
 
 
 const clock = (at: string) => { const date = new Date(at); return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("en-US"); };
+
+/** Taille en points, sous le nombre qui la dit. Trois points passeraient pour un texte coupé : rien sous dix éléments. */
+const Pile = ({ count = 0 }: { count?: number }) => count >= 10 ? <span class="pile" aria-hidden="true" style={{ width: `${pileWidth(count)}px` }} /> : null;
 
 /**
  * Variables du Python d'un agent, lues par une cellule interne du moteur, sans appel au modèle : à la demande au repos,
@@ -78,7 +82,7 @@ export function Variables({ state, client, live, agentId, onAgent, detailWidth }
                   <th scope="row">{changed.has(row.name) && <span class="dot run changed-mark" role="img" aria-label="New or changed" title="New or changed since the previous snapshot" />}{snapshot!.closed || isOpaqueType(row.type) || (row.name.length > 80 && row.name.endsWith("…")) ? <span class="mono">{row.name}</span>
                     : <button class="link mono" disabled={!ready || list.busy || detail.busy} onClick={() => open(row.name)}>{row.name}</button>}</th>
                   <td>{isOpaqueType(row.type) ? OPAQUE_TYPE : row.type}</td>
-                  <td class="muted">{sizeOf(row.type, row.preview)}</td>
+                  <td class="muted">{sizeOf(row.type, row.preview)}<Pile count={countOf(row.preview)} /></td>
                   <td class="mono ellipsis preview">{row.preview}</td>
                 </tr>
               ))}

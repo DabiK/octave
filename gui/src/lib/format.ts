@@ -41,11 +41,17 @@ export function restoredDraft(message: string, typed: string): string {
   return typed.trim() ? `${message}\n${typed}` : message;
 }
 
-/** Taille lisible tirée de l'aperçu borné du moteur (« <14 éléments> … »), sinon rien : la page n'invente pas de mesure. */
-export function sizeOf(type: string, preview: string): string {
+/** Nombre d'éléments annoncé par l'aperçu borné du moteur (« <14 éléments> … »), sinon rien : la page n'invente pas de mesure. */
+export function countOf(preview: string): number | undefined {
   const match = /^<(\d+) (?:items?|éléments?)\b/.exec(preview);
-  if (!match) return "";
-  const count = Number(match[1]), plural = count !== 1 ? "s" : "";
+  return match ? Number(match[1]) : undefined;
+}
+
+/** Cette taille, écrite selon le type. */
+export function sizeOf(type: string, preview: string): string {
+  const count = countOf(preview);
+  if (count === undefined) return "";
+  const plural = count !== 1 ? "s" : "";
   return type === "dict" ? `${count} key${plural}` : `${count} item${plural}`;
 }
 

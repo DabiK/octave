@@ -8,6 +8,7 @@ import type { Home, Launcher } from "../../protocol/launcher.ts";
 import { folderGroups, folderOpen, SESSION_STATUS } from "../../store/sessions.ts";
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { Speck } from "../../particles/Particles.tsx";
 import { SessionMenu } from "./SessionMenu.tsx";
 import type { SessionMenuItem } from "./SessionMenu.tsx";
 
@@ -228,7 +229,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
           <RenameSession entry={entry} launcher={launcher} onCancel={() => setEditing(undefined)}
             onSaved={() => { setEditing(id => id === entry.id ? undefined : id); onChanged(); }} />
         ) : <div class={`nav-row session${on || menuOpen ? " on" : ""}`}>
-          <span class={`dot ${tone}`} aria-hidden="true" />
+          {tone === "run" && status ? <span class="dot run live" aria-hidden="true"><Speck kind="orb" /></span> : <span class={`dot ${tone}`} aria-hidden="true" />}
           <button class="nav-open" aria-disabled={cannotOpen || undefined}
             title={entry.session ? `${entry.title}\n${entry.session.folder} · ${SESSION_STATUS[entry.session.status] ?? entry.session.status}` : entry.title}
             aria-current={on ? "page" : undefined} onClick={() => { if (!cannotOpen) open(entry); }}>

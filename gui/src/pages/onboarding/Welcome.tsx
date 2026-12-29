@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "preact/hooks";
-import { BigMark } from "../../components/content/BigMark.tsx";
+import { LogoBerth } from "../../particles/Particles.tsx";
 
 /** Bienvenue : ce qu'est Octave, avant de demander quoi que ce soit. */
 export function Welcome({ onStart, onIntroduction }: { onStart(): void; onIntroduction(): void }) {
@@ -8,7 +8,7 @@ export function Welcome({ onStart, onIntroduction }: { onStart(): void; onIntrod
   return (
     <main class="onboarding">
       <div class="welcome">
-        <BigMark />
+        <LogoBerth role="hero" id="welcome" />
         <span class="brand-small">Octave</span>
         <h1 class="welcome-title" ref={heading} tabIndex={-1}>The agent writes its own orchestra.</h1>
         <div class="welcome-body">

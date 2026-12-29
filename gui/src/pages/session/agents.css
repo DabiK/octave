@@ -3,6 +3,8 @@
   --petal-3: #70c7ac; --petal-4: #dfa363; --petal-5: #9796fa;
   flex: none; width: 23px; height: 23px;
 }
+/* La rosace est faite de points, comme le reste. Un écran peu dense les brouillerait : elle y reste pleine. */
+@media (min-resolution: 1.5dppx) { .agent-mark { mask: radial-gradient(circle, #000 .95px, transparent 1.2px) 50% 50% / 2.3px 2.3px; } }
 .agent-island { flex: none; display: grid; justify-items: center; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px; grid-template-columns: minmax(0, 1fr); }
 .agent-capsule {
   display: flex; align-items: center; gap: 11px; max-width: 100%; padding: 8px 12px 8px 16px; min-height: 40px;
@@ -10,7 +12,7 @@
 }
 .agent-surface {
   position: absolute; inset: 0; z-index: -1; background: var(--panel); border-radius: inherit;
-  box-shadow: 0 3px 12px #0000000d; border: 1px solid var(--line-strong); pointer-events: none;
+  box-shadow: var(--lift); border: 1px solid var(--line-strong); pointer-events: none;
 }
 .agent-capsule:is(:hover, :focus-visible) .agent-surface { background: var(--raised); border-color: var(--faint); }
 .agent-capsule > svg { width: 14px; flex: none; color: var(--muted); }
@@ -18,10 +20,7 @@
 .agent-chip { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .agent-chip .agent-mark { width: 18px; height: 18px; }
 .agent-count { flex: none; color: var(--muted); font-size: 12px; }
-.agent-live { height: 16px; display: flex; align-items: center; gap: 2px; flex: none; }
-.agent-live i { height: 6px; width: 2px; border-radius: 2px; background: var(--green); }
-.agent-live i:nth-child(2) { height: 12px; animation-delay: -.3s; }
-.agent-live i:nth-child(3) { height: 8px; animation-delay: -.6s; }
+.agent-capsule > .speck { width: 22px; height: 22px; margin: -4px 0 -4px -3px; color: var(--live); }
 .agent-list { padding: 4px 12px 20px; }
 .agent-list section { max-width: 760px; margin: 0 auto; }
 .agent-list h2 { margin: 18px 12px 6px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
@@ -35,6 +34,7 @@
 .agent-parent { font-size: 11.5px; }
 .agent-timing { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 11.5px; }
 .agent-status { font-size: 12px; color: var(--muted); }
+.agent-status .speck { display: inline-block; width: 18px; height: 18px; margin: -4px 5px -4px 0; vertical-align: middle; color: var(--live); }
 .agent-status.running, .agent-status.partial, .agent-status.blocked { color: var(--amber); }
 .agent-status.finished { color: var(--green); }
 .agent-status.failed { color: var(--red); }
@@ -45,7 +45,7 @@
 .agent-handoff .link { display: inline-flex; align-self: center; text-decoration: none; align-items: center; flex: none; font-size: 12px; color: var(--muted); }
 .agent-handoff .link svg { width: 14px; }
 .agent-handoff .link:hover { color: var(--text); }
-.agent-heading { border-bottom: 1px solid var(--line); padding: 10px 18px 14px; max-height: 26vh; overflow-y: auto; }
+.agent-heading { border-bottom: 1px solid transparent; background: var(--dots-bottom); padding: 10px 18px 14px; max-height: 26vh; overflow-y: auto; }
 .agent-path, .agent-children { flex: none; color: var(--muted); font-size: 12px; }
 .agent-path { display: flex; align-items: center; gap: 5px; padding: 10px 18px 0; }
 .agent-path button, .agent-children button { background: transparent; border: 0; color: inherit; font-size: inherit; }
@@ -53,7 +53,7 @@
 .agent-path button:first-child { flex: none; }
 .agent-path button:hover { color: var(--text); text-decoration: underline; }
 .agent-path svg, .agent-children button > svg:last-child { width: 13px; flex: none; color: var(--muted); }
-.agent-children { max-height: 24vh; overflow-y: auto; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.agent-children { max-height: 24vh; overflow-y: auto; padding: 8px 10px; border-bottom: 1px solid transparent; background: var(--dots-bottom); }
 .agent-children > div { padding: 2px 8px 5px; font-weight: 500; }
 .agent-children button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 8px; text-align: left; }
 .agent-children button:is(:hover, :focus-visible) { background: var(--hover); }
@@ -64,8 +64,8 @@
 .agent-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; font-size: 12px; }
 .agent-detail .thread { padding: 22px 20px; gap: 14px; }
 .agent-detail .message, .agent-detail .bubble { font-size: 14px; }
-.agent-foot { text-align: center; padding: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.agent-result { border-top: 1px solid var(--line-strong); padding: 14px 0 8px; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.agent-foot { text-align: center; padding: 10px; border-top: 1px solid transparent; background: var(--dots-top); overflow-wrap: anywhere; }
+.agent-result { border-top: 1px solid transparent; background: var(--dots-top); padding: 14px 0 8px; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
 .agent-result-head { display: flex; align-items: center; gap: 10px; }
 .agent-result-head .icon-btn { margin-left: auto; }
 .agent-result > .md-code { overflow-x: auto; margin: 0; padding: 12px; background: var(--panel); border-radius: 10px; }
@@ -83,9 +83,7 @@
   .agent-capsule { transition: transform .22s; }
   .agent-surface { transition: background .2s, border-color .2s; }
   .agent-capsule:hover { transform: translateY(-2px); }
-  .agent-live i { animation: agent-wave .92s ease-in-out infinite alternate; }
   .agent-chip, .agent-status, .agent-row, .agent-result { animation: agent-reveal .24s ease-out; }
-  @keyframes agent-wave { from { transform: scaleY(.55); } to { transform: scaleY(1.35); } }
   @keyframes agent-arrive { from { opacity: 0; transform: translateY(10px) scale(.82,.7); } }
   @keyframes agent-leave { to { opacity: 0; transform: translateY(8px) scale(.86,.74); } }
   @keyframes agent-reveal { from { opacity: 0; transform: translateY(4px); } }

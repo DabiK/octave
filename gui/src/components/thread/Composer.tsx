@@ -13,6 +13,7 @@ import { Send, Stop } from "../content/icons.tsx";
 import { ModelPicker } from "../providers/ModelPicker.tsx";
 import { EffortSelect } from "../providers/Providers.tsx";
 import { useRequest } from "../../hooks/use-request.ts";
+import { particles } from "../../particles/particles.ts";
 import { completeCommand, findCommand, parseSlash, suggestCommands } from "../../lib/commands.ts";
 import type { SlashCommand } from "../../lib/commands.ts";
 
@@ -33,7 +34,7 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
   const attachments = useAttachments(!!waiting || closed || stopped, session?.id);
   const settings = state.settings, changing = useRequest(client);
   const text = draft.value;
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null), sendButton = useRef<HTMLButtonElement>(null);
   // Saisie la plus récente, lue au retour d'une commande : ce qui a été tapé entre-temps n'est jamais mêlé à la commande.
   const latest = useRef(text);
   latest.current = text;
@@ -140,6 +141,7 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
     const mode = live ? (turn ? "steer" : "send") : "queued";
     setNotice(undefined);
     setWaiting(mode);
+    if (mode === "send" && sendButton.current) particles.depart(sendButton.current);
     if (first === undefined) draft.show("");
     // Garder les fichiers jusqu'à l'accusé de réception : un refus ou « Edit » les rend avec le texte.
     if (typeof first === "object") attachments.replace(files);
@@ -250,7 +252,7 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
           <ContextGauge state={state} client={client} live={live} shown={panel === "context"} setShown={shown => setPanel(shown ? "context" : undefined)} />
           <ProviderGauge state={state} client={client} live={live} shown={panel === "provider"} setShown={shown => setPanel(shown ? "provider" : undefined)} />
           <button class="round" aria-label="Stop turn" title="Stop turn" disabled={!live || !turn} onClick={stop}><Stop /></button>
-          <button class="round primary" aria-label={turn && live ? "Steer" : "Send"} title={turn && live ? "Steer turn" : "Send"}
+          <button ref={sendButton} class="round primary" aria-label={turn && live ? "Steer" : "Send"} title={turn && live ? "Steer turn" : "Send"}
             disabled={(!text.trim() && !attachments.files.length) || attachments.locked} onClick={() => submit()}><Send /></button>
         </div>
       </div>
