@@ -1,3 +1,5 @@
+import type { CallRow } from "./relay.ts";
+
 export const TOOLS = ["codex", "opencode", "octave"] as const;
 export type Tool = (typeof TOOLS)[number];
 export const MODELS = ["gpt-6.2-sol", "gpt-6.3-astra"] as const;
@@ -10,7 +12,7 @@ export interface Trial { task: string; model: string; tool: Tool }
 export type Block = Trial[];
 
 /** Générateur déterministe (mulberry32) : le même plan sort à chaque reprise. */
-function random(seed: number): () => number {
+export function random(seed: number): () => number {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -29,10 +31,23 @@ export function makePlan(models: readonly string[] = MODELS, tasks: readonly str
   }));
 }
 
-export interface Calls { calls: number; refused: string[]; statuses: number[]; unmetered: number; cap: boolean }
-/** Un essai compte dès sa première tentative. Seuls un arrêt avant tout appel au modèle, ou un refus de quota ou de débit, le font rejouer. */
-export function verdict(calls: Calls, graded: boolean): "valid" | "no-call" | "quota" | "ungraded" {
+/** Le dernier appel n'a pas eu de réponse complète, par la faute du réseau ou du fournisseur. Un outil qui ferme lui-même l'appel n'est pas coupé. */
+export function endsOnCut(calls: readonly Pick<CallRow, "status" | "end">[]): boolean {
+  const last = calls.at(-1);
+  return !!last && (last.end === "relay_failure" || last.status >= 500 || (last.status === 200 && !last.end));
+}
+
+export type Verdict = "valid" | "no-call" | "quota" | "cut" | "ungraded";
+/** Un essai compte dès sa première tentative. Seuls un arrêt avant tout appel au modèle, un refus de quota ou de débit, ou une fin sur une coupure le font rejouer. */
+export function verdict(calls: { statuses: number[]; cap: boolean; cut: boolean }, graded: boolean): Verdict {
   if (calls.cap || calls.statuses.includes(429)) return "quota";
   if (!calls.statuses.some(status => status >= 200 && status < 300)) return "no-call";
+  if (calls.cut) return "cut";
   return graded ? "valid" : "ungraded";
+}
+
+/** Suite d'un essai : le rejouer aussitôt, après une pause, ou passer au suivant. `stalled` compte ses départs manqués. */
+export function replay(result: Verdict, attempt: number, stalled: number): "now" | "later" | "no" {
+  if (result === "no-call") return stalled < 2 ? "now" : "no";
+  return (result === "quota" || result === "cut") && attempt <= 3 ? "later" : "no";
 }

@@ -1,4 +1,5 @@
 // Banc court : Codex, OpenCode et Octave sur des tâches DeepSWE. Voir docs/benchmark-protocole.md.
+// `--cap` ne connaît que les points déjà dépensés dans `--out` : retirer à la main ceux d'un autre dossier.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,8 +8,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { fakeModel, type Shape } from "./fake-model.ts";
-import { EFFORT, makePlan, MODELS, TASKS, TOOLS, verdict, type Tool, type Trial } from "./plan.ts";
+import { EFFORT, endsOnCut, makePlan, MODELS, replay, TASKS, TOOLS, verdict, type Tool, type Trial } from "./plan.ts";
 import { startRelay, subscriptionSend, type CallRow } from "./relay.ts";
+import type { RunRow } from "./report.ts";
 
 const { values } = parseArgs({ options: {
   live: { type: "boolean", default: false }, tasks: { type: "string" }, out: { type: "string" }, cap: { type: "string", default: "40" },
@@ -25,8 +27,6 @@ const append = (name: string, row: unknown) => appendFileSync(join(out, name), J
 
 const VOLUMES: Record<Tool, string> = { codex: "codex-bench-0.180.0", opencode: "opencode-bench-2.6.7", octave: "octave-bench-1239d1e" };
 const AGENTS: Record<Tool, string> = { codex: "BenchCodex", opencode: "BenchOpenCode", octave: "BenchOctave" };
-interface RunRow extends Trial { id: string; attempt: number; verdict: string; reward: number | null; error: string | null; startedAt: string; agentSeconds: number | null; patchBytes: number | null;
-  calls: number; refused: string[]; effortMismatches: number; unmetered: number; input: number; cacheRead: number; output: number; reasoning: number; usd: number; points: number }
 
 const previous = lines<CallRow>("calls.jsonl"), done = lines<RunRow>("runs.jsonl"), shapes: Shape[] = [];
 const relay = await startRelay({ send: values.live ? await subscriptionSend() : fakeModel(shapes), port, capPoints: cap,
@@ -135,7 +135,7 @@ async function runTrial(trial: Trial, attempt: number): Promise<RunRow> {
   const reward = result?.verifier_result?.rewards?.reward ?? null, patch = globSync(join(job, "*", "artifacts", "**", "model.patch"))[0];
   const refused = rows.filter(row => row.kind === "refused").map(row => row.reason!);
   const row: RunRow = { ...trial, id, attempt, startedAt, reward, error: result?.exception_info?.exception_type ?? (result ? null : "no result"),
-    verdict: verdict({ calls: sent.length, refused, statuses: sent.map(item => item.status), unmetered: 0, cap: refused.includes("bench_quota_cap") }, typeof reward === "number" && reward >= 0),
+    verdict: verdict({ statuses: sent.map(item => item.status), cap: refused.includes("bench_quota_cap"), cut: endsOnCut(sent) }, typeof reward === "number" && reward >= 0),
     agentSeconds: seconds(result?.agent_execution), patchBytes: patch ? readFileSync(patch).length : null, calls: sent.length, refused: [...new Set(refused)],
     effortMismatches: sent.filter(item => item.effortMismatch).length, unmetered: sent.filter(item => !item.usage).length,
     input: sum(item => item.usage?.input), cacheRead: sum(item => item.usage?.cacheRead), output: sum(item => item.usage?.output), reasoning: sum(item => item.usage?.reasoning), usd: sum(item => item.usd), points: sum(item => item.points) };
@@ -157,11 +157,11 @@ await Promise.all(Array.from({ length: parallel }, async (_, lane) => {
     while (!stopping && !relay.halted()) {
       await waitForMemory(lane);
       if (stopping) break;
-      const row = await runTrial(trial, attempt++);
-      if (row.verdict === "no-call" && ++stalled < 2) continue;
-      // Un refus de débit du fournisseur se rejoue après une pause, trois fois au plus.
-      if (row.verdict === "quota" && !relay.halted() && attempt <= 4) { await new Promise(next => setTimeout(next, 120_000)); continue; }
-      break;
+      const row = await runTrial(trial, attempt);
+      if (row.verdict === "no-call") stalled++;
+      const next = replay(row.verdict, attempt++, stalled);
+      if (next === "no" || relay.halted()) break;
+      if (next === "later") await new Promise(done => setTimeout(done, 120_000));
     }
   }
 }));
