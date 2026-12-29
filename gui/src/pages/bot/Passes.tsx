@@ -14,6 +14,8 @@ const KINDS: Record<PassKind, { name: string; what: string; run: string }> = {
   night: { name: "Nightly pass", what: "day", run: "Reread the day" }, week: { name: "Weekly pass", what: "week", run: "Tidy the week" }, month: { name: "Monthly pass", what: "month", run: "Clear out the month" } };
 const SIGNS: Record<PassOperation["op"], [sign: string, says: string]> = { add: ["+", "Learned"], merge: ["⊃", "Joined into one"], replace: ["~", "Replaced"], retire: ["−", "Retired"],
   promote: ["?", "Proposed to keep always in mind"], demote: ["·", "No longer always in mind"], page: ["¶", ""] };
+/** Ce que le modèle n'a pas su lire, à part de ce que les vérifications ont refusé. */
+const MISSED: Record<string, string> = { read: "Part of a conversation", review: "Part of its memory" };
 const tone = (op: PassOperation) => op.op === "add" ? "" : op.op === "retire" ? "gone" : "changed";
 /** Passages déjà rejoués dans cette fenêtre : le mouvement ne revient pas à chaque visite. */
 const replayed = new Set<string>();
@@ -110,9 +112,11 @@ export function Passes({ desk }: { desk: Desk }) {
   );
 
   const { operations: ops, rejected, status } = pass, kind = KINDS[pass.kind], took = pass.finishedAt ? Date.parse(pass.finishedAt) - Date.parse(pass.startedAt) : undefined;
+  const missed = rejected.filter(item => Object.hasOwn(MISSED, item.op)), refused = rejected.filter(item => !Object.hasOwn(MISSED, item.op));
+  const aside = [refused.length && `${refused.length} set aside.`, missed.length && `${plural(missed.length, "part")} left out.`].filter(Boolean).join(" ");
   const when = day(pass.startedAt, now, zone), on = when === "Today" ? "today." : when === "Yesterday" ? "yesterday." : `on ${when}.`;
   const [first, second] = status === "running" ? ["Rereading…", `It tidies the ${kind.what}.`] : status === "failed" ? ["No changes.", "This pass failed."] : status === "undone" ? ["Undone.", "Its memory is as it was before."]
-    : !ops.length ? ["A quiet pass.", "Nothing to change."] : [`${plural(ops.length, "change")} ${on}`, rejected.length ? `${rejected.length} set aside.` : "Nothing set aside."];
+    : !ops.length ? aside ? ["Nothing changed.", aside] : ["A quiet pass.", "Nothing to change."] : [`${plural(ops.length, "change")} ${on}`, aside || "Nothing set aside."];
   return (
     <div class="bot-page">
       <div class="bot-hero">{map}<Say first={first} second={second}>
@@ -135,13 +139,14 @@ export function Passes({ desk }: { desk: Desk }) {
       </div>
       <div class="nights-key" aria-hidden="true"><span><i />Learned</span><span><i class="changed" />Changed</span><span><i class="gone" />Retired</span></div>
       {(ops.length > 0 || rejected.length > 0) && <section class="pass" aria-label="What changed">
-        <Heading title="What changed">{pass.undoable && !undoing && <button type="button" class="link" onClick={() => { act.clear(); setUndoing(true); }}>Undo this pass</button>}</Heading>
+        {(ops.length > 0 || pass.undoable) && <Heading title="What changed">{pass.undoable && !undoing && <button type="button" class="link" onClick={() => { act.clear(); setUndoing(true); }}>Undo this pass</button>}</Heading>}
         {undoing && pass.undoable && <Confirm text={`Put its memory back as it was before this pass? ${ops.length === 1 ? "The change is reverted." : `The ${ops.length} changes are reverted together.`}`} yes="Undo the pass" busy={act.busy !== undefined}
           onNo={() => setUndoing(false)} onYes={async () => { halt(); if (await act.run("undo", { action: "undo", bot: bot.id, pass: pass.id })) setUndoing(false); }} />}
         <Refusal act={act} name="undo" />
         <ul class="ops-list">{ops.map((op, i) => <Operation key={i} op={op} now={current === i} undone={status === "undone"} exists={op.op !== "page" && known!.some(fact => fact.id === op.fact)}
           onOpen={() => op.op === "page" ? go({ view: "memory", subject: op.subject }) : go({ view: "memory", item: op.fact })} />)}</ul>
-        {rejected.length > 0 && <><Heading title="Set aside by the checks" /><ul class="aside-list">{rejected.map((item, i) => <li key={i}>{item.reason}<span class="sub">{SIGNS[item.op as PassOperation["op"]]?.[1] || "Rewrote a page"}, refused</span></li>)}</ul></>}
+        {missed.length > 0 && <><Heading title="Left out of this pass" /><ul class="aside-list">{missed.map((item, i) => <li key={i}>{item.reason}<span class="sub">{MISSED[item.op]}</span></li>)}</ul></>}
+        {refused.length > 0 && <><Heading title="Set aside by the checks" /><ul class="aside-list">{refused.map((item, i) => <li key={i}>{item.reason}<span class="sub">{SIGNS[item.op as PassOperation["op"]]?.[1] || "Rewrote a page"}, refused</span></li>)}</ul></>}
       </section>}
     </div>
   );

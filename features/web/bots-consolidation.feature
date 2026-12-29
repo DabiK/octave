@@ -48,3 +48,15 @@ Fonctionnalité: Consolidation de la mémoire d'un bot
     Étant donné le bot « Iris » qui vient d'être créé
     Et la vue « Consolidation » du bot « Iris » ouverte
     Alors le panneau du bot montre « No pass yet. »
+
+  Scénario: un passage dit ce qu'il n'a pas su lire
+    Étant donné un passage du bot « Nestor » n'a pas su lire :
+      | read   | An exchange was too long for the model. The next pass tries it again. |
+      | review | 60 memories about “clients” got no usable answer.                     |
+    Et la vue « Consolidation » du bot « Nestor » ouverte
+    Alors le panneau du bot montre « Nothing changed. »
+    Et le panneau du bot montre « 2 parts left out. »
+    Et le panneau dit « Left out of this pass »
+    Et le passage a gardé ces changements :
+      | An exchange was too long for the model.           | Part of a conversation |
+      | 60 memories about “clients” got no usable answer. | Part of its memory     |
