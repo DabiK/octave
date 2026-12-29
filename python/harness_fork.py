@@ -32,6 +32,12 @@ def _schedule_facade():
     return module is not None and _namespace().get('schedule') is module.schedule
 
 
+def _bot_facades():
+    """Facades of a persistent agent's main session; agent variables with the same names are kept."""
+    module = sys.modules.get('harness_bot')
+    return tuple(name for name in module.NAMES if _namespace().get(name) is getattr(module, name)) if module else ()
+
+
 def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=None):
     # Le compte d'octets vérifiés et les réductions valent pour la copie en cours, de reprise ou de branche.
     ui_module = sys.modules.get('harness_ui')
@@ -44,6 +50,7 @@ def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=
         excluded = (*excluded, 'observe')
     if _schedule_facade():
         excluded = (*excluded, 'schedule')
+    excluded = (*excluded, *_bot_facades())
     discovery = sys.modules.get('harness_discovery')
     if discovery and isinstance(_namespace().get('discover'), discovery.Discovery):
         excluded = (*excluded, 'discover')

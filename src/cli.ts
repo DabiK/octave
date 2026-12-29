@@ -210,6 +210,7 @@ async function main(): Promise<void> {
   const diagnostic = (text: string) => { if (ui) ui.note(`[debug] ${text}`); else process.stderr.write(`${text}\n`); };
   let hub: EngineHub | undefined;
   let pythons: import("./engine/pythons.ts").EnginePythons | undefined;
+  let bot: import("./bot/runtime.ts").BotRuntime | undefined;
   const createSession = async (signal: AbortSignal): Promise<AgentSession> => {
     // runChat closes the previous conversation before /new invokes this factory.
     await session?.close();
@@ -232,6 +233,8 @@ async function main(): Promise<void> {
       pythons = new EnginePythons(undefined, () => session?.waitForResumeSave() ?? Promise.resolve());
       hub.bindPythons(pythons);
     }
+    // Chargé pour un bot seulement : sa base dépend du module SQLite de Node.
+    bot = serve?.bot ? new (await import("./bot/runtime.ts")).BotRuntime(serve.bot, { mask: text => currentLog.mask(text), report: diagnostic }) : undefined;
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents,
       routing: subagents === "enabled" ? projectRouter(process.cwd()) : undefined, maxDepth, childLimits: limits, effort, advisor, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
@@ -240,6 +243,7 @@ async function main(): Promise<void> {
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
       // Widgets : la façade `ui` et sa consigne ne vont qu'à un moteur qui les demande ; le lanceur de la GUI le fait.
       ...(widgets ? { widgets: true } : {}),
+      ...(bot ? { extension: bot } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime, signal) }
         : pythons ? { onWorkerClosing: (agent, agentId, runtime) => pythons!.capture(agentId, agent, runtime, signal) } : {}),
@@ -286,6 +290,7 @@ async function main(): Promise<void> {
         ? "Model access unavailable. Run npm run chat and use /login." : undefined;
       const { startEngineServer } = await import("./engine/server.ts");
       controller.signal.throwIfAborted();
+      bot?.unavailable(unavailableReason && `${engineLog.mask(check.note ?? "Model access unavailable.")} Fix it in the settings, then restart this bot.`);
       hub!.bindSession(session, unavailableReason);
       const { createEngineControl } = await import("./engine/control.ts");
       const coordinated = session;

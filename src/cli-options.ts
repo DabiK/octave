@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { AgentRunError } from "./agent-run.ts";
 import { compactionPercentages } from "./compaction/service.ts";
 import type { CompactionOptions, CompactMode } from "./compaction/service.ts";
@@ -30,7 +30,7 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
       resume = id !== undefined && !id.startsWith("--") ? { id: input[++i] } : {};
       continue;
     }
-    if (args[0] === "--serve" && (arg === "--port" || arg === "--allow-origin" || arg === "--widgets") && input[i + 1] && !input[i + 1]!.startsWith("--")) {
+    if (args[0] === "--serve" && (arg === "--port" || arg === "--allow-origin" || arg === "--widgets" || arg === "--bot") && input[i + 1] && !input[i + 1]!.startsWith("--")) {
       args.push(arg, input[++i]!);
       continue;
     }
@@ -136,9 +136,9 @@ export function interactiveCompaction(interactive: boolean, directory: string, m
 }
 
 /** `stopWithStdin` : le moteur appartient au processus qui tient son entrée et s'arrête proprement quand elle se ferme. */
-export function parseServeArgs(args: string[]): { port?: number; allowedOrigins: string[]; widgets?: boolean; stopWithStdin?: true } {
+export function parseServeArgs(args: string[]): { port?: number; allowedOrigins: string[]; widgets?: boolean; stopWithStdin?: true; /** Dossier privé du bot persistant que ce moteur fait vivre. */ bot?: string } {
   const allowedOrigins: string[] = [];
-  let port: number | undefined, widgets: boolean | undefined, stopWithStdin = false;
+  let port: number | undefined, widgets: boolean | undefined, stopWithStdin = false, bot: string | undefined;
   for (let i = 0; i < args.length; i += 2) {
     const option = args[i], value = args[i + 1];
     if (option === "--stop-with-stdin" && !stopWithStdin) { stopWithStdin = true; i--; }
@@ -152,7 +152,8 @@ export function parseServeArgs(args: string[]): { port?: number; allowedOrigins:
       allowedOrigins.push(url.origin);
     } else if (option === "--widgets" && widgets === undefined && (value === "on" || value === "off")) {
       widgets = value === "on";
-    } else throw new AgentRunError("Usage: --serve [--port N] [--allow-origin URL]… [--widgets on|off] [--stop-with-stdin]");
+    } else if (option === "--bot" && bot === undefined && value && isAbsolute(value)) bot = value;
+    else throw new AgentRunError("Usage: --serve [--port N] [--allow-origin URL]… [--widgets on|off] [--stop-with-stdin]");
   }
-  return { port, allowedOrigins, ...(widgets !== undefined ? { widgets } : {}), ...(stopWithStdin ? { stopWithStdin } : {}) };
+  return { port, allowedOrigins, ...(widgets !== undefined ? { widgets } : {}), ...(stopWithStdin ? { stopWithStdin } : {}), ...(bot ? { bot } : {}) };
 }
