@@ -3,11 +3,13 @@ import type { SessionAction, SessionCollection } from "../../../session-id.ts";
 import type { ConnectionStatus } from "../../protocol/client.ts";
 import { ago, folderName } from "../../lib/format.ts";
 import type { AppState } from "../../store/state.ts";
-import { Book, Check, ChevronDown, ChevronRight, Close, Gear, Pencil, Plus, Search } from "../content/icons.tsx";
+import { ArchiveBox, Book, Check, ChevronDown, ChevronRight, Close, Gear, ListChecks, More, Pencil, Plus, Refresh, Search, Trash } from "../content/icons.tsx";
 import type { Home, Launcher } from "../../protocol/launcher.ts";
 import { folderGroups, folderOpen, SESSION_STATUS } from "../../store/sessions.ts";
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
-import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { SessionMenu } from "./SessionMenu.tsx";
+import type { SessionMenuItem } from "./SessionMenu.tsx";
 
 /** État de la session de la page, accordé à « session ». */
 function mainLabel(state: AppState, connection: ConnectionStatus): { text: string; tone: string } {
@@ -63,35 +65,57 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
     ...(searching || collection !== "sessions" ? { limit: Infinity } : {}) }),
     [state, state.title, state.session?.id, state.session?.cwd, state.session?.resumedFrom, state.session?.activity, recent, query, pastOpen, collection]);
   const [selection, setSelection] = useState<Map<string, string>>();
-  const confirmation = useId();
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState<ReadonlyMap<string, string>>();
+  const [menu, setMenu] = useState<{ entry: SessionEntry; anchor: HTMLElement; x: number; y: number }>();
+  const confirmation = useId(), menuId = useId();
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string>();
-  const selectButton = useRef<HTMLButtonElement>(null);
-  const deleteButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const cancelDelete = useRef<HTMLButtonElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const deleteOrigin = useRef<HTMLElement | undefined>(undefined);
+  const [focusRow, setFocusRow] = useState<string>();
+  const checkboxFocus = useRef<HTMLInputElement>(null);
   const count = selection?.size ?? 0;
-  useEffect(() => { (confirmDelete ? cancelDelete : deleteButton).current?.focus(); }, [confirmDelete]);
+  const needsDeleteCount = deleting?.size ?? 0;
+  useLayoutEffect(() => {
+    if (deleting) cancelDelete.current?.focus({ preventScroll: true });
+    else if (deleteOrigin.current) {
+      (deleteOrigin.current.isConnected ? deleteOrigin.current : deleteButton.current ?? searchInput.current)?.focus({ preventScroll: true });
+      deleteOrigin.current = undefined;
+    }
+  }, [deleting]);
+  useLayoutEffect(() => {
+    if (!focusRow) return;
+    checkboxFocus.current?.focus({ preventScroll: true });
+    setFocusRow(undefined);
+  }, [focusRow]);
   const endSelection = () => {
-    setConfirmDelete(false);
+    deleteOrigin.current = undefined;
+    setDeleting(undefined);
     setSelection(undefined);
     setActionError(undefined);
-    selectButton.current?.focus();
+    searchInput.current?.focus({ preventScroll: true });
   };
-  const dismissDelete = () => { setConfirmDelete(false); setActionError(undefined); };
+  const dismissDelete = () => { setDeleting(undefined); setActionError(undefined); };
+  const requestDelete = (targets: ReadonlyMap<string, string>, origin?: HTMLElement) => {
+    deleteOrigin.current = origin;
+    setActionError(undefined);
+    setDeleting(targets);
+  };
   const toggleSession = ({ id, title }: SessionEntry) => setSelection(current => {
-    if (!current || saving || confirmDelete) return current;
+    if (!current || saving || deleting) return current;
     const next = new Map(current);
     if (next.has(id)) next.delete(id);
     else if (next.size < MAX_SESSION_SELECTION) next.set(id, title);
     return next;
   });
-  const apply = async (action: SessionAction) => {
-    if (!launcher || !selection?.size || saving) return;
+  const apply = async (action: SessionAction, targets: ReadonlyMap<string, string> | undefined = selection) => {
+    if (!launcher || !targets?.size || saving) return;
     setSaving(true);
     setActionError(undefined);
     try {
-      await launcher.manageSessions(action, [...selection.keys()]);
+      await launcher.manageSessions(action, [...targets.keys()]);
       endSelection();
       onChanged();
     } catch (cause) {
@@ -113,14 +137,18 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
     setSearchFolds({});
     setEditing(undefined);
     setFailure(undefined);
+    deleteOrigin.current = undefined;
     setSelection(undefined);
-    setConfirmDelete(false);
+    setDeleting(undefined);
+    setMenu(undefined);
     setActionError(undefined);
   };
   // Une ligne masquée perd son champ : ne pas rouvrir un brouillon disparu quand elle revient.
   const editingVisible = editing && groups.some(group => isFolderOpen(group) && group.entries.some(entry => entry.id === editing));
   useEffect(() => { if (editing && !editingVisible) setEditing(undefined); }, [editing, editingVisible]);
-  const search = (next: string) => { setQuery(next); setSearchFolds({}); };
+  const menuVisible = menu && groups.some(group => isFolderOpen(group) && group.entries.some(entry => entry.id === menu.entry.id));
+  useEffect(() => { if (menu && (!menuVisible || collapsed)) setMenu(undefined); }, [menu, menuVisible, collapsed]);
+  const search = (next: string) => { setQuery(next); setSearchFolds({}); setMenu(undefined); };
   const attempt = useRef(0);
   const launch = async (id: string, target: string | { live: string }) => {
     if (!launcher) return;
@@ -140,6 +168,31 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
     else if (entry.kind === "past") onPast?.(entry.id);
     else void launch(entry.id, { live: entry.id });
   };
+  const closeMenu = (returnFocus = false) => {
+    if (returnFocus) menu?.anchor.focus({ preventScroll: true });
+    setMenu(undefined);
+  };
+  const showMenu = (entry: SessionEntry, anchor: HTMLElement, point?: { x: number; y: number }) => {
+    if (!launcher || saving || deleting) return;
+    const bounds = anchor.getBoundingClientRect();
+    setMenu({ entry, anchor, ...(point ?? { x: bounds.left, y: bounds.bottom + 4 }) });
+  };
+  const menuItems = (): SessionMenuItem[] => {
+    if (!menu) return [];
+    const { entry, anchor } = menu;
+    const targets = selection?.has(entry.id) ? selection : new Map([[entry.id, entry.title]]);
+    const plural = targets.size > 1 ? " selected" : "";
+    const items: SessionMenuItem[] = [];
+    if (!selection && collection !== "trashed") items.push({ label: "Rename", icon: <Pencil />, run: () => { closeMenu(); setEditing(entry.id); } });
+    if (!selection) items.push({ label: "Select multiple", icon: <ListChecks />, run: () => {
+      closeMenu(); setEditing(undefined); setActionError(undefined); setSelection(targets); setFocusRow(entry.id);
+    } });
+    const archive = collection === "sessions";
+    items.push({ label: `${archive ? "Archive" : "Restore"}${plural}`, icon: archive ? <ArchiveBox /> : <Refresh />,
+      separated: items.length > 0, run: () => { closeMenu(true); void apply(archive ? "archive" : "restore", targets); } });
+    if (collection !== "trashed") items.push({ label: `Delete${plural}`, icon: <Trash />, danger: true, run: () => { closeMenu(); requestDelete(targets, anchor); } });
+    return items;
+  };
   const sessionLine = (entry: SessionEntry) => {
     const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
     const on = entry.kind === "current" ? selected : entry.id === pastOpen;
@@ -149,25 +202,41 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       <span class="nav-state">{status ? status.text : entry.kind === "live" ? "open" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
     </>;
     const checked = selection?.has(entry.id) ?? false;
+    const menuOpen = menu?.entry.id === entry.id;
+    const cannotOpen = opening === entry.id || (collection === "trashed" && entry.kind === "past");
     return (
-      <div key={entry.id} class="nav-session" role="listitem">
+      <div key={entry.id} class="nav-session" role="listitem" onContextMenu={event => {
+        if (!launcher || saving || deleting || editing === entry.id) return;
+        const anchor = event.currentTarget.querySelector<HTMLElement>(".nav-menu-trigger")
+          ?? event.currentTarget.querySelector<HTMLElement>("input[type=checkbox], .nav-open");
+        if (!anchor) return;
+        event.preventDefault();
+        showMenu(entry, anchor, { x: event.clientX, y: event.clientY });
+      }} onKeyDown={event => {
+        if (event.isComposing || saving || deleting || editing === entry.id
+          || (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))) return;
+        if (!launcher || !(event.target instanceof HTMLElement)) return;
+        event.preventDefault();
+        showMenu(entry, event.target);
+      }}>
         {selection ? <label class={`nav-row session nav-select-row ${checked ? "on" : ""}`}>
-          <input type="checkbox" aria-label={`Select ${entry.title}`} checked={checked}
-            disabled={saving || confirmDelete || (!checked && count >= MAX_SESSION_SELECTION)} onChange={() => toggleSession(entry)} />
+          <input ref={focusRow === entry.id ? checkboxFocus : undefined} type="checkbox" aria-label={`Select ${entry.title}`} checked={checked}
+            disabled={saving || Boolean(deleting) || (!checked && count >= MAX_SESSION_SELECTION)} onChange={() => toggleSession(entry)} />
           <span class="nav-open">{label}</span>
         </label> :
         editing === entry.id && launcher ? (
           <RenameSession entry={entry} launcher={launcher} onCancel={() => setEditing(undefined)}
             onSaved={() => { setEditing(id => id === entry.id ? undefined : id); onChanged(); }} />
-        ) : <div class={`nav-row session ${on ? "on" : ""}`}>
+        ) : <div class={`nav-row session${on || menuOpen ? " on" : ""}`}>
           <span class={`dot ${tone}`} aria-hidden="true" />
-          <button class="nav-open" disabled={opening === entry.id || (collection === "trashed" && entry.kind === "past")}
+          <button class="nav-open" aria-disabled={cannotOpen || undefined}
             title={entry.session ? `${entry.title}\n${entry.session.folder} · ${SESSION_STATUS[entry.session.status] ?? entry.session.status}` : entry.title}
-            aria-current={on ? "page" : undefined} onClick={() => open(entry)}>
+            aria-current={on ? "page" : undefined} onClick={() => { if (!cannotOpen) open(entry); }}>
             {label}
           </button>
-          {launcher && collection !== "trashed" && <button class="nav-edit" aria-label={`Rename ${entry.title}`} title="Rename session"
-            onClick={() => setEditing(entry.id)}><Pencil /></button>}
+          {launcher && <button type="button" class="nav-edit nav-menu-trigger" aria-label={`Actions for ${entry.title}`} title="Session actions"
+            aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={saving || Boolean(deleting)}
+            onClick={event => menuOpen ? closeMenu(true) : showMenu(entry, event.currentTarget)}><More /></button>}
         </div>}
       </div>
     );
@@ -176,9 +245,10 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
   const sessionsTitle = useId();
   return (
     <nav id="conversations-sidebar" class="sidebar" aria-label="Conversations" hidden={collapsed} onKeyDown={event => {
-      if (!selection || saving || event.key !== "Escape" || event.isComposing) return;
+      if ((!selection && !deleting && !menu) || saving || event.key !== "Escape" || event.isComposing) return;
       event.stopPropagation();
-      if (confirmDelete) dismissDelete();
+      if (menu) closeMenu(true);
+      else if (deleting) dismissDelete();
       else endSelection();
     }}>
       <div class="brand">Octave</div>
@@ -186,12 +256,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
         : <button class="nav-action" disabled title="Opened without the launcher. Run npm run gui again."><Plus />New session</button>}
       <div class="nav-heading">
         <h2 class="nav-title" id={sessionsTitle}>{COLLECTIONS[collection]}</h2>
-        {launcher && <button ref={selectButton} type="button" class="nav-control" aria-disabled={saving || undefined}
-          onClick={() => {
-            if (saving) return;
-            if (selection) endSelection();
-            else { setEditing(undefined); setSelection(new Map()); }
-          }}>{selection ? "Cancel selection" : "Select sessions"}</button>}
+        {selection && !deleting && <button type="button" class="nav-control" disabled={saving} onClick={endSelection}>Cancel selection</button>}
       </div>
       {launcher && <div class="nav-collections" role="group" aria-label="Session lists">
         {(Object.keys(COLLECTIONS) as SessionCollection[]).map(key => <button key={key} type="button" class="nav-control"
@@ -199,7 +264,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       </div>}
       <label class="nav-search">
         <Search />
-        <input type="search" placeholder="Search" aria-label="Search sessions" value={query} spellcheck={false} autocomplete="off"
+        <input ref={searchInput} type="search" placeholder="Search" aria-label="Search sessions" value={query} spellcheck={false} autocomplete="off"
           onInput={event => search(event.currentTarget.value)}
           onKeyDown={event => {
             // Échap vide d'abord la recherche, sans fermer en même temps un panneau ouvert ; champ vide, il lui revient.
@@ -209,26 +274,27 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
             search("");
           }} />
       </label>
-      {selection && <div class="nav-bulk" aria-label="Selected session actions" role="group">
-        {!confirmDelete && <>
+      {(selection || deleting) && <div class="nav-bulk" aria-label="Selected session actions" role="group">
+        {selection && !deleting && <>
           <span class="nav-bulk-count" role="status">{count} selected</span>
           <div class="nav-bulk-buttons">
             <button class="nav-control" type="button" disabled={!count || saving} onClick={() => void apply(collection === "sessions" ? "archive" : "restore")}>
               {collection === "sessions" ? "Archive" : "Restore"}
             </button>
-            {collection !== "trashed" && <button ref={deleteButton} class="nav-control danger" type="button" disabled={!count || saving} onClick={() => setConfirmDelete(true)}>Delete</button>}
+            {collection !== "trashed" && <button ref={deleteButton} class="nav-control danger" type="button" disabled={!count || saving}
+              onClick={event => requestDelete(selection, event.currentTarget)}>Delete</button>}
           </div>
         </>}
-        {confirmDelete && <div class="nav-delete" role="group" aria-label="Confirm deletion">
-          <div id={confirmation}>Move {count} {count === 1 ? "session" : "sessions"} to Trash? You can restore {count === 1 ? "it" : "them"} later.</div>
-          <ul aria-label="Sessions to delete">{[...selection].map(([id, title]) => <li key={id}>{title}</li>)}</ul>
+        {deleting && <div class="nav-delete" role="group" aria-label="Confirm deletion">
+          <div id={confirmation}>Move {needsDeleteCount} {needsDeleteCount === 1 ? "session" : "sessions"} to Trash? You can restore {needsDeleteCount === 1 ? "it" : "them"} later.</div>
+          <ul aria-label="Sessions to delete">{[...deleting].map(([id, title]) => <li key={id}>{title}</li>)}</ul>
           <div class="nav-bulk-buttons">
             <button ref={cancelDelete} class="nav-control" type="button" aria-describedby={confirmation} disabled={saving} onClick={dismissDelete}>Cancel</button>
-            <button class="nav-control danger" type="button" aria-describedby={confirmation} disabled={saving} onClick={() => void apply("delete")}>Move to Trash</button>
+            <button class="nav-control danger" type="button" aria-describedby={confirmation} disabled={saving} onClick={() => void apply("delete", deleting)}>Move to Trash</button>
           </div>
         </div>}
-        {actionError && <div class="bad-text" role="alert">{actionError}</div>}
       </div>}
+      {actionError && <div class="nav-empty bad-text" role="alert">{actionError}</div>}
       {refreshError && !homeOpen && <div class="nav-empty bad-text" role="alert">
         Could not refresh sessions. {refreshError} <button class="nav-control" type="button" onClick={onChanged}>Retry</button>
       </div>}
@@ -263,6 +329,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
         </div>}
         {!launcher && <div class="nav-empty">Run npm run gui to see other sessions.</div>}
       </div>
+      {menu && !collapsed && <SessionMenu key={menu.entry.id} id={menuId} title={menu.entry.title} anchor={menu.anchor} x={menu.x} y={menu.y} items={menuItems()} onClose={closeMenu} />}
       {failure && <div class="nav-empty bad-text" role="alert">{failure}</div>}
       <div class="grow" />
       {cwd && <div class="nav-foot" title={state.session?.cwd}>{cwd}</div>}

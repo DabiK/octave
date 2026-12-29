@@ -10,6 +10,10 @@ function Icon({ size = 14, children }: { size?: number; children: ComponentChild
 export const ChevronRight = () => <Icon><path d="M9 6l6 6-6 6" /></Icon>;
 export const ChevronDown = () => <Icon><path d="M6 9l6 6 6-6" /></Icon>;
 export const Plus = () => <Icon size={16}><path d="M12 5v14M5 12h14" /></Icon>;
+export const More = () => <Icon><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></Icon>;
+export const ArchiveBox = () => <Icon><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v11h14V8m-9 4h4" /></Icon>;
+export const ListChecks = () => <Icon><path d="m3 6 2 2 3-4m-5 13 2 2 3-4M11 7h10m-10 10h10" /></Icon>;
+export const Trash = () => <Icon><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7" /></Icon>;
 export const Pencil = () => <Icon><path d="m15 5 4 4M4 16 17 3a2.83 2.83 0 0 1 4 4L8 20l-5 1z" /></Icon>;
 export const Close = () => <Icon><path d="m6 6 12 12M6 18 18 6" /></Icon>;
 export const Gear = () => <Icon size={16}><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" /></Icon>;

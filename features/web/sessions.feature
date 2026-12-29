@@ -8,6 +8,22 @@ Fonctionnalité: Sessions dans la barre latérale
   reprendre. Reprendre une session continue sa conversation : la page montre le fil des sessions reprises
   au-dessus du sien, et la barre latérale n'en garde qu'une ligne.
 
+  Scénario: archiver un seul fil par clic droit puis le restaurer au clavier
+    Étant donné la session de la page « Projet en cours »
+    Et une session passée « Notes de réunion » du dossier « dossier de la page », qui a répondu « Notes prises. »
+    Et l'interface ouverte sur la session
+    Quand je choisis « Archive » sur la session « Notes de réunion » par un clic droit
+    Alors la liste des sessions ne montre que « Projet en cours »
+    Quand j'affiche les sessions archivées dans la barre latérale
+    Alors la liste des sessions ne montre que « Notes de réunion »
+    Quand je choisis « Restore » sur la session « Notes de réunion » par le menu clavier
+    Alors la liste des sessions ne montre plus aucune session
+    Quand j'affiche les sessions non archivées dans la barre latérale
+    Alors la liste des sessions contient exactement « Projet en cours, Notes de réunion »
+    Quand je choisis « Delete » sur la session « Notes de réunion » par un clic droit
+    Et j'annule la suppression des sessions sélectionnées
+    Alors la liste des sessions contient exactement « Projet en cours, Notes de réunion »
+
   Scénario: archiver, restaurer et supprimer des sessions depuis la barre latérale
     Étant donné la session de la page « Projet en cours »
     Et une session passée « Notes de réunion » du dossier « dossier de la page », qui a répondu « Notes prises. »
@@ -16,7 +32,7 @@ Fonctionnalité: Sessions dans la barre latérale
     Et l'interface ouverte sur la session
     Quand je sélectionne les sessions « Notes de réunion, Ancien brouillon, Essai de mise en page » dans la barre latérale
     Alors la barre latérale indique 3 sessions sélectionnées
-    Quand j'archive les sessions sélectionnées
+    Quand je choisis « Archive selected » sur la session « Notes de réunion » par un clic droit
     Alors la liste des sessions ne montre que « Projet en cours »
     Quand je recharge l'onglet de la page
     Alors la liste des sessions ne montre que « Projet en cours »
