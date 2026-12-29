@@ -1,0 +1,182 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { BotModel } from "../../components/bots/BotModel.tsx";
+import { Confirm, Refusal, Switch } from "../../components/bots/parts.tsx";
+import { ModelPicker } from "../../components/providers/ModelPicker.tsx";
+import { useBotAct } from "../../hooks/use-bots.ts";
+import type { BotAct } from "../../hooks/use-bots.ts";
+import { askPermission, permission } from "../../lib/notify.ts";
+import { timeZones } from "../../lib/when.ts";
+import type { BotChannel, BotSettings as Settings, NotificationKind, SettingsChange } from "../../protocol/bots.ts";
+import type { Desk } from "./desk.ts";
+
+const NOTICES: Record<NotificationKind, string> = { message: "Messages", approval: "Approvals", goal: "Goals", memory: "Memory", automation: "Automations", error: "Problems" };
+const SOUL_MAX = 8000;
+
+const Row = ({ name, sub, tall, children }: { name: string; sub?: ComponentChildren; tall?: boolean; children: ComponentChildren }) =>
+  <div class={`row ${tall ? "tall" : ""}`}><div><span class="provider-name">{name}</span>{sub && <span class="sub">{sub}</span>}</div><div>{children}</div></div>;
+
+export function BotSettings({ desk, defaults, onRemoved }: { desk: Desk; defaults?: { model: string; effort: string }; onRemoved(): void }) {
+  const { bot, bots, launcher, store, client } = desk, { settings } = bot, { consolidation, notifications } = settings;
+  const act = useBotAct(bots);
+  const save = (name: string, change: SettingsChange) => act.run(name, { action: "update", bot: bot.id, change });
+  const busy = act.busy !== undefined, night = (change: Partial<Settings["consolidation"]>) => void save("night", { consolidation: { ...consolidation, ...change } });
+  const notify = (change: Partial<NonNullable<SettingsChange["notifications"]>>) => void save("notices", { notifications: { ...notifications, ...change } });
+  const running = bot.state !== "stopped";
+  const [typed, setTyped] = useState("");
+  const [allowed, setAllowed] = useState(permission);
+  const models = store.state.settings;
+  return (
+    <div class="bot-page single bot-settings">
+      <h2 class="settings-title">Settings</h2>
+      <h3 class="settings-heading">Who it is</h3>
+      <Row name="Name"><Draft label="Name" value={settings.name} act={act} name="name" max={60} onSave={name => save("name", { name })} /></Row>
+      <Row name="Identity" sub={`Only you write this. ${settings.name} reads it before every answer.`} tall><Draft label="Identity" long value={settings.soul} act={act} name="soul" max={SOUL_MAX} placeholder="Who it is, how it speaks, what it must never do." onSave={soul => save("soul", { soul })} /></Row>
+      <FolderRow folder={settings.folder} act={act} pick={signal => launcher.pickFolder(signal)} onSave={folder => save("folder", { folder })} />
+
+      <h3 class="settings-heading">How it thinks</h3>
+      <Row name="Model" sub="Used from its next turn."><BotModel id="bot-settings" settings={models} client={client} defaults={defaults} model={settings.model} effort={settings.effort} disabled={busy}
+        onModel={model => save("model", { model })} onEffort={effort => save("model", { effort })} /></Row>
+      <Refusal act={act} name="model" />
+      <Row name="Memories recalled" sub="Looked up when a turn starts. Zero turns this off."><NumberField label="Memories recalled" value={settings.recall} max={20} disabled={busy} onSave={recall => void save("recall", { recall })} /></Row>
+      <Refusal act={act} name="recall" />
+      <Row name="Time zone" sub="Its schedules follow this clock."><select class="pick" aria-label="Time zone" value={settings.timezone} disabled={busy} onChange={event => void save("zone", { timezone: event.currentTarget.value })}>
+        {[...new Set([settings.timezone, ...timeZones()])].map(zone => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}</select></Row>
+      <Refusal act={act} name="zone" />
+      <Row name={running ? "Running" : "Stopped"} sub={running ? "It wakes on its own for its goals and automations." : "Nothing wakes it. Its memory waits."}>
+        <button type="button" class="btn" disabled={busy} onClick={() => void act.run("power", { action: running ? "stop" : "start", bot: bot.id })}>{running ? "Stop" : "Start"}</button></Row>
+      <Refusal act={act} name="power" />
+
+      <h3 class="settings-heading">Consolidation</h3>
+      <Row name="Hour" sub="The same for every pass."><TimeField label="Consolidation time" value={consolidation.time} disabled={busy} onSave={time => night({ time })} /></Row>
+      <Row name="Every night" sub="Rereads the day."><Switch on={consolidation.nightly} label="Every night" disabled={busy} onChange={nightly => night({ nightly })} /></Row>
+      <Row name="Every week" sub="Joins what repeats, on Monday."><Switch on={consolidation.weekly} label="Every week" disabled={busy} onChange={weekly => night({ weekly })} /></Row>
+      <Row name="Every month" sub="Retires what no longer serves, on the 1st."><Switch on={consolidation.monthly} label="Every month" disabled={busy} onChange={monthly => night({ monthly })} /></Row>
+      {models && <Row name="Model for these passes"><ModelPicker id="bot-night-model" label="Model for passes" value={consolidation.model} settings={models} client={client} disabled={busy} empty="Same as the bot" onChange={async model => { await save("night", { consolidation: { ...consolidation, model } }); }} /></Row>}
+      <Refusal act={act} name="night" />
+
+      <h3 class="settings-heading">Messages it sends</h3>
+      <Row name="Before a message leaves" sub={settings.outbox === "ask" ? "Each one waits for you." : "They leave on their own."}>
+        <div class="nav-collections seg" role="group" aria-label="Sending rule">
+          <button type="button" class="nav-control" aria-pressed={settings.outbox === "ask"} disabled={busy} onClick={() => void save("outbox", { outbox: "ask" })}>Ask me first</button>
+          <button type="button" class="nav-control" aria-pressed={settings.outbox === "allow"} disabled={busy} onClick={() => void save("outbox", { outbox: "allow" })}>Send freely</button>
+        </div></Row>
+      <Refusal act={act} name="outbox" />
+      <Channels desk={desk} act={act} />
+
+      <h3 class="settings-heading">Notifications</h3>
+      <Row name="Desktop notifications" sub={!notifications.desktop || allowed === "granted" ? "Besides the list in Activity." : allowed === "default" ? "This window may not show them yet." : "Blocked in this window. The list in Activity still works."}>
+        {notifications.desktop && allowed === "default" && <button type="button" class="btn" onClick={async () => setAllowed(await askPermission())}>Allow</button>}<Switch on={notifications.desktop} label="Desktop notifications" disabled={busy} onChange={desktop => notify({ desktop })} /></Row>
+      <Row name="Quiet hours" sub={notifications.quiet ? "The desktop stays silent." : "Off."}>
+        {notifications.quiet && <><TimeField label="Quiet from" value={notifications.quiet.from} disabled={busy} onSave={from => notify({ quiet: { ...notifications.quiet!, from } })} /> to <TimeField label="Quiet until" value={notifications.quiet.to} disabled={busy} onSave={to => notify({ quiet: { ...notifications.quiet!, to } })} /></>}
+        <Switch on={!!notifications.quiet} label="Quiet hours" disabled={busy} onChange={on => notify({ quiet: on ? { from: "22:00", to: "07:30" } : null })} /></Row>
+      <Row name="Tell me about" sub="The others stay in the list, already read." tall><div class="chips" role="group" aria-label="Tell me about">{(Object.keys(NOTICES) as NotificationKind[]).map(kind => {
+        const on = !notifications.muted.includes(kind);
+        return <button type="button" key={kind} class={`chip ${on ? "on" : ""}`} aria-pressed={on} disabled={busy} onClick={() => notify({ muted: on ? [...notifications.muted, kind] : notifications.muted.filter(item => item !== kind) })}>{NOTICES[kind]}</button>;
+      })}</div></Row>
+      <Refusal act={act} name="notices" />
+
+      <h3 class="settings-heading">Delete</h3>
+      <Row name={`Delete ${settings.name}`} sub="Its memory, goals and automations go with it. This cannot be undone.">
+        <form class="drop-form" onSubmit={async event => { event.preventDefault(); if (typed.trim() === settings.name && await act.run("remove", { action: "remove", bot: bot.id })) onRemoved(); }}>
+          <input class="field" aria-label="Type its name to confirm" placeholder={`Type ${settings.name}`} value={typed} autocomplete="off" onInput={event => setTyped(event.currentTarget.value)} />
+          <button type="submit" class="btn danger" disabled={typed.trim() !== settings.name || busy}>Delete</button>
+        </form></Row>
+      <Refusal act={act} name="remove" />
+    </div>
+  );
+}
+
+/** Texte gardé seulement quand la personne l'enregistre. Tant qu'elle écrit, une relecture de la fiche ne l'efface pas. */
+function Draft({ label, value, long, max, placeholder, act, name, onSave }: { label: string; value: string; long?: boolean; max: number; placeholder?: string; act: BotAct; name: string; onSave(value: string): Promise<unknown> }) {
+  const [draft, setDraft] = useState<string>();
+  const shown = draft ?? value, dirty = draft !== undefined && draft !== value, ready = dirty && (long || !!shown.trim());
+  const field = { "aria-label": label, value: shown, maxLength: max, placeholder, onInput: (event: { currentTarget: { value: string } }) => setDraft(event.currentTarget.value) };
+  return (
+    <form class={`draft ${long ? "long" : ""}`} onSubmit={async event => { event.preventDefault(); if (ready && await onSave(long ? shown : shown.trim())) setDraft(undefined); }}>
+      {long ? <textarea {...field} /> : <input class="field" autocomplete="off" {...field} />}
+      {dirty && <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready || act.busy !== undefined}>Save</button><button type="button" class="btn" onClick={() => { setDraft(undefined); act.clear(); }}>Cancel</button><span class="sub">{shown.length > max * 0.9 && long ? `${(max - shown.length).toLocaleString("en-US")} characters left` : "Not saved yet"}</span></div>}
+      <Refusal act={act} name={name} />
+    </form>
+  );
+}
+
+/** Enregistré en quittant le champ : une heure se tape en deux fois. */
+function TimeField({ label, value, disabled, onSave }: { label: string; value: string; disabled: boolean; onSave(value: string): void }) {
+  const [draft, setDraft] = useState<string>();
+  // Avant l'affichage : un effet tardif effacerait une heure déjà en train d'être tapée.
+  useLayoutEffect(() => setDraft(undefined), [value]);
+  return <input class="pick" type="time" aria-label={label} value={draft ?? value} disabled={disabled} onInput={event => setDraft(event.currentTarget.value)}
+    onBlur={() => { if (draft && draft !== value) onSave(draft); else setDraft(undefined); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />;
+}
+function NumberField({ label, value, max, disabled, onSave }: { label: string; value: number; max: number; disabled: boolean; onSave(value: number): void }) {
+  const [draft, setDraft] = useState<string>();
+  useEffect(() => setDraft(undefined), [value]);
+  return <input class="pick short" type="number" min={0} max={max} step={1} aria-label={label} value={draft ?? String(value)} disabled={disabled} onInput={event => setDraft(event.currentTarget.value)}
+    onBlur={() => { const next = draft === undefined || !draft.trim() ? value : Math.min(max, Math.max(0, Math.round(Number(draft)))); if (next !== value && Number.isFinite(next)) onSave(next); setDraft(undefined); }}
+    onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />;
+}
+
+function FolderRow({ folder, act, pick, onSave }: { folder: string; act: BotAct; pick(signal: AbortSignal): Promise<string | undefined>; onSave(folder: string): Promise<unknown> }) {
+  const [next, setNext] = useState<string>();
+  const [typing, setTyping] = useState(false);
+  const [error, setError] = useState<string>();
+  const picking = useRef<AbortController | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+  useEffect(() => () => picking.current?.abort(), []);
+  const choose = async () => {
+    const controller = picking.current = new AbortController();
+    setError(undefined); setOpen(true);
+    try { const chosen = await pick(controller.signal); if (chosen && chosen !== folder) setNext(chosen); }
+    catch (cause) { if (!controller.signal.aborted) { setError(cause instanceof Error ? cause.message : "Folder picker unavailable. Enter the path."); setTyping(true); setNext(folder); } }
+    finally { if (picking.current === controller) { picking.current = undefined; setOpen(false); } }
+  };
+  const stop = () => { setNext(undefined); setTyping(false); act.clear(); };
+  return <>
+    <Row name="Folder" sub="Where it works. Changing it opens a new conversation; its memory stays.">
+      {typing ? <input class="field" aria-label="Folder path" value={next ?? ""} spellcheck={false} placeholder="/path/to/project or ~/project" onInput={event => setNext(event.currentTarget.value)} />
+        : <span class="folder-path" title={next ?? folder}>{next ?? (folder || "Its own folder")}</span>}
+      {next === undefined && <>{open ? <button type="button" class="btn" onClick={() => picking.current?.abort()}>Cancel</button> : <button type="button" class="btn" onClick={() => void choose()}>Choose</button>}
+        {folder && !open && <button type="button" class="link" onClick={() => setNext("")}>Use its own folder</button>}</>}
+    </Row>
+    {error && <p class="bot-refusal bad-text" role="alert">{error}</p>}
+    {next !== undefined && next !== folder && <Confirm text={`Move it to ${next || "its own folder"}? It starts a new conversation there.`} yes="Change the folder" no="Cancel" busy={act.busy !== undefined} onNo={stop} onYes={async () => { if (await onSave(next.trim())) stop(); }} />}
+    <Refusal act={act} name="folder" />
+  </>;
+}
+
+function Channels({ desk, act }: { desk: Desk; act: BotAct }) {
+  const { bot } = desk;
+  const [form, setForm] = useState<string>();
+  const [removing, setRemoving] = useState<string>();
+  const save = async (channel: { id?: string; name: string; url: string; enabled: boolean }) => { if (await act.run("channel", { action: "channel", bot: bot.id, ...channel })) setForm(undefined); };
+  return (
+    <div class="channels">
+      <Row name="Destinations" sub="Where its messages can go. A webhook receives a JSON POST.">{form !== "new" && <button type="button" class="btn" onClick={() => { act.clear(); setForm("new"); }}>Add a webhook</button>}</Row>
+      {form === "new" && <ChannelForm act={act} onCancel={() => setForm(undefined)} onSave={save} />}
+      <ul aria-label="Destinations">{bot.channels.map(channel => form === channel.id ? <li key={channel.id}><ChannelForm initial={channel} act={act} onCancel={() => setForm(undefined)} onSave={save} /></li> : (
+        <li key={channel.id} class="channel">
+          <div><span>{channel.type === "gui" ? "This app" : channel.name}</span><span class="sub">{channel.type === "gui" ? "Arrives in Activity, without approval." : channel.url}</span></div>
+          {channel.type === "webhook" && <div><button type="button" class="link" onClick={() => { act.clear(); setForm(channel.id); }}>Edit</button><button type="button" class="link" onClick={() => setRemoving(channel.id)}>Remove</button>
+            <Switch on={channel.enabled} label={`${channel.name} is on`} disabled={act.busy !== undefined} onChange={enabled => void save({ id: channel.id, name: channel.name, url: channel.url ?? "", enabled })} /></div>}
+          {removing === channel.id && <Confirm text="Remove this destination? Messages waiting for it will not leave." yes="Remove it" busy={act.busy !== undefined} onNo={() => setRemoving(undefined)} onYes={async () => { if (await act.run("channel", { action: "channel-remove", bot: bot.id, id: channel.id })) setRemoving(undefined); }} />}
+        </li>
+      ))}</ul>
+      {!form && <Refusal act={act} name="channel" />}
+    </div>
+  );
+}
+
+function ChannelForm({ initial, act, onSave, onCancel }: { initial?: BotChannel; act: BotAct; onSave(channel: { id?: string; name: string; url: string; enabled: boolean }): Promise<void>; onCancel(): void }) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [url, setUrl] = useState(initial?.url ?? "");
+  const ready = !!name.trim() && !!url.trim() && act.busy === undefined;
+  return (
+    <form class="sheet" aria-label={initial ? `Edit ${initial.name}` : "New destination"} onSubmit={event => { event.preventDefault(); if (ready) void onSave({ ...(initial ? { id: initial.id } : {}), name: name.trim(), url: url.trim(), enabled: initial?.enabled ?? true }); }}>
+      <label class="name">Name<input class="field" value={name} placeholder="Support desk" onInput={event => setName(event.currentTarget.value)} /></label>
+      <label class="name">Address<input class="field" type="url" value={url} placeholder="https://" spellcheck={false} autocomplete="off" onInput={event => setUrl(event.currentTarget.value)} /></label>
+      <Refusal act={act} name="channel" />
+      <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready}>{initial ? "Save" : "Add"}</button><button type="button" class="btn" onClick={() => { act.clear(); onCancel(); }}>Cancel</button></div>
+    </form>
+  );
+}

@@ -20,9 +20,9 @@ import { Tip, type TipNumber } from "../components/thread/Tip.tsx";
 import { fallbackModel } from "../components/providers/models.ts";
 import { needsConnection } from "../store/reducer.ts";
 import { working } from "../store/state.ts";
-import { usePanelTabs, type PanelTab } from "./panel-tabs.ts";
+import { usePanelTabs, type PanelTab, type PanelView } from "./panel-tabs.ts";
 import { agentRows, continuesConversation, sessionCollection } from "../store/sessions.ts";
-import { Folder, PanelLeft, PanelRight } from "../components/content/icons.tsx";
+import { Folder, PanelLeft, PanelRight, Prompt } from "../components/content/icons.tsx";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
 import { Questions } from "../components/thread/Questions.tsx";
@@ -46,12 +46,22 @@ import { LogoBerth, Passage } from "../particles/Particles.tsx";
 import { NotFound } from "../pages/NotFound.tsx";
 import { navigate } from "./history.ts";
 import { useOtherSession, usePageRoute } from "./session-route.ts";
-import type { Route, SessionRoute, View } from "./route.ts";
+import type { BotPanel as Panel, Route, SessionRoute } from "./route.ts";
+import { doorRoute, talkRoute, useBotDoor } from "./bot-door.ts";
+import type { ComponentChildren } from "preact";
+import type { BotsStore } from "../store/bots.ts";
+import type { BotPanelControl } from "../preferences/bot-panel.ts";
+import type { BotSummary } from "../protocol/bots.ts";
+import { BotPanel } from "../pages/bot/BotPanel.tsx";
+import { Door } from "../pages/bot/Door.tsx";
+import { NewBot } from "../pages/bot/NewBot.tsx";
+import { BotPanelButton, BotTitle } from "../components/bots/BotTitle.tsx";
 
 interface Props {
   generation: number; engine: string; initialSession?: string; matched: boolean; store: Store; client: EngineClient; launcher?: Launcher;
   /** Moteur d'attente d'une app ouverte sans projet. */ waiting?: true;
   theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl; widgetScale?: WidgetScaleControl;
+  /** Bots persistants : un seul store pour la fenêtre, quel que soit le moteur affiché. */ bots: BotsStore; botPanel: BotPanelControl;
 }
 
 // Le réducteur modifie l'état en place. Ne remonter vers la barre que les valeurs qu'elle lit.
@@ -74,11 +84,14 @@ function useSidebarChanges(store: Store) {
 }
 
 export function App(props: Props) {
-  const { store, generation, sidebar, launcher, matched, initialSession, waiting: withoutProject } = props;
+  const { store, client, generation, sidebar, launcher, matched, initialSession, waiting: withoutProject, bots, botPanel } = props;
   useSidebarChanges(store);
+  useStore(bots);
   const { state, connection } = store;
   const route = usePageRoute(matched, state.session?.id);
   const sessionId = state.session?.id ?? initialSession;
+  const door = useBotDoor(route, bots, launcher, sessionId, connection.phase), { bot, panel } = door;
+  const ofBot = !!sessionId && Object.hasOwn(bots.state.sessions, sessionId);
   const [signIn, setSignIn] = useState<{ generation: number; start: OnboardingStep }>();
   const onboarding = signIn?.generation === generation ? signIn.start : undefined;
   // La bienvenue ne se propose qu'une fois : remise à plus tard, elle ne couvre pas la session suivante, servie par un autre moteur.
@@ -103,9 +116,10 @@ export function App(props: Props) {
     if (listing.source === launcher) return listing.data;
     const collection = sessionCollection(listing.data, sessionId);
     const row = listing.data[collection]?.find(item => item.id === sessionId);
-    return { ...listing.data, choosing: undefined, currentSession: sessionId, currentName: row?.name, current: state.session?.cwd || row?.folder,
+    // Le dossier propre à un bot n'est pas celui d'une prochaine session.
+    return { ...listing.data, choosing: undefined, currentSession: sessionId, currentName: row?.name, current: ofBot ? undefined : state.session?.cwd || row?.folder,
       currentCollection: collection === "sessions" ? undefined : collection };
-  }, [listing, launcher, sessionId, state.session?.cwd, withoutProject]);
+  }, [listing, launcher, sessionId, state.session?.cwd, withoutProject, ofBot]);
   // Ne retenir que les brouillons de fichiers non enregistrés, en mémoire dans cet onglet.
   const drafts = useRef(new Map<string, Map<string, FileDraft>>());
   const fileDrafts = useMemo(() => (sessionId && drafts.current.get(sessionId)) || new Map<string, FileDraft>(), [sessionId]);
@@ -144,8 +158,34 @@ export function App(props: Props) {
     if (id) navigate({ page: "session", sessionId: id, view: "thread", agentId: agent === "main" ? undefined : agent });
   };
   const returnToSession = () => openThread();
+  const openBot = (id: string, next: Panel | undefined = id === bot?.id && panel ? panel : preferred()) => {
+    const target = bots.state.bots.find(item => item.id === id)?.sessionId;
+    navigate(target && target === sessionId && connection.phase === "live" ? talkRoute(target, next) : doorRoute(id, next));
+  };
+  const preferred = (): Panel | undefined => { const view = botPanel.get(); return view && { view }; };
+  const openPanel = (next: Panel | undefined, replace = false) => {
+    if (!bot) return;
+    botPanel.set(next?.view);
+    // Pendant que la conversation s'ouvre, changer de vue ne l'annule pas.
+    if (route.page === "session") navigate(talkRoute(route.sessionId, next), { replace });
+    else navigate(doorRoute(bot.id, next), { replace, automatic: true });
+  };
+  const newBot = () => navigate({ page: "new-bot" });
+  const botButton = useRef<HTMLButtonElement>(null), panelShown = useRef(false);
+  useLayoutEffect(() => {
+    if (panelShown.current && !panel && bot && document.activeElement === document.body) botButton.current?.focus({ preventScroll: true });
+    panelShown.current = !!panel;
+  }, [panel]);
+  useEffect(() => bot ? bots.follow(bot.id) : undefined, [bots, bot?.id]);
+  const botTools = bot && <BotTitle bot={bot} bots={bots.state.bots} zone={bots.state.details[bot.id]?.settings.timezone} onOpen={id => openBot(id)} onNew={newBot} />;
+  const botOpener = bot && !panel && <BotPanelButton refer={botButton} bot={bot} onOpen={() => openPanel({ view: botPanel.last() })} />;
   const pastId = route.page === "session" && route.sessionId !== sessionId ? route.sessionId : undefined;
   const selected = route.page === "root" || (route.page === "session" && !pastId);
+  const botPage = route.page === "new-bot" && launcher && bots.state.phase !== "absent"
+    ? <NewBot bots={bots} store={store} client={client} defaults={home?.defaults} onCreated={id => openBot(id)} />
+    : route.page === "bot" && launcher && bot ? <Door bot={bot} busy={door.busy} failure={door.failure} onOpen={door.open} onModel={() => openPanel({ view: "settings" })}
+      header={<header class="topbar session-bar"><div class="session-tools">{botTools}<div class="panel-actions">{botOpener}</div></div></header>} />
+    : (route.page === "bot" || route.page === "new-bot") && bots.state.phase === "loading" ? <div class="empty" role="status">{bots.state.error ?? "Reading…"}</div> : undefined;
   return <div class="app">
       <div hidden={!!onboarding || introduction} class={`sidebar-frame${sidebarCollapsed ? " collapsed" : ""}`}>
         <button class="icon-btn sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
@@ -154,20 +194,31 @@ export function App(props: Props) {
           <Sidebar state={state} connection={connection} selected={selected} settingsOpen={route.page === "settings"} collapsed={sidebarCollapsed}
             homeOpen={route.page === "home"} recent={home} launcher={launcher} refreshError={homeError} onChanged={readHome} onHome={launcher ? openHome : undefined}
             pastOpen={pastId} onPast={id => openThread(undefined, id)}
+            bots={launcher && bots.state} shownBot={bot?.id} creatingBot={route.page === "new-bot"} onBot={id => openBot(id)} onNewBot={newBot}
             onSelect={returnToSession} onSettings={openSettings} onIntroduction={openIntroduction} />
         </Boundary>
       </div>
       {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
-      <Workspace key={generation} fileDrafts={fileDrafts} {...props} route={route} home={home} homeError={homeError} readHome={readHome}
+      <div class={`stage${bot && panel && !onboarding ? " with-panel" : ""}`}>
+      <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} botPage={botPage} botTools={botTools} botOpener={botOpener} route={route} home={home} homeError={homeError} readHome={readHome}
         onboarding={onboarding} setOnboarding={start => setSignIn(start && { generation, start })}
         offered={offered} justSetUp={justSetUp} onSetUp={() => { setJustSetUp(true); setTip(1); if (launcher) openHome(); }}
         tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(left.current)} />
+      {/* Au-dessus du moteur affiché : un bot qui redémarre garde son panneau ouvert. */}
+      {bot && panel && launcher && !onboarding && <Boundary name="Bot panel" key={bot.id}>
+        <BotPanel bots={bots} summary={bot} panel={panel} launcher={launcher} store={store} client={client} defaults={home?.defaults} onGo={openPanel}
+          onTalk={() => { if (innerWidth < 1080) openPanel(undefined); requestAnimationFrame(() => document.getElementById("message")?.focus()); }}
+          onClose={() => openPanel(undefined)} onRemoved={launcher ? openHome : returnToSession} />
+      </Boundary>}
+      </div>
   </div>;
 }
 
 /** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
 function Workspace({ engine, initialSession, store, client, launcher, theme, detailWidth, widgetScale, route, home, homeError,
-  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts }: Props & {
+  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, botPage, botTools, botOpener }: Props & {
+  /** Bot dont l'adresse montre la conversation, avec de quoi remplir l'en-tête ; `botPage` tient sa place tant qu'elle n'est pas ouverte. */
+  bot?: BotSummary; botPage?: ComponentChildren; botTools?: ComponentChildren; botOpener?: ComponentChildren;
   fileDrafts: Map<string, FileDraft>;
   route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding?: OnboardingStep; setOnboarding(start: OnboardingStep | undefined): void; offered: { current: boolean }; justSetUp: boolean; onSetUp(): void;
   tip?: TipNumber; setTip(tip: TipNumber | undefined): void; onIntroduction(): void; onCloseIntroduction(): void;
@@ -185,12 +236,14 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const threadAgent = route.page === "session" ? (route.view === "agents" || route.view === "thread" ? route.agentId : route.threadId) : undefined;
   const source = past ? pastState : connection.phase === "live" ? state : undefined;
   const missingAgent = threadAgent && threadAgent !== "main" && source && !Object.hasOwn(source.agents, threadAgent);
-  const unknown = missingAgent || past?.unknown || (route.page === "home" && !launcher);
+  const unknown = missingAgent || past?.unknown || (route.page === "home" && !launcher) || ((route.page === "bot" || route.page === "new-bot") && !botPage);
   const page = unknown ? "unknown" : past ? "past" : route.page === "root" ? "session" : route.page;
   // Le fil masqué garde son agent, son défilement et ses widgets pendant la consultation d'une autre page.
   const lastSession = useRef<SessionRoute | undefined>(undefined);
   if (route.page === "session" && page === "session") lastSession.current = route;
-  const { view = "thread", agentId = "", cell } = lastSession.current ?? {};
+  const { view: routed = "thread", agentId = "", cell } = lastSession.current ?? {};
+  // Le panneau d'un bot est tenu par App : ici, la conversation seule.
+  const view: PanelView | "thread" = routed === "bot" ? "thread" : routed;
   const conversation = view === "thread" ? agentId : lastSession.current?.threadId;
   // L’agrandissement et la largeur disponible peuvent masquer le fil sans changer de route.
   // Suspendre les lectures et refaire le rendu (suivi de la fin du fil) dès qu’il redevient visible.
@@ -228,7 +281,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const unconnected = needsConnection(state);
   useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setOnboarding("welcome"); } }, [unconnected]);
   const pageTitle = page === "past" ? pastName || past?.journal?.session.title || pastState?.title
-    : page === "settings" ? "Settings" : page === "introduction" ? "How Octave works" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : title;
+    : page === "settings" ? "Settings" : page === "introduction" ? "How Octave works" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : page === "new-bot" ? "New bot" : bot ? bot.name : title;
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
@@ -239,7 +292,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
     const id = past?.id ?? sessionId;
     if (id) navigate({ page: "session", sessionId: id, view: "agents", agentId });
   };
-  const openView = (next: Exclude<View, "thread">, agent = panelAgent, cell?: number) => {
+  const openView = (next: PanelView, agent = panelAgent, cell?: number) => {
     if (next === "agents") return openAgents();
     if (sessionId) navigate({ page: "session", sessionId, view: next, threadId: conversation || undefined, agentId: agent || undefined, cell });
   };
@@ -274,6 +327,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
     )}
     <div class="session-views" hidden={!!onboarding || introduction}>
       {page === "unknown" && <NotFound onReturn={returnToSession} />}
+      {(page === "bot" || page === "new-bot") && <main class="main"><Boundary name="Bot">{botPage}</Boundary></main>}
       {route.page === "settings" && (
         <main class="main">
           <Boundary name="Sign in">
@@ -313,7 +367,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
             <Passage id={`${page === "session" ? sessionId : ""}/${child?.id ?? ""}`} />
             <header class="topbar session-bar">
               <div class="session-tools">
-                <h1 class="title ellipsis">{child ? <><span class="muted">{title || "New session"} › </span>{child.name}</> : title || "New session"}</h1>
+                {bot && !child ? botTools : <h1 class="title ellipsis">{child ? <><span class="muted">{bot?.name ?? (title || "New session")} › </span>{child.name}</> : title || "New session"}</h1>}
                 <UpdateCapsule key={sessionId} latest={state.latestUpdate} onShow={key => {
                   setUpdateTarget(key);
                   openThread();
@@ -321,7 +375,8 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                 <div class="panel-actions" hidden={panelOpen}>
                   {launcher && <button class="icon-btn panel-open" aria-label="Open files" title="Open files" onClick={() => openView("files")}><Folder /></button>}
                   <button ref={panelButton} class="icon-btn panel-open" aria-label="Open session panel"
-                    title="Open session panel" onClick={panel.reopen}><PanelRight /></button>
+                    title="Open session panel" onClick={panel.reopen}>{bot ? <Prompt size={16} /> : <PanelRight />}</button>
+                  {botOpener}
                 </div>
               </div>
             </header>
@@ -437,7 +492,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
 
 // Le polling du panneau ne doit pas réveiller le fil, les widgets et la barre latérale.
 function LivePanel({ launcher, turn, children, state, visible, view, onStarted, ...panel }: Omit<Parameters<typeof SessionPanel>[0], "workflows" | "view"> & {
-  launcher?: Launcher; turn: boolean; state: Store["state"]; visible: boolean; view: View;
+  launcher?: Launcher; turn: boolean; state: Store["state"]; visible: boolean; view: PanelView | "thread";
   onStarted(tabs: PanelTab[]): void;
 }) {
   const workflows = useWorkflows(view !== "thread" || turn ? launcher : undefined, view === "workflows", turn);

@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { navigate } from "./history.ts";
 import type { SessionRoute, View } from "./route.ts";
 
-export type PanelView = Exclude<View, "thread">;
+/** Le panneau d'un bot est à part : il reste ouvert quand sa conversation change de moteur. */
+export type PanelView = Exclude<View, "thread" | "bot">;
 export type PanelTab = Exclude<PanelView, "panel">;
 
 /** L'adresse désigne la vue visible. Les autres onglets gardent leur dernière sélection
@@ -12,7 +13,7 @@ export function usePanelTabs(route: SessionRoute | undefined) {
   const selections = useRef(new Map<PanelTab, SessionRoute>());
   const last = useRef<PanelView>("panel");
   const previous = useRef<PanelTab | undefined>(undefined);
-  const view = route?.view ?? "thread";
+  const view = !route || route.view === "bot" ? "thread" : route.view;
   useLayoutEffect(() => {
     if (!route || view === "thread") return;
     last.current = view;
@@ -43,7 +44,8 @@ export function usePanelTabs(route: SessionRoute | undefined) {
     const added = incoming.filter(tab => !tabs.includes(tab));
     if (!added.length) return;
     setTabs(open => [...new Set([...open, ...added])]);
-    if (route && (view === "thread" || (view === "panel" && !tabs.length))) {
+    // Le panneau d'un bot ne cède pas la place à un worker qui démarre : l'onglet attend dans l'autre panneau.
+    if (route && route.view !== "bot" && (view === "thread" || (view === "panel" && !tabs.length))) {
       navigate({ page: "session", sessionId: route.sessionId, view: added[0]! }, { replace: true, automatic: true });
     }
   };

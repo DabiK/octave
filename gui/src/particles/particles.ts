@@ -2,13 +2,26 @@
 // ne lit le contenu d'une session ni ne décide de quoi que ce soit : la page est la même sans particules.
 import { logoCloud } from "./cloud.ts";
 import { FLIGHT, HUSH, PART, RIPPLE, ROLES, burst, carry, dice, drift, ease, lift, midway, pace, part, ripple, stir, sweep, swim, travel } from "./motion.ts";
-import type { Box, Grain, Mark, Place, Role } from "./motion.ts";
+import type { Box, Grain, Mark, Place, Point, Role } from "./motion.ts";
+
+/** Ce qu'une vue ajoute au logo qu'elle porte : la carte de la mémoire d'un bot, ou la poussière dont il sort. */
+export interface Layer {
+  /** Avance ses mouvements. Vrai tant qu'il en reste. */
+  step(now: number, elapsed: number, still: boolean): boolean;
+  /** Déplace un point du logo, avant son trajet vers la page. */
+  bend?(mark: Mark, point: Point): void;
+  /** Éclat du point de rang `rank` ; 1 le laisse tel quel. */
+  shade(rank: number): number;
+  /** Dessine par-dessus, en pixels de la page. `locate` : où se trouve un point du logo. `landed` : de 0 en vol à 1 une fois posé. */
+  paint?(pen: CanvasRenderingContext2D, locate: (mark: Mark, point: Point) => void, look: { ink: string; amber: string; landed: number; phase: number; now: number }): void;
+}
 
 /**
  * Emplacement du logo, déclaré par une vue. `id` : ce qu'elle montre ; en changer défait puis refait le logo. `busy` : un tour court.
  * `plain` : une vue sobre, comme les réglages ; le logo y vient et en part en s'éteignant, et aucun grain n'y mène.
+ * `frame` : la zone qui défile autour de lui ; posé, il n'en déborde pas.
  */
-export interface Berth { element: HTMLElement; role: Role; id: string; busy: boolean; plain: boolean }
+export interface Berth { element: HTMLElement; role: Role; id: string; busy: boolean; plain: boolean; layer?: Layer; frame?: Element }
 export type Speck = "orb" | "stream" | "logo";
 
 const NOWHERE: Place = { x: 0, y: 0, size: 0, opacity: 0, share: 1 };
@@ -24,7 +37,7 @@ const boxOf = (element: Element): Box => { const { x, y, width, height } = eleme
 function createParticles() {
   let sky: HTMLCanvasElement | undefined, air: HTMLCanvasElement | undefined;
   let reduced: MediaQueryList | undefined, forced: MediaQueryList | undefined;
-  let ink = "#ededea", frame = 0, last = 0, moved = 0;
+  let ink = "#ededea", amber = "#efb06c", adding = false, frame = 0, last = 0, moved = 0;
   // Le logo : sa place d'avant, la sienne, le départ du vol en cours.
   let from = NOWHERE, to = NOWHERE, since = -FLIGHT, shown: Berth | undefined, calm = false, stale = true;
   let phase = 2.2, rate = 0, dim = 1, sway = ROLES.hero.sway, touched = 0;
@@ -49,10 +62,10 @@ function createParticles() {
     return pen ? { pen, width, height } : undefined;
   }
 
-  /** La dernière vue montée et visible porte le logo. */
+  /** La dernière vue montée et visible porte le logo. Une carte le garde devant une conversation qui revient derrière elle. */
   function berth(): Berth | undefined {
     let found: Berth | undefined;
-    for (const candidate of berths) if (candidate.element.offsetWidth && candidate.element.offsetHeight) found = candidate;
+    for (const candidate of berths) if (candidate.element.offsetWidth && candidate.element.offsetHeight && (found?.role !== "map" || candidate.role === "map")) found = candidate;
     return found;
   }
 
@@ -60,6 +73,7 @@ function createParticles() {
     if (!at) return { ...to, opacity: 0 };
     // `--fade` : la feuille de style pâlit un emplacement là où il passe sous du texte.
     // Un logo de fond ne défile pas avec le texte : il se mesure sur le cadre de la vue, pas sur son contenu.
+    if (at.role === "map") { const { x, y, width, height } = boxOf(at.element); return { x: x + width / 2, y: y + height / 2, size: width, opacity: ROLES.map.opacity, share: 1 }; }
     const box = boxOf(at.role === "back" ? at.element.offsetParent ?? at.element : at.element), { opacity: full, share } = ROLES[at.role], opacity = full * Number(getComputedStyle(at.element).getPropertyValue("--fade") || 1);
     return { x: box.x + box.width / 2, y: box.y + box.height * (at.role === "hero" ? 0.5 : 0.48), size: Math.min(box.width * 0.98, box.height * (at.role === "hero" ? 1 : 0.86)), opacity, share };
   }
@@ -100,21 +114,32 @@ function createParticles() {
     mouse.on = ease(mouse.on, goal(now) ? mouse.goal : 0, elapsed, 180);
     waves = waves.filter(wave => now - wave.at < RIPPLE);
     const surface = fit(sky!), progress = (now - since) / FLIGHT;
+    const layer = shown?.layer;
+    adding = layer?.step(now, elapsed, still()) ?? false;
     if (!surface || (!to.opacity && progress >= 1)) return;
-    const { pen } = surface, scale = density(), cloud = logoCloud();
+    const { pen } = surface, scale = density(), cloud = logoCloud(), frame = progress >= 1 && shown?.frame ? boxOf(shown.frame) : undefined;
+    pen.save();
+    if (frame) { pen.beginPath(); pen.rect(frame.x * scale, frame.y * scale, frame.width * scale, frame.height * scale); pen.clip(); }
     pen.fillStyle = ink;
     for (let i = 0; i < cloud.length; i++) {
       const point = cloud[i]!, rank = i / cloud.length;
       if (rank >= from.share && rank >= to.share) break;
       swim(mark, point, phase, sway);
+      layer?.bend?.(mark, point);
       travel(mark, point, rank, from, to, progress, calm);
       if (mark.opacity <= 0.003) continue;
       if (mouse.on > 0) part(mark, mouse.x, mouse.y, PART * mouse.on);
       for (const wave of waves) ripple(mark, wave.x, wave.y, now - wave.at);
-      pen.globalAlpha = Math.min(1, mark.opacity * dim * (1 + 0.3 * Math.sin(phase * 1.6 + point.order * 40)));
+      pen.globalAlpha = Math.min(1, mark.opacity * dim * (layer?.shade(i) ?? 1) * (1 + 0.3 * Math.sin(phase * 1.6 + point.order * 40)));
       const size = (point.glow > 0.93 ? 1.3 : 0.95) * scale;
       pen.fillRect(mark.x * scale, mark.y * scale, size, size);
     }
+    if (layer?.paint) {
+      pen.scale(scale, scale);
+      layer.paint(pen, (at, point) => { swim(at, point, phase, sway); travel(at, point, 0, from, to, progress, calm); },
+        { ink, amber, landed: Math.min(1, Math.max(0, (progress - 0.55) / 0.45)), phase, now });
+    }
+    pen.restore();
     pen.globalAlpha = 1;
   }
 
@@ -171,7 +196,7 @@ function createParticles() {
     pen.globalAlpha = 1;
   }
 
-  const flying = (now: number) => !still() && (now - since < FLIGHT || waves.length > 0 || grains.length > 0);
+  const flying = (now: number) => !still() && (now - since < FLIGHT || waves.length > 0 || grains.length > 0 || adding);
   const swimming = (now: number) => !still() && (rate > 0 || goal(now) > 0 || mouse.on > 0 || dim !== hush());
   const working = () => !still() && [...specks.values()].some(speck => speck.seen);
 
@@ -201,7 +226,9 @@ function createParticles() {
   /** Couleur, contraste ou mouvement du système : tout se redessine une fois, y compris ce qui ne bouge pas. */
   function refresh() {
     if (!sky) return;
-    ink = getComputedStyle(document.documentElement).getPropertyValue("--text").trim() || ink;
+    const style = getComputedStyle(document.documentElement);
+    ink = style.getPropertyValue("--text").trim() || ink;
+    amber = style.getPropertyValue("--amber").trim() || amber;
     sky.hidden = off();
     air!.hidden = true;
     if (still()) { from = to; since = -FLIGHT; waves = []; grains = []; }
@@ -227,7 +254,7 @@ function createParticles() {
     document.documentElement.addEventListener("pointerleave", () => { mouse.goal = 0; });
     for (const name of ["wheel", "keydown"] as const) addEventListener(name, touch, passive);
     // Un logo posé dans le contenu défile avec lui. Celui du fond reste en place : le fil, qui suit la réponse, ne coûte rien.
-    addEventListener("scroll", () => { if (shown?.role === "hero") settle(true); }, passive);
+    addEventListener("scroll", () => { if (shown && shown.role !== "back") settle(true); }, passive);
     addEventListener("pointerdown", event => {
       touch();
       const act = event.target instanceof Element ? event.target.closest(ACTS) : null;
@@ -298,7 +325,7 @@ function createParticles() {
     /** Une vue offre un emplacement au logo. Rend de quoi le retirer. */
     moor(next: Berth): () => void {
       // Ce qui l'entoure aussi : un titre qui passe à la ligne ou une saisie qui grandit le déplacent sans changer sa taille.
-      const parent = next.element.parentElement, around = next.role === "hero" ? [...parent?.children ?? [], ...parent?.parentElement?.children ?? []] : [];
+      const parent = next.element.parentElement, around = next.role !== "back" ? [...parent?.children ?? [], ...parent?.parentElement?.children ?? []] : [];
       const watched = new Set([next.element, ...parent ? [parent] : [], ...around]);
       berths.add(next);
       for (const element of watched) sizes?.observe(element);
@@ -315,6 +342,12 @@ function createParticles() {
       Object.assign(berth, change);
       settle();
     },
+    /** Ce qu'une vue ajoute au logo vient de changer : le redessiner, même s'il était arrêté. */
+    touch(): void { touched = performance.now(); stale = true; wake(); },
+    /** Le centre du logo, une fois posé. */
+    center: () => ({ x: to.x, y: to.y }),
+    /** Des grains vont d'un endroit de la page à un autre. */
+    carry(start: Box, end: Box, count: number): void { release(carry(start, end, count, performance.now())); },
     /** Un petit dessin de la page : bille d'état, filet de cellule, logo d'attente. */
     speck(canvas: HTMLCanvasElement, kind: Speck): () => void {
       specks.set(canvas, { kind, seen: false, ink });

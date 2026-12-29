@@ -9,6 +9,8 @@ import { folderGroups, folderOpen, SESSION_STATUS } from "../../store/sessions.t
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Speck } from "../../particles/Particles.tsx";
+import type { BotsState } from "../../store/bots.ts";
+import { BotNav } from "../bots/BotNav.tsx";
 import { SessionMenu } from "./SessionMenu.tsx";
 import type { SessionMenuItem } from "./SessionMenu.tsx";
 
@@ -53,18 +55,20 @@ function RenameSession({ entry, launcher, onCancel, onSaved }: {
 
 const COLLECTIONS = { sessions: "Sessions", archived: "Archived", trashed: "Trash" } as const;
 
-export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, refreshError, onChanged, onHome, onSelect, onSettings, onIntroduction, pastOpen, onPast }: {
+export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, refreshError, onChanged, onHome, onSelect, onSettings, onIntroduction, pastOpen, onPast, bots, shownBot, creatingBot = false, onBot, onNewBot }: {
   state: AppState; connection: ConnectionStatus; selected: boolean; settingsOpen: boolean; collapsed: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher; refreshError?: string;
   onChanged(): void; onHome?(): void; onSelect(): void; onSettings(): void; onIntroduction(): void;
   pastOpen?: string; onPast?(sessionId: string): void;
+  /** Bots persistants, et celui que la page montre. */
+  bots?: BotsState; shownBot?: string; creatingBot?: boolean; onBot?(bot: string): void; onNewBot?(): void;
 }) {
   // Recherche dans les sessions connues du lanceur, y compris celles trop anciennes pour la liste.
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
   const [collection, setCollection] = useState<SessionCollection>("sessions");
-  const groups = useMemo(() => folderGroups(state, recent, { query, keep: pastOpen, collection,
+  const groups = useMemo(() => folderGroups(state, recent, { query, keep: pastOpen, collection, hidden: bots?.sessions,
     ...(searching || collection !== "sessions" ? { limit: Infinity } : {}) }),
-    [state, state.title, state.session?.id, state.session?.cwd, state.session?.resumedFrom, state.session?.activity, recent, query, pastOpen, collection]);
+    [state, state.title, state.session?.id, state.session?.cwd, state.session?.resumedFrom, state.session?.activity, recent, query, pastOpen, collection, bots?.sessions]);
   const [selection, setSelection] = useState<Map<string, string>>();
   const [deleting, setDeleting] = useState<ReadonlyMap<string, string>>();
   const [menu, setMenu] = useState<{ entry: SessionEntry; anchor: HTMLElement; x: number; y: number }>();
@@ -242,7 +246,8 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       </div>
     );
   };
-  const cwd = recent?.choosing ? "" : folderName(state.session?.cwd ?? "");
+  // Le dossier d'un bot se lit dans ses réglages : souvent le sien, au nom sans intérêt.
+  const cwd = recent?.choosing || Object.hasOwn(bots?.sessions ?? {}, state.session?.id ?? "") ? "" : folderName(state.session?.cwd ?? "");
   const sessionsTitle = useId();
   return (
     <nav id="conversations-sidebar" class="sidebar" aria-label="Conversations" hidden={collapsed} onKeyDown={event => {
@@ -255,6 +260,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       <div class="brand">Octave</div>
       {onHome ? <button class={`nav-action ${homeOpen ? "on" : ""}`} aria-current={homeOpen ? "page" : undefined} onClick={onHome}><Plus />New session</button>
         : <button class="nav-action" disabled title="Opened without the launcher. Run npm run gui again."><Plus />New session</button>}
+      {bots && onBot && onNewBot && <BotNav state={bots} shown={shownBot} creating={creatingBot} onOpen={onBot} onNew={onNewBot} />}
       <div class="nav-heading">
         <h2 class="nav-title" id={sessionsTitle}>{COLLECTIONS[collection]}</h2>
         {selection && !deleting && <button type="button" class="nav-control" disabled={saving} onClick={endSelection}>Cancel selection</button>}
