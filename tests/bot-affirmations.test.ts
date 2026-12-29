@@ -15,12 +15,19 @@ test("la même valeur écrite autrement est reconnue", () => {
   for (const [source, text] of [["$1,500 per month", "1500 par mois"], ["Set 3 replicas for the API", "L'API a 3 réplicas"], ["à 14h30", "à 14:30"], ["à 9h", "à 9h00"], ["at 2:30 pm", "à 14:30"], ["né le 12/03/1985", "né le 1985-03-12"], ["en mars 2029", "2029-03"],
     ["trois serveurs", "3 serveurs"], ["Node 24", "Node v24"], ["3ème étage", "3e étage"], ["10 km", "10km"], ["ports 80 443", "80 et 443"], ["ports 80,443", "80 et 443"], ["sortie le 7 novembre", "sortie le 2026-11-07"], ["November 7, 2026", "2026-11-07"],
     ["le 4 mai", "2027-05-04"], ["le 4 mai 2027", "en mai 2027"], ["0612345678", "06 12 34 56 78"], ["localhost:5433", "le port 5433"], ["port 5433 sur localhost", "localhost:5433"], ["entre 10-20 %", "entre 10 et 20 %"],
+    ["quatre-vingt-dix personnes", "90 personnes"], ["dix-sept serveurs", "17 serveurs"], ["soixante et onze", "71"], ["two dozen servers", "24 servers"], ["one hundred and five", "105"], ["5 M€", "5 000 000 €"], ["500 k€", "500 000 euros"], ["$1.5M", "1,5 million de dollars"],
+    ["17 serveurs", "dix-sept serveurs"], ["le 12/03", "le 12 mars"], ["12/03", "2027-03-12"], ["le douze mars", "le 12 mars"], ["Python 3.14.2", "Python 3.14"], ["Node v24.12.0", "Node 24"], ["à 18 heures", "à 18h00"], ["à midi", "à 12h"], ["25 pour cent", "25 %"],
+    ["in two months", "2027-02-01"], ["dans trois semaines", "le 2026-12-22"], ["il y a un mois", "2026-11-01"], ["l'année prochaine", "en 2027"], ["il y a deux ans", "en 2024"], ["le mois prochain", "en janvier 2027"], ["fin du mois", "le 2026-12-31"],
+    ["On livre le 20", "Livraison le 2026-12-20"], ["fin janvier", "2027-01-31"], ["à Noël", "le 2026-12-25"], ["the third floor", "the 3rd floor"], ["2026/12/29", "2026-12-29"], ["set a timer for 30 minutes", "30 min"],
     ["Hier on a livré", "livré le 2026-11-30"], ["lundi prochain", "2026-12-07"], ["on vient de livrer", "livré le 2026-12-01"]] as const) assert.equal(invented(text, [source], near), undefined, `${source} → ${text}`);
 });
 
 test("une valeur changée est refusée", () => {
   for (const [source, text] of [["le 12 avril 2027", "le 2027-03-12"], ["le 12 mars", "le 12 avril"], ["port 8080", "port 2027"], ["port 8080", "port 80"], ["10.0.0.4", "10.0.0.5"], ["Python 3.10", "Python 3.1"], ["5,5 %", "5,6 %"], ["1 500 euros", "15 000 euros"],
-    ["v24.12.0", "v24.12.1"], ["à 14h30", "à 15h30"], ["deux serveurs", "4 serveurs"], ["gpt-6.1-terra", "gpt-6.3-terra"], ["sortie en mars 2027", "sortie le 2027-03-12"], ["rien", "le 2024-01-01"], ["12 serveurs", "le 12 mars 2027"], ["$1,500", "$1,600"]] as const)
+    ["v24.12.0", "v24.12.1"], ["à 14h30", "à 15h30"], ["deux serveurs", "4 serveurs"], ["gpt-6.1-terra", "gpt-6.3-terra"], ["sortie en mars 2027", "sortie le 2027-03-12"], ["rien", "le 2024-01-01"], ["12 serveurs", "le 12 mars 2027"], ["$1,500", "$1,600"],
+    ["Mets la doc dans le dossier projet", "livraison le 2027-08-19"], ["I moved the file since you asked", "release on 2027-10-02"], ["J'y pense depuis longtemps", "décidé le 2026-05-17"], ["On se voit demain", "le 2027-03-19"], ["mardi prochain", "le 2026-12-09"],
+    ["dans deux jours", "le 2027-06-01"], ["l'année prochaine", "le 2027-08-19"], ["semaine prochaine", "le 2027-01-20"], ["5 M€", "5 €"], ["500 k€", "500 €"], ["5 M€", "5 k€"], ["quatre-vingt-dix personnes", "20 personnes"], ["dix-sept serveurs", "10 serveurs"],
+    ["dix serveurs", "vingt serveurs"], ["trois mille euros", "1000 euros"], ["30 min", "30 h"], ["80 %", "80 €"], ["2 Go", "2 Mo"], ["des millions d'euros", "1000000 €"]] as const)
     assert.ok(invented(text, [source], near), `${source} → ${text}`);
 });
 

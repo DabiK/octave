@@ -1,12 +1,15 @@
 // Ce qu'un texte affirme et qui ne s'invente pas : nombres, dates, heures, versions, adresses, chemins.
 // Une même valeur s'écrit de plusieurs façons (« 1 500 », « 1,500 » ; « 7 novembre », « 2026-11-07 »), et une écriture ambiguë a
 // plusieurs lectures (« 12/03 », « 1.500 »). Une affirmation tient si une de ses lectures est dans la source.
+import { amount, digits, digitsOf } from "./spelled.ts";
 
 interface Day { year?: number; month: number; day?: number }
 /** Une lecture : toutes ses clés doivent être dans la source. `n:` nombre, `t:` heure, `d:` suite de chiffres, `=` texte tel quel. */
 interface Way { keys?: string[]; date?: Day }
 export interface Claim { text: string; ways: Way[] }
-interface Source { text: string; keys: Set<string>; dates: Day[] }
+/** Jours possibles d'une expression comme « lundi prochain » ou « dans deux mois », comptés depuis la date de sa source. */
+interface Span { from: number; to: number; weekday?: number; day?: number }
+interface Source { text: string; keys: Set<string>; dates: Day[]; spans: Span[]; years: Set<number>; /** Unités dites avec chaque nombre. */ units: Map<string, Set<string>> }
 
 const DAY = 86_400_000, LANGUAGES = ["en", "fr", "es", "de", "it", "pt", "nl"];
 const names = (options: Intl.DateTimeFormatOptions, count: number, at: (index: number) => number) => LANGUAGES.flatMap(language => Array.from({ length: count }, (_, index) =>
@@ -15,11 +18,7 @@ const month = (_: unknown, index: number) => Date.UTC(2026, index, 15);
 const MONTHS = new Map((["long", "short"] as const).flatMap(style => names({ month: style }, 12, index => month(0, index))).map(([name, index]) => [name, index + 1]));
 /** Abréviations qui sont aussi des mots courants : « set 3 replicas » n'est pas le 3 septembre. */
 const COMMON = new Set(["set", "gen", "may", "mar", "out", "ago", "mag", "march"]);
-const WEEKDAYS = names({ weekday: "long" }, 7, index => Date.UTC(2026, 0, 4 + index)).map(([name]) => name);
-/** Une date absolue peut se déduire de ces mots et de la date de l'échange. */
-const RELATIVE = new RegExp(`(?<![\\p{L}])(?:hier|demain|aujourd['’]hui|avant-hier|après-demain|matin|soir|semaine|mois|prochaine?s?|derni(?:er|ère)s?|dans|il y a|depuis|yesterday|today|tomorrow|tonight|week|month|year|next|last|ago|since|${WEEKDAYS.join("|")})(?![\\p{L}])`, "iu");
-const WORDS: Record<string, number> = { un: 1, une: 1, one: 1, deux: 2, two: 2, trois: 3, three: 3, quatre: 4, four: 4, cinq: 5, five: 5, six: 6, sept: 7, seven: 7, huit: 8, eight: 8, neuf: 9, nine: 9, dix: 10, ten: 10,
-  onze: 11, eleven: 11, douze: 12, twelve: 12, quinze: 15, fifteen: 15, vingt: 20, twenty: 20, trente: 30, thirty: 30, cent: 100, hundred: 100, mille: 1000, thousand: 1000 };
+const WEEKDAYS = new Map(names({ weekday: "long" }, 7, index => Date.UTC(2026, 0, 4 + index)));
 
 const number = (text: string) => `n:${text.replace(",", ".").replace(/^0+(?=\d)/, "")}`;
 const real = ({ year = 2028, month, day = 1 }: Day) => month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -34,14 +33,17 @@ const FORMS: [RegExp, (...groups: (string | undefined)[]) => Way[]][] = [
   [/https?:\/\/[^\s)\]»"']+/gu, text => [{ keys: [`=${text!.replace(/[.,:;/]+$/u, "")}`] }]],
   // 2026-11-07, 2026-11 et le début de 2026-11-07T10:00.
   [new RegExp(`${BEFORE}((?:19|20)\\d\\d)-(\\d\\d)(?:-(\\d\\d))?(?:t(?=\\d\\d:)|(?![\\p{L}\\p{N}_/@~-]))`, "gu"), (_, year, month, day) => [{ date: { year: Number(year), month: Number(month), ...(day ? { day: Number(day) } : {}) } }]],
+  [new RegExp(`${BEFORE}((?:19|20)\\d\\d)([/.])(\\d\\d)\\2(\\d\\d)${AFTER}`, "gu"), (_, year, _mark, month, day) => [{ date: { year: Number(year), month: Number(month), day: Number(day) } }]],
   // 07/11/2026 ou 11/07/2026 : les deux lectures restent possibles.
   [new RegExp(`${BEFORE}(\\d{1,2})([/.-])(\\d{1,2})\\2((?:19|20)\\d\\d)${AFTER}`, "gu"), (_, first, _mark, second, year) =>
     [[first, second], [second, first]].map(([day, month]) => ({ date: { year: Number(year), month: Number(month), day: Number(day) } }))],
+  // 12/03 : le 12 mars, le 3 décembre, ou deux nombres.
+  [new RegExp(`${BEFORE}(\\d{1,2})/(\\d{1,2})${AFTER.replace("/@", "/@%")}`, "gu"), (_, first, second) => [...[[first, second], [second, first]].map(([day, month]) => ({ date: { month: Number(month), day: Number(day) } })), { keys: [number(first!), number(second!)] }]],
   [new RegExp(`${BEFORE}(\\d{1,2})(?:er|st|nd|rd|th|\\.|º)?${SPACE}+(?:de${SPACE}+|of${SPACE}+)?(\\p{L}+)\\.?(?:,?${SPACE}+(?:de${SPACE}+)?((?:19|20)\\d\\d)(?!\\d))?(?!\\p{L})`, "gu"), (_, day, name, year) => named(name!, day, year)],
   [new RegExp(`(?<!\\p{L})(\\p{L}+)\\.?${SPACE}+(\\d{1,2})(?:st|nd|rd|th)?(?:,?${SPACE}+((?:19|20)\\d\\d))?(?![\\p{L}\\p{N}:%]|[.,]\\p{N})`, "gu"), (_, name, day, year) => named(name!, day, year)],
   [new RegExp(`(?<!\\p{L})(\\p{L}+)\\.?${SPACE}+(?:de${SPACE}+)?((?:19|20)\\d\\d)${AFTER}`, "gu"), (_, name, year) => named(name!, undefined, year)],
-  // 14h30, 14 h 30, 9h, 14:30, 2:30 pm, 9 am. « 9 h » peut aussi être une durée.
-  [new RegExp(`${BEFORE}(\\d{1,2})(?:${SPACE}?h${SPACE}?(\\d\\d)?|:(\\d\\d)(?::\\d\\d(?:\\.\\d+)?)?)${SPACE}?([ap]\\.?m)?(?!\\p{N}|\\p{L}{2})`, "gu"), (_, hour, after, minute, half) => {
+  // 14h30, 14 h 30, 9h, 18 heures, 14:30, 2:30 pm, 9 am. « 9 h » peut aussi être une durée.
+  [new RegExp(`${BEFORE}(\\d{1,2})(?:${SPACE}?h(?:eures?)?${SPACE}?(\\d\\d)?|:(\\d\\d)(?::\\d\\d(?:\\.\\d+)?)?)${SPACE}?([ap]\\.?m)?(?!\\p{N}|\\p{L}{2})`, "gu"), (_, hour, after, minute, half) => {
     const at = clock(hour!, after ?? minute, half);
     return [...(at ? [{ keys: [at] }] : []), ...(after ?? minute ? after ? [{ keys: [number(hour!), number(after)] }] : [] : [{ keys: [number(hour!)] }])];
   }],
@@ -57,6 +59,17 @@ const FORMS: [RegExp, (...groups: (string | undefined)[]) => Way[]][] = [
   [new RegExp(`${BEFORE}(\\d+[.,]\\d+)(?!\\p{N}|[.,]\\p{N}|[_/@~-])\\p{L}{0,4}(?![\\p{L}\\p{N}_])`, "gu"), (_, value) => [{ keys: [number(value!)] }]],
   [/[\p{L}\p{N}_~./:@%+-]*\p{N}[\p{L}\p{N}_~./:@%+-]*/gu, word],
 ];
+
+/** Écritures d'une même unité. « 30 min » ne dit pas « 30 h », « 80 % » ne dit pas « 80 € ». */
+const MEASURES = new Map(Object.entries({ "%": "%", "€": "€ eur euro euros", $: "$ usd dollar dollars", "£": "£ gbp pound pounds", km: "km kilomètre kilomètres kilometer kilometers kilometre kilometres", mile: "mile miles", kg: "kg kilo kilos", g: "gramme grammes gram grams",
+  Ko: "ko kb kio kib", Mo: "mo mb mio mib", Go: "go gb gio gib", To: "tb tio tib", ms: "ms", s: "s sec seconde secondes second seconds", min: "min mn minute minutes", h: "h heure heures hour hours",
+  day: "jour jours day days", week: "semaine semaines week weeks", month: "mois month months", year: "an ans année années year years" }).flatMap(([unit, words]) => words.split(" ").map(word => [word, unit] as const)));
+const MEASURED = new RegExp(`(?<![\\p{L}\\p{N}_/@:~.,-])(\\d+(?:[.,\\u00a0\\u202f ]\\d{1,3}){0,5})${SPACE}?([\\p{L}%€$£]+)`, "gu"), PRICED = new RegExp(`([€$£])${SPACE}?(\\d+(?:[.,\\u00a0\\u202f ]\\d{1,3}){0,5})`, "gu");
+function measures(text: string): { text: string; count: string; unit: string }[] {
+  const unit = (word: string) => MEASURES.get(word);
+  return [...[...text.matchAll(MEASURED)].map(([whole, count, word]) => ({ text: whole, count: digits(amount(count!)), unit: unit(word!) })),
+    ...[...text.matchAll(PRICED)].map(([whole, word, count]) => ({ text: whole, count: digits(amount(count!)), unit: unit(word!) }))].filter((item): item is { text: string; count: string; unit: string } => !!item.unit && !!item.count);
+}
 
 function named(name: string, day: string | undefined, year: string | undefined): Way[] {
   const month = MONTHS.get(name);
@@ -77,8 +90,9 @@ function word(found?: string): Way[] {
   return [literal, ...(parts.length > 1 ? [{ keys: parts.map(part => /^\d+(?:\.\d+)?$/u.test(part) ? number(part) : `=${part}`) }] : [])];
 }
 
-export function claims(text: string): Claim[] {
-  let rest = text.normalize("NFC").toLowerCase();
+/** `least` : plus petit nombre en lettres à lire comme une valeur. */
+export function claims(text: string, least = 10): Claim[] {
+  let rest = digitsOf(text.normalize("NFC"), least).toLowerCase();
   const found: Claim[] = [];
   for (const [form, read] of FORMS) rest = rest.replace(form, (whole: string, ...groups: unknown[]) => {
     const ways = read(whole, ...groups.map(group => typeof group === "string" ? group : undefined)).filter(way => !way.date || real(way.date));
@@ -89,34 +103,104 @@ export function claims(text: string): Claim[] {
   return found;
 }
 
-function source(texts: readonly string[]): Source {
-  const text = texts.join("\n").normalize("NFC").toLowerCase(), keys = new Set<string>(), dates: Day[] = [];
-  for (const { ways } of claims(text)) for (const way of ways) {
-    for (const key of way.keys ?? []) {
-      keys.add(key);
-      // Dans « localhost:5433 », le port est dit aussi.
-      if (key.startsWith("=")) for (const part of key.slice(1).split(/[^\p{L}\p{N}.]+/u)) if (/^v?\d+(?:\.\d+)?$/u.test(part)) keys.add(number(part.replace("v", "")));
-      if (key.startsWith("t:")) for (const part of key.slice(2).split(":")) keys.add(number(part));
+const UNIT = "(jours?|days?|semaines?|weeks?|mois|months?|ans?|années?|years?)(?!\\p{L})", COUNT = "(\\d{1,3}|an?)", LEFT = "(?<!\\p{L})";
+/** Avant ou après la date de la source, avec la durée : « il y a 2 mois », « 3 days ago », « dans 2 semaines », « in a month ». */
+const SHIFTS: [RegExp, -1 | 1][] = [
+  [new RegExp(`${LEFT}(?:il y a|depuis|pendant|since|for)${SPACE}${COUNT}${SPACE}${UNIT}`, "gu"), -1],
+  [new RegExp(`${LEFT}${COUNT}${SPACE}${UNIT}${SPACE}(?:ago|earlier|plus tôt|auparavant)`, "gu"), -1],
+  [new RegExp(`${LEFT}(?:dans|sous|d['’]ici(?:${SPACE}à)?|in|within)${SPACE}(?:les${SPACE}|the${SPACE}next${SPACE})?${COUNT}${SPACE}(?:prochaine?s?${SPACE})?${UNIT}`, "gu"), 1],
+  [new RegExp(`${LEFT}${COUNT}${SPACE}${UNIT}${SPACE}(?:from now|later|plus tard)`, "gu"), 1],
+];
+/** Semaine, mois ou année d'avant, en cours, d'après. */
+const PERIODS: [RegExp, "week" | "month" | "year", -1 | 0 | 1][] = ([
+  ["semaine prochaine|next week|coming week", "week", 1], ["semaine dernière|semaine passée|last week|past week", "week", -1], ["cette semaine|this week|fin de (?:la )?semaine|end of (?:the |this )?week", "week", 0],
+  ["mois prochain|next month", "month", 1], ["mois dernier|mois passé|last month|past month", "month", -1], ["ce mois(?:-ci)?|this month|fin (?:du|de) mois|end of (?:the |this )?month", "month", 0],
+  ["(?:an|année) prochaine?|next year", "year", 1], ["(?:an dernier|an passé|année dernière|année passée)|last year|past year", "year", -1], ["cette année|this year", "year", 0],
+] as const).map(([words, unit, step]) => [new RegExp(`${LEFT}(?:${words})(?!\\p{L})`, "u"), unit, step]);
+const ABOUT = new RegExp(`${LEFT}(fin|late|end of|début|early|beginning of|mi|mid)[ -](?:de${SPACE}|d['’])?(\\p{L}+)`, "gu");
+const RANK = new RegExp(`${LEFT}(?:le|du|au|the|am|den|el|il)${SPACE}(\\d{1,2})(?:er|st|nd|rd|th)?(?![\\p{L}\\p{N}%]|[.,:/-]\\p{N})(?:${SPACE}(\\p{L}+))?`, "gu");
+
+/** Ce qu'une source dit d'une date sans l'écrire, depuis son propre jour `at`. */
+function relative(text: string, at: string, { dates, spans, years, keys }: Source): void {
+  const today = Math.floor(Date.parse(at) / DAY), then = new Date(today * DAY), year = then.getUTCFullYear(), month = then.getUTCMonth();
+  if (!Number.isFinite(today)) return;
+  const day = (year: number, month: number, day: number) => Date.UTC(year, month, day) / DAY, span = (from: number, to = from, slack = 1, only: Partial<Span> = {}) => { spans.push({ from: from - slack, to: to + slack, ...only }); };
+  const inYear = (value: number) => { years.add(value); keys.add(`n:${value}`); };
+  span(today);
+  keys.add(`n:${year}`);
+  if (/(?<!\p{L})(?:avant-hier|day before yesterday)(?!\p{L})/u.test(text)) span(today - 2);
+  if (/(?<!\p{L})(?:après-demain|day after tomorrow)(?!\p{L})/u.test(text)) span(today + 2);
+  for (const [form, way] of SHIFTS) for (const [, count, unit] of text.matchAll(form)) {
+    const shift = way * (/^an?$/u.test(count!) ? 1 : Number(count));
+    if (/^(?:jour|day)/u.test(unit!)) span(today + shift);
+    else if (/^(?:semaine|week)/u.test(unit!)) span(today + 7 * shift, undefined, 3);
+    else if (/^mo/u.test(unit!)) span(day(year, month + shift, then.getUTCDate()), undefined, 7);
+    else { span(day(year + shift, month, then.getUTCDate()), undefined, 31); inYear(year + shift); }
+  }
+  const monday = today - (then.getUTCDay() + 6) % 7;
+  for (const [form, unit, step] of PERIODS) if (form.test(text)) {
+    if (unit === "week") span(monday + 7 * step, monday + 7 * step + 6);
+    else if (unit === "month") span(day(year, month + step, 1), day(year, month + step + 1, 0), 0);
+    else inYear(year + step);
+  }
+  if (/(?<!\p{L})(?:fin (?:de l['’])?année|end of (?:the |this )?year)(?!\p{L})/u.test(text)) dates.push({ year, month: 12, day: 31 });
+  // « Lundi » : celui d'avant ou l'un des deux suivants.
+  for (const name of text.match(/\p{L}+/gu) ?? []) if (WEEKDAYS.has(name)) span(today - 7, today + 14, 0, { weekday: WEEKDAYS.get(name)! });
+  if (/(?<!\p{L})week-?end(?!\p{L})/u.test(text)) for (const weekday of [6, 0]) span(today - 7, today + 14, 0, { weekday });
+  for (const [, rank, next] of text.matchAll(RANK)) if (!next || !MONTHS.has(next)) span(today - 31, today + 45, 0, { day: Number(rank) });
+}
+
+/** `near` : date de chaque source, dans le même ordre. */
+function source(texts: readonly string[], near: readonly string[] = []): Source {
+  const found: Source = { text: "", keys: new Set(), dates: [], spans: [], years: new Set(), units: new Map() }, { keys, dates } = found;
+  for (const [index, raw] of texts.entries()) {
+    const text = digitsOf(raw.normalize("NFC")).toLowerCase();
+    // L'original aussi : une adresse ou un nom s'y lit tel quel.
+    found.text += `${text}\n${raw.normalize("NFC").toLowerCase()}\n`;
+    for (const { count, unit } of measures(text)) found.units.set(count, (found.units.get(count) ?? new Set()).add(unit));
+    for (const { ways } of claims(raw, 0)) for (const way of ways) {
+      for (const key of way.keys ?? []) {
+        keys.add(key);
+        // Dans « localhost:5433 », le port est dit aussi ; dans « 3.14.2 », la version 3.14.
+        if (key.startsWith("=")) for (const part of key.slice(1).split(/[^\p{L}\p{N}.]+/u)) {
+          if (/^v?\d+(?:\.\d+)?$/u.test(part)) keys.add(number(part.replace("v", "")));
+          const [, major, minor] = /^v?(\d+)\.(\d+)\.\d+$/u.exec(part) ?? [];
+          if (major) { keys.add(number(major)); keys.add(number(`${major}.${minor}`)); }
+        }
+        if (key.startsWith("t:")) for (const part of key.slice(2).split(":")) keys.add(number(part));
+      }
+      if (!way.date) continue;
+      dates.push(way.date);
+      for (const part of [way.date.year, way.date.day]) if (part !== undefined) keys.add(`n:${part}`);
     }
-    if (!way.date) continue;
-    dates.push(way.date);
-    for (const part of [way.date.year, way.date.day]) if (part !== undefined) keys.add(`n:${part}`);
+    for (const name of text.match(/\p{L}+/gu) ?? []) {
+      const month = MONTHS.get(name);
+      if (month && !COMMON.has(name)) dates.push({ month });
+    }
+    for (const [, part, name] of text.matchAll(ABOUT)) {
+      const month = MONTHS.get(name!);
+      if (month) dates.push(...(/^(?:fin|late|end)/u.test(part!) ? month === 2 ? [28, 29] : [new Date(Date.UTC(2028, month, 0)).getUTCDate()] : [/^mi/u.test(part!) ? 15 : 1]).map(day => ({ month, day })));
+    }
+    if (/(?<!\p{L})(?:noël|christmas|xmas)(?!\p{L})/u.test(text)) dates.push({ month: 12, day: 25 });
+    if (/(?<!\p{L})(?:nouvel an|jour de l['’]an|new year['’]s day)(?!\p{L})/u.test(text)) dates.push({ month: 1, day: 1 });
+    if (/(?<![\p{L}-])(?:midi|noon)(?!\p{L})/u.test(text)) keys.add("t:12:00");
+    if (/(?<!\p{L})(?:minuit|midnight)(?!\p{L})/u.test(text)) keys.add("t:0:00");
+    if (near[index] !== undefined) relative(text, near[index], found);
   }
-  for (const name of text.match(/\p{L}+/gu) ?? []) {
-    if (Object.hasOwn(WORDS, name)) keys.add(`n:${WORDS[name]}`);
-    const month = MONTHS.get(name);
-    if (month && !COMMON.has(name)) dates.push({ month });
-  }
-  return { text, keys, dates };
+  return found;
 }
 
 const distance = (date: Day, near: string) => Math.abs(Date.UTC(date.year!, date.month - 1, date.day ?? 15) - Date.parse(near)) / DAY;
-/** `near` : dates des sources. Une année tue, ou un « hier », s'y complète. */
-function dated(date: Day, { text, dates }: Source, near: readonly string[]): boolean {
+/** `near` : dates des sources. Une année tue, ou un « lundi prochain », s'y complète. */
+function dated(date: Day, { dates, spans, years }: Source, near: readonly string[]): boolean {
   if (dates.some(known => known.month === date.month && (date.day === undefined || known.day === date.day)
-    && (date.year === undefined || known.year === date.year || known.year === undefined && near.some(at => distance(date, at) <= 366)))) return true;
-  const reach = RELATIVE.test(text) ? date.year === undefined ? 45 : 366 : 1;
-  return near.some(at => (date.year === undefined ? [-1, 0, 1].map(shift => Number(at.slice(0, 4)) + shift) : [date.year]).some(year => distance({ ...date, year }, at) <= reach));
+    && (date.year === undefined || known.year === date.year || known.year === undefined && (years.has(date.year) || near.some(at => distance(date, at) <= 366))))) return true;
+  const possible = date.year === undefined ? near.flatMap(at => [-1, 0, 1].map(shift => Number(at.slice(0, 4)) + shift)) : [date.year];
+  return possible.some(year => {
+    const first = Date.UTC(year, date.month - 1, date.day ?? 1) / DAY, last = date.day === undefined ? Date.UTC(year, date.month, 0) / DAY : first;
+    return spans.some(({ from, to, weekday, day }) => last >= from && first <= to
+      && (date.day === undefined || (weekday === undefined || new Date(first * DAY).getUTCDay() === weekday) && (day === undefined || day === date.day)));
+  });
 }
 function said(claim: Claim, from: Source, near: readonly string[]): boolean {
   const literal = (key: string) => new RegExp(`(?<![\\p{L}\\p{N}]|\\p{N}[.,])${key.slice(1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}]|[.,]\\p{N})`, "u").test(from.text);
@@ -125,11 +209,13 @@ function said(claim: Claim, from: Source, near: readonly string[]): boolean {
 
 /** Première valeur de `text` qu'aucune source ne dit. `near` : dates de ces sources. */
 export function invented(text: string, sources: readonly string[], near: readonly string[] = []): string | undefined {
-  const from = source(sources);
-  return claims(text).find(claim => !said(claim, from, near))?.text;
+  const from = source(sources, near);
+  return claims(text).find(claim => !said(claim, from, near))?.text
+    // Un nombre dit avec une autre unité n'est pas la même valeur. Dit sans unité, il passe : « ports 80 et 443 », « 3 réplicas ».
+    ?? measures(digitsOf(text.normalize("NFC"), 10).toLowerCase()).find(({ count, unit }) => from.units.has(count) && !from.units.get(count)!.has(unit))?.text;
 }
 /** Première valeur des sources que `text` ne dit plus. */
 export function lost(text: string, sources: readonly string[]): string | undefined {
   const from = source([text]);
-  return sources.flatMap(claims).find(claim => !said(claim, from, []))?.text;
+  return sources.flatMap(text => claims(text)).find(claim => !said(claim, from, []))?.text;
 }
