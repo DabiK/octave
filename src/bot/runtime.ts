@@ -141,16 +141,17 @@ export class BotRuntime implements SessionExtension {
       if (row) turn.label = `${row.origin === "hook" ? "Hook" : row.origin === "goal" ? "Goal" : "Automation"} “${row.source}”`;
       if (event && !external) turn.from = "schedule";
       turn.origin = { ...turn.origin, trust: external ? "external" : "agent", label: turn.label };
-      return this.store.write(() => {
+      const opened = this.store.write(() => {
         const id = this.record(turn);
         if (row) this.inbound.settle(row.id, "working");
         this.store.setMeta("busy", turn.at);
         this.store.setMeta("problem", undefined);
-        const note = this.note(text, event, row);
-        turn.exchange = id;
-        turn.origin = { ...turn.origin, exchange: id };
-        return note;
+        return { id, note: this.note(text, event, row) };
       });
+      // Une fois l'échange vraiment écrit : une transaction annulée rend son numéro au suivant.
+      turn.exchange = opened.id;
+      turn.origin = { ...turn.origin, exchange: opened.id };
+      return opened.note;
     });
   }
   private record({ at, from, label, request }: Turn): number {
@@ -215,10 +216,10 @@ export class BotRuntime implements SessionExtension {
       if (outcome === "withdrawn") { if (turn.exchange) this.store.run("DELETE FROM exchanges WHERE id = ?", turn.exchange); }
       else {
         // La base l'a refusé à l'ouverture : la consolidation ne lit que les échanges.
-        turn.exchange ??= this.record(turn);
+        const id = turn.exchange ?? this.record(turn);
         // Un événement remis en cours de route a pu écrire cette réponse : la consolidation la lira avec les textes extérieurs.
-        if (events.length) this.store.run("UPDATE exchanges SET origin = 'external' WHERE id = ?", turn.exchange);
-        this.store.run("UPDATE exchanges SET reply = ?, status = ? WHERE id = ?", answer === undefined ? null : this.excerpt(answer), outcome, turn.exchange);
+        if (events.length) this.store.run("UPDATE exchanges SET origin = 'external' WHERE id = ?", id);
+        this.store.run("UPDATE exchanges SET reply = ?, status = ? WHERE id = ?", answer === undefined ? null : this.excerpt(answer), outcome, id);
         if (telling) {
           [this.told, this.shown, this.fresh] = [telling.told, telling.shown, telling.fresh];
           this.store.setMeta("shown", JSON.stringify(this.shown));
@@ -280,9 +281,9 @@ export class BotRuntime implements SessionExtension {
         return { about: subject, body, generated_at: generatedAt, facts: facts.map(({ id }) => fact(memory.fact(id))) };
       }
       case "bot.memory.subjects": return memory.subjects().map(({ subject, facts }) => ({ about: subject, facts }));
-      case "bot.goals.list": return goals.rows().map(row => ({ id: row.id, title: row.title, status: row.status, done_when: row.done_when, next_step: row.next_text && forAgent(row.next_text, row.trust), next_review_at: row.next_review_at }));
+      case "bot.goals.list": return goals.rows().map(row => ({ id: row.id, title: forAgent(row.title, row.origin), status: row.status, done_when: forAgent(row.done_when, row.origin), next_step: row.next_text && forAgent(row.next_text, row.trust), next_review_at: row.next_review_at }));
       case "bot.goals.get": return goal(goals.row(data.id));
-      case "bot.goals.propose": return goal(goals.propose({ title: data.title, why: data.why, doneWhen: data.done_when, deadline: data.deadline, limits: data.limits, review: data.review, budget: data.budget }));
+      case "bot.goals.propose": return goal(goals.propose({ title: data.title, why: data.why, doneWhen: data.done_when, deadline: data.deadline, limits: data.limits, review: data.review, budget: data.budget }, origin.trust));
       case "bot.goals.log": return goal(goals.evidence(data.id, data.text, data.source, origin.trust));
       case "bot.goals.next": return goal(goals.next(data.id, data.text, data.at, origin.trust));
       case "bot.goals.wait": return goal(goals.wait(data.id, data.text, origin.trust));
@@ -295,7 +296,7 @@ export class BotRuntime implements SessionExtension {
         const instruction = String(data.message ?? "");
         return this.inbound.save({ name: oneLine(instruction, 60), instruction, enabled: true, trigger: data.type === "schedule.at" ? { type: "once", at: String(data.at) } : { type: "cron", expression: String(data.cron), timezone: String(data.tz) } }, "agent", origin.trust).row.id;
       }
-      case "schedule.list": return this.inbound.rows().map(row => ({ id: row.id, message: row.instruction, type: row.type, next: row.next_at, enabled: !!row.enabled, created_by: row.created_by, ...(row.expression ? { cron: row.expression, tz: row.timezone } : {}) }));
+      case "schedule.list": return this.inbound.rows().map(row => ({ id: row.id, message: row.type === "hook" ? row.instruction : forAgent(row.instruction, row.trust), type: row.type, next: row.next_at, enabled: !!row.enabled, created_by: row.created_by, ...(row.expression ? { cron: row.expression, tz: row.timezone } : {}) }));
       case "schedule.cancel": {
         const row = this.inbound.rows().find(item => item.id === data.id);
         if (!row) return false;

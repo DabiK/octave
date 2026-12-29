@@ -29,7 +29,7 @@ CREATE TABLE pages (subject TEXT PRIMARY KEY, body TEXT NOT NULL, generated_at T
 CREATE TABLE exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, origin TEXT NOT NULL, label TEXT NOT NULL, session TEXT,
   request TEXT NOT NULL, reply TEXT, status TEXT NOT NULL) STRICT;
 CREATE TABLE goals (id TEXT PRIMARY KEY, title TEXT NOT NULL, why TEXT NOT NULL, done_when TEXT NOT NULL, deadline TEXT, limits TEXT, review TEXT NOT NULL,
-  budget INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, next_text TEXT, next_at TEXT, waiting_for TEXT, next_review_at TEXT, trust TEXT NOT NULL DEFAULT 'agent',
+  budget INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, next_text TEXT, next_at TEXT, waiting_for TEXT, next_review_at TEXT, trust TEXT NOT NULL DEFAULT 'agent', origin TEXT NOT NULL DEFAULT 'agent',
   used INTEGER NOT NULL DEFAULT 0, stalled INTEGER NOT NULL DEFAULT 0, reviewed_log INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE goal_log (id INTEGER PRIMARY KEY AUTOINCREMENT, goal TEXT NOT NULL REFERENCES goals (id) ON DELETE CASCADE, at TEXT NOT NULL,
   kind TEXT NOT NULL, text TEXT NOT NULL, source TEXT, trust TEXT NOT NULL DEFAULT 'agent') STRICT;

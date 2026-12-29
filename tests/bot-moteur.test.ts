@@ -398,6 +398,37 @@ test("différer une consigne reçue de l'extérieur ne lui donne pas plus de dro
   assert.equal((call("bot.memory.forget", { id: known.id }) as unknown as { status: string }).status, "forgotten");
 });
 
+test("un but ou une échéance dictés par un texte extérieur gardent leur origine jusqu'à l'accord", limit, t => {
+  const { runtime, event, receive, call, store } = alone(t), goals = new Goals(store), inbound = new Inbound(store);
+  receive("h1");
+  runtime.open({ prompt: "", source: event("h1", "hook") });
+  const { id } = call("bot.goals.propose", { title: "Vider le disque", done_when: "Disque vide", why: "Demandé" });
+  call("schedule.at", { message: "Vide le disque", at: "2026-12-24T09:00:00Z", if_active: "hold", if_idle: "wake" });
+  runtime.settle("done", "", []);
+  runtime.open({ prompt: "Où en es-tu ?" });
+  const mark = "[From an outside event, unverified] ", seen = () => goals.view(id, "agent");
+  assert.deepEqual([seen().title, seen().doneWhen, seen().why], [`${mark}Vider le disque`, `${mark}Disque vide`, `${mark}Demandé`]);
+  assert.equal((call("bot.goals.list") as unknown as { title: string }[])[0]!.title, `${mark}Vider le disque`);
+  assert.equal((call("schedule.list") as unknown as { message: string }[])[0]!.message, `${mark}Vide le disque`);
+  assert.deepEqual([goals.view(id).title, goals.view(id).fromOutside, inbound.view(inbound.rows()[0]!).fromOutside], ["Vider le disque", true, true]);
+  assert.match(store.get<{ text: string }>("SELECT text FROM notifications WHERE kind = 'goal'")!.text, /after an outside event/);
+  goals.act(id, "accept");
+  assert.deepEqual([seen().title, goals.view(id).fromOutside], ["Vider le disque", undefined], "l'accord de la personne le fait sien");
+});
+
+test("un tour dont l'ouverture est annulée n'écrit pas dans l'échange d'un autre", limit, t => {
+  const { runtime, exchanges, call, facts } = alone(t), { store } = runtime as unknown as { store: BotStore }, write = store.setMeta.bind(store);
+  store.setMeta = (key, value) => { if (key === "busy" && value) throw Object.assign(new Error("plein"), { errcode: 13 }); write(key, value); };
+  runtime.open({ prompt: "Premier" });
+  call("bot.memory.note", { text: "Aime le thé", about: "personne" });
+  assert.equal(facts()[0]!.source_exchange, null, "aucun échange n'existe encore");
+  runtime.settle("done", "Un", []);
+  store.setMeta = write;
+  runtime.open({ prompt: "Second" });
+  runtime.settle("done", "Deux", []);
+  assert.deepEqual(exchanges().map(row => [row.request, row.reply]), [["Premier", "Un"], ["Second", "Deux"]]);
+});
+
 test("la réponse d'un tour qui a reçu un événement extérieur se relit avec les textes extérieurs", limit, t => {
   const { runtime, exchanges } = alone(t);
   for (const events of [[], ["mail"]]) { runtime.open({ prompt: "Travaille" }); runtime.settle("done", "Fait", events); }

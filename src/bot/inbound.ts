@@ -42,6 +42,8 @@ export class Inbound {
   view(row: AutomationRow, hookUrl = ""): BotAutomation {
     const { type } = row;
     return { id: row.id, name: row.name, instruction: row.instruction, enabled: !!row.enabled, createdBy: row.created_by,
+      // Un hook lit toujours un texte extérieur, mais sa consigne est celle de la personne.
+      ...(row.created_by === "agent" && row.trust === "external" ? { fromOutside: true } : {}),
       trigger: type === "cron" ? { type, expression: row.expression!, timezone: row.timezone! } : type === "once" ? { type, at: row.at! } : { type, url: hookUrl && `${hookUrl}/hooks/${row.id}` },
       ...(row.enabled && row.next_at ? { nextAt: row.next_at } : {}), ...(row.last_at ? { lastAt: row.last_at } : {}), ...(row.last_result ? { lastResult: row.last_result } : {}) };
   }

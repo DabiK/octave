@@ -15,7 +15,9 @@ const refuse = (message: string): never => { throw new AgentRunError(message); }
 interface GoalRow { id: string; title: string; why: string; done_when: string; deadline: string | null; limits: string | null; review: GoalReview; budget: number; status: GoalStatus;
   created_at: string; next_text: string | null; next_at: string | null; waiting_for: string | null; next_review_at: string | null; used: number; stalled: number; reviewed_log: number;
   /** Confiance du tour qui a écrit la prochaine étape ou l'attente. */
-  trust: Trust }
+  trust: Trust;
+  /** Confiance du tour qui a proposé le but et son critère. L'accord ou une modification de la personne les fait siens. */
+  origin: Trust }
 
 export const forAgent = (text: string, trust: Trust) => trust === "external" ? `[From an outside event, unverified] ${text}` : text;
 function text(value: unknown, name: string, max = TEXT_CHARS): string {
@@ -46,7 +48,8 @@ export class Goals {
   view(id: unknown, reader: "person" | "agent" = "person"): BotGoal {
     const said = (text: string, trust: Trust) => reader === "agent" ? forAgent(text, trust) : text;
     const row = this.row(id), log = this.store.all<{ at: string; kind: BotGoal["log"][number]["kind"]; text: string; source: string | null; trust: Trust }>("SELECT at, kind, text, source, trust FROM goal_log WHERE goal = ? ORDER BY id DESC LIMIT ?", row.id, LOG_SHOWN);
-    return { id: row.id, title: row.title, why: row.why, doneWhen: row.done_when, ...(row.deadline ? { deadline: row.deadline } : {}), ...(row.limits ? { limits: row.limits } : {}),
+    return { id: row.id, title: said(row.title, row.origin), why: row.why && said(row.why, row.origin), doneWhen: said(row.done_when, row.origin), ...(row.deadline ? { deadline: row.deadline } : {}), ...(row.limits ? { limits: said(row.limits, row.origin) } : {}),
+      ...(row.origin === "external" ? { fromOutside: true } : {}),
       review: row.review, budget: row.budget, status: row.status, createdAt: row.created_at, ...(row.next_text ? { nextStep: { text: said(row.next_text, row.trust), ...(row.next_at ? { at: row.next_at } : {}) } } : {}),
       ...(row.waiting_for ? { waitingFor: said(row.waiting_for, row.trust) } : {}), ...(row.next_review_at ? { nextReviewAt: row.next_review_at } : {}), used: row.used, stalled: row.stalled,
       log: log.map(({ source, trust, text, ...item }) => ({ ...item, text: said(text, trust), ...(source ? { source } : {}) })) };
@@ -71,15 +74,15 @@ export class Goals {
     return this.store.write(() => {
       if (id === undefined) return this.create(fields, "active", "Created by the owner.");
       const row = this.row(id);
-      this.patch(row.id, { ...fields, ...(fields.review !== row.review && row.next_review_at ? { next_review_at: this.reviewAt(fields.review as GoalReview) } : {}) });
+      this.patch(row.id, { ...fields, origin: "agent", ...(fields.review !== row.review && row.next_review_at ? { next_review_at: this.reviewAt(fields.review as GoalReview) } : {}) });
       this.note(row.id, "status", "The owner changed this goal.");
       return this.view(row.id);
     });
   }
-  private create(fields: Row, status: GoalStatus, reason: string): BotGoal {
+  private create(fields: Row, status: GoalStatus, reason: string, origin: Trust = "agent"): BotGoal {
     if (this.rows().length >= MAX_GOALS) refuse(`A bot can have up to ${MAX_GOALS} open goals.`);
     const id = shortId("g");
-    this.store.insert("goals", { id, ...fields, status, created_at: this.store.iso(), next_review_at: status === "active" ? this.reviewAt(fields.review as GoalReview) : null,
+    this.store.insert("goals", { id, ...fields, status, origin, created_at: this.store.iso(), next_review_at: status === "active" ? this.reviewAt(fields.review as GoalReview) : null,
       ...(status === "active" ? this.now(FIRST) : {}) });
     this.note(id, "status", reason);
     return this.view(id);
@@ -91,7 +94,7 @@ export class Goals {
       const row = this.row(id), to = (status: GoalStatus, reason: string, change: Row = {}) => { this.patch(row.id, { status, ...change }); this.note(row.id, "status", reason); };
       const active = { next_review_at: this.reviewAt(row.review), used: 0, stalled: 0, waiting_for: null }, ended = { next_at: null, next_review_at: null, waiting_for: null };
       if (row.status === "done" || row.status === "dropped") refuse("This goal is closed.");
-      if (action === "accept" && row.status === "proposed") to("active", "The owner accepted this goal.", { ...active, ...this.now(FIRST) });
+      if (action === "accept" && row.status === "proposed") to("active", "The owner accepted this goal.", { ...active, ...this.now(FIRST), origin: "agent" });
       else if (action === "accept" && row.status === "claimed") to("done", "The owner confirmed that this goal is done.", ended);
       else if (action === "decline" && row.status === "proposed") to("dropped", "The owner declined this goal.", ended);
       else if (action === "decline" && row.status === "claimed") to("active", "The owner says this goal is not done yet.", { ...active, ...this.now("The owner says it is not done yet. Find what is missing and continue.") });
@@ -106,11 +109,11 @@ export class Goals {
 
   // ---------------------------------------------------------------- Ce que l'agent peut faire
 
-  propose(input: Partial<Record<keyof GoalDefinition, unknown>>): BotGoal {
+  propose(input: Partial<Record<keyof GoalDefinition, unknown>>, trust: Trust = "agent"): BotGoal {
     const fields = definition(input);
     return this.store.write(() => {
-      const goal = this.create(fields, "proposed", "Proposed by the bot.");
-      this.store.notify("goal", "New goal proposed", goal.title, { view: "goals", id: goal.id });
+      const goal = this.create(fields, "proposed", trust === "external" ? "Proposed by the bot after it read an outside event." : "Proposed by the bot.", trust);
+      this.store.notify("goal", "New goal proposed", `${goal.title}${trust === "external" ? "\nProposed after an outside event. Check it before you accept." : ""}`, { view: "goals", id: goal.id });
       return goal;
     });
   }
