@@ -80,6 +80,12 @@ test("un bot créé depuis la page apprend, reçoit un hook, consolide, et repre
   await until(async () => await state() === "idle", "le bot revient seul");
   const back = await openPage((await ask({ action: "open", bot: id })).link);
   assert.equal(await back.turn("que sais-tu"), "résultat : 42 ['Aime le thé', 'La personne vit à Lyon']", "Python et mémoire sont revenus");
+  // Reprise depuis la liste des sessions, la conversation du bot revient avec lui, pas dans un moteur ordinaire.
+  await until(async () => await state() === "idle", "repos");
+  const { bot: { sessionId } } = await ask({ action: "stop", bot: id }), resumed = await post(again.origin, "/api/start", { launcher: again.access.launcher, folder: join(box.root, "auth", "bots", id, "home"), resume: sessionId });
+  assert.equal(resumed.status, 200, resumed.body);
+  assert.match((JSON.parse(resumed.body) as { engine: string }).engine, /^b\d+$/);
+  assert.equal(await state(), "idle");
   const journal = readFileSync(join(box.directory, "service.log"), "utf8");
   for (const word of ["Lyon", "thé", "Nova", secret!]) assert.equal(journal.includes(word), false, `« ${word} » n'a rien à faire dans le journal du service`);
   await ask({ action: "remove", bot: id });

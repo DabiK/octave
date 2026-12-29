@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -14,20 +14,22 @@ import { Memory } from "../src/bot/memory.ts";
 import { BotStore, DEFAULT_SETTINGS } from "../src/bot/store.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 
+/** Dans `failures`, un moteur qui ne démarre plus jamais. */
+const broken = "toujours";
 const START = Date.parse("2026-12-23T10:00:00Z"), DAY = 86_400_000, limit = { timeout: 20_000 };
 async function until(done: () => unknown, what: string) { for (const end = Date.now() + 8000; !await done(); await pause(5)) if (Date.now() > end) assert.fail(`Attente trop longue : ${what}`); }
 
 /** Service sans vrai moteur : chaque lancement est noté, et l'essai décide quand un moteur sort. */
 async function setup(t: TestContext, options: Partial<BotsOptions> = {}) {
   const settings = realpathSync(mkdtempSync(join(tmpdir(), "octave-bots-"))), clock = { now: START };
-  const engines: { folder: string; flags: readonly string[]; directory: string; live: boolean; end(requested?: boolean): void }[] = [], sent: { url: string; body: { text: string } }[] = [];
+  const engines: { folder: string; flags: readonly string[]; directory: string; live: boolean; end(requested?: boolean): void | Promise<void> }[] = [], sent: { url: string; body: { text: string } }[] = [];
   const failures: string[] = [], stores: BotStore[] = [], opened: Bots[] = [];
   const launch: BotsOptions["launch"] = async (folder, flags, ended) => {
     const failure = failures.shift();
-    if (failure) throw new Error(failure);
+    if (failure) { if (failure !== broken) throw new Error(failure); failures.push(broken); throw new Error("Panne"); }
     const directory = flags[1]!, row = { folder, flags, directory, live: true, end(requested = false) { if (!row.live) return; row.live = false; ended(requested); } };
     engines.push(row);
-    return { id: `m${engines.length}`, stop: async () => row.end(true) };
+    return { id: `m${engines.length}`, stop: async () => { await row.end(true); } };
   };
   const open = async () => {
     const bots = new Bots({ settings, launch, now: () => clock.now, tickMs: 10, retryMs: [0, 0], watchMs: 200, ask: async () => ({ text: '{"summary":"","operations":[]}' }),
@@ -88,6 +90,83 @@ test("un moteur qui tombe est relancé, puis laissé à la personne après plusi
   engines.at(-1)!.end(true);
   await pause(50);
   assert.equal((await get(id)).state, "stopped");
+});
+
+test("un bot qui ne démarre plus est abandonné, même longtemps après son dernier départ", limit, async t => {
+  const { engines, clock, create, get, failures } = await setup(t), { id } = await create();
+  // Un moteur qui a tenu rend ses essais au bot, une seule fois.
+  clock.now += 3 * 3_600_000;
+  failures.push(broken);
+  engines[0]!.end();
+  const start = Date.now();
+  while (!/several times/.test((await get(id)).problem ?? "")) { clock.now += 3_600_000; assert.ok(Date.now() - start < 5000, "toujours relancé"); await pause(5); }
+  assert.equal(engines.length, 1);
+});
+
+test("départs, arrêts et ouvertures qui se croisent finissent dans l'état demandé en dernier", limit, async t => {
+  const gates: (() => void)[] = [], service = await setup(t), { settings, engines, ask, create, get } = service, { id, store } = await create();
+  // Un moteur qui met du temps à sauvegarder.
+  const slow = (at: number) => { const { end } = engines[at]!; let release!: () => void; const wait = new Promise<void>(done => { release = done; }); gates.push(release); engines[at]!.end = async requested => { await wait; await end(requested); }; return release; };
+  let release = slow(0);
+  const stopping = ask({ action: "stop", bot: id }), starting = ask({ action: "start", bot: id });
+  await pause(30);
+  release();
+  await stopping;
+  assert.equal((await starting).bot.state, "idle");
+  assert.deepEqual([engines.length, engines[1]!.live], [2, true]);
+  // Ouvrir pendant un arrêt rend le moteur suivant, jamais celui qui s'en va.
+  release = slow(1);
+  const leaving = ask({ action: "stop", bot: id }), opening = ask({ action: "open", bot: id }) as unknown as Promise<{ engine: string }>;
+  await pause(30);
+  release();
+  await leaving;
+  assert.equal((await opening).engine, "m3");
+  // Arrêté pendant un changement de dossier : il ne repart pas.
+  const project = join(settings, "projet");
+  mkdirSync(project);
+  release = slow(2);
+  const moving = ask({ action: "update", bot: id, change: { folder: project } });
+  await pause(30);
+  const last = ask({ action: "stop", bot: id });
+  release();
+  await Promise.all([moving, last]);
+  await pause(30);
+  assert.deepEqual([(await get(id)).state, engines.length], ["stopped", 3]);
+  // Vivant mais sans accès au modèle : « démarrer » relance un moteur, qui relit les clés.
+  await ask({ action: "start", bot: id });
+  store.setMeta("problem", "Access denied.");
+  assert.equal((await get(id)).state, "error");
+  await ask({ action: "start", bot: id });
+  assert.equal(engines.length, 5);
+});
+
+test("la base d'un bot en panne n'atteint ni le service ni les autres bots", limit, async t => {
+  const { engines, ask, create, get } = await setup(t), a = await create(), b = await create({ name: "Vega" }), caught: unknown[] = [];
+  const note = (error: unknown) => caught.push(error);
+  process.on("unhandledRejection", note);
+  t.after(() => process.off("unhandledRejection", note));
+  assert.equal((await ask({ action: "list" })).bots.length, 2);
+  a.store.run("DROP TABLE notifications");
+  a.store.run("ALTER TABLE meta RENAME TO ailleurs");
+  engines[0]!.end();
+  await pause(100);
+  assert.deepEqual(caught, []);
+  const { bots } = await ask({ action: "list" });
+  assert.deepEqual(bots.map(bot => [bot.name, bot.state]).sort(), [["Nova", "error"], ["Vega", "idle"]]);
+  assert.equal((await get(b.id)).state, "idle");
+});
+
+test("un dossier absent un moment ne fait pas oublier la conversation, une session supprimée si", limit, async t => {
+  const { settings, ask, create, engines } = await setup(t), { id, store } = await create(), session = store.meta("session");
+  await ask({ action: "stop", bot: id });
+  store.setMeta("wanted", undefined);
+  renameSync(join(settings, "sessions"), join(settings, "debranche"));
+  await pause(60);
+  assert.equal(store.meta("session"), session);
+  renameSync(join(settings, "debranche"), join(settings, "sessions"));
+  rmSync(join(settings, "sessions", session!), { recursive: true });
+  await until(() => store.meta("session") === undefined, "oubli");
+  void engines;
 });
 
 test("une conversation impossible à reprendre laisse sa place à une nouvelle, la mémoire reste", limit, async t => {
@@ -196,6 +275,56 @@ test("un hook n'entre qu'avec son secret, jamais depuis une page web, et garde s
   await close();
   const again = await open(), [row] = (await again.ask({ action: "get", bot: id })).bot.automations;
   assert.deepEqual(row!.trigger, { type: "hook", url });
+});
+
+test("un texte de hook étrange n'arrête ni les suivants ni les envois, et un secret n'est pas affiché", limit, async t => {
+  const { ask, create } = await setup(t), { id, inbound } = await create();
+  const { automation, secret } = await ask({ action: "automation", bot: id, draft: { name: "CI", instruction: "Lis", enabled: true, trigger: { type: "hook" } } });
+  const url = (automation.trigger as { url: string }).url, send = (body: string) => fetch(url, { method: "POST", headers: { Authorization: `Bearer ${secret}` }, body }).then(reply => reply.status);
+  for (const body of ["\0", "début\0fin", "password=hunter2abc"]) assert.equal(await send(body), 202);
+  await until(() => inbound().every(row => row.deposited), "dépôt");
+  assert.deepEqual(inbound().map(row => row.prompt).sort(), ["[Empty event]", "débutfin", "password=hunter2abc"]);
+  assert.doesNotMatch(JSON.stringify(await ask({ action: "activity", bot: id })), /hunter2abc/);
+  // Le dernier hook parti, plus rien n'écoute ; un nouveau reprend la même adresse.
+  await ask({ action: "automation-do", bot: id, id: automation.id, do: "remove" });
+  await assert.rejects(send("trop tard"));
+  const again = await ask({ action: "automation", bot: id, draft: { name: "CI", instruction: "Lis", enabled: true, trigger: { type: "hook" } } });
+  assert.equal(new URL((again.automation.trigger as { url: string }).url).port, new URL(url).port);
+});
+
+test("un arrêt pendant les envois laisse les suivants en attente", limit, async t => {
+  const { ask, create, close, open, sent } = await setup(t, { fetch: ((_: string, { signal }: { signal: AbortSignal }) => new Promise((_done, fail) => { signal.addEventListener("abort", () => fail(new Error("coupé")), { once: true }); })) as unknown as typeof fetch });
+  const { id, store } = await create(), { channel } = await ask({ action: "channel", bot: id, name: "Équipe", url: "https://exemple.test/x", enabled: true }), at = store.iso();
+  for (const name of ["o1", "o2", "o3"]) store.insert("outbound", { id: name, at, channel: channel.id, channel_name: "Équipe", text: name, status: "waiting", decided_at: at, changed_at: at });
+  await until(() => store.get("SELECT 1 FROM outbound WHERE status = 'sending'"), "envoi");
+  await close();
+  assert.deepEqual(store.all<{ status: string }>("SELECT status FROM outbound ORDER BY id").map(row => row.status), ["unknown", "waiting", "waiting"]);
+  void open; void sent;
+});
+
+test("les rappels déjà sonnés ne bouchent pas la liste des automatisations", limit, async t => {
+  const { create, clock } = await setup(t), { store } = await create(), inbound = new Inbound(store);
+  for (let index = 0; index < 70; index++) {
+    inbound.save({ name: `Rappel ${index}`, instruction: "x", enabled: true, trigger: { type: "once", at: new Date(clock.now + 1000).toISOString() } }, "agent");
+    clock.now += 2000;
+    inbound.tick();
+  }
+  assert.equal(inbound.rows().length, 70);
+  clock.now += 8 * DAY;
+  inbound.save({ name: "Suivant", instruction: "x", enabled: true, trigger: { type: "cron", expression: "0 9 * * *", timezone: "UTC" } }, "agent");
+  assert.equal(inbound.rows().length, 1);
+});
+
+test("une demande mal formée est refusée clairement, et la limite tient quand tout arrive ensemble", limit, async t => {
+  const { settings, ask, create } = await setup(t), { id } = await create({ notifications: { quiet: { from: "22:00", to: "07:00" } } });
+  for (const request of [{ action: "update", bot: id, change: null }, { action: "update", bot: id, change: 5 }, { action: "update", bot: id }, { action: "update", bot: id, change: { consolidation: null } }, { action: "automation", bot: id, draft: null },
+    { action: "automation", bot: id, draft: { name: "x", instruction: "x", trigger: [] } }, { action: "goal", bot: id, definition: "x" }, { action: "create" }, { action: "read", ids: 5 }, { action: "read", ids: [5] }])
+    await assert.rejects(ask(request as never), /Invalid request\.$/);
+  // JSON perd un champ `undefined` : seul `null` retire les heures calmes.
+  const { bot } = await ask({ action: "update", bot: id, change: { notifications: { quiet: null } } as never });
+  assert.equal(bot.settings.notifications.quiet, undefined);
+  const many = await Promise.allSettled(Array.from({ length: 12 }, () => ask({ action: "create", settings: { name: "Lot", folder: settings } })));
+  assert.deepEqual([many.filter(item => item.status === "fulfilled").length, (await ask({ action: "list" })).bots.length], [7, 8]);
 });
 
 test("un envoi attend l'accord, part une seule fois, et un refus ne part jamais", limit, async t => {

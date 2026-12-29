@@ -77,7 +77,11 @@ async function serve(options: { settings: string; directory: string; page: strin
       projectFolder: engine => engines!.projectFolder(engine), opened: (engine, window) => engines!.opened(engine, window),
       rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
       manageSessions: (action, ids, window) => engines!.manageSessions(action, ids, window),
-      workflows: engine => engines!.workflows(engine), start: (request, window) => engines!.start(request, window),
+      workflows: engine => engines!.workflows(engine), start: async (request, window) => {
+        // La conversation d'un bot s'ouvre avec son bot, d'où qu'on la reprenne.
+        const known = request.resume === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(request.resume!);
+        return bot ? (await known!.request({ action: "open", bot }) as { engine: string }).engine : engines!.start(request, window);
+      },
       journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window),
       bots: async request => (await openBots()).request(request) } });
   // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.

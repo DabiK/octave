@@ -142,6 +142,7 @@ export function choiceFlags(flags: string[], request: { resume?: string; model?:
 export class Engines implements Supervisor {
   private readonly engines = new Map<string, Engine>();
   private sequence = 0;
+  private botSequence = 0;
   private stopping = false;
   private openings = 0;
   private readonly cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
@@ -176,7 +177,7 @@ export class Engines implements Supervisor {
     if (id !== undefined) return this.engines.get(id)?.access;
     // Sans identifiant (réglages, accueil, introduction), une session ouverte passe avant le moteur d'attente.
     const principal = this.engines.get("principal"), open = [...this.engines.values()].find(item => item.access && !item.waiting && !item.bot);
-    return (principal?.access && !principal.waiting && !principal.bot ? principal : open ?? principal)?.access;
+    return (principal?.access && !principal.waiting ? principal : open ?? principal)?.access;
   }
 
   private get live(): Engine[] {
@@ -193,10 +194,11 @@ export class Engines implements Supervisor {
   }
 
   /** Lance un moteur : `principal` pour le premier. Un identifiant ne sert qu'une fois : une page restée ouverte sur un moteur arrêté ne doit pas en atteindre un autre. */
-  launch(folder: string, flags: readonly string[] = [], context = this.base): Engine {
+  launch(folder: string, flags: readonly string[] = [], context = this.base, bot = false): Engine {
     if (this.stopping) throw new Error("The launcher is shutting down.");
-    const id = this.sequence ? `m${this.sequence}` : "principal";
-    this.sequence++;
+    // Un bot ne prend jamais la place du premier moteur : c'est vers lui que va une page sans session.
+    const id = bot ? `b${++this.botSequence}` : this.sequence ? `m${this.sequence}` : "principal";
+    if (!bot) this.sequence++;
     const child = spawn(process.execPath, engineArgs(context.envFile, this.cli, this.options.origins, flags),
     { cwd: folder, stdio: ["pipe", "pipe", "pipe"], env: context.environment });
     child.stdin!.on("error", () => { /* Moteur déjà sorti. */ });
@@ -345,7 +347,7 @@ export class Engines implements Supervisor {
    * des sessions ouvertes. `ended` reçoit `true` si l'arrêt a été demandé par `stopSession`.
    */
   async startBot(folder: string, flags: readonly string[], ended: (requested: boolean) => void): Promise<{ id: string; stop(): Promise<void> }> {
-    const engine = Object.assign(this.launch(folder, flags), { bot: true as const });
+    const engine = Object.assign(this.launch(folder, flags, this.base, true), { bot: true as const });
     void engine.exited.then(() => ended(engine.closing === true));
     const timeout = setTimeout(() => this.close(engine), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
