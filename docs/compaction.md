@@ -112,7 +112,7 @@ du modèle, sans rejouer les cellules déjà exécutées. Un refus répété, un
 demande protégée trop grande, un budget insuffisant ou l’échec du résumé
 laissent remonter l’erreur. La dernière vue publiée reste disponible.
 
-La synthèse cite les noms Python utiles. Une liste simple prise au moment de la publication complète ces repères si elle tient dans le budget. Les valeurs et les fonctions restent dans le Python du principal. La liste est un instantané. Le contenu du Python peut évoluer après publication. Vérifiez la validité des calculs si les fichiers ont changé.
+La synthèse cite les noms Python utiles. Une liste simple prise au moment de la publication complète ces repères si elle tient dans le budget. Les valeurs et les fonctions restent dans le Python du principal. La liste est un instantané. Elle reste derrière la dernière demande reçue avant la publication : les demandes suivantes s’ajoutent à la fin de la vue, et le fournisseur peut réutiliser son cache. Le contenu du Python peut évoluer après publication. Vérifiez la validité des calculs si les fichiers ont changé.
 
 ## Sources, branches et reprise
 

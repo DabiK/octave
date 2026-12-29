@@ -130,3 +130,38 @@ test("une inspection impossible à la reprise remplace les anciens noms par un a
   assert.doesNotMatch(JSON.stringify(view), /obsolete/);
   assert.deepEqual(resumed.status().current, first.status().current);
 });
+
+test("une nouvelle demande s'ajoute à la fin de la vue : la notice Python garde sa place et le préfixe reste réutilisable", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "compaction-state-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const service = new CompactionService({ directory, objective: "Continuer", thresholdTokens: 6000, keepRecentTokens: 100 }, [],
+    async () => ({ names: ["first_object"], omitted: 0 }));
+  const messages = history();
+  await service.transform(messages, undefined, summary);
+  assert.equal(service.status().status, "published");
+  for (const request of ["DEMANDE 2", "DEMANDE 3"]) {
+    messages.push(...batch(`avant-${request}`, "court"));
+    const before = await service.transform(messages, undefined, summary);
+    messages.push({ role: "user", content: request, timestamp: Date.now() });
+    const after = await service.transform(messages, undefined, summary);
+    assert.equal(state(after).length, 1);
+    assert.deepEqual(after.slice(0, before.length), before);
+    assert.equal(after.at(-1)!.role === "user" && after.at(-1)!.content, request);
+  }
+});
+
+test("une reprise remet la notice Python à sa place sauvegardée, même si d'autres demandes ont suivi la synthèse", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "compaction-state-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const start = (name: string) => new CompactionService({ directory: join(directory, name), objective: "Continuer", thresholdTokens: 6000, keepRecentTokens: 100 }, [],
+    async () => ({ names: ["first_object"], omitted: 0 }));
+  const first = start("avant"), messages = history();
+  await first.transform(messages, undefined, summary);
+  assert.equal(first.status().status, "published");
+  messages.push({ role: "user", content: "DEMANDE 2", timestamp: 1 }, ...batch("suite", "court"));
+  const saved: AgentMessage[] = JSON.parse(JSON.stringify(first.resumeMessages(messages)));
+  const second = start("après");
+  const restored = await second.restore(saved);
+  assert.equal(state(restored).length, 0);
+  assert.deepEqual(second.resumeMessages(restored), saved);
+});
