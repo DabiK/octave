@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { COMPACT_AT_INVALID, CompactionService, MIN_COMPACT_AT } from "./compaction/service.ts";
 import { contextParts } from "./context-breakdown.ts";
 import type { ContextBreakdown } from "./context-breakdown.ts";
-import { COMPACTION_ARCHIVE_MISSING, parseWidgetRearm, resumeNotice, widgetReport, withoutResumeNotice, type WidgetRearm, type WidgetRow } from "./resume-notice.ts";
+import { COMPACTION_ARCHIVE_MISSING, parseWidgetRearm, PLATFORM, resumeNotice, widgetReport, withoutResumeNotice, type WidgetRearm, type WidgetRow } from "./resume-notice.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
@@ -495,7 +495,7 @@ export class AgentSession {
         const ignored = widgetRestore?.ignored ?? 0;
         const listed = session.widgets?.handle({ type: "ui.list" }, new AbortController().signal) as WidgetRow[] | undefined;
         const report = widgetReport(listed, options.resume.widgets, ignored, widgetRearm, widgetRearmFailed);
-        session.resumeNotice = resumeNotice(options.resume, restored, Boolean(previous?.unavailable), report.notice);
+        session.resumeNotice = resumeNotice(options.resume, restored, Boolean(previous?.unavailable), report.notice, session.place);
         options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, lineageId: session.store?.lineageId, messages: transcript.messages.length, turns: transcript.turns,
           restored: count, failed, python: transcript.python,
           widgets: listed?.length ?? 0, widgetHandlers: report.handlers, widgetsLost: ignored, widgetHandlersLost: report.handlersLost,
@@ -565,10 +565,14 @@ export class AgentSession {
     };
   }
 
+  private get place() { return { cwd: this.runtime.cwd, platform: PLATFORM }; }
+
   private settings(sessionId: string) {
     return { schemaVersion: 1 as const, sessionId, providerSessionId: this.agent.sessionId!,
       model: `${this.model.provider}/${this.model.id}`, effort: this.effort, advisor: this.advisor, subagents: this.subagents,
-      maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const };
+      maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const,
+      // Tant que l'avis de reprise attend une réponse, l'agent en est resté au dossier précédent.
+      place: this.resumeNotice ? this.options.resume?.transcript.place : this.place };
   }
 
   admit(id: string, prompt: string, lookupOnly = false, source?: RequestSource, bundleId?: string) {

@@ -1,3 +1,4 @@
+import "./fixtures/terminal.ts";
 import { summaryInput } from "./fixtures/pi-summary.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -472,8 +473,8 @@ test("la TUI montre l'occupation du principal", limits, async t => {
   await h.session.runTurn("Affiche l’occupation.");
   const waitForScreen = async (target: Screen) => {
     const deadline = performance.now() + 2000;
-    while ((!/context 64%/.test(target.output) || !/Compaction · agent/.test(target.output)) && performance.now() < deadline) await delay(10);
-    assert.match(target.output, /context 64%/);
+    while ((!/ 64% ─╯/.test(target.output) || !/Compaction · agent/.test(target.output)) && performance.now() < deadline) await delay(10);
+    assert.match(target.output, / 64% ─╯/);
     assert.match(target.output, /Compaction · agent · \d+% → \d+%/);
   };
   await waitForScreen(screen);

@@ -1,7 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { AgentRunError } from "./agent-run.ts";
 import { EXTENSION_NOTICE_PREFIX } from "./session-extension.ts";
-import type { ResumeBase } from "./session-resume.ts";
+import type { Place, ResumeBase } from "./session-resume.ts";
 
 /** L'avis de reprise est le premier bloc texte du message utilisateur, jusqu'au premier message complet du modèle. */
 export const RESUME_NOTICE_PREFIX = "[Session resumed:";
@@ -20,8 +20,21 @@ export function withoutResumeNotice<T extends AgentMessage["content"]>(content: 
   return at ? content.slice(at) as T : content;
 }
 
+export const PLATFORM = `${process.platform} ${process.arch}`;
+
+/** Ce que l'agent ignore encore de son nouveau dossier ou de son nouveau système. Un système inconnu n'est pas deviné. */
+function relocation(known: Place | undefined, here: Place): string {
+  if (!known) return "";
+  const moved = known.cwd !== here.cwd, changed = known.platform !== undefined && known.platform !== here.platform;
+  if (!moved && !changed) return "";
+  const place = (cwd: string, platform?: string) => JSON.stringify(cwd) + (changed ? ` (${platform})` : "");
+  return ` The session moved from ${place(known.cwd, known.platform)} to ${place(here.cwd, here.platform)}.`
+    + (moved ? " Absolute paths in the conversation and in restored variables still point to the old folder. Rebuild them from the current directory." : "")
+    + " Environment variables, installed packages and running services may differ. Check them before relying on them.";
+}
+
 /** Ce que le modèle apprend au premier message d'une reprise : ce qui revient, ce qui est perdu, et la demande interrompue. */
-export function resumeNotice(base: ResumeBase, python: { restored: number; failed: string[] }, archiveMissing: boolean, widgets: string): string {
+export function resumeNotice(base: ResumeBase, python: { restored: number; failed: string[] }, archiveMissing: boolean, widgets: string, here: Place): string {
   const { snapshot, warning, pending } = base, { restored, failed } = python;
   const status = snapshot
     ? `${restored} variables restored${failed.length ? `; not restored: ${failed.join(", ")} (their values are lost; rerunning a cell repeats its side effects and may give different values)` : ""}`
@@ -36,7 +49,7 @@ export function resumeNotice(base: ResumeBase, python: { restored: number; faile
       ...(request.events.length > 8 ? { earlierEvents: request.events.length - 8 } : {}) } : {}),
     result: request.result?.ok ? request.result.text : request.result?.reason ?? "unknown",
   }))) : "";
-  return `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Background cells did not resume. Their effects may be incomplete. Check before retrying and use repl.read for saved captures. Commands started with bash or process were stopped. One started with subprocess may still be running.${archiveMissing ? ` (${COMPACTION_ARCHIVE_MISSING}).` : ""} ${warning ?? ""}${recovery}${widgets}]`;
+  return `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Background cells did not resume. Their effects may be incomplete. Check before retrying and use repl.read for saved captures. Commands started with bash or process were stopped. One started with subprocess may still be running.${base.running?.length ? ` Still running at the last save, now stopped: ${JSON.stringify(base.running)}. The user has not asked to start them again.` : ""}${relocation(base.transcript.place, here)}${archiveMissing ? ` (${COMPACTION_ARCHIVE_MISSING}).` : ""} ${warning ?? ""}${recovery}${widgets}]`;
 }
 
 export interface WidgetRearm {

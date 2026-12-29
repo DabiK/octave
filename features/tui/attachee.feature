@@ -39,7 +39,46 @@ Fonctionnalité: TUI attachée au moteur détaché (lot T1)
     Quand l'utilisateur la quitte
     Alors le moteur continue et un nouveau client retrouve la même session
 
+  Scénario: Entrée oriente le tour en cours, et une consigne refusée revient dans la saisie
+    Étant donné une TUI attachée dont le principal travaille
+    Quand l'utilisateur écrit une consigne et appuie sur Entrée
+    Alors elle part au principal sans attendre la fin du tour et apparaît une seule fois dans le fil
+    Mais si le moteur la refuse, elle revient dans la saisie, ou reste lisible si un autre message y est commencé
+
+  Scénario: les réglages du moteur se changent depuis la TUI attachée
+    Étant donné une TUI attachée
+    Quand l'utilisateur change le modèle, l'effort ou le conseiller
+    Alors le moteur applique le réglage et la saisie montre le modèle en cours
+
+  Scénario: un compte se connecte depuis la TUI attachée, sans navigateur sur le serveur
+    Étant donné une TUI attachée à un moteur sur un serveur sans écran
+    Quand l'utilisateur tape /login et choisit un fournisseur
+    Alors la TUI montre l'adresse et le code à ouvrir sur un autre appareil
+
+  Scénario: un moteur sans compte connecté le dit dès l'attache et rend le message refusé
+    Étant donné un moteur lancé sur un serveur où aucun compte n'est connecté
+    Quand l'utilisateur s'y rattache
+    Alors l'écran invite à connecter un fournisseur au lieu d'afficher « ready »
+    Et un message envoyé trop tôt revient dans la saisie
+    Et l'état redevient « ready » dès qu'un modèle est accessible
+
+  Scénario: une clé API collée dans la TUI ne paraît ni à l'écran ni dans l'historique
+    Étant donné une TUI attachée
+    Quand l'utilisateur colle une clé API dans la boîte de connexion
+    Alors la clé part au moteur, sans paraître à l'écran, dans le journal ni dans l'historique de saisie
+
+  Scénario: les variables d'un agent se lisent depuis la TUI attachée
+    Étant donné une TUI attachée à un agent qui a des variables Python
+    Quand l'utilisateur ouvre /vars puis appuie sur Entrée
+    Alors les données de l'agent sont listées avant les modules et la première s'ouvre
+
   Scénario: les commandes qui demandent le moteur local sont expliquées
     Étant donné une TUI attachée
-    Quand l'utilisateur tape une commande réservée au chat local
-    Alors la TUI explique qu'elle n'est pas disponible en mode attaché, sans rien envoyer au principal
+    Quand l'utilisateur tape une commande que seul le chat local offre
+    Alors la TUI explique la marche à suivre, sans rien envoyer au principal
+
+  Scénario: une coupure ne perd ni consigne, ni réponse, et n'en garde aucune comme envoyée
+    Étant donné une question ouverte et une liaison qui tombe au moment de l'envoi
+    Quand la TUI rejoint le moteur
+    Alors ma réponse ou ma consigne revient dans la saisie avec la raison
+    Et une question fermée pendant la coupure ne prend plus ce que j'écris

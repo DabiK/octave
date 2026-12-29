@@ -6,6 +6,7 @@ import type { TestContext } from "node:test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import "./fixtures/terminal.ts";
 import { alive, http, until } from "./fixtures/service.ts";
 
 function privateLogRoot(t: TestContext): string {
@@ -123,7 +124,7 @@ test(`fermer la fenêtre du terminal arrête proprement ${title}, commandes de f
   type(`${setup}'${process.execPath}' '${resolve("src/cli.ts")}' ${mode}`);
   let background: number | undefined;
   if (mode === "--chat") {
-    await until(() => output.includes("Ready"), "chat prêt");
+    await until(() => /⠶.*ready/.test(output), "chat prêt");
     type("lance le serveur");
     await until(() => project.count("resume_saved") === 1, "tour fini");
     background = Number(readFileSync(join(project.root, "fond.pid"), "utf8"));

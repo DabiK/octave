@@ -174,7 +174,9 @@ export class ResumeSaver {
     try {
       const messages = reuse?.transcript.messages ?? host.messages();
       const requestKey = host.requestKey ?? this.version?.transcript.requestKey;
-      const result = await writeResume(this.options.directory, { ...host.settings(), ...(requestKey ? { requestKey } : {}), ...(checkpoint ? { checkpoint: true } : {}),
+      const result = await writeResume(this.options.directory, { ...host.settings(),
+        // Le transcript repris tel quel peut dater d'avant l'avis de reprise.
+        ...(reuse ? { place: reuse.transcript.place } : {}), ...(requestKey ? { requestKey } : {}), ...(checkpoint ? { checkpoint: true } : {}),
         turns: reuse?.transcript.turns ?? this.turns + Number(checkpoint), messages },
       reuse ? { reuse } : { history: runtime.captureHistory(), ...(quiet ? { requireSnapshot: true } : {}), snapshot: async directory => {
         if (!runtime.usable) throw new Error("Python is unavailable.");

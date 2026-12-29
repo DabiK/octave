@@ -5,13 +5,14 @@ import type { TaskResult } from "./task-result.ts";
 import { ADVISOR_OFF } from "./advisor.ts";
 import { AgentRunError } from "./agent-run.ts";
 import type { ChatUI } from "./chat-ui.ts";
-import { CHAT_HELP } from "./chat-commands.ts";
+import { CHAT_HELP, PIPED_HELP } from "./chat-commands.ts";
 import { inspectPython, inspectPythonValue } from "./chat-python.ts";
 import { terminalText } from "./chat-cells.ts";
-import { EFFORT_LEVELS, LOGIN_PROVIDERS } from "./models.ts";
+import { connectProvider, disconnectProvider } from "./chat-connect.ts";
+import type { ConnectAccess } from "./chat-connect.ts";
+import { EFFORT_LEVELS, LOGIN_PROVIDERS, SUGGESTED_MODELS, saveCheckedKey } from "./models.ts";
 import type { ManagedModelAccess } from "./models.ts";
 
-const help = CHAT_HELP;
 
 /** Use the host result, never infer a task envelope from arbitrary assistant JSON. */
 export function renderChatAnswer(answer: string, result?: TaskResult): string {
@@ -64,6 +65,28 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
     options.ui.setReadyStatus({ verified: "Ready", unverified: "Ready (access unverified)", denied: "Access denied", missing: "Access not configured" }[check.state]);
     if (check.note) note(check.note);
   };
+  const access = options.modelAccess;
+  const connect: ConnectAccess | undefined = access && { get logins() { return access.logins ?? LOGIN_PROVIDERS; },
+    // Le mode ChatGPT est le seul à retirer Copilot, et il ignore les clés API : ne proposer que ses connexions.
+    async providers() { const logins = access.logins ?? LOGIN_PROVIDERS; return (await access.providers(options.signal)).filter(({ id }) => logins.includes("github-copilot") || logins.includes(id)); },
+    login: (provider, interaction) => access.login(provider, interaction),
+    saveKey: (provider, key) => saveCheckedKey(access, provider, key, options.signal),
+    forget: provider => access.forget(provider, options.signal) };
+  const accessible = (current: AgentSession) => { try { access?.resolve(`${current.agent.state.model.provider}/${current.agent.state.model.id}`); return true; } catch { return false; } };
+  const suggested = (provider: string) => (SUGGESTED_MODELS as Record<string, string>)[provider];
+  const pickModel = (selected?: string) => options.ui!.chooseModel(access!.list({ configuredOnly: true }), `${session.agent.state.model.provider}/${session.agent.state.model.id}`, undefined, selected);
+  const setModel = async (selected: string | undefined) => {
+    if (!selected) return;
+    session.configure({ model: selected }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
+    const policy = session.thinking;
+    note(`Model: ${session.agent.state.model.provider}/${session.agent.state.model.id} · effort ${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? `\n${policy.thinkingLimitation}` : ""}`);
+    await checkAccess();
+  };
+  const setEffort = (effort: string) => {
+    session.configure({ effort }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
+    const p = session.thinking;
+    note(`Requested effort: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}${p.thinkingLimitation ? `\n${p.thinkingLimitation}` : ""}`);
+  };
   let inputClosed = false;
   lines?.once("close", () => { inputClosed = true; });
   const abort = () => {
@@ -84,7 +107,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       options.ui.start(`${session.agent.state.model.provider}/${session.agent.state.model.id}`);
       await accessCheck;
     }
-    else options.diagnostics.write(`[chat] ${help}\n`);
+    else options.diagnostics.write(`[chat] ${PIPED_HELP}\n`);
     if (options.authStorageNotice) note(options.authStorageNotice);
     if (terminal) lines?.prompt();
     for await (const line of iterator) {
@@ -106,69 +129,39 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       const command = line.trim();
       if (["/exit", "/quit"].includes(command)) break;
       if (/^\/steer(?:\s|$)/.test(command)) note("Piped requests run sequentially. Use the TUI or engine protocol to steer a turn.");
-      else if (command === "/help") view("Octave help", help);
+      else if (command === "/help") view("Octave help", terminal ? CHAT_HELP : PIPED_HELP);
       else if (/^\/(login|logout|model|effort|advisor)(?:\s|$)/.test(command)) {
         const [name, ...args] = command.split(/\s+/);
         const arg = args.join(" ");
         try {
           if (["/model", "/effort", "/advisor"].includes(name!)) await session.waitForResumeSave();
           if ((name === "/login" || name === "/logout") && options.authStorageNotice) throw new AgentRunError(options.authStorageNotice);
-          if (name === "/login") {
-            if (!options.modelAccess) throw new AgentRunError("Login is not configured for this chat.");
-            if (!terminal || !options.ui) throw new AgentRunError("/login requires the interactive TUI. Run npm run chat in a terminal.");
-            const provider = arg || "openai";
-            const logins = options.modelAccess.logins ?? LOGIN_PROVIDERS;
-            if (!logins.includes(provider)) throw new AgentRunError(`Usage: /login [${logins.join("|")}]`);
-            const copilot = provider === "github-copilot", account = copilot ? "GitHub Copilot" : "ChatGPT";
-            const login = new AbortController();
-            const signal = AbortSignal.any([options.signal, login.signal]);
-            const ui = options.ui;
-            let connected = false;
-            ui.beginLogin(() => login.abort(), account);
-            try {
-              await options.modelAccess.login(provider, { signal,
-                prompt: prompt => ui.promptLogin(prompt, signal),
-                notify(event) {
-                  if (event.type === "auth_url") ui.showLoginUrl(event.url);
-                  else if (event.type === "device_code") {
-                    ui.showLoginUrl(event.verificationUri);
-                    ui.note(`Device code: ${event.userCode}`);
-                  }
-                  else ui.note([event.message, ...(event.type === "info" ? (event.links ?? []).map(link => `${link.label ?? "Link"}: ${link.url}`) : [])].join("\n"));
-                },
-              });
-              signal.throwIfAborted();
-              connected = true;
-              note(`Connected to ${account} (${provider}). Use /model to choose a model. Usage counts toward your subscription limits.`);
-            } catch (error) {
-              options.signal.throwIfAborted();
-              note(login.signal.aborted ? "Login cancelled." : error instanceof AgentRunError ? error.message
-                : copilot ? "Login failed. Check your network and that your GitHub account has GitHub Copilot, then retry /login github-copilot."
-                : "Login failed. Check your network, ChatGPT authorization and port 1455 availability, then retry /login.");
-            } finally { ui.endLogin(); }
-            if (connected && session.agent.state.model.provider === provider) await checkAccess();
-          } else if (name === "/logout") {
-            if (!options.modelAccess) throw new AgentRunError("Login is not configured for this chat.");
-            const provider = arg || "openai";
-            await options.modelAccess.logout(provider, options.signal);
-            note(`Disconnected (${provider}).`);
-            if (session.agent.state.model.provider === provider) await checkAccess();
+          if (name === "/login" || name === "/logout") {
+            if (!connect) throw new AgentRunError("Login is not configured for this chat.");
+            const current = () => session.agent.state.model;
+            if (name === "/login") {
+              if (!terminal || !options.ui) throw new AgentRunError("/login requires the interactive TUI. Run npm run chat in a terminal.");
+              const provider = await connectProvider(options.ui, connect, arg, options.signal);
+              if (provider === current().provider) await checkAccess();
+              // Le modèle courant n'a toujours pas d'accès : le choix suivant est celui d'un modèle, sans commande à deviner.
+              else if (provider && !accessible(session)) await setModel(await pickModel(suggested(provider)));
+            } else if (terminal && options.ui) {
+              if (await disconnectProvider(options.ui, connect, arg) === current().provider) await checkAccess();
+            } else {
+              const provider = arg || "openai";
+              await options.modelAccess!.logout(provider, options.signal);
+              note(`Disconnected (${provider}).`);
+              if (provider === current().provider) await checkAccess();
+            }
           } else if (name === "/model") {
             if (!options.modelAccess) throw new AgentRunError("Model catalog unavailable for this chat.");
-            let selected = arg;
-            if (!selected) {
+            if (arg) await setModel(arg);
+            else if (terminal && options.ui && options.modelAccess.list({ configuredOnly: true }).length) await setModel(await pickModel());
+            else {
               const models = options.modelAccess.list({ configuredOnly: true });
-              const current = `${session.agent.state.model.provider}/${session.agent.state.model.id}`;
-              if (terminal && options.ui && models.length) selected = await options.ui.chooseModel(models, current) ?? "";
-              else view("Connected models", [`Current: ${current}`,
+              view("Connected models", [`Current: ${session.agent.state.model.provider}/${session.agent.state.model.id}`,
                 ...models.map(model => `${model.provider}/${model.id} · ${model.name}`),
-                models.length ? "Select with /model provider/model." : "No provider connected. Use /login openai to connect ChatGPT."].join("\n"));
-            }
-            if (selected) {
-              session.configure({ model: selected }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
-              const policy = session.thinking;
-              note(`Model: ${session.agent.state.model.provider}/${session.agent.state.model.id} · effort ${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? `\n${policy.thinkingLimitation}` : ""}`);
-              await checkAccess();
+                models.length ? "Select with /model provider/model." : "No provider connected. Use /login to connect one."].join("\n"));
             }
           } else if (name === "/advisor") {
             let selected = arg;
@@ -182,13 +175,15 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
               session.configure({ advisor: selected }); options.onConfigurationChange?.(session);
               note(session.advisor === ADVISOR_OFF ? "Advisor off. Workers inherit this setting." : `Advisor: ${session.advisor}. Workers inherit it.`);
             }
+          } else if (!arg && terminal && options.ui) {
+            const { supportedThinkingLevels, effectiveThinkingLevel } = session.thinking;
+            const effort = await options.ui.choose({ title: "Choose the reasoning effort", current: effectiveThinkingLevel, items: supportedThinkingLevels.map(value => ({ value })) });
+            if (effort) setEffort(effort);
           } else if (!arg) {
             const p = session.thinking;
             view("Reasoning effort", `Requested: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}\nModel levels: ${p.supportedThinkingLevels.join(", ")}\nSelect with /effort ${EFFORT_LEVELS.join("|")}\nNew workers inherit this setting. Pi adapts it to their model. You can set another level with thinking= at spawn.`);
           } else {
-            session.configure({ effort: arg }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
-            const p = session.thinking;
-            note(`Requested effort: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}${p.thinkingLimitation ? `\n${p.thinkingLimitation}` : ""}`);
+            setEffort(arg);
           }
         } catch (error) {
           options.signal.throwIfAborted();
@@ -274,14 +269,18 @@ ${skill.path}`).join("\n\n")
           : "No resources found.");
       }
       else if (/^\/settings(?:\s|$)/.test(command)) {
-        if (options.ui) options.ui.settings(command.split(/\s+/).slice(1));
+        if (options.ui && terminal) options.ui.settings(command.split(/\s+/).slice(1));
         else note("Display settings require the TUI.");
       }
       else if (command.startsWith("/")) { if (options.ui) options.ui.note("Unknown command. Use /help for help."); else options.diagnostics.write("[chat] Unknown command. Use /help for help.\n"); }
       else if (command) {
         if (options.modelAccess) {
           try { options.modelAccess.resolve(`${session.agent.state.model.provider}/${session.agent.state.model.id}`); }
-          catch (error) { note(error instanceof AgentRunError ? error.message : "Connection unavailable. Use /login and then /model to choose a model."); continue; }
+          catch (error) {
+            const reason = error instanceof AgentRunError ? error.message : "Connection unavailable. Use /login and then /model to choose a model.";
+            if (options.ui) options.ui.refused(line, reason); else note(reason);
+            continue;
+          }
         }
         options.ui?.beginTurn(line, () => session.interrupt());
         const deadline = new AbortController();

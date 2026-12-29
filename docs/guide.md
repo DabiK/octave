@@ -82,7 +82,7 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage. Un spawn peut demander un autre niveau, par exemple `thinking='low'`, que Pi adapte de la même façon au modèle du worker.
 
-Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné, ou la description de la clé chez OpenRouter, dont le catalogue est public. Avec une connexion ChatGPT ou GitHub Copilot, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
+Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné, ou la description de la clé chez OpenRouter, dont le catalogue est public. Avec une connexion ChatGPT ou GitHub Copilot, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « ready ». En cas de refus, l’état « access denied » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « ready (access unverified) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
 
 ### Erreurs du fournisseur et nouveaux essais
 
@@ -118,34 +118,36 @@ Le moteur écoute sur `127.0.0.1` avec un port choisi par le système. `npm run 
 
 `--attach` choisit la session la plus récemment démarrée parmi celles dont le moteur tourne encore. Vous pouvez fournir le dossier en argument avec `node src/cli.ts --attach ./chemin/vers/la/session`. Avec une entrée et une sortie dans un terminal, le client ouvre la TUI plein écran. Elle affiche l’historique de la conversation, puis les messages, agents et cellules en direct, y compris les tours lancés par un autre client. Avec une entrée ou une sortie redirigée, le client ligne envoie les lignes saisies et affiche les réponses complètes et les remises structurées du principal.
 
-Après une coupure, le client tente jusqu’à trois reconnexions à partir du dernier événement reçu. **Ctrl+C** interrompt le tour et deux pressions rapprochées au repos quittent le client. Dans la TUI, `/exit` quitte aussi le client et `/help` liste les commandes disponibles. SIGTERM et SIGHUP ferment la TUI en restaurant le terminal. Le moteur conserve Python et l’historique quand le client se déconnecte. [TUI attachée](tui.md#rejoindre-un-moteur-détaché).
+Après une coupure, le client tente jusqu’à trois reconnexions à partir du dernier événement reçu. **Ctrl+C** interrompt le tour et deux pressions rapprochées au repos quittent le client. Dans la TUI, `/exit` quitte aussi le client et `/help` liste les commandes disponibles. Le modèle, l’effort, les connexions et les branches se règlent aussi depuis cette TUI, donc [sur un serveur sans écran](tui.md#travailler-sur-un-serveur). SIGTERM et SIGHUP ferment la TUI en restaurant le terminal. Le moteur conserve Python et l’historique quand le client se déconnecte. [TUI attachée](tui.md#rejoindre-un-moteur-détaché).
 
 `npm run gui` reconstruit l’interface, lance le moteur et ouvre la [fenêtre Octave](app-bureau.md) avec Electron.
 
-Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez `/login`, puis redémarrez le moteur. Pour arrêter le moteur v1, utilisez **Ctrl+C** dans son terminal ou envoyez SIGTERM au `pid` d’`engine.json` avec `kill`. L’arrêt normal supprime ce fichier. [Protocole WebSocket v1](protocole-moteur.md).
+Si l’accès au modèle manque ou est refusé, tapez `/login` dans la TUI attachée : le moteur l’utilise sans redémarrer. Pour arrêter le moteur v1, utilisez **Ctrl+C** dans son terminal ou envoyez SIGTERM au `pid` d’`engine.json` avec `kill`. L’arrêt normal supprime ce fichier. [Protocole WebSocket v1](protocole-moteur.md).
 
 ## Dans le terminal
 
 **F1** ouvre l’aide sans effacer le brouillon. **PgUp/PgDn** font défiler le fil ou le panneau ouvert. **Ctrl+L** revient au direct, **Échap** ferme le panneau. **↑/↓** parcourent les saisies précédentes.
 
-**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Pendant une réponse, gardez votre prochaine demande en brouillon ou envoyez une correction avec `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. S’il attend ses workers (`task.wait`, `task.run` ou `wait_any` avec un worker), l’attente s’interrompt pour qu’il lise la correction, et les workers continuent. `bash()`, l’attente d’un processus seul et une attente lancée par une cellule précédente vont à leur terme. Les entrées redirigées restent séquentielles.
+**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. **Ctrl+G** mène à une commande, un agent ou une cellule. Pendant une réponse, **Entrée** envoie une correction, comme `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. S’il attend ses workers (`task.wait`, `task.run` ou `wait_any` avec un worker), l’attente s’interrompt pour qu’il lise la correction, et les workers continuent. `bash()`, l’attente d’un processus seul et une attente lancée par une cellule précédente vont à leur terme. Les entrées redirigées restent séquentielles.
 
-À la fin de chaque tour, le [bilan des tokens](tui.md#lire-le-bilan-des-tokens) indique le total du tour et le cumul de session, sous-agents et synthèses compris. L’entrée inclut le cache. Le symbole ≈ signale un coût estimé.
+À la fin de chaque tour, le [bilan des tokens](tui.md#lire-le-bilan-des-tokens) tient en une ligne, sous-agents et synthèses compris. `/context` donne le cumul de session et le détail. L’entrée inclut le cache. Le symbole ≈ signale un coût estimé.
 
 Dans la TUI, **Ctrl+C** arrête le tour en cours et deux pressions au repos à moins de deux secondes d’intervalle quittent le chat. Une erreur fournisseur s’affiche en note et rend l’invite avec le même historique et les mêmes variables Python.
 
-L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal. Après 10 secondes sans événement, il indique le temps écoulé depuis le dernier signal. Le fil identifie les cellules par leur premier commentaire ou, à défaut, la première ligne d’instruction. Voir le [guide du terminal](tui.md).
+L’en-tête donne le sujet et l’état de la session. La ligne au-dessus de la saisie affiche ce que fait l’agent et le temps du tour. Après 10 secondes sans événement, elle indique le temps écoulé depuis le dernier signal. Le fil identifie les cellules par leur premier commentaire ou, à défaut, la première ligne d’instruction. Voir le [guide du terminal](tui.md).
 
 | Commande | Usage |
 | :--- | :--- |
 | `/help` | Commandes et raccourcis disponibles |
 | `/answer q1 texte` | Répondre en cours de tour par un texte libre ou le numéro d’une option, en TUI locale ou attachée |
 | `/steer consigne` | Réorienter le principal pendant le tour en cours, en TUI locale ou attachée |
-| `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT ou GitHub Copilot |
+| `/login` · `/logout` | Connecter ou retirer un fournisseur, par abonnement ou clé API |
 | `/advisor` | Au repos, consulter ou changer le modèle auquel les agents demandent conseil avec `/advisor provider/modèle`, ou le couper avec `/advisor off`. |
 | `/model` · `/effort` | Au repos, ouvrir le sélecteur ou choisir directement avec `/model provider/modèle`. Consulter l’effort avec `/effort` ou choisir un niveau affiché avec `/effort niveau`. |
 | `/agents` · `/agent nom` | Naviguer entre le principal et les workers |
 | `/cells` · `/vars` | Parcourir les cellules et inspecter un Python au repos |
+| `/context` | Voir la place occupée, les limites du compte et le cumul de session |
+| `/lots` · `/branches` | Suivre les tâches partagées, relire puis fusionner ou jeter les changements des workers |
 | `/session` | Afficher l’identifiant et le chemin du journal local |
 | `/compact status` | Afficher l’occupation, l’état de publication et l’usage de la dernière synthèse |
 | `/compact [consigne]` | Demander une synthèse avant le prochain appel du principal |
@@ -220,6 +222,14 @@ npm run serve -- --resume UUID
 
 `--resume` accepte un identifiant complet ou un préfixe unique. Sans identifiant, Octave choisit la sauvegarde valide la plus récente du dossier courant. Si une version plus récente est écartée, le démarrage indique son identifiant court et la raison. Fermez la session source avant de la reprendre et relancez la commande depuis son dossier de travail.
 
+Si le projet a été renommé ou déplacé avec son dossier `.harness-state/`, ajoutez `--here` pour poursuivre la session là où il se trouve maintenant :
+
+```sh
+octave --chat --resume UUID --here
+```
+
+L’identifiant est obligatoire : le refus d’une reprise ordinaire donne celui de la session la plus récente et son ancien dossier. La session d’origine n’est pas réécrite. La nouvelle note l’ancien dossier dans `relocatedFrom` de son `session.json`, garde la même lignée et se reprend ensuite sans `--here`. L’avis de reprise indique au principal l’ancien et le nouveau dossier, ainsi que le système s’il a changé : les chemins absolus de la conversation et des variables restaurées désignent toujours l’ancien dossier, et Octave ne les corrige pas. Si la session s’arrête avant la première réponse, l’avis revient à la reprise suivante. La page web retrouve le fil, le titre et le nom de la conversation déplacée. Les droits privés et l’appartenance à l’utilisateur courant restent exigés.
+
 La reprise applique l’effort, la compaction, `--subagents` et `--max-depth` sauvegardés, sauf `--effort` donné au lancement. Les anciennes sessions sans réglage de compaction la laissent désactivée. Le lancement ChatGPT reprend le modèle OpenAI sauvegardé ou sélectionne Sol si le fournisseur était différent. Le lancement général reprend le modèle sauvegardé sauf si `--model` ou `PI_MODEL` est défini. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. Si la reprise porte une demande interrompue, les réglages sont enregistrés à la fin du premier tour. La fermeture attend la publication.
 
 Le chat et le moteur détaché enregistrent chaque demande du principal sur disque avant de confirmer son acceptation. Le dossier privé se trouve sous `.harness-state/sessions/<UUID>/` par défaut. Le registre `requests/` de la session d’origine contient les demandes et les résultats complets, y compris les remises structurées. Ces fichiers peuvent contenir des données sensibles en clair. Conservez les dossiers de la lignée ensemble. Une seule instance à la fois peut y écrire. Les commandes ponctuelles et les benchmarks ne créent pas ces points de reprise.
@@ -235,6 +245,33 @@ Le dernier tour enregistré et l’état de la sauvegarde sont indiqués dans l�
 Dans `resume/`, `current.json` indique la dernière publication et `previous.json` la copie complète de secours si elle existe. La dernière génération qui contient Python est gardée aussi. Chaque nouvelle génération contient `transcript.json`, `history.json`, `integrity.json` et, si la copie a réussi, `python/`. Les fichiers et les dossiers sont synchronisés avant nettoyage. Les anciennes sauvegardes sans empreinte restent lisibles. Ces copies locales ne protègent pas contre la perte du disque.
 
 Reprendre une session recharge l’état Python sauvegardé, ce qui exécute du code. Ne reprenez que vos propres sessions. Octave refuse les fichiers et dossiers de reprise accessibles à d’autres utilisateurs ou passant par un lien symbolique, et vérifie de nouveau les entrées avant de charger l’état Python. Les noms commençant par `_` ne sont jamais sauvegardés. L’avis de reprise indique au principal si la sauvegarde Python est absente et, lorsqu’elle existe, cite jusqu’à 64 noms non restaurés suivis du nombre de noms omis. Il accompagne le premier message utilisateur jusqu’au premier appel réussi du principal, puis reste dans le transcript de ce tour. Les workers, les checkpoints nommés et l’espace partagé repartent à vide. Les événements de l’ancien journal ne sont pas rejoués. Le nouveau journal indique la provenance et le résultat de la reprise dans `session_resumed`, que le moteur transmet lors de la relecture.
+
+### Déplacer une session sur un serveur
+
+```sh
+octave move mon-serveur
+```
+
+La commande poursuit la dernière session du dossier sur un serveur où Octave est déjà installé, avec son code, sa conversation, ses variables Python, ses pièces jointes et ses échéances. Ajoutez le début d’un identifiant pour en choisir une autre : `octave move mon-serveur 2ec4d88b`.
+
+`mon-serveur` est un raccourci de `~/.ssh/config`, ou `utilisateur@adresse`. Octave utilise votre `ssh`, avec ses clés et ses confirmations : il ne lit ni clé ni phrase secrète, et aucun port ne s’ouvre sur le serveur. Pour passer par Tailscale, donnez un raccourci dont l’adresse est celle du serveur sur Tailscale.
+
+Octave affiche d’abord ce qui part, les commandes qui se sont arrêtées avec la session et ce qui reste ici, puis attend votre accord.
+
+- **Session ouverte.** Octave s’assure d’abord que le serveur répond, puis ferme avec votre accord une session gardée ouverte par l’app. Quittez vous-même celle d’un terminal avec `/exit`. Un tour en cours n’est jamais interrompu.
+- **Code.** Le serveur clone l’adresse `origin` avec son propre accès, puis reçoit par SSH les commits non poussés, l’index et les fichiers modifiés, supprimés ou nouveaux. S’il ne peut pas cloner, il reçoit par SSH la branche courante et son historique, sans les étiquettes. Un mot de passe ou un jeton placé dans l’adresse n’est pas envoyé. Une panne de Git arrête le déplacement.
+- **Sans Git.** Tout le dossier part, sauf `node_modules`, `.venv`, `venv`, `__pycache__`, et ce que la règle suivante laisse ici.
+- **Fichiers laissés ici.** Les fichiers ignorés par Git, les dépôts imbriqués et les fichiers au nom de secret que Git ne suit pas : `.env` et ses variantes, `.netrc`, `.npmrc`, `.pgpass`, clés SSH, `.pem`, `.key`, `.p12` et `.pfx`. Octave ne lit pas le contenu des fichiers : un secret placé ailleurs part avec le sien. Chaque liste cite jusqu’à 12 noms, puis le nombre des autres, mais nomme toujours les fichiers au nom de secret. Octave propose ensuite d’ajouter ce qui reste ici. `--with .env` fait de même sans question, et se répète. Un dépôt imbriqué ajouté ainsi part entier, avec sa configuration.
+- **Destination.** Le dossier porte le nom du projet, dans le dossier personnel du serveur, avec un numéro si ce nom est pris. `--to dossier` en choisit un autre. Un dossier qui contient déjà quelque chose n’est jamais modifié.
+- **Ce qui ne suit pas.** Les sous-modules, les fichiers Git LFS, les autres branches locales, les remisages (`git stash`), les étiquettes non poussées, les hooks, le réglage d’une extraction partielle (le serveur reçoit tous les fichiers), les paquets installés, les onglets et les connexions du navigateur, et la connexion aux modèles. Connectez le modèle une fois sur le serveur avec `/login`.
+
+À la fin, Octave donne la commande `ssh` qui ouvre la session sur le serveur. Au premier message, l’agent apprend le nouveau dossier, le nouveau système et les commandes qui tournaient lors de la dernière sauvegarde. Il ne les relance pas de lui-même.
+
+Tout s’assemble sur le serveur dans un dossier provisoire `.octave-move-…`, à côté de la destination. Octave y relit la session et exige la même sauvegarde qu’au départ avant de donner au dossier son nom définitif. Un échec, une coupure ou Ctrl+C avant cette étape ne laisse pas de projet incomplet, et la session reste utilisable ici. Une fois commencée, la dernière étape se termine sur le serveur même si la connexion tombe. Octave demande alors au serveur où elle en est, et vous prévient s’il ne peut pas le savoir. Si la connexion se coupe au point que le nettoyage échoue, la commande donne le chemin du dossier provisoire à supprimer.
+
+La session d’origine n’est pas effacée. Un fichier `moved.json` y note le serveur et la date, et une reprise ici le rappelle. Rien ne synchronise ensuite les deux copies : ne poursuivez que l’une d’elles.
+
+`--yes` déplace sans question. Sans terminal, la commande affiche le plan et s’arrête si `--yes` manque.
 
 ## Sous le capot
 
@@ -272,7 +309,7 @@ print(resultat.exit_code, resultat.output[:2000])
 
 ### Dialoguer et attendre plusieurs travaux
 
-Le principal peut informer et poser une question pendant le tour. Dans le terminal, répondez par exemple avec `/answer q1 2` pour la deuxième option ou `/answer q1 Les deux` pour une réponse libre. [Guide de la TUI](tui.md#répondre-au-principal).
+Le principal peut informer et poser une question pendant le tour. Dans le terminal, choisissez une option avec ↑↓ puis Entrée, ou écrivez votre réponse. [Guide de la TUI](tui.md#répondre-au-principal).
 
 ```python
 q = await user.ask("Quelle version vérifier ?", options=["V2", "V3"])
@@ -548,7 +585,7 @@ print(r)
 |---|---|
 | Le terminal affiche une erreur de lancement Python | Vérifiez `uv --version` et relancez `npm run setup:python` à la racine d’Octave. |
 | Le modèle Go apparaît alors que vous utilisez ChatGPT | Lancez `npm run chatgpt`, puis `/login openai` si nécessaire. |
-| Prêt (accès non vérifié) | Un jeton local valide peut suffire au démarrage. Les droits du modèle ne sont confirmés qu’à l’usage. Si l’accès est refusé, reconnectez le compte ou changez de modèle. |
+| « ready (access unverified) » | Un jeton local valide peut suffire au démarrage. Les droits du modèle ne sont confirmés qu’à l’usage. Si l’accès est refusé, reconnectez le compte ou changez de modèle. |
 | « Échec du fournisseur » | Le message dit la catégorie et le statut HTTP. En cas de panne transitoire, respectez la prochaine date indiquée avant de réessayer. Accès, quota, requête et contexte ne se relancent pas : corrigez la clé, l’abonnement, le modèle ou compactez. |
 | Une réponse semble bloquée | Consultez l’activité et les cellules avec **Ctrl+O**. **Ctrl+C** interrompt le tour. Attendez le retour de l’invite avant de poursuivre. |
 | Une sauvegarde manque | Vérifiez le dossier de travail, la liste `npm --silent start -- --sessions` et les droits des dossiers privés. La sauvegarde suit le premier tour. |
