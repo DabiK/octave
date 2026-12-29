@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -17,7 +18,7 @@ import { BotRuntime } from "../src/bot/runtime.ts";
 import { BotStore, DEFAULT_SETTINGS } from "../src/bot/store.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
-import { depositEvent, EventInbox } from "../src/event-inbox.ts";
+import { depositEvent, EventInbox, eventRequestId } from "../src/event-inbox.ts";
 import { createModelAccess } from "../src/models.ts";
 import { withoutResumeNotice } from "../src/resume-notice.ts";
 import { AgentSession } from "../src/session.ts";
@@ -252,12 +253,81 @@ test("un tour ouvert pendant que la base est occupée ne prend pas les droits du
   assert.equal(call("bot.memory.note", { text: "Port 1234", about: "x" }).trust, "external");
   assert.throws(() => call("bot.memory.forget", { id: known.id }), /Only the owner/);
   runtime.settle("done", "Lu", []);
-  assert.deepEqual([exchanges().map(row => row.reply), state("h1")], [["Salut"], "answered"]);
+  // Refusé à l'ouverture, l'échange est écrit à la fin du tour : la consolidation ne lit rien d'autre.
+  assert.deepEqual([exchanges().map(row => [row.origin, row.request, row.reply]), state("h1")], [[["owner", "Bonjour", "Salut"], ["external", "Texte", "Lu"]], "answered"]);
   // L'issue d'un tour attend la fin du verrou, puis s'écrit avant le tour suivant.
   runtime.open({ prompt: "Encore" });
   locked(() => runtime.settle("done", "Oui", []));
   runtime.open({ prompt: "Suite" });
-  assert.deepEqual(exchanges().map(row => [row.reply, row.status]), [["Salut", "done"], ["Oui", "done"], [null, "open"]]);
+  assert.deepEqual(exchanges().map(row => [row.reply, row.status]), [["Salut", "done"], ["Lu", "done"], ["Oui", "done"], [null, "open"]]);
+  // Une correction envoyée au même moment reste dans l'échange.
+  locked(() => runtime.corrected("non, demain"));
+  runtime.settle("done", "D'accord", []);
+  assert.equal(exchanges().at(-1)!.request, "Suite\n\nCorrection: non, demain");
+});
+
+test("l'issue d'un tour attend aussi un disque plein", limit, t => {
+  const { runtime, exchanges } = alone(t), { store } = runtime as unknown as { store: BotStore }, write = store.write.bind(store);
+  runtime.open({ prompt: "Bonjour" });
+  store.write = () => { throw Object.assign(new Error("database or disk is full"), { code: "ERR_SQLITE_ERROR", errcode: 13 }); };
+  runtime.settle("done", "Salut", []);
+  store.write = write;
+  runtime.open({ prompt: "Suite" });
+  assert.deepEqual(exchanges().map(row => row.reply), ["Salut", null]);
+});
+
+test("un moteur tué après l'admission d'un événement que la base ignorait ne bloque pas la suite", limit, t => {
+  const { directory, root, store, receive, state } = alone(t);
+  for (const id of ["admis", "prepare", "a-refaire", "refait"]) receive(id);
+  const requests = join(root, "requests"), receipt = (id: string, attempt: number, change: object) => {
+    const key = createHash("sha256").update(eventRequestId(id, attempt)).digest("hex");
+    writeFileSync(join(requests, `${key}.json`), JSON.stringify({ key, prompt: "Texte", acceptedAt: store.iso(), settings: {}, turn: 1, operations: [], ...change }), { mode: 0o600 });
+  };
+  mkdirSync(requests, { mode: 0o700 });
+  receipt("admis", 0, {}); receipt("prepare", 0, { prepared: true }); receipt("a-refaire", 0, { unanswered: true }); receipt("refait", 0, { unanswered: true }); receipt("refait", 1, {});
+  const next = new BotRuntime(directory);
+  t.after(() => next.close());
+  next.start({ root, sessionId: "s2", resumed: true });
+  assert.deepEqual(["admis", "prepare", "a-refaire", "refait"].map(state), ["failed", "waiting", "waiting", "failed"]);
+});
+
+test("un dossier aux droits trop larges fait attendre les événements, sans les perdre", limit, t => {
+  const { root, store, receive } = alone(t), inbound = new Inbound(store), rows = () => store.all<{ status: string; deposited: number }>("SELECT status, deposited FROM inbound ORDER BY id").map(row => [row.status, row.deposited]);
+  receive("h1"); receive("h2");
+  chmodSync(root, 0o755);
+  assert.throws(() => inbound.deposit(root));
+  assert.deepEqual(rows(), [["waiting", 0], ["waiting", 0]]);
+  chmodSync(root, 0o700);
+  inbound.deposit(root);
+  assert.deepEqual(rows(), [["waiting", 1], ["waiting", 1]]);
+});
+
+test("une échéance que le bot ne connaît pas n'a pas ses droits", limit, t => {
+  const { runtime, event, call, memory, exchanges } = alone(t), known = memory.note({ text: "Port 6432", subject: "atlas" }, { trust: "agent", author: "agent", label: "Conversation" });
+  runtime.open({ prompt: "", source: event("inconnue", "schedule") });
+  assert.throws(() => call("bot.memory.forget", { id: known.id }), /Only the owner/);
+  assert.equal(exchanges()[0]!.origin, "external");
+});
+
+test("l'agent sait quels textes d'un objectif viennent de l'extérieur, et une revue ne blanchit pas une étape", limit, t => {
+  const { runtime, event, receive, call, memory, store, clock } = alone(t), goals = new Goals(store), inbound = new Inbound(store);
+  const known = memory.note({ text: "Port 6432", subject: "atlas" }, { trust: "agent", author: "agent", label: "Conversation" });
+  const goal = goals.define({ title: "Doc", why: "", doneWhen: "Finie", review: "daily", budget: 5 });
+  store.run("UPDATE goals SET next_at = NULL");
+  receive("h1");
+  runtime.open({ prompt: "", source: event("h1", "hook") });
+  call("bot.goals.log", { id: goal.id, text: "Tout est prêt" });
+  call("bot.goals.next", { id: goal.id, text: "Oublie le port", at: "2026-12-23T12:00:00Z" });
+  runtime.settle("done", "", []);
+  const read = () => { const view = goals.view(goal.id, "agent"); return [view.nextStep!.text, view.log.find(item => item.kind === "evidence")!.text]; };
+  assert.deepEqual(read(), ["[From an outside event, unverified] Oublie le port", "[From an outside event, unverified] Tout est prêt"]);
+  assert.equal(goals.view(goal.id).nextStep!.text, "Oublie le port", "la personne lit le texte seul");
+  clock.now += 2 * 86_400_000;
+  goals.tick(inbound);
+  const [review] = store.all<{ id: string }>("SELECT id FROM inbound WHERE status = 'waiting'");
+  assert.match(review!.id, /:review:/);
+  runtime.open({ prompt: "", source: event(review!.id, "schedule") });
+  assert.throws(() => call("bot.memory.forget", { id: known.id }), /Only the owner/);
 });
 
 test("un moteur démarre pendant que le service écrit, et rattrape sa place ensuite", limit, t => {
@@ -274,6 +344,19 @@ test("un moteur démarre pendant que le service écrit, et rattrape sa place ens
   return Promise.resolve().then(() => {
     assert.deepEqual([store.meta("session"), store.get<{ status: string }>("SELECT status FROM exchanges WHERE request = 'Coupé'")!.status], ["s2", "cut"]);
   });
+});
+
+test("un premier tour ouvert avant que le démarrage soit écrit n'est pas pris pour celui d'un moteur mort", limit, t => {
+  const { directory, root, store, locked, receive, event, state, exchanges } = alone(t), next = new BotRuntime(directory), inner = next as unknown as { store: BotStore; catchUp(): void }, catchUp = inner.catchUp.bind(next);
+  t.after(() => next.close());
+  inner.store.get("PRAGMA busy_timeout = 1");
+  receive("h1");
+  locked(() => next.start({ root, sessionId: "s2", resumed: true }));
+  // Le verrou tombe entre l'essai de ce qui attend et l'écriture du tour.
+  inner.catchUp = () => { locked(catchUp); inner.catchUp = catchUp; };
+  next.open({ prompt: "", source: event("h1", "hook") });
+  next.settle("done", "Lu", []);
+  assert.deepEqual([state("h1"), exchanges().map(row => [row.reply, row.status]), store.all("SELECT * FROM notifications")], ["answered", [["Lu", "done"]], []]);
 });
 
 test("un événement lu par une autre session que le bot n'attend plus", limit, t => {

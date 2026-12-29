@@ -17,6 +17,7 @@ interface GoalRow { id: string; title: string; why: string; done_when: string; d
   /** Confiance du tour qui a écrit la prochaine étape ou l'attente. */
   trust: Trust }
 
+export const forAgent = (text: string, trust: Trust) => trust === "external" ? `[From an outside event, unverified] ${text}` : text;
 function text(value: unknown, name: string, max = TEXT_CHARS): string {
   return typeof value === "string" && value.trim() && value.length <= max ? value.trim() : refuse(`${name} must be 1 to ${max} characters long.`);
 }
@@ -41,17 +42,19 @@ export class Goals {
   rows(statuses: readonly GoalStatus[] = OPEN): GoalRow[] {
     return this.store.all<GoalRow>(`SELECT * FROM goals WHERE status IN (${statuses.map(() => "?").join(", ")}) ORDER BY created_at, id`, ...statuses);
   }
-  view(id: unknown): BotGoal {
-    const row = this.row(id), log = this.store.all<{ at: string; kind: BotGoal["log"][number]["kind"]; text: string; source: string | null }>("SELECT at, kind, text, source FROM goal_log WHERE goal = ? ORDER BY id DESC LIMIT ?", row.id, LOG_SHOWN);
+  /** `reader` : l'agent apprend quels textes viennent d'un tour ouvert par l'extérieur, comme pour ses souvenirs. */
+  view(id: unknown, reader: "person" | "agent" = "person"): BotGoal {
+    const said = (text: string, trust: Trust) => reader === "agent" ? forAgent(text, trust) : text;
+    const row = this.row(id), log = this.store.all<{ at: string; kind: BotGoal["log"][number]["kind"]; text: string; source: string | null; trust: Trust }>("SELECT at, kind, text, source, trust FROM goal_log WHERE goal = ? ORDER BY id DESC LIMIT ?", row.id, LOG_SHOWN);
     return { id: row.id, title: row.title, why: row.why, doneWhen: row.done_when, ...(row.deadline ? { deadline: row.deadline } : {}), ...(row.limits ? { limits: row.limits } : {}),
-      review: row.review, budget: row.budget, status: row.status, createdAt: row.created_at, ...(row.next_text ? { nextStep: { text: row.next_text, ...(row.next_at ? { at: row.next_at } : {}) } } : {}),
-      ...(row.waiting_for ? { waitingFor: row.waiting_for } : {}), ...(row.next_review_at ? { nextReviewAt: row.next_review_at } : {}), used: row.used, stalled: row.stalled,
-      log: log.map(({ source, ...item }) => ({ ...item, ...(source ? { source } : {}) })) };
+      review: row.review, budget: row.budget, status: row.status, createdAt: row.created_at, ...(row.next_text ? { nextStep: { text: said(row.next_text, row.trust), ...(row.next_at ? { at: row.next_at } : {}) } } : {}),
+      ...(row.waiting_for ? { waitingFor: said(row.waiting_for, row.trust) } : {}), ...(row.next_review_at ? { nextReviewAt: row.next_review_at } : {}), used: row.used, stalled: row.stalled,
+      log: log.map(({ source, trust, text, ...item }) => ({ ...item, text: said(text, trust), ...(source ? { source } : {}) })) };
   }
   list(): BotGoal[] { return this.rows([...OPEN, "done", "dropped"]).reverse().map(row => this.view(row.id)); }
 
-  private note(id: string, kind: BotGoal["log"][number]["kind"], message: string, source?: string): void {
-    this.store.insert("goal_log", { goal: id, at: this.store.iso(), kind, text: message, source: source ?? null });
+  private note(id: string, kind: BotGoal["log"][number]["kind"], message: string, source?: string, trust: Trust = "agent"): void {
+    this.store.insert("goal_log", { goal: id, at: this.store.iso(), kind, text: message, source: source ?? null, trust });
   }
   private patch(id: string, change: Row): void {
     const names = Object.keys(change);
@@ -121,15 +124,15 @@ export class Goals {
     return row.next_review_at === null ? refuse("This goal is stuck and waits for the owner's decision. Tell them what you need. Only they can resume it.") : row;
   }
   /** Une preuve : ce qui a été obtenu et où le vérifier. */
-  evidence(id: unknown, what: unknown, source?: unknown): BotGoal {
-    return this.store.write(() => { const row = this.open(id); this.note(row.id, "evidence", text(what, "text"), source ? text(source, "source", 300) : undefined); return this.view(row.id); });
+  evidence(id: unknown, what: unknown, source?: unknown, trust: Trust = "agent"): BotGoal {
+    return this.store.write(() => { const row = this.open(id); this.note(row.id, "evidence", text(what, "text"), source ? text(source, "source", 300) : undefined, trust); return this.view(row.id); });
   }
   next(id: unknown, step: unknown, at?: unknown, trust: Trust = "agent"): BotGoal {
     return this.store.write(() => {
       const row = this.moving(id), when = at === undefined || at === null ? null : date(at, "at");
       if (when && Date.parse(when) <= this.store.now()) refuse(`at must be in the future. It is now ${this.store.iso()}.`);
       this.patch(row.id, { status: "active", next_text: text(step, "text"), next_at: when && new Date(when).toISOString(), waiting_for: null, trust });
-      this.note(row.id, "step", `${text(step, "text")}${when ? ` (${when})` : ""}`);
+      this.note(row.id, "step", `${text(step, "text")}${when ? ` (${when})` : ""}`, undefined, trust);
       return this.view(row.id);
     });
   }
@@ -137,15 +140,15 @@ export class Goals {
     return this.store.write(() => {
       const row = this.moving(id), reason = text(what, "text");
       this.patch(row.id, { status: "waiting", waiting_for: reason, next_at: null, trust });
-      this.note(row.id, "status", `Waiting for: ${reason}`);
+      this.note(row.id, "status", `Waiting for: ${reason}`, undefined, trust);
       return this.view(row.id);
     });
   }
-  claim(id: unknown, proof: unknown): BotGoal {
+  claim(id: unknown, proof: unknown, trust: Trust = "agent"): BotGoal {
     return this.store.write(() => {
       const row = this.open(id), evidence = text(proof, "proof");
       this.patch(row.id, { status: "claimed", next_at: null, next_review_at: null, waiting_for: null });
-      this.note(row.id, "evidence", evidence);
+      this.note(row.id, "evidence", evidence, undefined, trust);
       this.store.notify("goal", `Done? ${row.title}`, evidence, { view: "goals", id: row.id });
       return this.view(row.id);
     });
@@ -157,8 +160,9 @@ export class Goals {
     if (!this.store.get("SELECT 1 FROM goals WHERE status IN ('active', 'waiting') AND (next_review_at <= ? OR next_at <= ?) LIMIT 1", now, now)) return;
     this.store.write(() => {
       for (const row of this.store.all<GoalRow>("SELECT * FROM goals WHERE status IN ('active', 'waiting') AND (next_review_at <= ? OR next_at <= ?)", now, now)) {
-        // Le texte d'une revue vient de la définition acceptée par la personne, celui d'une étape du tour qui l'a écrite.
-        const wake = (kind: "review" | "step", at: string, prompt: string) => inbound.receive({ id: `${row.id}:${kind}:${at}`, source: oneLine(row.title, 80), origin: "goal", ref: row.id, prompt, trust: kind === "step" ? row.trust : "agent", shown: kind === "step" ? row.next_text! : `Review against: ${row.done_when}` });
+        // Le texte d'une revue vient de la définition acceptée par la personne, celui d'une étape du tour qui l'a écrite. Une revue qui couvre une étape due fait aussi son travail.
+        const due = row.next_at !== null && row.next_at <= now;
+        const wake = (kind: "review" | "step", at: string, prompt: string) => inbound.receive({ id: `${row.id}:${kind}:${at}`, source: oneLine(row.title, 80), origin: "goal", ref: row.id, prompt, trust: kind === "step" || due ? row.trust : "agent", shown: kind === "step" ? row.next_text! : `Review against: ${row.done_when}` });
         if (row.next_review_at && row.next_review_at <= now) {
           const last = this.store.get<{ id: number | null }>("SELECT max(id) AS id FROM goal_log WHERE goal = ? AND kind = 'evidence'", row.id)!.id ?? 0;
           const stalled = last > row.reviewed_log ? 0 : row.stalled + 1;
@@ -169,7 +173,7 @@ export class Goals {
             continue;
           }
           // Une étape due en même temps est couverte par la revue.
-          this.patch(row.id, { next_review_at: this.reviewAt(row.review), used: 0, stalled, reviewed_log: last, ...(row.next_at && row.next_at <= now ? { next_at: null } : {}) });
+          this.patch(row.id, { next_review_at: this.reviewAt(row.review), used: 0, stalled, reviewed_log: last, ...(due ? { next_at: null } : {}) });
           this.note(row.id, "review", stalled ? `Review started. No new evidence since the last one (${stalled} in a row).` : "Review started.");
           wake("review", row.next_review_at, `Review goal ${row.id}: ${row.title}\nDone when: ${row.done_when}\n${row.deadline ? `Deadline: ${row.deadline}\n` : ""}Read await goals.get('${row.id}'), compare its evidence with the done criterion, then either record the next step with goals.next, say what blocks it with goals.wait, or call goals.claim_done with the proof.${stalled ? ` No evidence was recorded since the last review (${stalled} in a row). Change your approach or say what blocks you.` : ""}`);
         } else if (row.used < row.budget) {

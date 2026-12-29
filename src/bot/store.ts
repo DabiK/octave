@@ -32,7 +32,7 @@ CREATE TABLE goals (id TEXT PRIMARY KEY, title TEXT NOT NULL, why TEXT NOT NULL,
   budget INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, next_text TEXT, next_at TEXT, waiting_for TEXT, next_review_at TEXT, trust TEXT NOT NULL DEFAULT 'agent',
   used INTEGER NOT NULL DEFAULT 0, stalled INTEGER NOT NULL DEFAULT 0, reviewed_log INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE goal_log (id INTEGER PRIMARY KEY AUTOINCREMENT, goal TEXT NOT NULL REFERENCES goals (id) ON DELETE CASCADE, at TEXT NOT NULL,
-  kind TEXT NOT NULL, text TEXT NOT NULL, source TEXT) STRICT;
+  kind TEXT NOT NULL, text TEXT NOT NULL, source TEXT, trust TEXT NOT NULL DEFAULT 'agent') STRICT;
 CREATE TABLE automations (id TEXT PRIMARY KEY, name TEXT NOT NULL, instruction TEXT NOT NULL, type TEXT NOT NULL, expression TEXT, timezone TEXT, at TEXT,
   secret TEXT, enabled INTEGER NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, next_at TEXT, last_at TEXT, last_result TEXT,
   trust TEXT NOT NULL DEFAULT 'agent') STRICT;
@@ -70,7 +70,7 @@ export class BotStore {
   private depth = 0;
 
   /** `create` : seul le service crée un bot. Un moteur lancé sur un dossier inconnu s'arrête. */
-  constructor(directory: string, options: { create?: boolean; now?: () => number } = {}) {
+  constructor(directory: string, options: { create?: boolean; now?: () => number; /** Attente d'un verrou tenu par l'autre processus, une fois la base ouverte. */ busyMs?: number } = {}) {
     this.directory = directory;
     this.now = options.now ?? Date.now;
     const path = join(directory, "bot.db");
@@ -85,6 +85,7 @@ export class BotStore {
     if (version() > SCHEMA_VERSION) refuse("This bot was created by a newer version of Octave.");
     // Une base à jour s'ouvre sans verrou d'écriture : l'autre processus peut être en train d'écrire.
     if (version() < SCHEMA_VERSION) this.write(() => { if (version() === 0) { this.db.exec(SCHEMA); this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`); } });
+    if (options.busyMs !== undefined) this.db.exec(`PRAGMA busy_timeout = ${options.busyMs}`);
   }
 
   iso(time = this.now()): string { return new Date(time).toISOString(); }

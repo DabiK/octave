@@ -1,9 +1,11 @@
 // Entrées d'un bot : crons, dates uniques et hooks. Une ligne `inbound` est écrite avant le dépôt dans la boîte de la session :
 // une coupure entre les deux se rattrape, et l'identifiant stable empêche un second tour.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import type { AutomationDraft, BotAutomation, BotActivity, Trust } from "../../gui/bot-contract.ts";
 import { AgentRunError } from "../agent-run.ts";
 import { depositEvent, EVENT_TEXT_CHARS, EventInbox } from "../event-inbox.ts";
+import { UnsafeEntry } from "../private-entry.ts";
 import { cron, lateNote, SCHEDULE_SOURCE, SCHEDULE_TEXT_CHARS } from "../schedules.ts";
 import { maskCredentialPatterns } from "../secrets.ts";
 import { oneLine, shortId } from "./store.ts";
@@ -144,8 +146,8 @@ export class Inbound {
     for (const row of rows) {
       try { depositEvent(root, { schemaVersion: 1, id: row.id, source: row.origin === "hook" ? HOOK_SOURCE : SCHEDULE_SOURCE, at: row.at, text: row.prompt, ifActive: "hold", ifIdle: "wake" }); }
       catch (error) {
-        // Refusé tel quel, il le serait toujours : il ne retient pas les suivants. Un disque plein, lui, se réessaie.
-        if (!(error instanceof AgentRunError)) throw error;
+        // Refusé tel quel, il le serait toujours : il ne retient pas les suivants. Un disque plein ou un dossier aux droits trop larges, lui, se réessaie.
+        if (!(error instanceof AgentRunError) || error instanceof UnsafeEntry) throw error;
         this.settle(row.id, "failed");
       }
       this.store.run("UPDATE inbound SET deposited = 1 WHERE id = ?", row.id);
@@ -153,8 +155,12 @@ export class Inbound {
     return rows.length;
   }
 
-  /** Nouvelle conversation : ce que l'ancienne n'a pas lu sera déposé dans la nouvelle. */
-  redeposit(): void { this.store.run("UPDATE inbound SET deposited = 0 WHERE status = 'waiting'"); }
+  /** Nouvelle conversation : ce que l'ancienne n'a pas lu sera déposé dans la nouvelle, et ne l'attend plus. */
+  redeposit(from?: string): void {
+    const inbox = from !== undefined && existsSync(from) ? new EventInbox(from, () => {}) : undefined;
+    if (inbox) for (const { id } of this.store.all<InboundRow>("SELECT id FROM inbound WHERE status = 'waiting' AND deposited = 1")) inbox.settle(id);
+    this.store.run("UPDATE inbound SET deposited = 0 WHERE status = 'waiting'");
+  }
 
   inbound(id: string): InboundRow | undefined { return this.store.get<InboundRow>("SELECT * FROM inbound WHERE id = ?", id); }
   /** Personne ne lit ces tours en direct : un tour coupé ou en échec se signale. */
@@ -166,8 +172,10 @@ export class Inbound {
   /** Tours coupés par la mort du moteur, et événements lus sans lui : la conversation d'un bot peut être rouverte comme une session ordinaire. */
   cut(root: string): void {
     const inbox = new EventInbox(root, () => {});
-    for (const { id, status, deposited } of this.store.all<InboundRow>("SELECT * FROM inbound WHERE status IN ('working', 'waiting')"))
-      if (status === "working" || deposited && inbox.settled(id)) this.settle(id, "failed");
+    // Une boîte illisible ne prouve rien : l'événement attend toujours.
+    const spent = (id: string) => { try { return inbox.spent(id); } catch { return false; } };
+    for (const { id, status } of this.store.all<InboundRow>("SELECT id, status FROM inbound WHERE status IN ('working', 'waiting')"))
+      if (status === "working" || spent(id)) this.settle(id, "failed");
   }
 
   static activity(row: InboundRow): BotActivity { return { type: "in", id: row.id, at: row.at, source: row.source, text: row.text, status: row.status }; }

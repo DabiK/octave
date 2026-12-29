@@ -5,7 +5,7 @@ import type { InboxEvent } from "../event-inbox.ts";
 import { SCHEDULE_SOURCE } from "../schedules.ts";
 import { EXTENSION_NOTICE_PREFIX } from "../session-extension.ts";
 import type { SessionExtension } from "../session-extension.ts";
-import { Goals } from "./goals.ts";
+import { forAgent, Goals } from "./goals.ts";
 import { HOOK_SOURCE, Inbound } from "./inbound.ts";
 import type { AutomationRow, InboundRow } from "./inbound.ts";
 import { cleanSubject, factView, Memory, terms } from "./memory.ts";
@@ -16,9 +16,12 @@ import { BotStore, oneLine } from "./store.ts";
 /** Début du texte gardé d'un échange, et note de rappel. */
 const EXCHANGE_CHARS = 6000, RECALL_CHARS = 1400, RECALL_MINIMUM = 0.22, CLOSE = 0.6;
 /** Souvenirs déjà montrés dont on surveille la validité. */
-const SHOWN = 200, SQLITE_BUSY = 5;
+const SHOWN = 200;
+/** Base occupée, verrouillée, en lecture seule, disque en panne ou plein, fichier inaccessible : la même écriture peut réussir plus tard. */
+const PASSING = new Set([5, 6, 8, 10, 13, 14]);
 type Section = "identity" | "essentials" | "goals" | "channels";
-interface Turn { exchange?: number; origin: Origin; event?: string }
+/** `request`, `label` et `from` : de quoi écrire l'échange à la fin du tour si la base l'a refusé au début. */
+interface Turn { exchange?: number; at: string; request: string; label: string; from: "owner" | "schedule" | "external"; origin: Origin; event?: string }
 /** `shown` : souvenirs déjà montrés, à surveiller. `fresh` : ceux que le contexte contient encore, inutiles à rappeler. */
 interface Telling { told: Record<Section, string>; shown: string[]; fresh: string[]; at: string }
 
@@ -66,7 +69,7 @@ export class BotRuntime implements SessionExtension {
       // Le moteur précédent a pu être tué pendant un tour : l'issue de ce tour est inconnue.
       this.store.run("UPDATE exchanges SET status = 'cut' WHERE status = 'open'");
       this.inbound.cut(this.store.meta("inbox") ?? root);
-      if (this.store.meta("inbox") !== root) this.inbound.redeposit();
+      if (this.store.meta("inbox") !== root) this.inbound.redeposit(this.store.meta("inbox"));
       this.store.setMeta("inbox", root);
       this.store.setMeta("session", sessionId);
       this.store.setMeta("busy", undefined);
@@ -83,9 +86,10 @@ export class BotRuntime implements SessionExtension {
   private write(work: () => void): void { this.late.push(() => this.store.write(work)); this.catchUp(); }
   private catchUp(): void {
     while (this.late.length && !this.closed) {
-      let busy = false;
-      this.safely(() => { try { this.late[0]!(); } catch (error) { busy = (error as { errcode?: number }).errcode === SQLITE_BUSY; throw error; } });
-      if (busy) return;
+      let passing = false;
+      // Le code étendu porte la famille dans son octet bas.
+      this.safely(() => { try { this.late[0]!(); } catch (error) { passing = PASSING.has(((error as { errcode?: number }).errcode ?? 0) & 255); throw error; } });
+      if (passing) return;
       this.late.shift();
     }
   }
@@ -122,27 +126,36 @@ export class BotRuntime implements SessionExtension {
   // ---------------------------------------------------------------- Tour
 
   open({ prompt, source }: { prompt: string; source?: "btw" | InboxEvent }): string | undefined {
-    const event = typeof source === "object" ? source : undefined;
+    const event = typeof source === "object" ? source : undefined, text = event ? event.text : prompt;
     // Posée avant toute lecture : si la base ne répond pas, ce tour n'hérite ni du précédent ni de droits qu'il n'a pas.
-    const turn: Turn = this.turn = { origin: { trust: event ? "external" : "agent", author: "agent", label: event ? `Event ${event.source}` : "Conversation", session: this.sessionId }, ...(event ? { event: event.id } : {}) };
+    const label = event ? `Event ${event.source}` : source === "btw" ? "Side chat" : "Conversation", from = event ? "external" : "owner";
+    const turn: Turn = this.turn = { at: this.store.iso(), request: this.excerpt(text), label, from, origin: { trust: event ? "external" : "agent", author: "agent", label, session: this.sessionId }, ...(event ? { event: event.id } : {}) };
     this.telling = undefined;
     this.catchUp();
     return this.safely(() => {
-      const row = event && this.inbound.inbound(event.id), at = this.store.iso();
-      const external = event !== undefined && (event.source !== SCHEDULE_SOURCE || row?.trust === "external");
-      const label = row ? `${row.origin === "hook" ? "Hook" : row.origin === "goal" ? "Goal" : "Automation"} “${row.source}”` : event ? external ? `Event ${event.source}` : "Schedule" : source === "btw" ? "Side chat" : "Conversation";
-      const text = event ? event.text : prompt;
+      // Dans l'ordre : écrit avant ce qui attend encore, ce tour serait pris pour celui d'un moteur mort.
+      if (this.late.length) throw Object.assign(new Error("Earlier writes are still waiting."), { code: "BUSY" });
+      const row = event && this.inbound.inbound(event.id);
+      // Sans sa ligne, personne ne sait qui a écrit une échéance : la conversation a pu être rouverte sans le bot.
+      const external = event !== undefined && (event.source !== SCHEDULE_SOURCE || !row || row.trust === "external");
+      if (row) turn.label = `${row.origin === "hook" ? "Hook" : row.origin === "goal" ? "Goal" : "Automation"} “${row.source}”`;
+      if (event && !external) turn.from = "schedule";
+      turn.origin = { ...turn.origin, trust: external ? "external" : "agent", label: turn.label };
       return this.store.write(() => {
-        this.store.insert("exchanges", { at, origin: external ? "external" : event ? "schedule" : "owner", label, session: this.sessionId, request: this.excerpt(text), status: "open" });
-        const { id } = this.store.get<{ id: number }>("SELECT last_insert_rowid() AS id")!;
-        turn.exchange = id;
-        turn.origin = { trust: external ? "external" : "agent", author: "agent", label, session: this.sessionId, exchange: id };
+        const id = this.record(turn);
         if (row) this.inbound.settle(row.id, "working");
-        this.store.setMeta("busy", at);
+        this.store.setMeta("busy", turn.at);
         this.store.setMeta("problem", undefined);
-        return this.note(text, event, row);
+        const note = this.note(text, event, row);
+        turn.exchange = id;
+        turn.origin = { ...turn.origin, exchange: id };
+        return note;
       });
     });
+  }
+  private record({ at, from, label, request }: Turn): number {
+    this.store.insert("exchanges", { at, origin: from, label, session: this.sessionId, request, status: "open" });
+    return this.store.get<{ id: number }>("SELECT last_insert_rowid() AS id")!.id;
   }
 
   /** Ce que l'agent doit savoir avant de lire la demande : la date, ce qui a changé, puis les souvenirs utiles. */
@@ -186,7 +199,10 @@ export class BotRuntime implements SessionExtension {
   configured(choice: { model?: string; effort?: string }): void { this.safely(() => this.store.write(() => this.store.saveSettings({ ...this.store.settings, ...choice }))); }
 
   corrected(text: string): void {
-    this.safely(() => { if (this.turn?.exchange) this.store.run("UPDATE exchanges SET request = substr(request || ?, 1, ?) WHERE id = ?", `\n\nCorrection: ${this.excerpt(text)}`, 2 * EXCHANGE_CHARS, this.turn.exchange); });
+    const { turn } = this;
+    if (!turn) return;
+    turn.request = `${turn.request}\n\nCorrection: ${this.excerpt(text)}`.slice(0, 2 * EXCHANGE_CHARS);
+    this.write(() => { if (turn.exchange) this.store.run("UPDATE exchanges SET request = ? WHERE id = ?", turn.request, turn.exchange); });
   }
 
   settle(outcome: "done" | "failed" | "interrupted" | "withdrawn", answer: string | undefined, events: readonly string[]): void {
@@ -198,9 +214,11 @@ export class BotRuntime implements SessionExtension {
       // La demande reviendra dans un autre tour : celui-ci n'a rien appris à personne.
       if (outcome === "withdrawn") { if (turn.exchange) this.store.run("DELETE FROM exchanges WHERE id = ?", turn.exchange); }
       else {
+        // La base l'a refusé à l'ouverture : la consolidation ne lit que les échanges.
+        turn.exchange ??= this.record(turn);
         // Un événement remis en cours de route a pu écrire cette réponse : la consolidation la lira avec les textes extérieurs.
-        if (events.length && turn.exchange) this.store.run("UPDATE exchanges SET origin = 'external' WHERE id = ?", turn.exchange);
-        this.store.run("UPDATE exchanges SET reply = ?, status = ? WHERE id = ?", answer === undefined ? null : this.excerpt(answer), outcome, turn.exchange ?? null);
+        if (events.length) this.store.run("UPDATE exchanges SET origin = 'external' WHERE id = ?", turn.exchange);
+        this.store.run("UPDATE exchanges SET reply = ?, status = ? WHERE id = ?", answer === undefined ? null : this.excerpt(answer), outcome, turn.exchange);
         if (telling) {
           [this.told, this.shown, this.fresh] = [telling.told, telling.shown, telling.fresh];
           this.store.setMeta("shown", JSON.stringify(this.shown));
@@ -249,6 +267,7 @@ export class BotRuntime implements SessionExtension {
       return { id, text, about: subject, kind, trust, status, essential, created_at: createdAt, ...(supersededBy ? { superseded_by: supersededBy } : {}) };
     };
     const essential = data.essential === true;
+    const goal = ({ id }: { id: string }) => goals.view(id, "agent");
     switch (data.type) {
       case "bot.memory.note": return fact(memory.note({ text: data.text, subject: data.about, kind: data.kind, essential }, origin));
       case "bot.memory.replace": return fact(memory.replace(data.id, { text: data.text, ...(essential ? { essential } : {}) }, origin));
@@ -261,13 +280,13 @@ export class BotRuntime implements SessionExtension {
         return { about: subject, body, generated_at: generatedAt, facts: facts.map(({ id }) => fact(memory.fact(id))) };
       }
       case "bot.memory.subjects": return memory.subjects().map(({ subject, facts }) => ({ about: subject, facts }));
-      case "bot.goals.list": return goals.rows().map(row => ({ id: row.id, title: row.title, status: row.status, done_when: row.done_when, next_step: row.next_text, next_review_at: row.next_review_at }));
-      case "bot.goals.get": return goals.view(data.id);
-      case "bot.goals.propose": return goals.propose({ title: data.title, why: data.why, doneWhen: data.done_when, deadline: data.deadline, limits: data.limits, review: data.review, budget: data.budget });
-      case "bot.goals.log": return goals.evidence(data.id, data.text, data.source);
-      case "bot.goals.next": return goals.next(data.id, data.text, data.at, origin.trust);
-      case "bot.goals.wait": return goals.wait(data.id, data.text, origin.trust);
-      case "bot.goals.claim": return goals.claim(data.id, data.proof);
+      case "bot.goals.list": return goals.rows().map(row => ({ id: row.id, title: row.title, status: row.status, done_when: row.done_when, next_step: row.next_text && forAgent(row.next_text, row.trust), next_review_at: row.next_review_at }));
+      case "bot.goals.get": return goal(goals.row(data.id));
+      case "bot.goals.propose": return goal(goals.propose({ title: data.title, why: data.why, doneWhen: data.done_when, deadline: data.deadline, limits: data.limits, review: data.review, budget: data.budget }));
+      case "bot.goals.log": return goal(goals.evidence(data.id, data.text, data.source, origin.trust));
+      case "bot.goals.next": return goal(goals.next(data.id, data.text, data.at, origin.trust));
+      case "bot.goals.wait": return goal(goals.wait(data.id, data.text, origin.trust));
+      case "bot.goals.claim": return goal(goals.claim(data.id, data.proof, origin.trust));
       case "bot.outbox.send": { const { id, status, channel_name } = outbox.send(data.text, data.to ?? "gui", data.title); return { id, to: channel_name, status }; }
       case "bot.outbox.status": { const { id, status, channel_name, error } = outbox.row(data.id); return { id, to: channel_name, status, error }; }
       case "bot.outbox.channels": return outbox.channels().filter(item => item.enabled).map(item => item.name);

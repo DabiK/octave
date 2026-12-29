@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { AgentRunError } from "./agent-run.ts";
-import { publish, syncDirectory } from "./execution-store.ts";
+import { publish, requestReceipt, syncDirectory } from "./execution-store.ts";
 import { privateEntry } from "./private-entry.ts";
 
 /** Texte d'un événement, en unités UTF-16. */
@@ -116,6 +116,15 @@ export class EventInbox {
 
   /** Vrai si l'événement a déjà été remis, a déjà ouvert un tour ou a été abandonné. */
   settled(id: string): boolean { return this.treated(eventFile(id)); }
+
+  /** Vrai aussi quand sa demande est admise sans que l'événement ait été rangé : un moteur tué entre les deux ne la rejouera pas. */
+  spent(id: string): boolean {
+    if (this.settled(id)) return true;
+    for (let attempt = 0; ; attempt++) {
+      const row = requestReceipt(dirname(this.path), eventRequestId(id, attempt));
+      if (!row?.unanswered) return row !== undefined && !row.prepared;
+    }
+  }
 
   /** Met à jour un événement en attente, sous le même identifiant. */
   replace(event: InboxEvent): void {
