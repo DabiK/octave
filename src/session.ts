@@ -24,7 +24,7 @@ import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
 import type { Api, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
-import { agentInstructions, type AgentRole } from "./agent-instructions.ts";
+import { agentInstructions, type AgentRole, type ModelCard } from "./agent-instructions.ts";
 import { discoveryEnabled } from "./discovery-config.ts";
 import { loadAgentResources } from "./agent-resources.ts";
 import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
@@ -32,7 +32,7 @@ import { AgentRunError, runPrompt } from "./agent-run.ts";
 import { RetryCoordinator } from "./model-retry.ts";
 import type { ModelRetryPolicy } from "./model-retry.ts";
 import type { ModelAccess } from "./models.ts";
-import { DEFAULT_ADVISOR_MODEL, EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
+import { DEFAULT_ADVISOR_MODEL, EFFORT_LEVELS, listPrice, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
 import { ADVISOR_OFF, sessionEntries, shareSession } from "./advisor.ts";
 import type { AdvisedSession } from "./advisor.ts";
 import { PythonRuntime, PythonStartError, MAX_CELL_CHARS } from "./python-runtime.ts";
@@ -296,7 +296,7 @@ export class AgentSession {
     ...this.profile, discovery: this.profile.discovery && !shadowed, displayChars: this.runtime.displayChars, completion: true,
     objective: this.compaction?.options.objective, resources: this.resources.prompt,
     schedules: this.events?.connected, widgetMode: this.widgets?.mode, user: this.user.mode, images: model.input.includes("image"),
-    advisor: this.mainAdvisor(),
+    ...this.modelCards(model, this.mainAdvisor()),
   });
 
   /** Widgets du principal, absents sans `widgets: true` : ils survivent au tour, et le journal n'en garde que les noms et les tailles. */
@@ -636,6 +636,12 @@ export class AgentSession {
   /** Advisor à annoncer dans la consigne : aucun s'il est coupé ou si son modèle n'a pas d'accès. */
   private reachableAdvisor(selector: string): string | undefined {
     try { return this.resolveAdvisor(selector) === ADVISOR_OFF ? undefined : selector; } catch { return undefined; }
+  }
+
+  /** Ce que la consigne dit du modèle d'un agent et de son advisor. */
+  private modelCards(model: Model<Api>, advisor: string | undefined): { model: ModelCard; advisor: ModelCard | undefined } {
+    const card = (item: Model<Api>): ModelCard => ({ selector: `${item.provider}/${item.id}`, name: item.name, price: listPrice(item) });
+    return { model: card(model), advisor: advisor === undefined ? undefined : card(this.access.resolve(advisor, { requireAuth: false })) };
   }
 
   /** Ce que le principal envoie au modèle, en compteurs seulement. Lecture de l'état JavaScript, possible pendant un tour. */
@@ -1086,7 +1092,7 @@ export class AgentSession {
         }
         const query = data.query.toLowerCase();
         return { models: this.access.list({ configuredOnly: true }).filter(model => `${model.provider}/${model.id} ${model.name}`.toLowerCase().includes(query))
-          .slice(0, Number(data.limit)).map(model => ({ provider: model.provider, id: model.id, name: model.name, selector: `${model.provider}/${model.id}` })) };
+          .slice(0, Number(data.limit)).map(model => ({ provider: model.provider, id: model.id, name: model.name, selector: `${model.provider}/${model.id}`, usd_per_million: listPrice(model) ?? null })) };
       }
       case "task.checkpoint": return this.checkpoint(data);
       case "task.fork": {
@@ -1458,7 +1464,7 @@ export class AgentSession {
         ...profile, spaces: Object.keys(profile.access).length > 0, images: model.input.includes("image"),
         displayChars: child.runtime!.displayChars, completion: true, resources: child.resourcePrompt,
         sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
-        session: !!child.session,
+        session: !!child.session, ...this.modelCards(model, profile.advisor),
       });
       const stream = costOwner?.meter(this.access.stream) ?? this.access.stream;
       const notice = branch?.messages.at(-1);

@@ -34,6 +34,11 @@ export const SUGGESTED_MODELS: Readonly<Record<(typeof PROVIDERS)[number]["id"],
 export const REQUESTED_THINKING_LEVEL = "max";
 export const EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
+/** Tarif du catalogue, en dollars par million de jetons. Absent s'il est nul ou inconnu : un prix de zéro ne dit rien de la force d'un modèle. */
+export function listPrice({ cost }: Model<Api>): { input: number; output: number } | undefined {
+  return cost.input > 0 && cost.output > 0 ? { input: cost.input, output: cost.output } : undefined;
+}
+
 /** Common policy for the principal, children and compaction-enabled agents. */
 export function thinkingPolicy(model: Model<Api>, requested: ModelThinkingLevel = REQUESTED_THINKING_LEVEL) {
   const effectiveThinkingLevel = clampThinkingLevel(model, requested);

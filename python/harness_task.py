@@ -259,7 +259,7 @@ For method details, use help(task.spawn)."""
         return RLMSpawnHandle(payload['rlm_child_id'], payload['name'], Path(payload['session_dir']), payload['model'], record(payload.get('routing')))
 
     async def models(self, query='', limit=8):
-        """Search configured models. Use model=m.selector at launch."""
+        """Search configured models. Use model=m.selector at launch. m.usd_per_million has input and output prices, or is None if unknown."""
         payload = await host_request('task.models', {'query': query, 'limit': limit})
         return record(payload['models'])
 
