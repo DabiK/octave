@@ -17,6 +17,14 @@ async function setup(t: { after(run: () => Promise<void>): void }, send: Send, o
   return { relay, post, path };
 }
 
+/** Attend une condition, et échoue au lieu de laisser la suite tourner sans fin. */
+async function until(check: () => boolean): Promise<void> {
+  for (const limit = Date.now() + 10_000; !check();) {
+    if (Date.now() > limit) assert.fail("La condition attendue n'est jamais venue");
+    await new Promise(next => setTimeout(next, 2));
+  }
+}
+
 test("le relais transmet la requête et le flux sans les modifier, et ne garde que des compteurs", async t => {
   const seen: unknown[] = [], stream = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"SECRET-OUTPUT\"}\n\n" + done(1000, 400, 50);
   const { relay, post } = await setup(t, async payload => { seen.push(payload); return reply(stream, { "x-codex-primary-used-percent": "12" }); });
@@ -41,7 +49,7 @@ test("le relais refuse un autre modèle, un outil hébergé, une autre route et 
 test("le relais s'arrête au plafond estimé, en comptant ce qui a déjà été dépensé", async t => {
   let sent = 0;
   // 470 000 jetons de sortie de Sol valent 4,70 $, soit un point.
-  const { relay, post } = await setup(t, async () => { sent++; return reply(done(0, 0, 470_000)); }, { capPoints: 10, spentPoints: 8.5 });
+  const { relay, post } = await setup(t, async () => { sent++; return reply(done(0, 0, 470_000)); }, { capPoints: 10, spentPoints: 8 });
   for (const expected of [200, 200, 429, 429]) assert.equal((await post(body()).then(async r => { await r.text(); return r; })).status, expected);
   assert.equal(sent, 2);
   assert.equal(relay.halted(), "cap");
@@ -118,12 +126,12 @@ test("le relais refuse tout outil hébergé, même rangé dans un espace de noms
 
 test("un appel en cours réserve sa part du plafond", async t => {
   const waiting: (() => void)[] = [];
-  const { relay, post } = await setup(t, () => new Promise(resolve => waiting.push(() => resolve(reply(done(1, 0, 1))))), { capPoints: 10, spentPoints: 9.9, model: "gpt-6.3-astra" });
+  const { relay, post } = await setup(t, () => new Promise(resolve => waiting.push(() => resolve(reply(done(1, 0, 1))))), { capPoints: 10, spentPoints: 9.7, model: "gpt-6.3-astra" });
   const first = post(body({ model: "gpt-6.3-astra" }));
-  while (!waiting.length) await new Promise(next => setImmediate(next));
+  await until(() => waiting.length > 0);
   let refused: number | undefined;
   const second = post(body({ model: "gpt-6.3-astra" })).then(response => { refused = response.status; });
-  while (refused === undefined && waiting.length < 2) await new Promise(next => setImmediate(next));
+  await until(() => refused !== undefined || waiting.length > 1);
   for (const send of waiting) send();
   await second;
   assert.equal(refused, 429);
@@ -150,7 +158,7 @@ test("le relais exige un flux, refuse le WebSocket et abandonne l'appel quand l'
   call.on("error", () => {});
   call.end(body());
   setTimeout(() => call.destroy(), 50);
-  while (relay.rows.length < 2) await new Promise(next => setTimeout(next, 5));
+  await until(() => relay.rows.length > 1);
   assert.equal(aborted, true);
   assert.equal(relay.rows[1]!.end, "client_closed");
 });
@@ -161,4 +169,37 @@ test("Astra est compté à son tarif et à son taux de quota", async t => {
   const { relay, post } = await setup(t, async () => reply(done(0, 0, 48_250)), { model: "gpt-6.3-astra" });
   await (await post(body({ model: "gpt-6.3-astra" }))).text();
   assert.equal(relay.spentPoints().toFixed(6), "1.000000");
+});
+
+test("un appel au prix du plus cher déjà vu ne fait pas dépasser le plafond, et une réserve est rendue à la fin de l'appel", async t => {
+  const dear = await setup(t, async () => reply(done(0, 0, 470_000)), { capPoints: 10, spentPoints: 8.5 });
+  for (const expected of [200, 429]) { const response = await dear.post(body()); await response.text(); assert.equal(response.status, expected); }
+  assert.equal(dear.relay.spentPoints(), 9.5);
+  const cheap = await setup(t, async () => reply(done(1, 0, 1)), { capPoints: 10, spentPoints: 9.7, model: "gpt-6.3-astra" });
+  for (let i = 0; i < 5; i++) { const response = await cheap.post(body({ model: "gpt-6.3-astra" })); await response.text(); assert.equal(response.status, 200); }
+});
+
+test("un outil qui part pendant un flux engorgé ne laisse pas l'appel ouvert", async t => {
+  const chunk = new Uint8Array(1_000_000).fill(32);
+  // Le flux ignore l'abandon : le relais doit s'arrêter de lui-même.
+  const { relay, path } = await setup(t, async () => new Response(new ReadableStream({ pull: controller => controller.enqueue(chunk) }), { headers: { "content-type": "text/event-stream" } }));
+  const call = request({ host: "127.0.0.1", port: relay.port, path: `${path}/responses`, method: "POST" });
+  call.on("error", () => {});
+  call.end(body());
+  const [response] = await once(call, "response");
+  response.on("error", () => {});
+  response.pause();
+  await new Promise(next => setTimeout(next, 50));
+  call.destroy();
+  await until(() => relay.rows.length > 0);
+  assert.equal(relay.rows[0]!.end, "client_closed");
+});
+
+test("le compteur du fournisseur s'ajoute aux points déjà dépensés", async t => {
+  let used = 17;
+  const { relay, post } = await setup(t, async () => reply(done(1, 0, 1), { "x-codex-primary-used-percent": String(used += 3) }), { capPoints: 10, spentPoints: 8 });
+  await (await post(body())).text();
+  assert.equal(relay.halted(), undefined);
+  await (await post(body())).text();
+  assert.equal(relay.halted(), "provider quota");
 });

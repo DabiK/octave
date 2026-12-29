@@ -144,11 +144,11 @@ export async function startRelay(options: {
     const forbidden = hostedTool(payload);
     if (forbidden) { refuse(403, `hosted_tool:${forbidden}`); return; }
     if (payload.stream !== true) { refuse(400, "stream_required"); return; }
-    if (!halt && points + reserved >= options.capPoints) halt = "cap";
+    const hold = Math.max(dearest, UNMETERED_USD[run.model]! / USD_PER_POINT[run.model]!);
+    if (!halt && points + reserved + hold > options.capPoints) halt = "cap";
     if (halt) { refuse(429, "bench_quota_cap"); return; }
     const effort = requestedEffort(payload), stripped = UNSUPPORTED_FIELDS.filter(field => field in payload);
     for (const field of stripped) delete payload[field];
-    const hold = Math.max(dearest, UNMETERED_USD[run.model]! / USD_PER_POINT[run.model]!);
     reserved += hold;
     const abort = new AbortController();
     res.once("close", () => abort.abort());
@@ -164,7 +164,8 @@ export async function startRelay(options: {
       res.writeHead(status, headers);
       if (upstream.body) for await (const chunk of upstream.body) {
         scan.push(chunk);
-        if (!res.write(chunk)) await Promise.race([once(res, "drain"), once(res, "close")]);
+        // L'abandon doit rompre l'attente : si l'outil est déjà parti, « drain » ne viendra plus.
+        if (!res.write(chunk)) await once(res, "drain", { signal: abort.signal });
       }
       scan.finish();
       res.end();
@@ -172,11 +173,12 @@ export async function startRelay(options: {
       scan.end ??= abort.signal.aborted ? "client_closed" : "relay_failure";
       if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" }).end('{"error":{"message":"Relay failure","type":"bench_relay"}}');
       else res.destroy();
+    } finally {
+      reserved -= hold;
     }
     const usd = scan.usage ? costOf(run.model, scan.usage) : status >= 400 ? 0 : UNMETERED_USD[run.model]!;
     const spent = usd / USD_PER_POINT[run.model]!;
     points += spent;
-    reserved -= hold;
     dearest = Math.max(dearest, spent);
     const used = Number(quota?.["x-codex-primary-used-percent"] ?? NaN);
     if (Number.isFinite(used)) {
