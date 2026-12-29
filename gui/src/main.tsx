@@ -144,6 +144,7 @@ const switchSession: OpenSession = async (link, replace, id, signal, remember) =
     }
     // La conversation d'un bot s'ouvre derrière son panneau : garder la vue que la personne y lit à cet instant.
     const here = replace ? parseRoute(location.pathname, location.search) : undefined;
+    if (here?.page === "bot") bots.opened(here.bot, route.sessionId);
     const address = here?.page === "bot" ? formatRoute(talkRoute(route.sessionId, here.panel)) : target.pathname + target.search;
     if (replace) history.replaceState(history.state, "", address);
     else history.pushState(null, "", address);

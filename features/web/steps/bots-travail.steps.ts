@@ -57,13 +57,18 @@ When("j'enregistre l'automatisation", async function (this: OctaveWorld) { await
 When("je coupe {texte}", async function (this: OctaveWorld, name: string) { await panel(this).switch(`${name} is on`).click(); });
 
 const secrets = new WeakMap<OctaveWorld, string>();
-const secretOf = async (world: OctaveWorld) => (await panel(world).secret.innerText()).match(/secret-essai-\d+/)![0];
+const secretOf = async (world: OctaveWorld) => (await panel(world).secret.innerText()).match(/Bearer ([\w-]{8,})/)![1]!;
 Then("le secret de {texte} est montré avec un exemple à copier", async function (this: OctaveWorld, name: string) {
   await expect(panel(this).secret).toContainText(`${name} is ready`);
   const secret = await secretOf(this);
   secrets.set(this, secret);
-  await expect(panel(this).secret).toContainText(`curl http://127.0.0.1:4517/hooks/`);
+  await expect(panel(this).secret).toContainText(/curl http:\/\/127\.0\.0\.1:\d+\/hooks\//);
   await expect(panel(this).secret).toContainText(`Authorization: Bearer ${secret}`);
+});
+When("un autre programme appelle cette adresse avec {texte}", async function (this: OctaveWorld, body: string) {
+  const address = (await panel(this).secret.innerText()).match(/http:\/\/127\.0\.0\.1:\d+\/hooks\/\w+/)![0];
+  const reply = await fetch(address, { method: "POST", headers: { Authorization: `Bearer ${secrets.get(this)!}` }, body });
+  expect(reply.status).toBe(202);
 });
 Then("le secret n'est plus nulle part dans la page", async function (this: OctaveWorld) {
   await expect(panel(this).secret).toHaveCount(0);

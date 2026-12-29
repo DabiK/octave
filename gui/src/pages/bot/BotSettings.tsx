@@ -43,7 +43,8 @@ export function BotSettings({ desk, defaults, onRemoved }: { desk: Desk; default
       <Row name="Time zone" sub="Its schedules follow this clock."><select class="pick" aria-label="Time zone" value={settings.timezone} disabled={busy} onChange={event => void save("zone", { timezone: event.currentTarget.value })}>
         {[...new Set([settings.timezone, ...timeZones()])].map(zone => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}</select></Row>
       <Refusal act={act} name="zone" />
-      <Row name={running ? "Running" : "Stopped"} sub={running ? "It wakes on its own for its goals and automations." : "Nothing wakes it. Its memory waits."}>
+      <Row name={bot.state === "error" ? "Not running" : running ? "Running" : "Stopped"} sub={bot.state === "error" ? bot.problem ?? "Octave does not know why." : running ? "It wakes on its own for its goals and automations." : "Nothing wakes it. Its memory waits."}>
+        {bot.state === "error" && <button type="button" class="btn" disabled={busy} onClick={() => void act.run("power", { action: "start", bot: bot.id })}>Restart</button>}
         <button type="button" class="btn" disabled={busy} onClick={() => void act.run("power", { action: running ? "stop" : "start", bot: bot.id })}>{running ? "Stop" : "Start"}</button></Row>
       <Refusal act={act} name="power" />
 

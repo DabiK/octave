@@ -149,7 +149,7 @@ Ouvrir un bot montre sa conversation, la même page que pour une session. À dro
 - **Activity.** Envois à approuver, notifications, puis ce qui est entré et sorti.
 - **Settings.** Nom, identité, dossier, modèle, fuseau, souvenirs rappelés, heures de consolidation, règle d’envoi, destinations, notifications et suppression.
 
-Le panneau garde sa dernière vue dans ce navigateur. Sous 812 pixels pour la conversation et le panneau, il prend toute la place ; dans une fenêtre sans barre latérale, le nom du bot ouvre la liste des autres. Un bot que son moteur quitte revient à son adresse, puis se rouvre seul : changer de modèle ne ferme donc pas le panneau. Un bot arrêté ou en panne attend un geste.
+Le panneau garde sa dernière vue dans ce navigateur. Sous 812 pixels pour la conversation et le panneau, il prend toute la place ; dans une fenêtre sans barre latérale, le nom du bot ouvre la liste des autres. Un bot que son moteur quitte revient à son adresse, puis se rouvre seul : changer de modèle ne ferme donc pas le panneau. Si son moteur tombe, la page dit pourquoi et attend que le service le relance. Un bot arrêté attend un geste ; ouvrir un bot en panne tente de le réveiller. Un bot sans accès à son modèle garde sa conversation lisible, et « Restart » dans ses réglages le relance une fois l’accès rétabli.
 
 Les adresses sont `/bots/new`, `/bots/{id}`, `/bots/{id}/{vue}` avant que la conversation soit ouverte, puis `/sessions/{id}/bot/{vue}`. Une adresse peut désigner un souvenir, un passage ou un objectif : `/sessions/{id}/bot/memory/{souvenir}`.
 

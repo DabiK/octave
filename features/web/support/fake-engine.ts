@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EngineHub } from "../../../src/engine/hub.ts";
+import type { EnginePeer } from "../../../src/engine/hub.ts";
 import { startEngineServer } from "../../../src/engine/server.ts";
 import { SessionLog } from "../../../src/session-log.ts";
 import type { EngineAccess } from "../../../gui/server/static.ts";
@@ -27,6 +28,7 @@ export class FakeEngine {
   private readonly emitters = new Map<string, (event: unknown) => void>();
   private readonly gates = new Map<string, { promise: Promise<void>; open(): void }>();
   private server?: { close(reason: string): Promise<void> };
+  private readonly peers = new Set<EnginePeer>();
   private cells = 0;
   private extra: Partial<FakeSession> = {};
 
@@ -48,6 +50,8 @@ export class FakeEngine {
   }
 
   async start(allowedOrigins: readonly string[]): Promise<EngineAccess> {
+    const attach = this.hub.attach.bind(this.hub);
+    this.hub.attach = (peer, ...rest) => { this.peers.add(peer); return attach(peer, ...rest); };
     const server = await startEngineServer(this.hub, this.log, { allowedOrigins });
     this.server = server;
     const { url, token } = JSON.parse(readFileSync(server.path, "utf8")) as EngineAccess;
@@ -122,6 +126,12 @@ export class FakeEngine {
       // Comme la session réelle : le tour se clôt dans le journal, et le message suivant en ouvre un nouveau.
       this.trace({ type: "turn_settled", agentId: "main", durationMs: Date.now() - started, resultStatus: null, reusable: true } as never);
     }
+  }
+
+  /** Le moteur tombe : la page perd sa connexion sans en recevoir la raison, et personne ne répond plus à cette adresse. */
+  async crash(): Promise<void> {
+    for (const peer of this.peers) peer.close(1011, "");
+    await this.server?.close("Panne du scénario.");
   }
 
   async close(): Promise<void> {
