@@ -107,6 +107,30 @@ Fonctionnalité: Premier lancement d'Octave
     Et le premier lancement dit avoir choisi « Anthropic: Claude Essai » chez OpenRouter
     Et le modèle « openrouter/anthropic/claude-essai » est réglé pour cette session et les suivantes
 
+  Scénario: chaque fournisseur montre son logo, les abonnements avant les clés
+    Étant donné un moteur dont aucun fournisseur n'est connecté
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je commence la configuration
+    Alors le premier lancement range les fournisseurs, chacun avec son logo :
+      | Sign in with a subscription you have | ChatGPT, GitHub Copilot                                |
+      | Or use an API key                    | Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral |
+    Quand j'ouvre le champ de clé de Claude depuis le premier lancement
+    Alors le premier lancement propose de créer une clé Claude sur « https://platform.claude.com/settings/keys »
+    # Toute la tuile s'ouvre, pas seulement son bouton.
+    Quand je clique sur le logo de Gemini depuis le premier lancement
+    Alors le champ de clé de Gemini a le focus
+
+  Scénario: GitHub Copilot se connecte avec un code à recopier chez GitHub
+    Étant donné un moteur dont aucun fournisseur n'est connecté
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je commence la configuration
+    Et je me connecte à GitHub Copilot depuis le premier lancement
+    Alors le premier lancement demande de recopier le code « ABCD-1234 » sur « https://auth.exemple.test/autoriser »
+    Quand l'autorisation de GitHub Copilot aboutit, mais que les réglages tardent
+    Alors le premier lancement attend encore GitHub Copilot, sans proposer de se reconnecter
+    Quand les réglages arrivent
+    Alors le premier lancement montre GitHub Copilot « Connected »
+
   Scénario: dans une fenêtre étroite, le champ garde la largeur d'une clé
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Et une fenêtre étroite comme un téléphone

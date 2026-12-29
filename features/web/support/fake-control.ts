@@ -23,8 +23,8 @@ const MODELS: Omit<EngineSettings["models"][number], "connected">[] = [
 ];
 /** Lien d'autorisation fictif, jamais ouvert par les scénarios. */
 export const AUTH_URL = "https://auth.exemple.test/autoriser";
-/** Point d'attente de la connexion à ChatGPT, ouvert par l'étape qui la fait aboutir. */
-export const AUTHORIZED = "autorisation ChatGPT";
+/** Point d'attente de la connexion à ChatGPT ou à GitHub Copilot, ouvert par l'étape qui la fait aboutir. */
+export const AUTHORIZED = "autorisation du fournisseur";
 
 export class FakeControl implements EngineControl {
   private readonly world: OctaveWorld;
@@ -150,7 +150,8 @@ export class FakeControl implements EngineControl {
   }
 
   async login(provider: string, interaction: AuthInteraction): Promise<void> {
-    interaction.notify({ state: "url", url: AUTH_URL });
+    // Comme GitHub : un code à recopier, sans retour du navigateur.
+    interaction.notify(provider === "github-copilot" ? { state: "code", url: AUTH_URL, code: "ABCD-1234" } : { state: "url", url: AUTH_URL });
     await this.world.engine.wait(AUTHORIZED);
     if (interaction.signal.aborted) throw new AgentRunError("Sign-in canceled.");
     this.connections[provider] = "oauth";

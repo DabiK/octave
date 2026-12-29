@@ -1,5 +1,6 @@
 // Page object des réglages : rubriques, état de chaque fournisseur, connexion et déconnexion.
 import type { Locator, Page } from "playwright";
+import { providerSections } from "./providers.ts";
 
 export class SettingsPage {
   readonly page: Page;
@@ -23,6 +24,15 @@ export class SettingsPage {
   providerState(name: string): Locator { return this.provider(name).getByRole("status"); }
 
   providerButton(name: string, button: string): Locator { return this.provider(name).getByRole("button", { name: button, exact: true }); }
+
+  sections(): Promise<string[][]> { return providerSections(this.page, ".settings-body"); }
+
+  /** Ouvre le champ de clé d'un fournisseur à ajouter, y colle `key` et la fait vérifier. */
+  async addKey(name: string, key: string): Promise<void> {
+    await this.providerButton(name, "Add a key").click();
+    await this.provider(name).getByLabel(`API key ${name}`, { exact: true }).fill(key);
+    await this.providerButton(name, "Verify").click();
+  }
 
   providerAlert(name: string): Locator { return this.provider(name).getByRole("alert"); }
 

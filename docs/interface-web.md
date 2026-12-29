@@ -162,7 +162,7 @@ Le suivi commence au premier appel annoté, après l’écriture du code. Dans u
 
 Quand aucun fournisseur n’est connecté, la page s’ouvre sur la bienvenue, puis trois étapes :
 
-1. **Connect** : connecter ChatGPT ou enregistrer la clé d’un autre fournisseur. La colonne de droite montre ce qu’un seul message peut déclencher.
+1. **Connect** : choisir un fournisseur parmi des tuiles à son logo. Les abonnements viennent d’abord (ChatGPT, GitHub Copilot), puis les clés d’API. Un clic sur une tuile à clé ouvre son champ, avec un lien vers la page où créer la clé. La colonne de droite montre ce qu’un seul message peut déclencher.
 2. **Model** : choisir le modèle et l’effort par défaut. Le moteur suggère un modèle par fournisseur connecté ; les autres suivent par numéro de version décroissant. La page indique aussi quel modèle sert aux workers, aux conseils et aux décisions typées.
 3. **Extras** : activer la recherche d’outils et choisir où tournent les workers. Cette étape n’apparaît que si le moteur propose l’un de ces réglages.
 
@@ -176,13 +176,17 @@ L’**introduction** explique le fonctionnement d’Octave en deux pages : la se
 
 **Settings → Setup** liste ce qu’Octave peut faire sur cette machine, ce qui est prêt et ce qui manque, avec l’action correspondante pour chaque capacité.
 
-La connexion dépend du fournisseur :
+**Settings → Providers** montre d’abord les fournisseurs connectés, avec leurs quotas et leur consommation, puis les autres sous **Add a provider**. La connexion dépend du fournisseur :
 
 - **ChatGPT** : une seule connexion, par l’abonnement. « Se connecter » demande au moteur de lancer la connexion par navigateur. La page affiche le lien d’autorisation à ouvrir, puis se met à jour seule quand la connexion aboutit. « Annuler » l’interrompt.
-- **OpenCode Go** : colle la clé puis « Vérifier ». Le moteur l’enregistre dans le dossier privé des réglages (`~/.harness` ou `HARNESS_AUTH_DIR`) et vérifie l’accès. La clé ne revient jamais vers la page et n’entre pas dans le journal.
+- **OpenCode Go** : « Add a key », colle la clé, puis « Verify ». Le moteur l’enregistre dans le dossier privé des réglages (`~/.harness` ou `HARNESS_AUTH_DIR`) et vérifie l’accès. La clé ne revient jamais vers la page et n’entre pas dans le journal.
 - **Claude** : même geste, avec une clé d’API de la Claude Console. Elle doit être limitée à un espace de travail : une clé valable pour toute l’organisation est refusée. L’usage est facturé à part d’un abonnement Claude, qui ne donne pas accès à Octave. Le modèle proposé est Opus 5.6. Si votre organisation a un accord « zéro conservation des données » qui ne le couvre pas, Anthropic refuse chaque message et la page affiche `request rejected (400)` : choisissez Opus 5.5, au besoin en dépliant la liste des modèles.
 - **OpenRouter** : une seule clé pour les modèles de nombreuses marques. L’identifiant garde la marque : `openrouter/anthropic/claude-opus-5.6`. Les variantes `:batch`, que sert l’API par lots d’OpenRouter, ne sont pas proposées. Ses modèles de décision servent à `decide` quand la cellule en nomme un (`model='openrouter/typesafe/jev-1.14'`).
 - **Gemini**, **Grok** et **Mistral** : une clé de Google AI Studio, de la console xAI ou de la console Mistral. Un abonnement Gemini, Grok ou X ne donne pas accès à Octave.
+- **GitHub Copilot** : « Sign in » affiche un code à recopier sur la page de GitHub, puis la page se met à jour seule. Seuls les modèles ouverts à votre compte sont proposés. Les appels comptent dans les quotas de l’abonnement Copilot. Trois points à connaître :
+  - Pi active à la connexion les modèles Copilot que votre compte n’a encore ni acceptés ni refusés. Ce réglage reste sur votre compte GitHub.
+  - Pi se présente à GitHub comme l’extension Copilot Chat de VS Code. La documentation de GitHub ne cite pas Octave parmi les outils pris en charge : vérifiez que cet usage convient à votre compte ou à votre organisation.
+  - Seul github.com est pris en charge, pas GitHub Enterprise avec son propre domaine.
 - **Clé d’environnement** : un fournisseur servi par une variable de [`.env.example`](../.env.example), comme `ANTHROPIC_API_KEY` ou `OPENROUTER_API_KEY`, apparaît comme « Clé lue dans l’environnement ». Elle se change dans `.env.local`, pas dans la page. Une session déjà utilisée garde l’ancienne : [créez-en une nouvelle](app-bureau.md#rouvrir).
 
 Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la page affiche la raison donnée par le moteur. Si un autre fournisseur est connecté, elle propose d’en utiliser le modèle pour cette session. Quand un fournisseur connecté refuse sa clé ou sa connexion, elle ne propose aucun autre de ses modèles et mène à ses réglages. Le modèle par défaut vaut pour les prochaines sessions de tous les projets ; `PI_MODEL` et la reprise d’une session passent avant lui.

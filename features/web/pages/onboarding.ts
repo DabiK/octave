@@ -1,5 +1,6 @@
 // Page object du premier lancement : bienvenue, connexion d'un fournisseur, modèle par défaut, options facultatives.
 import type { Locator, Page } from "playwright";
+import { providerSections } from "./providers.ts";
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -38,6 +39,21 @@ export class OnboardingPage {
   connectButton(name: string): Locator { return this.provider(name).getByRole("button", { name: "Sign in", exact: true }); }
 
   authorizationLink(name: string): Locator { return this.provider(name).getByRole("link", { name: "open the sign-in page", exact: true }); }
+
+  /** Code à recopier chez le fournisseur, et lien de la page où le saisir. */
+  deviceCode(name: string): Locator { return this.provider(name).getByRole("code"); }
+  signInPage(name: string): Locator { return this.provider(name).getByRole("link", { name: "the sign-in page", exact: true }); }
+
+  sections(): Promise<string[][]> { return providerSections(this.page, ".wizard-body"); }
+  /** Clique là où se trouve le logo, comme une personne : c'est la tuile qui reçoit le clic. */
+  async clickLogo(name: string): Promise<void> {
+    const box = await this.provider(name).locator(".provider-logo").boundingBox();
+    if (!box) throw new Error(`Logo de ${name} introuvable.`);
+    await this.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+
+  /** Lien vers la page du fournisseur où créer une clé, à côté du champ ouvert. */
+  createKey(name: string): Locator { return this.provider(name).getByRole("link", { name: "Create a key", exact: true }); }
 
   keyField(name: string): Locator { return this.provider(name).getByLabel(`API key ${name}`, { exact: true }); }
 

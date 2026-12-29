@@ -1,6 +1,7 @@
 // Étapes des réglages et du choix du modèle dans la zone de saisie (features/web/reglages.feature).
 // Le moteur publie de faux réglages (support/fake-control.ts) ; tout se vérifie dans la page.
 import { Given, Then, When } from "@cucumber/cucumber";
+import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { ComposerSettings } from "../pages/composer-settings.ts";
 import { SettingsPage } from "../pages/settings.ts";
@@ -38,16 +39,38 @@ When("j'ouvre les réglages des fournisseurs", async function (this: OctaveWorld
   await expect(settings(this).title).toBeVisible();
 });
 
-When(/^je clique sur « ([^»]*) » pour (ChatGPT|OpenCode Go) dans les réglages$/, async function (this: OctaveWorld, button: string, provider: string) {
+When(/^je clique sur « ([^»]*) » pour (ChatGPT|OpenCode Go|GitHub Copilot) dans les réglages$/, async function (this: OctaveWorld, button: string, provider: string) {
   await settings(this).providerButton(provider, button).click();
 });
 
-Then(/^les réglages refusent pour (ChatGPT|OpenCode Go) : « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, reason: string) {
+Then(/^les réglages refusent pour (ChatGPT|OpenCode Go|GitHub Copilot) : « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, reason: string) {
   await expect(settings(this).providerAlert(provider)).toHaveText(reason);
 });
 
-Then(/^les réglages montrent (ChatGPT|OpenCode Go) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
+Then(/^les réglages montrent (ChatGPT|OpenCode Go|GitHub Copilot) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
   await expect(settings(this).providerState(provider)).toHaveText(state);
+});
+
+Then("les réglages rangent les fournisseurs, chacun avec son logo :", async function (this: OctaveWorld, table: DataTable) {
+  await expect.poll(() => settings(this).sections()).toEqual(table.raw());
+});
+
+When("j'ajoute la clé de OpenCode Go dans les réglages", async function (this: OctaveWorld) {
+  await settings(this).addKey("OpenCode Go", "cle-go-d-essai-0123");
+});
+
+Then(/^le bouton « ([^»]*) » de (OpenCode Go|GitHub Copilot) a le focus dans les réglages$/, async function (this: OctaveWorld, name: string, provider: string) {
+  await expect(settings(this).providerButton(provider, name)).toBeFocused();
+});
+
+// `moveBefore` garde le focus d'un élément déplacé ; tous les navigateurs ne l'ont pas.
+Given("un navigateur qui retire le focus à un élément déplacé", function (this: OctaveWorld) {
+  this.beforeOpen = async page => { await page.addInitScript(() => { delete (Element.prototype as { moveBefore?: unknown }).moveBefore; }); };
+});
+
+Then("la raison du refus pour GitHub Copilot ne relance pas la connexion", async function (this: OctaveWorld) {
+  // Un essai de clic échoue si un autre élément, ici le bouton étendu à la tuile, le recevrait.
+  await settings(this).providerAlert("GitHub Copilot").click({ trial: true });
 });
 
 When("j'ouvre les réglages du modèle", async function (this: OctaveWorld) {

@@ -586,6 +586,8 @@ function apply(state: AppState, frame: Frame): void {
     case "closing": state.btw = undefined; if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;
     case "settings": {
       state.settings = frame.settings;
+      // Ces réglages montrent la connexion aboutie : son étape ne doit pas revenir après une déconnexion.
+      for (const [provider, step] of Object.entries(state.auth)) if (step.state === "done") delete state.auth[provider];
       if (state.session) { state.session.model = frame.settings.model; state.session.effort = frame.settings.effectiveEffort; }
       agent(state, "main").model = frame.settings.model;
       break;
