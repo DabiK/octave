@@ -29,7 +29,8 @@ export interface ProviderQuota { source: "usage-endpoint"; at: string; windows: 
 export interface LimitHeader { name: string; value: string }
 export interface ProviderLimits { at: string; status: number; windows: QuotaWindow[]; other: LimitHeader[] }
 export interface ModelConsumption { model: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number }
-export interface ProviderUsage { providers: { id: string; limits?: ProviderLimits; quota?: ProviderQuota; models: ModelConsumption[] }[] }
+export type PlanLimit = "plan-or-app" | "workspace";
+export interface ProviderUsage { providers: { id: string; planLimit?: PlanLimit; limits?: ProviderLimits; quota?: ProviderQuota; models: ModelConsumption[] }[] }
 
 /** Bornes des en-têtes de limite non reconnus : nombre, longueur du nom, longueur de la valeur. */
 export const OTHER_HEADERS = 16, OTHER_NAME_CHARS = 64, OTHER_VALUE_CHARS = 80;
@@ -126,7 +127,24 @@ const COUNTS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 
 /** Mémoire de l'analytique, par fournisseur. Aucune méthode ne lève : elle est appelée sur le chemin des appels au modèle. */
 export class ProviderUsageMeter {
-  private readonly providers = new Map<string, { limits?: ProviderLimits; models: Map<string, ModelConsumption> }>();
+  private readonly providers = new Map<string, { planLimit?: PlanLimit; limits?: ProviderLimits; models: Map<string, ModelConsumption> }>();
+
+  private readonly versions = new Map<string, number>();
+
+  private readonly chatGPTAccount?: () => string;
+  private lastAccount?: string;
+
+  constructor(chatGPTAccount?: () => string) { this.chatGPTAccount = chatGPTAccount; }
+
+  // Une autre session peut remplacer la connexion sans passer par le login de ce moteur.
+  generation(provider: string): number {
+    if (provider === "openai" && this.chatGPTAccount) {
+      const current = this.chatGPTAccount();
+      if (this.lastAccount !== undefined && this.lastAccount !== current) this.resetLimits(provider);
+      this.lastAccount = current;
+    }
+    return this.versions.get(provider) ?? 0;
+  }
 
   private entry(provider: string) {
     let entry = this.providers.get(provider);
@@ -159,8 +177,18 @@ export class ProviderUsageMeter {
 
   /** A new account must not inherit limits reported by the previous one. */
   resetLimits(provider: string) {
+    this.versions.set(provider, (this.versions.get(provider) ?? 0) + 1);
     const entry = this.providers.get(provider);
-    if (entry) delete entry.limits;
+    if (entry) { delete entry.limits; delete entry.planLimit; }
+  }
+
+  /** Un refus peut arriver en fin de flux, même après un HTTP 200. Ne jamais retenir le message ni déduire la fenêtre épuisée. */
+  chatGPTResult(stop: string, error?: string): void {
+    const entry = this.entry("openai");
+    if (stop === "error") {
+      if (error?.includes("subscription_sharing_usage_limit_exceeded")) entry.planLimit = "plan-or-app";
+      else if (error?.includes("subscription_sharing_workplace_individual_usage_limit_exceeded")) entry.planLimit = "workspace";
+    } else if (stop === "stop" || stop === "length" || stop === "toolUse") delete entry.planLimit;
   }
 
   /** Compte un appel terminé. Comme Pi : `input` exclut le cache. Un compteur absent ou illisible n'ajoute rien. */
@@ -174,7 +202,9 @@ export class ProviderUsageMeter {
   }
 
   snapshot(): ProviderUsage {
-    return { providers: [...this.providers].map(([id, entry]) => ({ id, ...(entry.limits ? { limits: structuredClone(entry.limits) } : {}),
+    if (this.providers.has("openai")) this.generation("openai");
+    return { providers: [...this.providers].map(([id, entry]) => ({ id, ...(entry.planLimit ? { planLimit: entry.planLimit } : {}),
+      ...(entry.limits ? { limits: structuredClone(entry.limits) } : {}),
       models: [...entry.models.values()].map(model => ({ ...model })) })) };
   }
 }
@@ -185,12 +215,17 @@ export class ProviderUsageMeter {
  */
 export function meterStream(stream: StreamFn, meter: ProviderUsageMeter): StreamFn {
   return (model, context, options) => {
+    const generation = meter.generation(model.provider);
+    const current = () => generation === meter.generation(model.provider);
     const own = options?.onResponse;
     const events = stream(model, context, { ...options, async onResponse(response, requested) {
-      try { meter.response(model.provider, response.status, response.headers); } catch { /* Voir `response`. */ }
+      try { if (current()) meter.response(model.provider, response.status, response.headers); } catch { /* Voir `response`. */ }
       await own?.(response, requested);
     } });
-    void Promise.resolve(events).then(started => started.result()).then(message => meter.consumed(model.provider, model.id, message.usage)).catch(() => {});
+    void Promise.resolve(events).then(started => started.result()).then(message => {
+      meter.consumed(model.provider, model.id, message.usage);
+      if (model.provider === "openai" && current()) meter.chatGPTResult(message.stopReason, message.errorMessage);
+    }).catch(() => {});
     return events;
   };
 }

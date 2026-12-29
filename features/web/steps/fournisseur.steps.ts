@@ -53,6 +53,19 @@ Then("le panneau du fournisseur dit {texte}", async function (this: OctaveWorld,
   await expect(panel(this).text(text)).toBeVisible();
 });
 
+When("une autre session change le compte ChatGPT et que {int} secondes passent", async function (this: OctaveWorld, seconds: number) {
+  await panel(this).elapse(2);
+  announceLimits(this, "openai", 0, []);
+  await panel(this).elapse(seconds);
+});
+
+Then("le panneau du fournisseur propose de gérer les quotas dans ChatGPT", async function (this: OctaveWorld) {
+  const link = panel(this).manageUsage;
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute("href", "https://chatgpt.com/settings/usage");
+  await expect(link).toHaveAttribute("target", "_blank");
+});
+
 Then("le panneau du fournisseur montre ces fenêtres :", async function (this: OctaveWorld, table: DataTable) {
   const rows = table.hashes() as { fenêtre: string; détail: string }[];
   await expect(panel(this).windowLabels).toHaveText(rows.map(row => row.fenêtre));

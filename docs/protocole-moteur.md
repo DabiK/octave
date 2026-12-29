@@ -180,6 +180,7 @@ La commande `set_worker_filter` transporte `id`, la liste `allow` ou `null`, le 
 
 `usage.providers` a une entrée par fournisseur dont le moteur a reçu une réponse ou terminé un appel depuis son lancement : `id`, `models` et, si une réponse portait des en-têtes de limite, `limits`.
 
+- `planLimit` (facultatif, `openai`) : `plan-or-app` ou `workspace` après un refus explicite du plan ChatGPT ou de l’espace de travail, même en fin de flux. Le prochain appel réussi ou le changement de connexion l’efface. Aucun message d’erreur, pourcentage ni délai n’est déduit de ce signal.
 - `limits` : `at` (heure de la réponse), `status` (son statut HTTP, refus compris), `windows` et `other`. Une fenêtre en pourcentage omise lors d’une mise à jour partielle conserve sa propre date dans `observedAt`. Une réponse sans fenêtre reconnue garde les fenêtres précédentes, leur `at` et leur `status`, et ne remplace que `other`.
 - `windows` : une entrée par fenêtre reconnue, avec `id`, `label`, `unit` (`requests`, `tokens` ou `percent`) et, seulement s’ils sont annoncés et lisibles, `limit`, `remaining`, `usedPercent`, `windowMinutes`, `resetsAt` (heure ISO). Deux familles sont reconnues :
   - `x-ratelimit-limit-*`, `x-ratelimit-remaining-*`, `x-ratelimit-reset-*` pour `requests`, `tokens` et `project-tokens` ([limites de débit d’OpenAI](https://developers.openai.com/api/docs/guides/rate-limits)). Le délai de remise à zéro (`1s`, `6m0s`) est ajouté à l’heure de la réponse.
