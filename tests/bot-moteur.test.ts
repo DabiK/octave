@@ -330,6 +330,14 @@ test("l'agent sait quels textes d'un objectif viennent de l'extérieur, et une r
   assert.throws(() => call("bot.memory.forget", { id: known.id }), /Only the owner/);
 });
 
+test("la consigne fait noter avant de répondre, et dire ce qui n'est pas gardé", limit, t => {
+  // Vus avec de vrais modèles : « noté » pour un code d'accès jamais gardé, et « ok » sans aucun appel à la mémoire.
+  const text = alone(t).runtime.instructions();
+  assert.match(text, /asks you to remember something, call memory\.note before you answer, even if they want a one-word reply/);
+  assert.match(text, /Never say something is noted unless memory\.note returned it in this turn/);
+  assert.match(text, /Never note secrets, such as [^.]*access codes: if asked to, say plainly that you did not keep it/);
+});
+
 test("un moteur démarre pendant que le service écrit, et rattrape sa place ensuite", limit, t => {
   const { directory, root, store, locked } = alone(t);
   store.insert("exchanges", { at: store.iso(), origin: "owner", label: "Conversation", request: "Coupé", status: "open" });

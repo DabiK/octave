@@ -79,6 +79,7 @@ Ce qui protège la mémoire dans la durée :
 - Un échange que le modèle ne sait pas lire est isolé, puis réessayé seul. Après trois nuits, il est laissé et la personne est prévenue. Un fait illisible est isolé de la même façon. Les passages suivants s'en passent, jusqu'à ce qu'il soit corrigé ou que le modèle change.
 - La nuit ne refait pas un passage annulé. Si la personne le relance, tout ce qu'il avait lu redevient à lire, même si cette relance s'arrête en route.
 - Une question témoin distingue ce texte refusé d'un modèle en panne. En cas de panne, rien n'est laissé : la nuit garde ce qui est déjà lu et la suivante reprend juste après.
+- Le bot note avant de répondre quand on lui demande de retenir quelque chose, et le passage de nuit rattrape ce qu'il a manqué. Un mot de passe, une clé ou un code d'accès n'est jamais gardé : le bot le dit.
 - Un passage ne retire jamais plus d'un cinquième des faits (ou dix, si la mémoire est petite).
 - Un fait modifié pendant l'appel du modèle n'est pas écrasé.
 - Un passage coupé est annulé au démarrage suivant.
