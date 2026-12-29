@@ -8,12 +8,54 @@ Fonctionnalité: Sessions dans la barre latérale
   reprendre. Reprendre une session continue sa conversation : la page montre le fil des sessions reprises
   au-dessus du sien, et la barre latérale n'en garde qu'une ligne.
 
+  Scénario: régler le tri et l’affichage depuis le titre ou le bouton des sessions
+    Étant donné la session de la page « Projet en cours »
+    Et ces sessions connues du lanceur :
+      | session | dossier            | début      |
+      | Zeste   | dossier de la page | 2026-12-10 |
+      | Abricot | carnet             | 2026-12-09 |
+      | Citron  | dossier de la page | 2026-12-08 |
+    Et l'interface ouverte sur la session
+    Alors les filtres des sessions ne prennent pas de place sous le titre
+    Quand je choisis « Collapse all » par clic droit sur le titre des sessions
+    Alors la liste des sessions ne montre plus aucune session
+    Quand je choisis « Expand all » dans les options des sessions
+    Alors la liste des sessions ne montre que « Zeste, Citron, Projet en cours, Abricot »
+    Quand je choisis « Group by folder » dans les options des sessions
+    Alors la liste des sessions ne montre que « Zeste, Abricot, Citron, Projet en cours »
+    Quand je choisis « Title A–Z » par clic droit sur le titre des sessions
+    Alors la liste des sessions ne montre que « Abricot, Citron, Projet en cours, Zeste »
+    Quand je choisis « Group by folder » dans les options des sessions
+    Alors la liste des sessions ne montre que « Citron, Projet en cours, Zeste, Abricot »
+
+  Scénario: garder le nom en cours de saisie en changeant de regroupement
+    Étant donné la session de la page « Projet en cours »
+    Et l'interface ouverte sur la session
+    Quand je saisis « Brouillon » comme nom de la session « Projet en cours » sans valider
+    Et je choisis « Group by folder » dans les options des sessions
+    Alors le nom de session en cours de saisie est « Brouillon »
+    Quand je valide le nom de la session de la page sans réponse immédiate du lanceur
+    Et je choisis « Group by folder » dans les options des sessions
+    Alors le champ du nom reste désactivé pendant l’enregistrement
+    Quand le lanceur confirme le renommage de la session de la page
+    Alors la liste des sessions ne montre que « Brouillon »
+
+  Scénario: le retour aux dossiers garde visible la session en cours de renommage
+    Étant donné la session de la page « Projet en cours »
+    Et une session passée « Notes » du dossier « carnet », qui a répondu « Noté. »
+    Et l'interface ouverte sur la session
+    Quand je choisis « Group by folder » dans les options des sessions
+    Et je saisis « Brouillon » comme nom de la session « Notes » sans valider
+    Et je choisis « Group by folder » dans les options des sessions
+    Alors le nom de session en cours de saisie est « Brouillon »
+
   Scénario: archiver un seul fil par clic droit puis le restaurer au clavier
     Étant donné la session de la page « Projet en cours »
     Et une session passée « Notes de réunion » du dossier « dossier de la page », qui a répondu « Notes prises. »
     Et l'interface ouverte sur la session
     Quand je choisis « Archive » sur la session « Notes de réunion » par un clic droit
     Alors la liste des sessions ne montre que « Projet en cours »
+    Et le clavier revient au bouton de recherche des sessions
     Quand j'affiche les sessions archivées dans la barre latérale
     Alors la liste des sessions ne montre que « Notes de réunion »
     Quand je choisis « Restore » sur la session « Notes de réunion » par le menu clavier

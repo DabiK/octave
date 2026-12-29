@@ -1,16 +1,27 @@
 import type { ComponentChildren } from "preact";
+import { Check } from "../content/icons.tsx";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 export interface SessionMenuItem {
   label: string;
-  icon: ComponentChildren;
+  icon?: ComponentChildren;
+  role?: "menuitemradio" | "menuitemcheckbox";
+  checked?: boolean;
   danger?: boolean;
   separated?: boolean;
   run(): void;
 }
 
-export function SessionMenu({ id, title, anchor, x, y, items, onClose }: {
-  id: string; title: string; anchor: HTMLElement; x: number; y: number; items: SessionMenuItem[]; onClose(returnFocus?: boolean): void;
+export function MenuItem({ label, icon, danger, separated, role, checked, run }: SessionMenuItem) {
+  return <div role="none" class={separated ? "nav-menu-section" : undefined}>
+    <button class={`nav-menu-item${danger ? " danger" : ""}`} type="button" role={role ?? "menuitem"} aria-checked={checked} tabIndex={-1} onClick={run}>
+      {icon}{label}{checked && <Check size={15} />}
+    </button>
+  </div>;
+}
+
+export function SessionMenu({ id, title, anchor, x, y, children, onClose }: {
+  id: string; title: string; anchor: HTMLElement; x: number; y: number; children: ComponentChildren; onClose(returnFocus?: boolean): void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -38,7 +49,7 @@ export function SessionMenu({ id, title, anchor, x, y, items, onClose }: {
     };
   }, [anchor, x, y]);
 
-  return <div ref={menu} id={id} role="menu" aria-label={`Actions for ${title}`} class="nav-session-menu" onKeyDown={event => {
+  return <div ref={menu} id={id} role="menu" aria-label={title} class="nav-session-menu" onContextMenu={event => event.preventDefault()} onKeyDown={event => {
     const { key } = event;
     if (key === "Tab") { onClose(true); return; }
     if (key === "Escape") {
@@ -55,8 +66,6 @@ export function SessionMenu({ id, title, anchor, x, y, items, onClose }: {
       : (current + (key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
     buttons[next]?.focus();
   }}>
-    {items.map(({ label, icon, danger, separated, run }) => <div key={label} role="none" class={separated ? "nav-menu-section" : undefined}>
-      <button class={`nav-menu-item${danger ? " danger" : ""}`} type="button" role="menuitem" tabIndex={-1} onClick={run}>{icon}{label}</button>
-    </div>)}
+    {children}
   </div>;
 }

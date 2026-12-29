@@ -10,6 +10,7 @@ function Icon({ size = 14, children }: { size?: number; children: ComponentChild
 export const ChevronRight = () => <Icon><path d="M9 6l6 6-6 6" /></Icon>;
 export const ChevronDown = () => <Icon><path d="M6 9l6 6 6-6" /></Icon>;
 export const Plus = () => <Icon size={16}><path d="M12 5v14M5 12h14" /></Icon>;
+export const Sliders = () => <Icon size={16}><path d="M3 7h4m4 0h10M3 17h10m4 0h4" /><circle cx="9" cy="7" r="2" /><circle cx="15" cy="17" r="2" /></Icon>;
 export const More = () => <Icon><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></Icon>;
 export const ArchiveBox = () => <Icon><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v11h14V8m-9 4h4" /></Icon>;
 export const ListChecks = () => <Icon><path d="m3 6 2 2 3-4m-5 13 2 2 3-4M11 7h10m-10 10h10" /></Icon>;
