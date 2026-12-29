@@ -1,0 +1,143 @@
+// Étapes des objectifs, des automatisations, de l'activité et des réglages d'un bot.
+import { Given, Then, When } from "@cucumber/cucumber";
+import { expect } from "playwright/test";
+import { homeLauncher } from "../support/home-launcher.ts";
+import { fakeBots } from "../support/fake-bots.ts";
+import type { OctaveWorld } from "../support/world.ts";
+import { bots, panel } from "./bots.steps.ts";
+
+// ---------------------------------------------------------------- Objectifs et cartes
+
+When("je choisis {texte} sur {texte}", async function (this: OctaveWorld, button: string, name: string) { await panel(this).cardButton(name, button).click(); });
+When("j'ouvre {texte} dans le panneau", async function (this: OctaveWorld, name: string) { await panel(this).openCard(name); });
+Then("{texte} montre {texte}", async function (this: OctaveWorld, name: string, text: string) { await expect(panel(this).card(name)).toContainText(text); });
+Then("{texte} propose maintenant {texte}", async function (this: OctaveWorld, name: string, button: string) { await expect(panel(this).cardButton(name, button)).toBeVisible(); });
+Then("{texte} a disparu du panneau", async function (this: OctaveWorld, name: string) { await expect(panel(this).card(name)).toHaveCount(0); });
+When("je crée l'objectif {texte} fini quand {texte}", async function (this: OctaveWorld, title: string, doneWhen: string) {
+  await panel(this).button("New goal").click();
+  const form = panel(this).form("New goal");
+  await form.getByLabel("Goal", { exact: true }).fill(title);
+  await form.getByLabel("It is done when", { exact: true }).fill(doneWhen);
+  await form.getByRole("button", { name: "Create goal" }).click();
+});
+When("je change son critère de fin en {texte}", async function (this: OctaveWorld, doneWhen: string) {
+  await panel(this).button("Edit").click();
+  const form = panel(this).form("Edit this goal");
+  await form.getByLabel("It is done when", { exact: true }).fill(doneWhen);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+});
+
+// ---------------------------------------------------------------- Automatisations
+
+const sheet = (world: OctaveWorld) => panel(world).root.getByRole("form", { name: /automation$/ });
+When("je prépare une automatisation {texte} qui dit {texte}", async function (this: OctaveWorld, name: string, instruction: string) {
+  await panel(this).button("New automation").click();
+  await sheet(this).getByLabel("Name", { exact: true }).fill(name);
+  await sheet(this).getByLabel(/^What should/).fill(instruction);
+});
+When("je la règle chaque {texte} à {texte}", async function (this: OctaveWorld, rhythm: string, time: string) {
+  await sheet(this).getByRole("combobox", { name: "Rhythm" }).selectOption({ label: rhythm });
+  await sheet(this).getByLabel("Time", { exact: true }).fill(time);
+});
+When("j'écris l'expression cron {texte}", async function (this: OctaveWorld, expression: string) {
+  await sheet(this).getByRole("button", { name: "Write a cron expression" }).click();
+  await sheet(this).getByLabel("Cron expression").fill(expression);
+});
+When("je change l'expression cron en {texte}", async function (this: OctaveWorld, expression: string) { await sheet(this).getByLabel("Cron expression").fill(expression); });
+When("je la règle une seule fois, le {texte} à {texte}", async function (this: OctaveWorld, date: string, time: string) {
+  await sheet(this).getByRole("button", { name: "Once", exact: true }).click();
+  await sheet(this).getByLabel("Date", { exact: true }).fill(date);
+  await sheet(this).getByLabel("Time", { exact: true }).fill(time);
+});
+When("je change sa date pour le {texte}", async function (this: OctaveWorld, date: string) { await sheet(this).getByLabel("Date", { exact: true }).fill(date); });
+When("je la règle pour quand un autre programme l'appelle", async function (this: OctaveWorld) { await sheet(this).getByRole("button", { name: "When called", exact: true }).click(); });
+const save = (world: OctaveWorld) => sheet(world).getByRole("button", { name: /^(Create|Save)$/ });
+Then("l'automatisation ne peut pas être enregistrée", async function (this: OctaveWorld) { await expect(save(this)).toBeDisabled(); });
+When("j'enregistre l'automatisation", async function (this: OctaveWorld) { await save(this).click(); });
+When("je coupe {texte}", async function (this: OctaveWorld, name: string) { await panel(this).switch(`${name} is on`).click(); });
+
+const secrets = new WeakMap<OctaveWorld, string>();
+const secretOf = async (world: OctaveWorld) => (await panel(world).secret.innerText()).match(/secret-essai-\d+/)![0];
+Then("le secret de {texte} est montré avec un exemple à copier", async function (this: OctaveWorld, name: string) {
+  await expect(panel(this).secret).toContainText(`${name} is ready`);
+  const secret = await secretOf(this);
+  secrets.set(this, secret);
+  await expect(panel(this).secret).toContainText(`curl http://127.0.0.1:4517/hooks/`);
+  await expect(panel(this).secret).toContainText(`Authorization: Bearer ${secret}`);
+});
+Then("le secret n'est plus nulle part dans la page", async function (this: OctaveWorld) {
+  await expect(panel(this).secret).toHaveCount(0);
+  const secret = secrets.get(this)!;
+  expect(await this.app.page.content()).not.toContain(secret);
+  expect(await this.app.page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state]))).not.toContain(secret);
+});
+When("je demande un nouveau secret pour {texte}", async function (this: OctaveWorld, name: string) {
+  await panel(this).cardButton(name, "New secret").click();
+  await panel(this).confirm("Make a new secret");
+});
+Then("un autre secret est montré", async function (this: OctaveWorld) {
+  await expect(panel(this).secret).toBeVisible();
+  expect(await secretOf(this)).not.toBe(secrets.get(this));
+});
+
+// ---------------------------------------------------------------- Activité
+
+When("j'ouvre la notification {texte}", async function (this: OctaveWorld, title: string) { await panel(this).notice(title).getByRole("button", { name: /^Open/ }).click(); });
+Then("la ligne {texte} du trafic dit {texte}", async function (this: OctaveWorld, text: string, status: string) { await expect(panel(this).flow(text)).toContainText(status); });
+
+Given("une fenêtre qui n'est pas regardée, avec les notifications du système permises", function (this: OctaveWorld) {
+  const previous = this.beforeOpen;
+  this.beforeOpen = async page => {
+    await previous?.(page);
+    // Le système n'affiche rien ici : la page reçoit une classe Notification qui retient ce qu'on lui demande.
+    await page.addInitScript(() => {
+      const shown: { title: string; onclick?: () => void; close(): void }[] = [];
+      class Shown { static permission = "granted"; static requestPermission = async () => "granted"; title: string; onclick?: () => void; constructor(title: string) { this.title = title; shown.push(this); } close() {} }
+      Object.assign(globalThis, { Notification: Shown, notificationsShown: shown });
+      Document.prototype.hasFocus = () => false;
+    });
+  };
+});
+When("le bot {texte} annonce {texte}", function (this: OctaveWorld, name: string, title: string) {
+  fakeBots(this).notify(name, { kind: "goal", title, text: "Quitter l’API v2 du prestataire de paiement.", target: { view: "goals", id: "v3" } });
+});
+type Shown = { notificationsShown: { title: string; onclick?: () => void }[] };
+Then("le système affiche la notification {texte}", async function (this: OctaveWorld, title: string) {
+  await expect.poll(() => this.app.page.evaluate(() => (globalThis as unknown as Shown).notificationsShown.map(item => item.title))).toEqual([title]);
+});
+When("j'ouvre la notification du système", async function (this: OctaveWorld) { await this.app.page.evaluate(() => { (globalThis as unknown as Shown).notificationsShown[0]!.onclick?.(); }); });
+
+// ---------------------------------------------------------------- Réglages
+
+Given("l'app dont la fenêtre de choix rend le dossier {texte}", function (this: OctaveWorld, folder: string) { const launcher = homeLauncher(this); launcher.picked = launcher.path(folder); });
+When("j'écris {texte} dans le réglage {texte} et j'enregistre", async function (this: OctaveWorld, value: string, label: string) {
+  await panel(this).field(label).fill(value);
+  await panel(this).button("Save").click();
+  await expect(panel(this).button("Save")).toHaveCount(0);
+});
+When("je règle {texte} sur {texte}", async function (this: OctaveWorld, label: string, value: string) { await panel(this).set(label, value); });
+Then("le réglage {texte} vaut {texte}", async function (this: OctaveWorld, label: string, value: string) { await expect(panel(this).field(label)).toHaveValue(value); });
+When("je coupe le réglage {texte}", async function (this: OctaveWorld, label: string) { await panel(this).switch(label).click(); await expect(panel(this).switch(label)).not.toBeChecked(); });
+When("j'active le réglage {texte}", async function (this: OctaveWorld, label: string) { await panel(this).switch(label).click(); await expect(panel(this).switch(label)).toBeChecked(); });
+Then("le réglage {texte} est coupé", async function (this: OctaveWorld, label: string) { await expect(panel(this).switch(label)).not.toBeChecked(); });
+Then("le réglage {texte} est actif", async function (this: OctaveWorld, label: string) { await expect(panel(this).switch(label)).toBeChecked(); });
+When("j'arrête le bot", async function (this: OctaveWorld) { await panel(this).button("Stop").click(); });
+When("j'ajoute la destination {texte} à l'adresse {texte}", async function (this: OctaveWorld, name: string, url: string) {
+  await panel(this).button("Add a webhook").click();
+  const form = panel(this).form("New destination");
+  await form.getByLabel("Name", { exact: true }).fill(name);
+  await form.getByLabel("Address", { exact: true }).fill(url);
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+});
+Then("la destination {texte} montre {texte}", async function (this: OctaveWorld, name: string, text: string) { await expect(panel(this).destination(name)).toContainText(text); });
+When("je retire la destination {texte}", async function (this: OctaveWorld, name: string) {
+  await panel(this).destination(name).getByRole("button", { name: "Remove", exact: true }).click();
+  await panel(this).confirm("Remove it");
+});
+Then("la destination {texte} a disparu", async function (this: OctaveWorld, name: string) { await expect(panel(this).destination(name)).toHaveCount(0); });
+Then("le bot ne peut pas encore être supprimé", async function (this: OctaveWorld) { await expect(panel(this).button("Delete")).toBeDisabled(); });
+When("j'écris le nom {texte} et je supprime le bot", async function (this: OctaveWorld, name: string) {
+  await panel(this).field("Type its name to confirm").fill(name);
+  await panel(this).button("Delete").click();
+  await expect(bots(this).row(name)).toHaveCount(0);
+});
