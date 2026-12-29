@@ -169,10 +169,13 @@ export class Memory {
     });
   }
 
-  /** Réservé à la personne. Retire le fait, l'échange dont il vient, sa page et ses copies dans les passages. */
+  /** Réservé à la personne. Retire le fait, ceux qu'il a réunis, les échanges dont ils viennent, leur page et leurs copies dans les passages. */
   erase(id: unknown): void {
     this.store.write(() => {
       const row = this.fact(id);
+      // Les faits réunis disent la même chose que lui. Une fusion annulée les a rendus à eux-mêmes : ils restent.
+      for (const merged of row.merged_from ? JSON.parse(row.merged_from) as string[] : [])
+        if (this.store.get("SELECT 1 FROM facts WHERE id = ? AND superseded_by = ?", merged, row.id)) this.erase(merged);
       this.store.run("DELETE FROM facts WHERE id = ?", row.id);
       this.store.run("UPDATE facts SET superseded_by = NULL WHERE superseded_by = ?", row.id);
       this.store.run("DELETE FROM pages WHERE subject = ?", row.subject);

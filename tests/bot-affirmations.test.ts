@@ -1,0 +1,31 @@
+// Ce qu'un souvenir consolidé ne peut ni inventer ni perdre : nombres, dates, heures, versions, adresses.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { invented, lost } from "../src/bot/claims.ts";
+
+const near = ["2026-12-01T09:00:00Z"];
+
+test("une valeur recopiée telle quelle est toujours dite par sa source", () => {
+  for (const text of ["Le taux de TVA est de 5,5 %", "The budget is $1,500 per month", "Le loyer est de 1 250,50 euros", "Python 3.14.2 et Node v24.12.0", "Serveur 192.168.1.10:8080", "Appelle le 06 12 34 56 78", "logs/2026-12-29.json",
+    "1.234.567,89 €", "Version 3.10", "https://exemple.test/a?b=1.", "2026-12-29T10:30:00Z", "gpt-6.1-terra", "de 10 à 20 %", "disponible 24/7", "x86_64", "commit 3e29d02d3", "le 1er mars 2027", "ratio 16:9", "+33 6 12 34 56 78", "C++17", "-5 °C",
+    "le 07.11.2026", "T1 2027", "à 9 h précises", "50k€", "né le 12/03/1985", "https://exemple.test/ports/8080"]) assert.equal(invented(text, [text], near), undefined, text);
+});
+
+test("la même valeur écrite autrement est reconnue", () => {
+  for (const [source, text] of [["$1,500 per month", "1500 par mois"], ["Set 3 replicas for the API", "L'API a 3 réplicas"], ["à 14h30", "à 14:30"], ["à 9h", "à 9h00"], ["at 2:30 pm", "à 14:30"], ["né le 12/03/1985", "né le 1985-03-12"], ["en mars 2029", "2029-03"],
+    ["trois serveurs", "3 serveurs"], ["Node 24", "Node v24"], ["3ème étage", "3e étage"], ["10 km", "10km"], ["ports 80 443", "80 et 443"], ["ports 80,443", "80 et 443"], ["sortie le 7 novembre", "sortie le 2026-11-07"], ["November 7, 2026", "2026-11-07"],
+    ["le 4 mai", "2027-05-04"], ["le 4 mai 2027", "en mai 2027"], ["0612345678", "06 12 34 56 78"], ["localhost:5433", "le port 5433"], ["port 5433 sur localhost", "localhost:5433"], ["entre 10-20 %", "entre 10 et 20 %"],
+    ["Hier on a livré", "livré le 2026-11-30"], ["lundi prochain", "2026-12-07"], ["on vient de livrer", "livré le 2026-12-01"]] as const) assert.equal(invented(text, [source], near), undefined, `${source} → ${text}`);
+});
+
+test("une valeur changée est refusée", () => {
+  for (const [source, text] of [["le 12 avril 2027", "le 2027-03-12"], ["le 12 mars", "le 12 avril"], ["port 8080", "port 2027"], ["port 8080", "port 80"], ["10.0.0.4", "10.0.0.5"], ["Python 3.10", "Python 3.1"], ["5,5 %", "5,6 %"], ["1 500 euros", "15 000 euros"],
+    ["v24.12.0", "v24.12.1"], ["à 14h30", "à 15h30"], ["deux serveurs", "4 serveurs"], ["gpt-6.1-terra", "gpt-6.3-terra"], ["sortie en mars 2027", "sortie le 2027-03-12"], ["rien", "le 2024-01-01"], ["12 serveurs", "le 12 mars 2027"], ["$1,500", "$1,600"]] as const)
+    assert.ok(invented(text, [source], near), `${source} → ${text}`);
+});
+
+test("une réunion de souvenirs garde chaque valeur, une seule fois", () => {
+  for (const [a, b, text] of [["La TVA est de 5,5 %", "TVA : 5,5 %", "La TVA vaut 5,5 %"], ["Sortie le 12 mars", "Sortie le 2027-03-12", "Sortie le 2027-03-12"], ["Sortie le 12/03/2027", "Sortie le 2027-03-12", "Sortie le 12 mars 2027"], ["Node v24", "Node 24", "Node 24"],
+    ["Set 3 replicas", "3 replicas", "3 replicas"], ["Réunion à 14h30", "Réunion à 14:30", "Réunion à 14:30"]] as const) assert.equal(lost(text, [a, b]), undefined, text);
+  for (const [source, text] of [["le 2027-03-12", "le 12 mars"], ["port 8080", "le port"], ["à 14h30", "à 14h"], ["Le 12 mars", "en mars"], ["$1,500", "$1.5"], ["8080 et 80", "8080"]] as const) assert.ok(lost(text, [source]), `${source} → ${text}`);
+});

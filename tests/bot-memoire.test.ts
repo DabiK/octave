@@ -134,6 +134,23 @@ test("effacer retire le fait, l'échange d'où il vient, et ses copies dans le f
   assert.equal(readFileSync(join(directory, "bot.db")).includes("Lilas-Uniques"), false);
 });
 
+test("effacer un fait réuni efface aussi ceux qu'il réunissait, et l'annulation ne les ramène pas", async t => {
+  const { store, memory, exchange, consolidation, ops } = setup(t), says = (text: string) => ["facts", "exchanges", "passes", "pages", "notifications"].filter(name => JSON.stringify(store.all(`SELECT * FROM ${name}`)).includes(text));
+  exchange("Le code du portail est jonquille"); exchange("Portail : jonquille");
+  const [a, b, c] = [["Le code du portail est jonquille", 1], ["Portail : jonquille", 2], ["Le portail est vert", 2]].map(([text, id]) => memory.note({ text: String(text), subject: "portail" }, { ...agent, exchange: Number(id) }));
+  const pass = await consolidation(ops({ op: "merge", ids: [a!.id, b!.id], text: "Code du portail : jonquille" })).run("week"), [merged] = pass!.operations;
+  memory.erase(merged!.op === "merge" ? merged!.fact : assert.fail());
+  assert.deepEqual([says("jonquille"), memory.bySubject("portail").map(row => row.id)], [[], [c!.id]]);
+  consolidation(ops()).undo(pass!.id);
+  assert.deepEqual([says("jonquille"), memory.bySubject("portail").map(row => row.id)], [[], [c!.id]]);
+  // Une réunion annulée puis refaite autrement : un fait rendu à lui-même n'appartient plus à l'ancienne.
+  const [d, e] = ["Atelier au nord", "L'atelier est au nord"].map(text => memory.note({ text, subject: "atelier" }, agent));
+  const again = await consolidation(ops({ op: "merge", ids: [d!.id, e!.id], text: "Atelier : au nord" })).run("week");
+  consolidation(ops()).undo(again!.id);
+  memory.erase(d!.id);
+  assert.deepEqual(memory.bySubject("atelier").map(row => row.id), [e!.id]);
+});
+
 test("oublier s'annule, remplacer non", t => {
   const { memory } = setup(t), fact = memory.note({ text: "Aime le thé", subject: "personne" }, agent);
   memory.forget(fact.id, "agent");
@@ -301,7 +318,7 @@ test("un nombre se compare en entier, et une date se dit de plusieurs façons", 
   const add = (text: string) => ({ op: "add", text, about: "x", kind: "fact", sources: [source] });
   const pass = await consolidation(ops(add("Le serveur écoute sur le port 80."), add("La migration a planté le 30 novembre 2026."), add("La migration a planté le 30 novembre."), add("Budget : 1500 euros."), add("Durée : 14h."),
     add("Sortie le 2027-03-12."), add("Sortie le 14 juillet."))).run("night");
-  assert.deepEqual(pass!.rejected.map(item => item.reason), ['"80" is not in its sources', '"0000-07-14" is not in its sources']);
+  assert.deepEqual(pass!.rejected.map(item => item.reason), ['"80" is not in its sources', '"14 juillet" is not in its sources']);
   assert.equal(pass!.operations.length, 5);
   const [a, b] = ["Relance toutes les 4 minutes", "Relance toutes les 14 minutes"].map(text => memory.note({ text, subject: "relance" }, agent));
   const merged = await consolidation(ops({ op: "merge", ids: [a!.id, b!.id], text: "Relance toutes les 14 minutes", about: "relance" }), "").run("week");
