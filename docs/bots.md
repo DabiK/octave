@@ -106,6 +106,7 @@ curl -X POST http://127.0.0.1:PORT/hooks/ID -H "Authorization: Bearer SECRET" -H
 - Le port n'écoute que sur cet ordinateur, et seulement tant qu'un hook existe. Il reste le même d'un démarrage à l'autre, sauf s'il est pris.
 - Une réponse `202` veut dire que le texte est enregistré. Le même `Idempotency-Key` n'ouvre pas un second tour.
 - Limites : 256 Kio par appel, dont le bot reçoit les 8 000 premiers caractères environ, 60 appels par minute et par hook, 50 textes en attente par bot.
+- `503` : rien n'est enregistré, l'appelant peut réessayer.
 - Une page web ne peut pas appeler un hook. Seule une empreinte du secret est gardée.
 - Un service en ligne, comme GitHub, ne peut pas joindre cette adresse sans un tunnel.
 
@@ -141,6 +142,10 @@ Il ne peut modifier ni le but, ni le critère, ni les limites.
 ```
 
 Supprimer un bot efface son dossier. Le projet dans lequel il travaillait n'est pas touché. `bot.db` contient le début des échanges et les adresses des canaux : c'est un fichier privé.
+
+Si `bot.db` ne se lit plus, le bot reste dans la liste, sans gêner les autres. La page propose de réessayer, par exemple après une restauration, ou de le supprimer.
+
+Effacer un souvenir retire aussi les souvenirs qu'il réunissait, les échanges dont ils viennent et leur trace dans les passages.
 
 Une page parle au service par `POST /api/bots`, avec le même droit que pour ouvrir une session. Elle n'ouvre jamais la base.
 
