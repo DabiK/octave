@@ -1050,6 +1050,24 @@ test("quitter pendant une coupure rend le message que le moteur n'a pas confirm�
   assert.match(remaining, /│ +message incertain/);
 });
 
+test("quitter quand le service ne répond plus ne prétend pas que la session continue", timeout, async t => {
+  const { log, tui } = await engine(t, model => response(model, [text("fin")]));
+  const dead = { leaveBlank: async () => { throw new Error("fetch failed"); }, listen() {} } as unknown as Sessions;
+  for (const said of ["message incertain", ""]) {
+    const client = tui(undefined, undefined, dead), { screen } = client;
+    await client.ready();
+    const { socket } = client.sockets[0]!;
+    if (said) { socket.send = () => { socket.close(); }; screen.type(said); } else socket.close();
+    await until(() => screen.output.includes("reconnecting"), "coupure affichée");
+    screen.type("/exit");
+    assert.equal(await client.done, 0);
+    assert.doesNotMatch(screen.output, /still running/);
+    // Une session où rien n'a été dit n'a rien à reprendre.
+    assert.equal(screen.output.endsWith(`Come back with: octave --resume ${log.identity.sessionId.slice(0, 8)}\r\n`), !!said);
+    assert.equal(screen.output.includes("Come back with"), !!said);
+  }
+});
+
 test("un message rendu après une coupure puis envoyé comme consigne ne revient pas une seconde fois", timeout, async t => {
   let end = () => {};
   const working = new Promise<void>(resolve => { end = resolve; });

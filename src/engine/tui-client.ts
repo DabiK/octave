@@ -606,13 +606,14 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   }
   if (next) return next;
   // Avant de rendre la main : la fenêtre du service se ferme juste après, et avec elle le droit de le demander. Quittée avant le
-  // raccordement, la session n'a rien reçu non plus. Le service vérifie qu'elle est vierge, et garde celle que l'app a montrée.
-  const reachable = !closed && exitCode !== 1, left = reachable && blank() && await sessions?.leaveBlank(info.sessionId).catch(() => false);
+  // raccordement, la session n'a rien reçu non plus. Le service vérifie qu'elle est vierge, et garde celle que l'app a montrée. S'il ne répond
+  // plus, elle n'a rien à reprendre.
+  const reachable = !closed && exitCode !== 1, left = reachable && blank() && await sessions?.leaveBlank(info.sessionId).catch(() => true);
   // Une session sauvegardée sans nouveau message laisse celle qu'elle reprenait à reprendre.
-  const running = sessions ? reachable : live && !closed, session = spoken || running ? info.sessionId : resumedFrom;
+  const session = spoken || reachable ? info.sessionId : resumedFrom, state = closed ? "Session saved and closed. " : live ? "Session still running. " : "";
   const where = options.folder && options.folder !== folder ? `, from ${folder}` : "";
-  const last = !sessions ? running ? "Session still running. Come back with: octave --attach" : undefined
-    : !left && session && (running || closed) ? `Session ${running ? "still running" : "saved and closed"}. Come back with: octave --resume ${session.slice(0, 8)}${where}` : undefined;
+  const last = !sessions ? live && !closed ? `${state}Come back with: octave --attach` : undefined
+    : !left && session && (reachable || closed) ? `${state}Come back with: octave --resume ${session.slice(0, 8)}${where}` : undefined;
   if (last) (options.terminalAdapter ?? process.stdout).write(`${clean(last)}\r\n`);
   return exitCode;
 }
