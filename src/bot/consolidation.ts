@@ -139,10 +139,14 @@ export class Consolidation {
   private last(column: "cursor" | "outside"): number {
     return this.store.get<{ last: number | null }>(`SELECT max(${column}) AS last FROM passes WHERE status IN ('done', 'nothing', 'undone')`)?.last ?? 0;
   }
-  /** La personne relance un passage : ce que les passages annulés avaient lu redevient à lire. Si celui-ci s'arrête en route, les suivants finissent. */
+  /**
+   * La personne relance un passage : ce que les passages annulés avaient lu redevient à lire. Si celui-ci s'arrête en route, les suivants finissent.
+   * Une nuit sans rien à garder, venue après, avait avancé plus loin : elle se relit aussi. Un passage gardé depuis clôt l'annulation.
+   */
   private reopen(): void {
     this.store.write(() => {
-      this.store.run("UPDATE passes SET cursor = NULL, outside = NULL WHERE status = 'undone'");
+      this.store.run(`UPDATE passes SET cursor = NULL, outside = NULL WHERE kind = 'night' AND status IN ('undone', 'nothing') AND rowid >= (SELECT min(rowid) FROM passes WHERE kind = 'night' AND status = 'undone'
+        AND (cursor IS NOT NULL OR outside IS NOT NULL) AND rowid > coalesce((SELECT max(rowid) FROM passes WHERE kind = 'night' AND status = 'done'), 0))`);
       const tries = { ...this.undone, ...this.unread };
       this.store.setMeta("unread", Object.keys(tries).length ? JSON.stringify(tries) : undefined);
       this.store.setMeta("undone", undefined);

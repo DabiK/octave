@@ -408,6 +408,25 @@ test("un passage annulé, puis relancé et coupé par une panne, finit d'être l
   assert.equal(await consolidation().run("night"), undefined);
 });
 
+test("annuler une nuit après une autre sans rien à garder, puis relancer, relit les deux, mais pas ce qu'un passage gardé a clos", async t => {
+  const { exchange, consolidation, ops, clock, facts } = setup(t), model = wary("jamais", true, ops);
+  const night = async (manual = false) => { clock.now += DAY; return consolidation(...often(model)).run("night", { manual }); };
+  for (const text of ["Fait un", "Fait deux"]) exchange(text);
+  const first = (await night())!;
+  exchange("Merci !");
+  assert.equal((await night())!.status, "nothing");
+  consolidation().undo(first.id);
+  assert.equal(facts().length, 0);
+  assert.deepEqual([(await night(true))!.status, facts().length], ["done", 2]);
+  // Annulé, puis suivi d'un passage gardé : la personne a tranché, une relance ne ramène rien.
+  exchange("Fait trois");
+  const third = (await night())!;
+  consolidation().undo(third.id);
+  exchange("Fait quatre");
+  assert.equal((await night())!.status, "done");
+  assert.deepEqual([(await night(true))!.status, facts().length], ["nothing", 3]);
+});
+
 test("un échange rattrapé n'est perdu ni par deux annulations, ni par un souvenir effacé, ni par une relance coupée", async t => {
   const { memory, exchange, consolidation, ops, clock, facts } = setup(t), down = () => { throw new AgentRunError("The model did not answer in time."); };
   const night = async (model: Parameters<typeof often>[0], manual = false) => { clock.now += DAY; return (await consolidation(...often(model as () => object)).run("night", { manual }))!; };
