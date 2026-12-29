@@ -86,6 +86,9 @@ test("un bot créé depuis la page apprend, reçoit un hook, consolide, et repre
   assert.equal(resumed.status, 200, resumed.body);
   assert.match((JSON.parse(resumed.body) as { engine: string }).engine, /^b\d+$/);
   assert.equal(await state(), "idle");
+  // `octave --gui --resume`, même avec l'identifiant d'avant la reprise.
+  const line = await openPage(await box.open({ engine: ["--resume", page.session.slice(0, 8)] }).link());
+  assert.equal(line.session, (await ask({ action: "get", bot: id })).bot.sessionId);
   const journal = readFileSync(join(box.directory, "service.log"), "utf8");
   for (const word of ["Lyon", "thé", "Nova", secret!]) assert.equal(journal.includes(word), false, `« ${word} » n'a rien à faire dans le journal du service`);
   await ask({ action: "remove", bot: id });

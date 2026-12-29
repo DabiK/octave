@@ -95,13 +95,22 @@ export class Outbox {
     });
   }
 
+  /** Issue d'un envoi que la base a refusé d'écrire : elle est redite avant l'envoi suivant. */
+  private readonly late = new Map<string, () => void>();
+  private settle(): void {
+    for (const [id, finish] of this.late) { this.store.write(finish); this.late.delete(id); }
+  }
+
   /** Envoie les messages acceptés, un par un. `request` : remplacé dans les tests. */
   async flush(request: typeof fetch = fetch, signal?: AbortSignal): Promise<void> {
     // Arrêté, il laisse les suivants en attente : ils n'ont pas été tentés.
-    while (!signal?.aborted) {
+    this.settle();
+    const first = () => this.store.get<OutboundRow & { url: string | null }>(`SELECT outbound.*, channels.url AS url FROM outbound LEFT JOIN channels ON channels.id = outbound.channel AND channels.enabled = 1
+      WHERE outbound.status = 'waiting' AND outbound.decided_at IS NOT NULL ORDER BY outbound.at LIMIT 1`);
+    // Lu d'abord : sans rien à envoyer, le service ne demande pas la base au moteur.
+    while (!signal?.aborted && first()) {
       const next = this.store.write(() => {
-        const row = this.store.get<OutboundRow & { url: string | null }>(`SELECT outbound.*, channels.url AS url FROM outbound LEFT JOIN channels ON channels.id = outbound.channel AND channels.enabled = 1
-          WHERE outbound.status = 'waiting' AND outbound.decided_at IS NOT NULL ORDER BY outbound.at LIMIT 1`);
+        const row = first();
         if (row && !row.url) this.finish(row.id, "failed", "The channel is disabled.");
         else if (row) this.store.run("UPDATE outbound SET status = 'sending', changed_at = ? WHERE id = ?", this.store.iso(), row.id);
         return row;
@@ -121,7 +130,8 @@ export class Outbox {
         [status, error] = code && ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"].includes(code) ? ["failed", `Could not reach the destination (${code}).`]
           : ["unknown", "The connection was cut. Check the destination before sending it again."];
       }
-      this.store.write(() => this.finish(next.id, status, error));
+      this.late.set(next.id, () => this.finish(next.id, status, error));
+      this.settle();
     }
   }
 

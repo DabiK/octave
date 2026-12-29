@@ -17,7 +17,7 @@ import type { Origin } from "../../src/bot/memory.ts";
 import { Outbox } from "../../src/bot/outbox.ts";
 import { BotStore, DEFAULT_SETTINGS, oneLine } from "../../src/bot/store.ts";
 import type { Row } from "../../src/bot/store.ts";
-import { publish } from "../../src/execution-store.ts";
+import { lineageRoot, publish } from "../../src/execution-store.ts";
 import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
 import { resolveFolder, sessionDefaults } from "./home.ts";
 import { choiceFlags } from "./launch.ts";
@@ -26,6 +26,9 @@ export const MAX_BOTS = 8;
 const TICK_MS = 1000, WATCH_MS = 25_000, SOUL_CHARS = 8000, NOTIFICATIONS = 50, RECENT = 200;
 /** Attentes avant de relancer un moteur sorti de lui-même. Au-delà, la personne décide. Un moteur qui a tenu repart de zéro. */
 const RETRY_MS = [5_000, 30_000, 120_000], STEADY_MS = 600_000;
+/** Attente d'un verrou tenu par un moteur : tout le service attend avec lui. Le battement suivant réessaie. */
+const BUSY_MS = 500, SQLITE_BUSY = 5;
+const UNREADABLE = "This bot's data cannot be read.";
 /** Un hook emballé ne doit pas remplir la file ni payer des centaines de tours. */
 const HOOK_BYTES = 256 * 1024, HOOKS_PER_MINUTE = 60, HOOKS_WAITING = 50;
 /** Refus du moteur qui disent que la session enregistrée n'est plus lisible. */
@@ -52,6 +55,7 @@ interface Bot {
   engine?: BotEngine; startedAt?: number; starting?: Promise<void>; stopping?: Promise<void>; problem?: string;
   failures: number; retryAt?: number; /** Réglages lus au lancement seulement, changés depuis. */ restart?: boolean;
   revision: string; seen: number; last?: BotSummary; flushing?: Promise<void>; removed?: true;
+  /** Étapes en échec déjà dites au journal. */ failing?: Set<string>; /** Envois et passages coupés par l'arrêt du service, réglés une fois. */ recovered?: true;
 }
 type Fresh = BotReply<"watch">["fresh"][number];
 interface NotificationRow { seq: number; id: string; at: string; kind: NotificationKind; title: string; text: string; read: number; view: string | null; ref: string | null }
@@ -107,6 +111,8 @@ export function settingsChange(current: BotSettings, change: Partial<BotSettings
 export class Bots {
   private readonly root: string;
   private readonly bots = new Map<string, Bot>();
+  /** Bots dont la base ne s'ouvre pas : ils restent dans la liste, pour être rouverts ou supprimés. */
+  private readonly broken = new Set<string>();
   private readonly options: BotsOptions;
   private readonly now: () => number;
   private readonly stop = new AbortController();
@@ -130,14 +136,11 @@ export class Bots {
   /** Ouvre les bots connus et relance ceux que la personne n'a pas arrêtés. Un bot illisible n'empêche pas les autres. */
   async start(): Promise<void> {
     for (const id of existsSync(this.root) ? readdirSync(this.root).filter(name => /^b_[0-9a-f]{12}$/.test(name)).sort() : []) {
-      try {
-        const bot = this.load(id);
-        bot.outbox.recover();
-        bot.consolidation.recover();
-      } catch { this.trace(`${id} unreadable`); }
+      try { this.load(id); } catch { this.broken.add(id); this.trace(`${id} unreadable`); }
     }
-    await this.listen();
-    for (const bot of this.bots.values()) if (this.wanted(bot)) this.keep(bot);
+    // Un port refusé prive des hooks, pas des bots.
+    await this.listen().catch(() => this.trace("hooks unavailable"));
+    this.each("start", bot => { if (this.wanted(bot)) this.keep(bot); });
     this.timer = setInterval(() => this.tick(), this.options.tickMs ?? TICK_MS);
     this.timer.unref();
   }
@@ -145,19 +148,39 @@ export class Bots {
   private trace(line: string): void { this.options.trace?.(`bot ${line}`); }
   /** La base d'un bot peut échouer à tout moment, disque plein par exemple. Ni les autres bots ni les sessions ne doivent en souffrir. */
   private guard(bot: Bot, step: string, work: () => void): void {
-    try { work(); } catch (error) { this.trace(`${bot.id} ${step} failed (${(error as NodeJS.ErrnoException).code ?? "error"})`); }
+    try { work(); bot.failing?.delete(step); }
+    catch (error) {
+      // Une base abîmée échoue à chaque battement : une ligne suffit au journal.
+      if (!(bot.failing ??= new Set()).has(step)) this.trace(`${bot.id} ${step} failed (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+      bot.failing.add(step);
+    }
   }
+  private each(step: string, work: (bot: Bot) => void): void { for (const bot of [...this.bots.values()]) this.guard(bot, step, () => work(bot)); }
 
   private load(id: string, create = false): Bot {
-    const directory = join(this.root, id), store = new BotStore(directory, { create, now: this.now });
+    const directory = join(this.root, id), store = new BotStore(directory, { create, now: this.now, busyMs: BUSY_MS });
     const bot: Bot = { id, directory, store, memory: new Memory(store), goals: new Goals(store), inbound: new Inbound(store), outbox: new Outbox(store),
       consolidation: new Consolidation(store, (...call) => this.options.ask(this.passModel(bot), ...call)), failures: 0, revision: store.revision,
-      seen: store.get<{ seq: number | null }>("SELECT max(seq) AS seq FROM notifications")!.seq ?? 0 };
+      seen: 0 };
+    this.guard(bot, "load", () => { bot.seen = store.get<{ seq: number | null }>("SELECT max(seq) AS seq FROM notifications")!.seq ?? 0; });
+    if (create) bot.recovered = true; else this.guard(bot, "recovery", () => this.recover(bot));
     this.bots.set(id, bot);
+    this.broken.delete(id);
     return bot;
   }
 
-  private find(id: unknown): Bot { return (typeof id === "string" ? this.bots.get(id) : undefined) ?? refuse("This bot does not exist."); }
+  private recover(bot: Bot): void { if (bot.recovered) return; bot.outbox.recover(); bot.consolidation.recover(); bot.recovered = true; }
+
+  private find(id: unknown): Bot {
+    const bot = typeof id === "string" ? this.bots.get(id) : undefined;
+    if (bot) return bot.removed ? refuse("This bot is being deleted.") : bot;
+    if (typeof id !== "string" || !this.broken.has(id)) return refuse("This bot does not exist.");
+    // La personne a pu réparer ou restaurer son dossier.
+    let back: Bot;
+    try { back = this.load(id); } catch { return refuse(UNREADABLE); }
+    this.guard(back, "start", () => { if (this.wanted(back)) this.keep(back); });
+    return back;
+  }
   private wanted(bot: Bot): boolean { return bot.store.meta("wanted") !== "stopped"; }
   /** Un réglage vide suit le choix par défaut d'Octave du moment, dans l'ordre du moteur. */
   private choice(bot: Bot): { model: string; effort: string } {
@@ -169,17 +192,17 @@ export class Bots {
 
   // ---------------------------------------------------------------- Moteur
 
-  /** Lance le moteur, ou attend celui qui démarre. */
-  private launch(bot: Bot): Promise<void> {
-    if (bot.engine && !bot.stopping) return Promise.resolve();
-    return bot.starting ??= this.boot(bot).finally(() => { bot.starting = undefined; this.changed(); });
+  /** Lance le moteur, ou attend celui qui démarre. Un arrêt en cours emporterait aussi celui-là : le suivant part après lui. */
+  private async launch(bot: Bot): Promise<void> {
+    while (bot.stopping) await bot.stopping.catch(() => { /* Dit à qui a demandé l'arrêt. */ });
+    if (bot.engine) return;
+    await (bot.starting ??= this.boot(bot).finally(() => { bot.starting = undefined; this.changed(); }));
   }
 
   /** Lancement sans personne qui attend : un échec est retenté, comme un moteur qui tombe. */
   private keep(bot: Bot): void { this.launch(bot).catch(() => this.guard(bot, "retry", () => { if (!this.stop.signal.aborted && !bot.removed && !bot.stopping && this.wanted(bot)) { this.crashed(bot, bot.problem); this.changed(); } })); }
 
   private async boot(bot: Bot): Promise<void> {
-    await bot.stopping;
     if (this.stop.signal.aborted || bot.removed) return refuse("Octave is shutting down.");
     if (!this.wanted(bot)) return refuse("This bot was stopped.");
     bot.retryAt = bot.problem = undefined;
@@ -266,13 +289,12 @@ export class Bots {
   // ---------------------------------------------------------------- Battement
 
   private tick(): void {
-    for (const bot of this.bots.values()) {
-      this.guard(bot, "tick", () => this.beat(bot));
-    }
+    this.each("tick", bot => this.beat(bot));
     this.changed();
   }
 
   private beat(bot: Bot): void {
+    this.recover(bot);
     const running = this.wanted(bot), idle = bot.store.meta("busy") === undefined;
     if (bot.retryAt !== undefined && this.now() >= bot.retryAt && running) { bot.retryAt = undefined; this.keep(bot); }
     // Arrêté, il ne sonne pas : ses échéances passées arriveront en un seul événement à son retour.
@@ -287,7 +309,7 @@ export class Bots {
     }
     if (bot.restart && idle && bot.engine && !bot.stopping) this.relaunch(bot);
     // Un accord donné part même si le bot est arrêté : la personne vient de le demander.
-    bot.flushing ??= bot.outbox.flush(this.options.fetch, this.stop.signal).catch(() => this.trace(`${bot.id} outbox failed`)).finally(() => { bot.flushing = undefined; });
+    bot.flushing ??= bot.outbox.flush(this.options.fetch, this.stop.signal).then(() => this.guard(bot, "outbox", () => {}), error => this.guard(bot, "outbox", () => { throw error; })).finally(() => { bot.flushing = undefined; });
   }
 
   private relaunch(bot: Bot): void { bot.restart = false; void this.halt(bot).then(() => { if (this.wanted(bot)) this.keep(bot); }, () => {}).catch(() => this.trace(`${bot.id} did not stop`)); }
@@ -301,13 +323,13 @@ export class Bots {
     this.forgetSession(bot);
   }
   private forgetSession(bot: Bot): void {
-    bot.store.write(() => { for (const key of ["session", "inbox", "shown", "fresh"]) bot.store.setMeta(key, undefined); bot.inbound.redeposit(); });
+    bot.store.write(() => { bot.inbound.redeposit(bot.store.meta("inbox")); for (const key of ["session", "inbox", "shown", "fresh"]) bot.store.setMeta(key, undefined); });
   }
 
   /** Une base a changé, par ce service ou par un moteur : les pages en attente reçoivent la nouvelle liste. */
   private changed(): void {
     let moved = false;
-    for (const bot of this.bots.values()) this.guard(bot, "read", () => {
+    this.each("state", bot => {
       const { revision } = bot.store, state = this.state(bot), mark = `${revision} ${state} ${bot.problem ?? ""}`;
       if (mark === bot.revision) return;
       bot.revision = mark;
@@ -315,12 +337,12 @@ export class Bots {
     });
     if (!moved) return;
     this.revision++;
-    for (const bot of this.bots.values()) this.guard(bot, "read", () => {
+    this.each("notifications", bot => {
       const rows = bot.store.all<NotificationRow>("SELECT * FROM notifications WHERE seq > ? ORDER BY seq", bot.seen);
       if (!rows.length) return;
       const settings = bot.store.settings, calm = quiet(settings, this.now());
       for (const row of rows) if (!row.read) this.recent.push({ revision: this.revision, item: { ...notification(row), bot: bot.id, desktop: settings.notifications.desktop && !calm },
-        read: () => bot.removed === true || !!bot.store.get<{ read: number }>("SELECT read FROM notifications WHERE id = ?", row.id)?.read });
+        read: () => { try { return bot.removed === true || !!bot.store.get<{ read: number }>("SELECT read FROM notifications WHERE id = ?", row.id)?.read; } catch { return true; } } });
       bot.seen = rows.at(-1)!.seq;
     });
     this.recent.splice(0, Math.max(0, this.recent.length - RECENT));
@@ -330,13 +352,18 @@ export class Bots {
   // ---------------------------------------------------------------- Hooks
 
   private get hookUrl(): string { return this.port === undefined ? "" : `http://127.0.0.1:${this.port}`; }
-  private hooked(): boolean { return [...this.bots.values()].some(bot => bot.store.get("SELECT 1 FROM automations WHERE type = 'hook' LIMIT 1") !== undefined); }
+  private hooked(): boolean {
+    let found = false;
+    this.each("hooks", bot => { found ||= bot.store.get("SELECT 1 FROM automations WHERE type = 'hook' LIMIT 1") !== undefined; });
+    return found;
+  }
 
   /** Rien n'écoute tant qu'aucun hook n'existe. Le port est gardé d'un démarrage à l'autre : l'adresse donnée à un autre logiciel reste bonne. */
   private listen(): Promise<void> {
     if (this.server || !this.hooked()) return this.listening ?? Promise.resolve();
     const path = join(this.root, "gateway.json"), server = this.server = createServer((request, response) => {
-      this.receive(request, response).catch(() => { if (response.headersSent) response.destroy(); else response.writeHead(400).end("Invalid request."); });
+      // Une base occupée ou un disque plein ne sont pas la faute de l'appelant : il peut réessayer.
+      this.receive(request, response).catch(error => { if (response.headersSent) response.destroy(); else if (error instanceof AgentRunError) response.writeHead(400).end("Invalid request."); else response.writeHead(503, { "Retry-After": "5" }).end("Try again in a moment."); });
     });
     const bind = async (port: number) => { const ready = once(server, "listening"); server.listen(port, "127.0.0.1"); await ready; };
     return this.listening = (async () => {
@@ -363,7 +390,8 @@ export class Bots {
     // Une page web envoie toujours Origin sur un POST : aucune n'a de raison d'appeler un hook.
     if (request.headers.origin !== undefined) return reply(403, "Not allowed.");
     if (request.method !== "POST") return reply(405, "Send a POST request.");
-    const bot = id && [...this.bots.values()].find(item => item.store.get("SELECT 1 FROM automations WHERE id = ?", id));
+    let bot: Bot | undefined;
+    if (id) this.each("hooks", item => { if (item.store.get("SELECT 1 FROM automations WHERE id = ?", id)) bot = item; });
     if (!id || !secret) return reply(401, "Missing or invalid secret.");
     const recent = (this.calls.get(id) ?? []).filter(at => at > this.now() - 60_000);
     if (bot) this.calls.set(id, [...recent, this.now()]);
@@ -392,24 +420,34 @@ export class Bots {
   }
   /** Une base illisible laisse son bot dans la liste, en panne, au lieu de vider la liste. */
   private summaries(): BotSummary[] {
-    return [...this.bots.values()].map(bot => {
-      try { return bot.last = this.summary(bot); }
-      catch { return { id: bot.id, name: "Bot", model: "", unread: 0, waiting: 0, ...bot.last, state: "error", problem: "This bot's data cannot be read." }; }
-    });
+    const unreadable = (id: string, last?: BotSummary): BotSummary => ({ id, name: "Bot", model: "", unread: 0, waiting: 0, ...last, state: "error", problem: UNREADABLE, unreadable: true });
+    return [...[...this.bots.values()].map(bot => { try { return bot.last = this.summary(bot); } catch { return unreadable(bot.id, bot.last); } }), ...[...this.broken].map(id => unreadable(id))];
   }
   private detail(bot: Bot): BotDetail {
     return { ...this.summary(bot), settings: bot.store.settings, goals: bot.goals.list(), automations: bot.inbound.rows().map(row => bot.inbound.view(row, this.hookUrl)), channels: bot.outbox.channels(),
       passes: bot.consolidation.list(), proposals: bot.memory.proposals().map(factView), outbox: bot.outbox.pending() };
   }
 
-  /** Bot dont c'est la conversation : l'ouvrir comme une session ordinaire lui prendrait ses événements. */
-  owner(sessionId: string): string | undefined {
-    return [...this.bots.values()].find(bot => { try { return bot.store.meta("session") === sessionId; } catch { return false; } })?.id;
+  /** Bot dont c'est la conversation, à ce jour ou avant une reprise : l'ouvrir comme une session ordinaire lui prendrait ses événements. `session` : ce que `--resume` accepte. */
+  owner(session: string): string | undefined {
+    const start = session.replace(/@(complete|python)$/, "").toLowerCase();
+    let owner: string | undefined;
+    if (start) this.each("owner", bot => {
+      const inbox = bot.store.meta("inbox"), root = inbox && dirname(inbox);
+      if (!root || !existsSync(root)) return;
+      const [found, ...others] = readdirSync(root).filter(name => name.startsWith(start));
+      try { if (found && !others.length && lineageRoot(join(root, found)) === inbox) owner = bot.id; } catch { /* Session illisible, donc pas la sienne. */ }
+    });
+    return owner;
   }
 
   /** Une page demande, la réponse suit le contrat. `open` rend l'identifiant du moteur : seul le serveur de la page fabrique un lien. */
   async request(request: BotRequest): Promise<BotReply<BotRequest["action"]> | { engine: string }> {
     try { return await this.answer(request); }
+    catch (error) {
+      if ((((error as { errcode?: number }).errcode ?? 0) & 255) === SQLITE_BUSY) refuse("This bot is busy. Try again in a moment.");
+      throw error;
+    }
     finally { this.changed(); }
   }
 
@@ -420,17 +458,20 @@ export class Bots {
       case "watch": return this.watch(Number(request.revision));
       case "notifications": return this.notifications(request.bot, request.before);
       case "read": {
-        for (const bot of request.bot === undefined ? this.bots.values() : [this.find(request.bot)]) bot.store.write(() => {
-          if (request.ids === undefined) bot.store.run("UPDATE notifications SET read = 1 WHERE read = 0");
-          else for (const id of request.ids) bot.store.run("UPDATE notifications SET read = 1 WHERE id = ?", String(id));
+        const read = ({ store }: Bot) => store.write(() => {
+          if (request.ids === undefined) store.run("UPDATE notifications SET read = 1 WHERE read = 0");
+          else for (const id of request.ids) store.run("UPDATE notifications SET read = 1 WHERE id = ?", String(id));
         });
+        if (request.bot === undefined) this.each("read", read); else read(this.find(request.bot));
         return {};
       }
+      case "remove": await this.remove(request.bot); return {};
       case "create": {
-        if (this.bots.size >= MAX_BOTS) refuse(`Octave can keep up to ${MAX_BOTS} bots. Remove one first.`);
+        const full = () => { if (this.bots.size + this.broken.size >= MAX_BOTS) refuse(`Octave can keep up to ${MAX_BOTS} bots. Remove one first.`); };
+        full();
         const settings = settingsChange({ name: "", ...DEFAULT_SETTINGS }, { ...request.settings, name: request.settings?.name ?? "" });
         settings.folder = request.settings.folder ? await resolveFolder(request.settings.folder) : "";
-        if (this.bots.size >= MAX_BOTS) refuse(`Octave can keep up to ${MAX_BOTS} bots. Remove one first.`);
+        full();
         const bot = this.load(`b_${randomBytes(6).toString("hex")}`, true);
         bot.store.saveSettings(settings);
         this.keep(bot);
@@ -457,19 +498,7 @@ export class Bots {
       case "open":
         store.setMeta("wanted", undefined);
         await this.launch(bot);
-        return { engine: bot.engine!.id };
-      case "remove":
-        store.setMeta("wanted", "stopped");
-        await this.halt(bot);
-        await bot.flushing;
-        bot.removed = true;
-        this.bots.delete(bot.id);
-        store.close();
-        rmSync(bot.directory, { recursive: true, force: true });
-        await this.unlisten();
-        this.revision++;
-        for (const wake of this.watchers) wake();
-        return {};
+        return { engine: (bot.engine ?? refuse("This bot was stopped.")).id };
       case "update": {
         const folder = request.change.folder ? await resolveFolder(request.change.folder) : request.change.folder;
         // Le moteur écrit aussi ces réglages, quand le modèle change depuis la conversation.
@@ -534,10 +563,35 @@ export class Bots {
     }
   }
 
+  private async remove(id: unknown): Promise<void> {
+    if (typeof id !== "string" || !this.broken.delete(id)) {
+      const bot = this.find(id);
+      // Avant l'attente : plus rien ne peut le relancer pendant qu'un envoi lent finit.
+      bot.removed = true;
+      try {
+        this.guard(bot, "stop", () => bot.store.setMeta("wanted", "stopped"));
+        await this.halt(bot);
+        await bot.flushing;
+      } catch (error) { bot.removed = undefined; throw error; }
+      this.bots.delete(bot.id);
+      this.guard(bot, "close", () => bot.store.close());
+    }
+    rmSync(join(this.root, id as string), { recursive: true, force: true });
+    await this.unlisten();
+    this.revision++;
+    for (const wake of this.watchers) wake();
+  }
+
   private notifications(id: string | undefined, before: string | undefined): BotReply<"notifications"> {
-    const bots = id === undefined ? [...this.bots.values()] : [this.find(id)];
-    const last = before === undefined ? { at: "9999", id: "" } : bots.map(bot => bot.store.get<{ at: string; id: string }>("SELECT at, id FROM notifications WHERE id = ?", before)).find(Boolean) ?? refuse("This notification does not exist.");
-    const items = bots.flatMap(bot => bot.store.all<NotificationRow & Row>("SELECT * FROM notifications WHERE at < ? OR at = ? AND id < ? ORDER BY at DESC, id DESC LIMIT ?", last.at, last.at, last.id, NOTIFICATIONS + 1).map(row => ({ ...notification(row), bot: bot.id })))
+    // Une base abîmée ne prive pas des notifications des autres.
+    const read = <T>(work: (bot: Bot) => T[]): T[] => {
+      if (id !== undefined) return work(this.find(id));
+      const found: T[] = [];
+      this.each("notifications", bot => { found.push(...work(bot)); });
+      return found;
+    };
+    const last = before === undefined ? { at: "9999", id: "" } : read(bot => bot.store.all<{ at: string; id: string }>("SELECT at, id FROM notifications WHERE id = ?", before))[0] ?? refuse("This notification does not exist.");
+    const items = read(bot => bot.store.all<NotificationRow & Row>("SELECT * FROM notifications WHERE at < ? OR at = ? AND id < ? ORDER BY at DESC, id DESC LIMIT ?", last.at, last.at, last.id, NOTIFICATIONS + 1).map(row => ({ ...notification(row), bot: bot.id })))
       .sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : -1);
     return { items: items.slice(0, NOTIFICATIONS), more: items.length > NOTIFICATIONS };
   }

@@ -26,6 +26,7 @@ Given("un service d'une version sans bots", function (this: OctaveWorld) { fakeB
 Given("le bot {texte} qui travaille depuis deux semaines", function (this: OctaveWorld, name: string) { seasoned(this, name); });
 Given("le bot {texte} qui vient d'être créé", function (this: OctaveWorld, name: string) { fakeBots(this).add(name, "empty"); });
 Given("le bot {texte} est arrêté", function (this: OctaveWorld, name: string) { fakeBots(this).setState(name, "stopped"); });
+Given("les données du bot {texte} ne se lisent plus", function (this: OctaveWorld, name: string) { fakeBots(this).damage(name); });
 Given("le bot {texte} n'a pas pu démarrer : {texte}", function (this: OctaveWorld, name: string, problem: string) { fakeBots(this).setState(name, "error", problem); });
 Given("un service des bots qui tarde à répondre", function (this: OctaveWorld) { fakeBots(this).hold("list"); });
 Given("un service qui refuse d'enregistrer un souvenir : {texte}", function (this: OctaveWorld, reason: string) { fakeBots(this).refusals.set("remember", reason); });
@@ -65,6 +66,7 @@ Then("la ligne du bot {texte} n'a plus de non-lu", async function (this: OctaveW
   await expect(bots(this).row(name)).toBeVisible();
   await expect(bots(this).row(name).getByRole("img", { name: /unread$/ })).toHaveCount(0);
 });
+Then("le bot {texte} n'est plus dans la liste", async function (this: OctaveWorld, name: string) { await expect(bots(this).row(name)).toHaveCount(0); });
 Then("la ligne du bot {texte} dit {texte}", async function (this: OctaveWorld, name: string, text: string) { await expect(bots(this).row(name)).toContainText(text); });
 Then("la section des bots dit {texte}", async function (this: OctaveWorld, text: string) { await expect(bots(this).reading).toHaveText(text); });
 Then("la barre latérale ne parle pas de bots", async function (this: OctaveWorld) {

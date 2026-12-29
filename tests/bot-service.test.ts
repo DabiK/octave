@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -12,6 +12,7 @@ import type { BotsOptions } from "../gui/server/bots.ts";
 import { Inbound } from "../src/bot/inbound.ts";
 import { Memory } from "../src/bot/memory.ts";
 import { BotStore, DEFAULT_SETTINGS } from "../src/bot/store.ts";
+import { EventInbox } from "../src/event-inbox.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 
 /** Dans `failures`, un moteur qui ne démarre plus jamais. */
@@ -160,6 +161,89 @@ test("la base d'un bot en panne n'atteint ni le service ni les autres bots", lim
   assert.equal((await get(b.id)).state, "idle");
 });
 
+test("une base abîmée ne prive les autres bots ni de leur départ, ni de leurs hooks, ni de leurs notifications", limit, async t => {
+  const { settings, engines, open, create, close } = await setup(t), a = await create({ name: "Abîmé" }), b = await create({ name: "Sain" }), c = { id: "b_00000000000c" };
+  await close();
+  a.store.run("ALTER TABLE meta RENAME TO ailleurs"); a.store.run("ALTER TABLE automations RENAME TO perdues"); a.store.run("ALTER TABLE notifications RENAME TO egarees");
+  mkdirSync(join(settings, "bots", c.id), { mode: 0o700 });
+  writeFileSync(join(settings, "bots", c.id, "bot.db"), "pas une base", { mode: 0o600 });
+  const before = engines.length, { ask } = await open();
+  await until(() => engines.length === before + 1, "relance du bot sain");
+  const { automation, secret } = await ask({ action: "automation", bot: b.id, draft: { name: "CI", instruction: "Lis", enabled: true, trigger: { type: "hook" } } });
+  const url = automation.trigger.type === "hook" ? automation.trigger.url : assert.fail();
+  assert.equal((await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${secret}` }, body: "Panne" })).status, 202);
+  await ask({ action: "automation-do", bot: b.id, id: automation.id, do: "run" });
+  b.store.notify("message", "Bonjour", "Texte");
+  assert.equal((await ask({ action: "notifications" })).items[0]!.title, "Bonjour");
+  await ask({ action: "read" });
+  assert.equal(b.store.get<{ read: number }>("SELECT read FROM notifications")!.read, 1);
+  assert.deepEqual((await ask({ action: "watch", revision: 1 })).bots.map(bot => [bot.id, bot.unreadable === true]).sort(), [[a.id, true], [b.id, false], [c.id, true]].sort());
+  await assert.rejects(ask({ action: "get", bot: c.id }), /data cannot be read/);
+  for (const { id } of [a, c]) await ask({ action: "remove", bot: id });
+  assert.deepEqual([(await ask({ action: "list" })).bots.map(bot => bot.id), readdirSync(join(settings, "bots")).filter(name => name.startsWith("b_"))], [[b.id], [b.id]]);
+});
+
+test("un bot arrêté puis redémarré pendant son départ finit avec un moteur", limit, async t => {
+  let hold: Promise<void> | undefined, release = () => {};
+  const live = new Set<string>(), kit = await setup(t, { launch: async (_folder, flags, _ended) => { const id = `m${Math.random()}`; await hold; live.add(id); return { id, stop: async () => { live.delete(id); } }; } });
+  const { ask, create, get } = kit, { id } = await create();
+  for (const action of ["start", "open"] as const) {
+    await ask({ action: "stop", bot: id });
+    hold = new Promise(done => { release = done; });
+    const first = ask({ action: "start", bot: id });
+    await pause(20);
+    const stopping = ask({ action: "stop", bot: id }), again = ask({ action, bot: id } as BotRequest & { action: "start" | "open" });
+    await pause(20);
+    release(); hold = undefined;
+    await Promise.all([first, stopping, again]);
+    assert.deepEqual([(await get(id)).state, live.size], ["idle", 1], action);
+  }
+});
+
+test("un bot qu'on supprime pendant un envoi lent ne peut plus être relancé", limit, async t => {
+  let answer = () => {};
+  const { engines, ask, create } = await setup(t, { fetch: (() => new Promise(done => { answer = () => done(new Response("ok")); })) as unknown as typeof fetch }), { id, store } = await create();
+  const { channel } = await ask({ action: "channel", bot: id, name: "Équipe", url: "https://exemple.test/x", enabled: true }), at = store.iso();
+  store.insert("outbound", { id: "o1", at, channel: channel.id, channel_name: "Équipe", text: "Bonjour", status: "waiting", decided_at: at, changed_at: at });
+  await until(() => store.get("SELECT 1 FROM outbound WHERE status = 'sending'"), "envoi");
+  const removing = ask({ action: "remove", bot: id });
+  await pause(20);
+  await assert.rejects(ask({ action: "start", bot: id }), /being deleted/);
+  answer();
+  await removing;
+  assert.deepEqual(engines.filter(engine => engine.live), []);
+});
+
+test("un verrou tenu par le moteur n'arrête pas le service, et l'issue d'un envoi n'y est pas perdue", limit, async t => {
+  let lock = () => {}, sends = 0;
+  const { ask, create } = await setup(t, { fetch: (async () => { sends++; lock(); return new Response("ok"); }) as unknown as typeof fetch }), { id, store } = await create();
+  store.run("BEGIN IMMEDIATE");
+  const start = Date.now();
+  await pause(60);
+  await ask({ action: "list" });
+  assert.ok(Date.now() - start < 400, "sans rien à écrire, le battement n'attend pas le verrou");
+  await assert.rejects(ask({ action: "channel", bot: id, name: "Équipe", url: "https://exemple.test/x", enabled: true }), /This bot is busy/);
+  store.run("ROLLBACK");
+  const { channel } = await ask({ action: "channel", bot: id, name: "Équipe", url: "https://exemple.test/x", enabled: true }), at = store.iso();
+  lock = () => store.run("BEGIN IMMEDIATE");
+  store.insert("outbound", { id: "o1", at, channel: channel.id, channel_name: "Équipe", text: "Bonjour", status: "waiting", decided_at: at, changed_at: at });
+  await until(() => sends === 1, "envoi");
+  await pause(700);
+  store.run("ROLLBACK");
+  await until(() => store.get<{ status: string }>("SELECT status FROM outbound")!.status === "sent", "issue écrite");
+  assert.equal(sends, 1);
+});
+
+test("une session du bot antérieure à sa dernière reprise lui appartient encore", limit, async t => {
+  const { settings, bots, create } = await setup(t), { id, store } = await create(), first = store.meta("session")!, second = crypto.randomUUID(), other = crypto.randomUUID();
+  for (const [session, from] of [[second, first], [other, undefined]] as const) {
+    mkdirSync(join(settings, "sessions", session), { mode: 0o700 });
+    writeFileSync(join(settings, "sessions", session, "session.json"), JSON.stringify({ sessionId: session, cwd: join(settings, "bots", id), ...(from ? { resumedFrom: from } : {}) }), { mode: 0o600 });
+  }
+  store.setMeta("session", second);
+  assert.deepEqual([first, second, first.slice(0, 13), `${second}@complete`, other, ""].map(session => bots.owner(session)), [id, id, id, id, undefined, undefined]);
+});
+
 test("un dossier absent un moment ne fait pas oublier la conversation, une session supprimée si", limit, async t => {
   const { settings, ask, create, engines } = await setup(t), { id, store } = await create(), session = store.meta("session");
   await ask({ action: "stop", bot: id });
@@ -205,11 +289,15 @@ test("changer de dossier ouvre une autre conversation, changer de modèle attend
   await until(() => engines.length === 2, "relance avec le modèle");
   assert.ok(engines[1]!.flags.includes("openai/gpt-4.1") && engines[1]!.flags.includes("--resume"));
   await until(async () => (await get(id)).state === "idle", "repos");
-  const project = join(settings, "projet");
+  const project = join(settings, "projet"), before = store.meta("inbox")!;
   mkdirSync(project);
+  new Inbound(store).receive({ id: "h1", source: "CI", origin: "hook", ref: "a", prompt: "Texte", trust: "external" });
+  await until(() => new EventInbox(before, () => {}).pending().length === 1, "dépôt");
   await ask({ action: "update", bot: id, change: { folder: project } });
   await until(() => engines.length === 3, "relance dans le dossier");
   assert.deepEqual([engines[2]!.folder, engines[2]!.flags.includes("--resume")], [project, false]);
+  // L'événement qui attendait suit la conversation : l'ancienne, rouverte plus tard, ne le traitera pas une seconde fois.
+  assert.deepEqual([new EventInbox(before, () => {}).pending(), store.get<{ status: string; deposited: number }>("SELECT status, deposited FROM inbound")!].map(item => ({ ...item })), [{}, { status: "waiting", deposited: 0 }]);
   // Revenir au choix d'Octave nomme ce modèle : sans cela, la reprise garderait l'ancien.
   await until(async () => (await get(id)).state === "idle", "repos");
   writeFileSync(join(settings, "preferences.json"), JSON.stringify({ model: "openai/gpt-4.1-mini" }), { mode: 0o600 });
@@ -228,7 +316,7 @@ test("le service retrouve ses bots au redémarrage, sauf ceux que la personne a 
   await close();
   const before = engines.length, again = await open(), { bots } = await again.ask({ action: "list" });
   await until(() => engines.length === before + 1, "relance du premier");
-  assert.deepEqual(bots.map(bot => bot.name).sort(), ["Nova", "Écho"]);
+  assert.deepEqual(bots.map(bot => [bot.name, bot.unreadable]).sort(), [["Bot", true], ["Nova", undefined], ["Écho", undefined]], "un bot illisible reste dans la liste");
   assert.equal((await again.ask({ action: "get", bot: second.id })).bot.state, "stopped");
   const [item] = (await again.ask({ action: "activity", bot: first.id })).items;
   assert.ok(item!.type === "out" && item!.status === "unknown", "un envoi coupé ne repart pas");

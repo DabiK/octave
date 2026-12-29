@@ -185,6 +185,7 @@ export function App(props: Props) {
   const botPage = route.page === "new-bot" && launcher && bots.state.phase !== "absent"
     ? <NewBot bots={bots} store={store} client={client} defaults={home?.defaults} onCreated={id => openBot(id)} />
     : route.page === "bot" && launcher && bot ? <Door bot={bot} busy={door.busy} failure={door.failure} onOpen={door.open} onModel={() => openPanel({ view: "settings" })}
+      onRemove={async () => { await bots.call({ action: "remove", bot: bot.id }); openHome(); }}
       header={<header class="topbar session-bar"><div class="session-tools">{botTools}<div class="panel-actions">{botOpener}</div></div></header>} />
     : (route.page === "bot" || route.page === "new-bot") && bots.state.phase === "loading" ? <div class="empty" role="status">{bots.state.error ?? "Reading…"}</div> : undefined;
   return <div class="app">

@@ -56,6 +56,8 @@ export class FakeBots {
     if (problem) bot.problem = problem; else delete bot.problem;
     this.touch();
   }
+  /** Sa base ne s'ouvre plus : le service refuse tout, sauf de le supprimer. */
+  damage(name: string): void { this.setState(name, "error", "This bot's data cannot be read."); this.named(name).bot.unreadable = true; }
   /** Le service ferme le moteur du bot et en démarre un autre, comme après un changement de modèle. */
   async relaunch(name: string): Promise<void> {
     const kept = this.named(name), engine = this.engineOf(name);
@@ -116,8 +118,8 @@ export class FakeBots {
   private list(): BotSummary[] {
     return [...this.bots.values()].map(kept => {
       this.count(kept);
-      const { id, name, state, problem, model, sessionId, unread, waiting, nextAt } = kept.bot;
-      return { id, name, state, model, unread, waiting, ...(problem ? { problem } : {}), ...(sessionId ? { sessionId } : {}), ...(nextAt ? { nextAt } : {}) };
+      const { id, name, state, problem, unreadable, model, sessionId, unread, waiting, nextAt } = kept.bot;
+      return { id, name, state, model, unread, waiting, ...(problem ? { problem } : {}), ...(unreadable ? { unreadable } : {}), ...(sessionId ? { sessionId } : {}), ...(nextAt ? { nextAt } : {}) };
     });
   }
   private detail(kept: Kept) { this.count(kept); return { bot: kept.bot }; }
@@ -161,6 +163,7 @@ export class FakeBots {
 
   private async about(kept: Kept, body: Exclude<BotCall, { action: "list" | "watch" | "create" | "notifications" | "read" }>): Promise<unknown> {
     const { bot, facts } = kept;
+    if (bot.unreadable && body.action !== "remove") refuse(bot.problem!);
     const known = (id: string) => facts.find(item => item.id === id) ?? refuse("This memory no longer exists.");
     switch (body.action) {
       case "get": return this.detail(kept);

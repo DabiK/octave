@@ -121,6 +121,15 @@ async function serve(options: { settings: string; directory: string; page: strin
     send({ type: "opened", window: id });
     if (stopping) { send({ type: "stopping" }); response.end(); return; }
     try {
+      // La conversation d'un bot s'ouvre avec son bot, reprise par son identifiant ou depuis une page.
+      const at = flags.indexOf("--resume"), wanted = at >= 0 && !flags[at + 1]?.startsWith("--") ? flags[at + 1] : undefined;
+      const known = wanted === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(wanted!);
+      if (bot) {
+        const { engine } = await known!.request({ action: "open", bot }) as { engine: string };
+        engines!.opened(engine, id);
+        send({ type: "link", link: page.mintLink(engine, undefined, id) });
+        return;
+      }
       const engine = await engines!.open(id, { ...(folder === undefined ? {} : { folder }), flags });
       send({ type: "link", link: page.mintLink(engine.id, engine.waiting && `/sessions/new?moteur=${engine.id}`, id) });
     } catch (error) {

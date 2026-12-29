@@ -55,7 +55,7 @@ const kindOfFact = word<FactKind>({ preference: true, decision: true, fact: true
 const notificationKind = word<NotificationKind>({ message: true, approval: true, goal: true, memory: true, automation: true, error: true });
 const outbound = word<OutboundStatus>({ waiting: true, sending: true, sent: true, rejected: true, failed: true, unknown: true });
 
-const summaryFields = { id: text, name: text, state, problem: maybe(text), model: text, sessionId: maybe(text), unread: number, waiting: number, nextAt: maybe(text) };
+const summaryFields = { id: text, name: text, state, problem: maybe(text), unreadable: maybe(flag), model: text, sessionId: maybe(text), unread: number, waiting: number, nextAt: maybe(text) };
 const summary = shape<BotSummary>(summaryFields);
 
 const settings = shape<BotSettings>({

@@ -107,6 +107,18 @@ Fonctionnalité: Bots persistants
     Et je choisis « Try again » à la place de la conversation
     Alors la conversation du bot « Nestor » est ouverte
 
+  Scénario: un bot dont les données ne se lisent plus se supprime sans être ouvert
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+    Et le bot « Iris » qui vient d'être créé
+    Et les données du bot « Nestor » ne se lisent plus
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le bot « Nestor »
+    Alors la conversation est remplacée par « This bot's data cannot be read. »
+    Quand je choisis « Delete this bot » à la place de la conversation
+    Et je choisis « Delete it » à la place de la conversation
+    Alors le bot « Nestor » n'est plus dans la liste
+    Et la ligne du bot « Iris » dit « Idle »
+
   Scénario: arrêter un bot depuis ses réglages ne le relance pas
     Étant donné le bot « Nestor » qui travaille depuis deux semaines
     Et l'interface ouverte sur la session

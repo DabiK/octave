@@ -12,6 +12,8 @@ export interface BotSummary {
   name: string;
   state: BotState;
   problem?: string;
+  /** Ses données ne se lisent plus : il ne peut qu'être rouvert ou supprimé. */
+  unreadable?: boolean;
   model: string;
   /** Session de sa conversation, à ouvrir avec `open`. Absente avant le premier démarrage. */
   sessionId?: string;
