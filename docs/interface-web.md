@@ -126,7 +126,7 @@ La rubrique Apparence des réglages choisit le thème : Système (par défaut, s
 
 ### Particules
 
-Le logo d’Octave est dessiné en points derrière la page : en clair au centre de l’accueil et sur le premier écran de lancement, très pâle derrière le texte courant. Il bouge doucement au repos. Pendant un tour, il ralentit, s’arrête et pâlit, pour que rien de grand ne bouge derrière la réponse. Il s’arrête aussi après 40 secondes sans geste.
+Le logo d’Octave est dessiné en points derrière la page : en clair au centre de l’accueil et sur le premier écran de lancement, très pâle derrière le texte courant. Il bouge doucement et ses points s’écartent sous la souris. Pendant un tour, il pâlit et ralentit, pour que rien de grand ne s’agite derrière la réponse. Il s’arrête après 40 secondes sans geste et repart au geste suivant.
 
 Quelques points accompagnent un clic, une frappe, un nouveau message envoyé depuis cette fenêtre et un changement de vue, puis s’effacent en moins d’une seconde. De petits dessins animés signalent ce qui travaille : session, cellule ouverte, agent. Les particules sont décoratives : elles ne reçoivent aucun clic, n’ont pas de nom pour un lecteur d’écran et ne portent aucune information absente du texte.
 

@@ -1,5 +1,5 @@
 // Mouvement des particules, sans navigateur : où se trouve chaque point à un instant donné.
-// Le logo nage au repos, s'apaise jusqu'à l'immobilité pendant un tour, et se défait pour se refaire ailleurs quand on change de vue.
+// Le logo nage au repos, ralentit pendant un tour, s'écarte sous la souris et se défait pour se refaire ailleurs quand on change de vue.
 
 /** Point du logo : son angle et sa distance depuis l'œil, puis deux tirages fixes (ordre de départ, éclat). */
 export interface Point { angle: number; radius: number; order: number; glow: number }
@@ -15,16 +15,15 @@ export const ROLES: Record<Role, { opacity: number; share: number; sway: number;
 };
 /** Pendant un tour, le logo de fond pâlit encore : l'œil reste sur la réponse. */
 export const HUSH = 0.62;
+/** Pendant un tour, part de l'allure qui reste : une dérive qu'on devine, jamais un grand motif qui s'agite derrière le texte qu'on lit. */
+export const LULL = 0.4;
 
 export const FLIGHT = 1050;
 export const RIPPLE = 1300;
 
-/**
- * Allure visée de la nage. Un tour en cours, une fenêtre délaissée ou un système réglé en mouvement réduit l'arrêtent :
- * un grand motif qui bouge derrière un texte qu'on lit donne la nausée.
- */
-export function pace(role: Role, { still, asleep, reduced }: { still: boolean; asleep: boolean; reduced: boolean }): number {
-  return still || asleep || reduced ? 0 : ROLES[role].rate;
+/** Allure visée de la nage. Un tour en cours la ralentit ; une fenêtre délaissée ou un système réglé en mouvement réduit l'arrêtent. */
+export function pace(role: Role, { busy, asleep, reduced }: { busy: boolean; asleep: boolean; reduced: boolean }): number {
+  return asleep || reduced ? 0 : ROLES[role].rate * (busy ? LULL : 1);
 }
 
 /** Rapproche `value` de `goal` sans à-coup, puis s'y pose exactement : une allure nulle arrête le dessin. */
@@ -59,6 +58,15 @@ export function swim(mark: Mark, point: Point, phase: number, sway: number): voi
   const radius = point.radius * (1 + sway * 0.16 * Math.sin(phase * 0.8 + point.angle * 2));
   mark.x = Math.cos(angle) * radius;
   mark.y = Math.sin(angle) * radius;
+}
+
+/**
+ * Le petit logo d'attente : à 24 pixels, la nage du fond ne se verrait pas. Les bras ondulent plus large et plus vite, et une lueur
+ * en fait le tour toutes les deux secondes et demie.
+ */
+export function stir(mark: Mark, point: Point, time: number): void {
+  swim(mark, point, time * 2.4, 0.3);
+  mark.opacity = 0.24 + 0.76 * (0.5 + 0.5 * Math.cos(point.angle - time * 2.5)) ** 2;
 }
 
 /**

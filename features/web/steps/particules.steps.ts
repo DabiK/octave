@@ -24,6 +24,19 @@ Then("le logo du fond reste dessiné sans bouger", async function (this: OctaveW
   expect(await particles(this).watchLogo()).toEqual({ drawn: true, moved: false });
 });
 
+When("le logo du fond a eu le temps de ralentir", async function (this: OctaveWorld) { await this.app.page.waitForTimeout(3000); });
+
+Then("le logo du fond s'écarte sous la souris", async function (this: OctaveWorld) {
+  const { before, after } = await particles(this).pointAtLogo();
+  expect(before).toBeGreaterThan(8);
+  expect(after).toBeLessThan(before / 2);
+});
+
+Then("le petit logo d'attente s'anime à vue d'œil", async function (this: OctaveWorld) {
+  await expect(particles(this).waitingLogo).toBeVisible();
+  expect(await particles(this).waitingLogoChange()).toBeGreaterThan(0.35);
+});
+
 /** Les grains de l'arrivée dans la vue sont retombés : ceux qu'on compte ensuite viennent du geste. */
 async function countGrains(world: OctaveWorld) {
   await expect(particles(world).grains).toBeHidden();

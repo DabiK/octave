@@ -23,6 +23,55 @@ export class ParticlesView {
     });
   }
 
+  /** Pose la souris sur l'endroit le plus dense du logo. Rend le nombre de points à moins de 14 pixels d'elle, avant et après. */
+  async pointAtLogo(): Promise<{ before: number; after: number }> {
+    await this.page.mouse.move(2, 2);
+    await this.page.waitForTimeout(1500);
+    const count = (at?: { x: number; y: number }) => this.logo.evaluate((element, at) => {
+      const canvas = element as HTMLCanvasElement, { data, width, height } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      const scale = width / canvas.clientWidth, near = (x: number, y: number) => {
+        let lit = 0;
+        for (let v = Math.max(0, Math.round((y - 14) * scale)); v < Math.min(height, (y + 14) * scale); v++) for (let u = Math.max(0, Math.round((x - 14) * scale)); u < Math.min(width, (x + 14) * scale); u++)
+          if (data[(v * width + u) * 4 + 3]! > 6 && Math.hypot(u / scale - x, v / scale - y) < 14) lit++;
+        return lit;
+      };
+      if (at) return { ...at, lit: near(at.x, at.y) };
+      let best = { x: 0, y: 0, lit: 0 };
+      for (let x = 14; x < canvas.clientWidth; x += 14) for (let y = 14; y < canvas.clientHeight; y += 14) { const lit = near(x, y); if (lit > best.lit) best = { x, y, lit }; }
+      return best;
+    }, at);
+    const spot = await count();
+    await this.page.mouse.move(spot.x, spot.y, { steps: 5 });
+    await this.page.waitForTimeout(1000);
+    return { before: spot.lit, after: (await count(spot)).lit };
+  }
+
+  /** Petit logo animé à côté du texte d'attente. */
+  get waitingLogo() { return this.page.locator(".working canvas"); }
+
+  /**
+   * Part du petit logo qui change en une demi-seconde, regardé par cases de 3 pixels : un point qui glisse dans sa case ne se voit pas à l'œil.
+   * Moyenne sur deux secondes.
+   */
+  async waitingLogoChange(): Promise<number> {
+    return this.waitingLogo.evaluate(async element => {
+      const canvas = element as HTMLCanvasElement, side = Math.round(3 * canvas.width / canvas.clientWidth), across = Math.ceil(canvas.width / side);
+      const look = () => {
+        const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height), cells = new Array<number>(across * across).fill(0);
+        for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) cells[Math.floor(y / side) * across + Math.floor(x / side)]! += data[(y * canvas.width + x) * 4 + 3]!;
+        return cells;
+      };
+      let before = look(), change = 0;
+      for (let i = 0; i < 4; i++) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const now = look(), total = now.reduce((sum, value) => sum + value, 0) || 1;
+        change += now.reduce((sum, value, index) => sum + Math.abs(value - before[index]!), 0) / total / 4;
+        before = now;
+      }
+      return change;
+    });
+  }
+
   /** Opacité du point le plus visible du logo, de 0 à 1. */
   async logoStrength(): Promise<number> {
     return this.logo.evaluate(element => {

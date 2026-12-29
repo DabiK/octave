@@ -5,16 +5,16 @@ import type { Role } from "./motion.ts";
 
 /**
  * Emplacement du logo en particules : la feuille de style lui donne sa place et sa taille. `id` : ce que montre la vue.
- * `still` : un tour court, le logo s'immobilise et pâlit.
+ * `busy` : un tour court, le logo ralentit et pâlit.
  */
-export function LogoBerth({ role, id, still = false }: { role: Role; id: string; still?: boolean }) {
+export function LogoBerth({ role, id, busy = false }: { role: Role; id: string; busy?: boolean }) {
   const element = useRef<HTMLSpanElement>(null);
   const berth = useRef<Berth | undefined>(undefined);
   useLayoutEffect(() => {
-    berth.current = { element: element.current!, role, id, still };
+    berth.current = { element: element.current!, role, id, busy };
     return particles.moor(berth.current);
   }, [role]);
-  useLayoutEffect(() => { particles.shift(berth.current!, { id, still }); }, [id, still]);
+  useLayoutEffect(() => { particles.shift(berth.current!, { id, busy }); }, [id, busy]);
   return <span ref={element} class={`logo-berth ${role}`} aria-hidden="true" />;
 }
 

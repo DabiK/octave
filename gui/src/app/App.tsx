@@ -308,8 +308,8 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
         </Boundary>
         <div class="session-workspace">
           <div ref={chat} class="session-chat">
-            {/* Pendant un tour, le logo du fond s'immobilise : rien de grand ne bouge derrière la réponse qu'on lit. */}
-            <LogoBerth role="back" id={`${sessionId}/${child?.id ?? ""}`} still={state.session?.activity === "turn"} />
+            {/* Pendant un tour, le logo du fond pâlit et ralentit : rien de grand ne s'agite derrière la réponse qu'on lit. */}
+            <LogoBerth role="back" id={`${sessionId}/${child?.id ?? ""}`} busy={state.session?.activity === "turn"} />
             <Passage id={`${page === "session" ? sessionId : ""}/${child?.id ?? ""}`} />
             <header class="topbar session-bar">
               <div class="session-tools">

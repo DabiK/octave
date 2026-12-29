@@ -1,11 +1,11 @@
 // Dessin des particules sur deux canvas fixes : le logo derrière la page, les grains au-dessus. Rien ici ne reçoit de clic,
 // ne lit le contenu d'une session ni ne décide de quoi que ce soit : la page est la même sans particules.
 import { logoCloud } from "./cloud.ts";
-import { FLIGHT, HUSH, RIPPLE, ROLES, burst, carry, dice, drift, ease, lift, midway, pace, part, ripple, sweep, swim, travel } from "./motion.ts";
+import { FLIGHT, HUSH, RIPPLE, ROLES, burst, carry, dice, drift, ease, lift, midway, pace, part, ripple, stir, sweep, swim, travel } from "./motion.ts";
 import type { Box, Grain, Mark, Place, Role } from "./motion.ts";
 
-/** Emplacement du logo, déclaré par une vue. `id` : ce qu'elle montre ; en changer défait puis refait le logo. */
-export interface Berth { element: HTMLElement; role: Role; id: string; still: boolean }
+/** Emplacement du logo, déclaré par une vue. `id` : ce qu'elle montre ; en changer défait puis refait le logo. `busy` : un tour court. */
+export interface Berth { element: HTMLElement; role: Role; id: string; busy: boolean }
 export type Speck = "orb" | "stream" | "logo";
 
 const NOWHERE: Place = { x: 0, y: 0, size: 0, opacity: 0, share: 1 };
@@ -28,13 +28,13 @@ function createParticles() {
   const berths = new Set<Berth>(), specks = new Map<HTMLCanvasElement, { kind: Speck; seen: boolean; ink: string }>();
   let sent: { from: Box; at: number } | undefined;
   let waves: { x: number; y: number; at: number }[] = [], grains: Grain[] = [];
-  const mouse = { x: 0, y: 0, on: 0, goal: 0 }, mark: Mark = { x: 0, y: 0, opacity: 0 };
+  const mouse = { x: 0, y: 0, toX: 0, toY: 0, on: 0, goal: 0 }, mark: Mark = { x: 0, y: 0, opacity: 0 };
 
   const still = () => reduced?.matches === true;
   const off = () => !sky || forced?.matches === true;
   const asleep = (now: number) => now - touched > ASLEEP;
-  const goal = (now: number) => shown ? pace(shown.role, { still: shown.still, asleep: asleep(now), reduced: still() }) : 0;
-  const hush = () => shown?.still ? HUSH : 1;
+  const goal = (now: number) => shown ? pace(shown.role, { busy: shown.busy, asleep: asleep(now), reduced: still() }) : 0;
+  const hush = () => shown?.busy ? HUSH : 1;
   const density = () => Math.min(2, devicePixelRatio || 1);
 
   function fit(canvas: HTMLCanvasElement) {
@@ -78,7 +78,7 @@ function createParticles() {
       to = target;
       since = now;
       // Pendant un tour, rien de grand ne traverse la page.
-      calm = next?.still === true || shown?.still === true;
+      calm = next?.busy === true || shown?.busy === true;
     }
     shown = next && { ...next };
     stale = true;
@@ -91,11 +91,14 @@ function createParticles() {
     sway = ease(sway, ROLES[shown?.role ?? "back"].sway, elapsed);
     phase += rate * elapsed / 1000;
     // La souris n'écarte les points que tant que le logo nage : posée sur une page délaissée, elle ne la fait plus redessiner.
+    // Les points la suivent avec un peu de retard, pour qu'un geste vif ne les fasse pas sauter.
+    mouse.x = mouse.on > 0 ? ease(mouse.x, mouse.toX, elapsed, 110) : mouse.toX;
+    mouse.y = mouse.on > 0 ? ease(mouse.y, mouse.toY, elapsed, 110) : mouse.toY;
     mouse.on = ease(mouse.on, goal(now) ? mouse.goal : 0, elapsed, 180);
     waves = waves.filter(wave => now - wave.at < RIPPLE);
     const surface = fit(sky!), progress = (now - since) / FLIGHT;
     if (!surface || (!to.opacity && progress >= 1)) return;
-    const { pen } = surface, scale = density(), cloud = logoCloud(), strength = shown?.role === "hero" ? 20 : 12;
+    const { pen } = surface, scale = density(), cloud = logoCloud();
     pen.fillStyle = ink;
     for (let i = 0; i < cloud.length; i++) {
       const point = cloud[i]!, rank = i / cloud.length;
@@ -103,7 +106,7 @@ function createParticles() {
       swim(mark, point, phase, sway);
       travel(mark, point, rank, from, to, progress, calm);
       if (mark.opacity <= 0.003) continue;
-      if (mouse.on > 0) part(mark, mouse.x, mouse.y, strength * mouse.on);
+      if (mouse.on > 0) part(mark, mouse.x, mouse.y, 20 * mouse.on);
       for (const wave of waves) ripple(mark, wave.x, wave.y, now - wave.at);
       pen.globalAlpha = Math.min(1, mark.opacity * dim * (1 + 0.3 * Math.sin(phase * 1.6 + point.order * 40)));
       const size = (point.glow > 0.93 ? 1.3 : 0.95) * scale;
@@ -155,8 +158,9 @@ function createParticles() {
       const cloud = logoCloud(), count = Math.min(cloud.length, Math.floor(width * height * 0.3));
       for (let i = 0; i < count; i++) {
         const point = cloud[i]!;
-        swim(mark, point, time * 0.9, 0.11);
-        pen.globalAlpha = 0.4 + 0.6 * point.glow;
+        stir(mark, point, time);
+        // Sans mouvement, la lueur s'arrêterait sur un seul bras : le logo est éclairé en entier.
+        pen.globalAlpha = still() ? 0.4 + 0.6 * point.glow : mark.opacity;
         pen.fillRect(width / 2 + mark.x * width * 1.04, height / 2 + mark.y * height * 1.04, 0.75 * scale, 0.75 * scale);
       }
     }
@@ -213,7 +217,7 @@ function createParticles() {
     const touch = () => { touched = performance.now(); wake(); };
     addEventListener("pointermove", event => {
       if (event.pointerType !== "mouse") return;
-      Object.assign(mouse, { x: event.clientX, y: event.clientY, goal: 1 });
+      Object.assign(mouse, { toX: event.clientX, toY: event.clientY, goal: 1 });
       touch();
     }, passive);
     document.documentElement.addEventListener("pointerleave", () => { mouse.goal = 0; });
@@ -226,7 +230,7 @@ function createParticles() {
       if (event.button !== 0 || !act || act.matches(":disabled") || off()) return;
       const now = performance.now();
       release(burst(event.clientX, event.clientY, now));
-      if (!shown?.still && !still()) waves.push({ x: event.clientX, y: event.clientY, at: now });
+      if (!shown?.busy && !still()) waves.push({ x: event.clientX, y: event.clientY, at: now });
     }, passive);
     // L'onglet ou la ligne qu'un clic vient de choisir ailleurs dans la page : les points y mènent l'œil.
     addEventListener("click", event => {
@@ -302,7 +306,7 @@ function createParticles() {
       };
     },
     /** L'emplacement montre autre chose, ou son tour commence ou finit. */
-    shift(berth: Berth, change: Partial<Pick<Berth, "id" | "still">>): void {
+    shift(berth: Berth, change: Partial<Pick<Berth, "id" | "busy">>): void {
       Object.assign(berth, change);
       settle();
     },
