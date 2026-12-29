@@ -68,14 +68,15 @@ Un passage suit toujours les mêmes étapes :
 
 1. **Collecter**, sans modèle. S'il n'y a rien de neuf, il s'arrête là et ne coûte rien.
 2. **Proposer.** Un modèle sans outil rend une liste d'opérations.
-3. **Vérifier par du code.** Une opération est écartée si sa source n'existe pas, si elle contient un nombre, une version ou une adresse absents des sources, ou si elle touche un fait de la personne.
+3. **Vérifier par du code.** Une opération est écartée si sa source n'existe pas, si elle contient un nombre, une unité, une date, une version ou une adresse absents des sources, ou si elle touche un fait de la personne. « Lundi prochain » se compte depuis le jour de l'échange, « dix-sept » vaut 17.
 4. **Appliquer** en une seule transaction.
 5. **Rendre compte.** La page montre chaque opération, celles qui ont été écartées et le coût. Un bouton annule tout le passage.
 
 Ce qui protège la mémoire dans la durée :
 
 - La semaine et le mois repartent des **faits**, jamais d'un résumé précédent.
-- Un texte venu de l'extérieur est relu dans un **appel à part**, qui ne voit pas le reste de la mémoire.
+- Un texte venu de l'extérieur est relu dans un **appel à part**, qui ne voit pas le reste de la mémoire. Il avance de son côté : mille alertes ne retardent pas ce que la personne a dit.
+- Un échange que le modèle ne sait pas lire est isolé, puis réessayé seul. Après trois nuits, il est laissé et la personne est prévenue. Si le modèle ne répond à rien, le passage échoue et reprendra au même endroit.
 - Un passage ne retire jamais plus d'un cinquième des faits (ou dix, si la mémoire est petite).
 - Un fait modifié pendant l'appel du modèle n'est pas écrasé.
 - Un passage coupé est annulé au démarrage suivant.
@@ -103,9 +104,9 @@ La page donne une adresse et un secret, montré une seule fois.
 curl -X POST http://127.0.0.1:PORT/hooks/ID -H "Authorization: Bearer SECRET" -H "Idempotency-Key: build-42" -d "Le build 42 a échoué"
 ```
 
-- Le port n'écoute que sur cet ordinateur, et seulement tant qu'un hook existe. Il reste le même d'un démarrage à l'autre, sauf s'il est pris.
+- Le port n'écoute que sur cet ordinateur, et seulement tant qu'un hook existe. Il reste le même d'un démarrage à l'autre. Si un autre logiciel l'a pris, l'adresse change et une notification le dit.
 - Une réponse `202` veut dire que le texte est enregistré. Le même `Idempotency-Key` n'ouvre pas un second tour.
-- Limites : 256 Kio par appel, dont le bot reçoit les 8 000 premiers caractères environ, 60 appels par minute et par hook, 50 textes en attente par bot.
+- Limites : 256 Kio par appel, dont le bot reçoit les 8 000 premiers caractères environ, 60 appels acceptés par minute et par hook, 50 textes en attente par bot.
 - `503` : rien n'est enregistré, l'appelant peut réessayer.
 - Une page web ne peut pas appeler un hook. Seule une empreinte du secret est gardée.
 - Un service en ligne, comme GitHub, ne peut pas joindre cette adresse sans un tunnel.
@@ -132,22 +133,36 @@ Un objectif a un critère de réussite, un rythme de revue et un nombre de tours
 
 Il ne peut modifier ni le but, ni le critère, ni les limites.
 
+Un objectif proposé pendant un tour qui a lu un texte extérieur le dit, dans la notification comme dans la liste. L'accord de la personne le fait sien.
+
 ## Où sont les données
 
 ```text
 <réglages d'Octave>/bots/
   gateway.json    port des hooks
   <id>/bot.db     mémoire, objectifs, échanges, envois
+  <id>/sessions/  conversations du bot
   <id>/home/      dossier de travail, si aucun autre n'est choisi
 ```
 
-Supprimer un bot efface son dossier. Le projet dans lequel il travaillait n'est pas touché. `bot.db` contient le début des échanges et les adresses des canaux : c'est un fichier privé.
+Les conversations d'un bot n'apparaissent pas dans les sessions du projet où il travaille. Un simple `octave --resume` reprend donc celle de la personne. `octave --resume ID` rejoint le bot.
+
+Supprimer un bot efface son dossier, conversations comprises. Le projet dans lequel il travaillait n'est pas touché. `bot.db` contient le début des échanges et les adresses des canaux : c'est un fichier privé.
 
 Si `bot.db` ne se lit plus, le bot reste dans la liste, sans gêner les autres. La page propose de réessayer, par exemple après une restauration, ou de le supprimer.
 
 Effacer un souvenir retire aussi les souvenirs qu'il réunissait, les échanges dont ils viennent et leur trace dans les passages.
 
 Une page parle au service par `POST /api/bots`, avec le même droit que pour ouvrir une session. Elle n'ouvre jamais la base.
+
+## Pannes
+
+| Panne | Ce qui se passe |
+| --- | --- |
+| Le moteur ou son Python meurt | Le service relance le bot après 5 s, 30 s, puis 2 min, avec sa conversation. Ensuite, il demande à la personne. |
+| Un tour réveillé par un événement est coupé | L'événement est marqué en échec et signalé. Il ne repart pas seul : une partie du travail est peut-être faite. |
+| Le service meurt | Les bots reviennent à son prochain départ. Les textes de hook acceptés sont sur le disque. |
+| La conversation ne se relit plus | Une nouvelle commence. La mémoire, les objectifs et les échéances restent. |
 
 ## Modèle et clés
 
@@ -164,4 +179,5 @@ Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il 
 - Une revue relit 1 440 faits au plus.
 - Un bot ouvert occupe environ 250 Mo de mémoire vive, Python compris.
 - Pas encore de connecteur Slack, Telegram ou Gmail.
-- Huit bots au plus.
+- Rien n'efface l'historique ancien : échanges, événements, notifications et passages. Un bot très sollicité ajoute environ 1 Mo par jour.
+- Huit bots au plus, chacun avec son nom.
