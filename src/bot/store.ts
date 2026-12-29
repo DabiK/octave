@@ -96,7 +96,8 @@ export class BotStore {
   }
   all<T = Row>(sql: string, ...values: SQLInputValue[]): T[] { return this.prepared(sql).all(...values) as T[]; }
   get<T = Row>(sql: string, ...values: SQLInputValue[]): T | undefined { return this.prepared(sql).get(...values) as T | undefined; }
-  run(sql: string, ...values: SQLInputValue[]): number { return Number(this.prepared(sql).run(...values).changes); }
+  /** SQLite coupe un texte à son premier caractère nul : il est retiré avant. */
+  run(sql: string, ...values: SQLInputValue[]): number { return Number(this.prepared(sql).run(...values.map(value => typeof value === "string" ? value.replaceAll("\0", "") : value)).changes); }
   insert(table: string, row: Row): void {
     const names = Object.keys(row);
     this.run(`INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`, ...Object.values(row));

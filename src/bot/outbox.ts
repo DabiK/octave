@@ -97,7 +97,8 @@ export class Outbox {
 
   /** Envoie les messages acceptés, un par un. `request` : remplacé dans les tests. */
   async flush(request: typeof fetch = fetch, signal?: AbortSignal): Promise<void> {
-    for (;;) {
+    // Arrêté, il laisse les suivants en attente : ils n'ont pas été tentés.
+    while (!signal?.aborted) {
       const next = this.store.write(() => {
         const row = this.store.get<OutboundRow & { url: string | null }>(`SELECT outbound.*, channels.url AS url FROM outbound LEFT JOIN channels ON channels.id = outbound.channel AND channels.enabled = 1
           WHERE outbound.status = 'waiting' AND outbound.decided_at IS NOT NULL ORDER BY outbound.at LIMIT 1`);

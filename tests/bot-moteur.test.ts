@@ -17,7 +17,7 @@ import { BotRuntime } from "../src/bot/runtime.ts";
 import { BotStore, DEFAULT_SETTINGS } from "../src/bot/store.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
-import { depositEvent } from "../src/event-inbox.ts";
+import { depositEvent, EventInbox } from "../src/event-inbox.ts";
 import { createModelAccess } from "../src/models.ts";
 import { withoutResumeNotice } from "../src/resume-notice.ts";
 import { AgentSession } from "../src/session.ts";
@@ -274,6 +274,18 @@ test("un moteur démarre pendant que le service écrit, et rattrape sa place ens
   return Promise.resolve().then(() => {
     assert.deepEqual([store.meta("session"), store.get<{ status: string }>("SELECT status FROM exchanges WHERE request = 'Coupé'")!.status], ["s2", "cut"]);
   });
+});
+
+test("un événement lu par une autre session que le bot n'attend plus", limit, t => {
+  const { directory, root, store, receive, state } = alone(t);
+  receive("h1"); receive("h2");
+  new Inbound(store).deposit(root);
+  // La conversation rouverte sans son bot a traité le premier.
+  new EventInbox(root, () => {}).settle("h1");
+  const next = new BotRuntime(directory);
+  t.after(() => next.close());
+  next.start({ root, sessionId: "s2", resumed: true });
+  assert.deepEqual([state("h1"), state("h2")], ["failed", "waiting"]);
 });
 
 test("différer une consigne reçue de l'extérieur ne lui donne pas plus de droits", limit, t => {

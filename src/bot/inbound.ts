@@ -3,15 +3,16 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { AutomationDraft, BotAutomation, BotActivity, Trust } from "../../gui/bot-contract.ts";
 import { AgentRunError } from "../agent-run.ts";
-import { depositEvent, EVENT_TEXT_CHARS } from "../event-inbox.ts";
+import { depositEvent, EVENT_TEXT_CHARS, EventInbox } from "../event-inbox.ts";
 import { cron, lateNote, SCHEDULE_SOURCE, SCHEDULE_TEXT_CHARS } from "../schedules.ts";
+import { maskCredentialPatterns } from "../secrets.ts";
 import { oneLine, shortId } from "./store.ts";
 import type { BotStore } from "./store.ts";
 
 export const MAX_AUTOMATIONS = 64;
 /** Source des événements venus d'un hook : l'agent lit leur texte comme une donnée extérieure. */
 export const HOOK_SOURCE = "hook";
-const EXCERPT_CHARS = 2000;
+const EXCERPT_CHARS = 2000, SPENT_DAYS = 7;
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
 
@@ -60,7 +61,9 @@ export class Inbound {
     } else if (trigger?.type !== "hook") refuse("The trigger must be cron, once or hook.");
     return this.store.write(() => {
       const old = draft.id === undefined ? undefined : this.row(draft.id);
-      if (!old && this.rows().length >= MAX_AUTOMATIONS) refuse(`A bot can have up to ${MAX_AUTOMATIONS} automations. Remove one first.`);
+      // Un rappel de l'agent déjà sonné ne prend pas la place d'un nouveau.
+      if (!old) this.store.run("DELETE FROM automations WHERE type = 'once' AND created_by = 'agent' AND enabled = 0 AND last_at < ?", this.store.iso(this.store.now() - SPENT_DAYS * 86_400_000));
+      if (!old && this.rows().filter(row => row.enabled || row.type !== "once").length >= MAX_AUTOMATIONS) refuse(`A bot can have up to ${MAX_AUTOMATIONS} automations. Remove one first.`);
       const secret = trigger.type === "hook" && !old?.secret ? randomBytes(24).toString("base64url") : undefined;
       if (trigger.type !== "hook") fields.secret = null;
       else if (secret) fields.secret = digest(secret);
@@ -106,9 +109,9 @@ export class Inbound {
 
   /** Faux si cet identifiant a déjà été reçu. */
   receive(input: { id: string; source: string; origin: InboundOrigin; ref: string; prompt: string; trust: Trust }): boolean {
-    const prompt = bounded(input.prompt.trim() || "[Empty event]", EVENT_TEXT_CHARS);
+    const prompt = bounded(input.prompt.replaceAll("\0", "").trim() || "[Empty event]", EVENT_TEXT_CHARS);
     return this.store.run("INSERT OR IGNORE INTO inbound (id, at, source, origin, ref, text, prompt, trust, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
-      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(prompt, EXCERPT_CHARS), prompt, input.trust) > 0;
+      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(prompt), EXCERPT_CHARS), prompt, input.trust) > 0;
   }
 
   /** Appel reçu sur l'adresse d'un hook. `key` : identifiant donné par l'appelant, pour ne compter qu'une fois un envoi répété. */
@@ -139,7 +142,12 @@ export class Inbound {
   deposit(root: string): number {
     const rows = this.store.all<InboundRow>("SELECT * FROM inbound WHERE status = 'waiting' AND deposited = 0 ORDER BY at, id");
     for (const row of rows) {
-      depositEvent(root, { schemaVersion: 1, id: row.id, source: row.origin === "hook" ? HOOK_SOURCE : SCHEDULE_SOURCE, at: row.at, text: row.prompt, ifActive: "hold", ifIdle: "wake" });
+      try { depositEvent(root, { schemaVersion: 1, id: row.id, source: row.origin === "hook" ? HOOK_SOURCE : SCHEDULE_SOURCE, at: row.at, text: row.prompt, ifActive: "hold", ifIdle: "wake" }); }
+      catch (error) {
+        // Refusé tel quel, il le serait toujours : il ne retient pas les suivants. Un disque plein, lui, se réessaie.
+        if (!(error instanceof AgentRunError)) throw error;
+        this.settle(row.id, "failed");
+      }
       this.store.run("UPDATE inbound SET deposited = 1 WHERE id = ?", row.id);
     }
     return rows.length;
@@ -155,8 +163,12 @@ export class Inbound {
     const row = status === "failed" ? this.inbound(id) : undefined;
     if (row) this.store.notify("automation", `${row.source} did not finish`, "The turn was interrupted or failed. It will not run again on its own. Check what was already done.", { view: "activity", id });
   }
-  /** Tours coupés par la mort du moteur. */
-  cut(): void { for (const { id } of this.store.all<{ id: string }>("SELECT id FROM inbound WHERE status = 'working'")) this.settle(id, "failed"); }
+  /** Tours coupés par la mort du moteur, et événements lus sans lui : la conversation d'un bot peut être rouverte comme une session ordinaire. */
+  cut(root: string): void {
+    const inbox = new EventInbox(root, () => {});
+    for (const { id, status, deposited } of this.store.all<InboundRow>("SELECT * FROM inbound WHERE status IN ('working', 'waiting')"))
+      if (status === "working" || deposited && inbox.settled(id)) this.settle(id, "failed");
+  }
 
   static activity(row: InboundRow): BotActivity { return { type: "in", id: row.id, at: row.at, source: row.source, text: row.text, status: row.status }; }
 }
