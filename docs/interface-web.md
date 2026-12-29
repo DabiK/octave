@@ -155,7 +155,7 @@ Le panneau garde sa dernière vue dans ce navigateur. Sous 812 pixels pour la co
 
 Ce qu’on écrit dans le panneau reste quand on change de vue, qu’on ferme le panneau ou que le bot redémarre : une identité, un souvenir, un objectif, une automatisation. Échap ne ferme pas le panneau depuis une saisie. Le secret d’un hook reste montré jusqu’à ce qu’on dise l’avoir gardé. Tout cela vit en mémoire dans la fenêtre : la recharger l’efface.
 
-Une réponse lente du service ne déplace personne : si on a changé de vue ou de bot depuis, elle s’enregistre sans ramener à l’écran quitté. Un formulaire envoyé est figé jusqu’à la réponse ; dans les réglages, on continue d’écrire et la saisie reste.
+Une réponse lente du service ne déplace personne : si on a changé de vue ou de bot depuis, elle s’enregistre sans ramener à l’écran quitté. Un formulaire envoyé est figé jusqu’à la réponse, même si on quitte la vue et qu’on y revient ; dans les réglages, on continue d’écrire et la saisie reste.
 
 La page dit quand un objectif ou une automatisation est né après la lecture d’un message extérieur : à relire avant d’accepter.
 

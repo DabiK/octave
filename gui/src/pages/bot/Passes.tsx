@@ -34,7 +34,7 @@ function upcoming(bot: Bot, now: number, zone: string): string {
 export function Passes({ desk }: { desk: Desk }) {
   const { bots, bot, panel, go, zone, now } = desk;
   const all = useBotData(bots, bot.id, () => allFacts(bots, bot.id));
-  const act = useBotAct(bots);
+  const act = useBotAct(bots, `${bot.id}/passes`, panel.item);
   const [undoing, setUndoing] = useState(false);
   const [current, setCurrent] = useState<number>();
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);

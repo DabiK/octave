@@ -17,7 +17,7 @@ const HOUR = 3_600_000;
 
 export function Automations({ desk }: { desk: Desk }) {
   const { bot, bots, panel, go, zone, now } = desk;
-  const act = useBotAct(bots);
+  const act = useBotAct(bots, `${bot.id}/automations`, panel.item);
   const [draft, setDraft] = useKept<Typed>(`${bot.id}/automation`);
   // Plusieurs hooks peuvent être créés avant d'avoir copié le premier secret.
   const [fresh, setFresh] = useKept<Fresh[]>(`${bot.id}/secret`, []);

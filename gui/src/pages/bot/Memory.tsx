@@ -24,7 +24,7 @@ export function Memory({ desk }: { desk: Desk }) {
   const { bots, bot, panel, go, zone, now } = desk;
   const { subject, item } = panel;
   const all = useBotData(bots, bot.id, () => allFacts(bots, bot.id));
-  const act = useBotAct(bots);
+  const act = useBotAct(bots, `${bot.id}/memory`, panel.item);
   const [query, setQuery] = useState("");
   const [asked, setAsked] = useState("");
   const [kind, setKind] = useState<FactKind | "">("");

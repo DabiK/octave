@@ -26,6 +26,24 @@ Fonctionnalité: Saisies et réponses lentes d'un bot
     Quand j'ouvre la vue « Goals » du bot
     Alors « Refaire les photos » montre « Les 64 lieux ont une photo. »
 
+  Scénario: une réponse tardive ne referme pas ce que j'ai ouvert entre-temps
+    Étant donné la vue « Automations » du bot « Nestor » ouverte
+    Quand je prépare une automatisation « Relance » qui dit « Relance les hôtes. »
+    Et j'enregistre, et le service tarde à répondre à « automation »
+    Et j'ouvre « Friday review » dans le panneau
+    Et le service répond enfin à « automation »
+    Alors « Friday review » reste ouvert dans le panneau
+
+  Scénario: revenir pendant un enregistrement ne crée pas deux fois la même chose
+    Étant donné la vue « Goals » du bot « Nestor » ouverte
+    Quand je crée l'objectif « Refaire les photos » fini quand « Les 64 lieux ont une photo. », et le service tarde à répondre à « goal »
+    Et j'ouvre la vue « Settings » du bot
+    Et j'ouvre la vue « Goals » du bot
+    Alors l'objectif en cours d'envoi ne se modifie plus
+    Quand le service répond enfin à « goal »
+    Alors la saisie d'un objectif est refermée
+    Et « Refaire les photos » montre « Les 64 lieux ont une photo. »
+
   Scénario: ce que j'écris pendant un enregistrement reste dans le champ
     Étant donné la vue « Settings » du bot « Nestor » ouverte
     Quand j'écris « Première phrase. » dans « Identity »

@@ -14,7 +14,7 @@ const tone = (item: BotActivity) => item.status === "failed" || item.status === 
 
 export function Activity({ desk }: { desk: Desk }) {
   const { bot, bots, go, talk, zone, now } = desk;
-  const act = useBotAct(bots);
+  const act = useBotAct(bots, `${bot.id}/activity`);
   const [notes, setNotes] = useState(1);
   const [flows, setFlows] = useState(1);
   /** Relit autant de pages que la vue en montre : une ligne qui change d'état change sur place. */

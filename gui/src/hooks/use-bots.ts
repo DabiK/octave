@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { BotAnswer, BotCall, BotFact, CallOf, MemoryView } from "../protocol/bots.ts";
 import type { BotsStore } from "../store/bots.ts";
+import { useKept } from "./use-kept.ts";
 
 const reason = (cause: unknown) => cause instanceof Error && cause.message ? cause.message : "The bots service is unavailable.";
 
@@ -22,23 +23,28 @@ export function useBotData<T>(bots: BotsStore, key: string, load: () => Promise<
   return { data: held?.data, error: held?.key === key ? held.error : undefined, stale: held?.key !== key, again: () => setAsked(count => count + 1) };
 }
 
-/** Une écriture à la fois par vue : son nom tant qu'elle dure, puis le refus du service. */
-export function useBotAct(bots: BotsStore) {
-  const [busy, setBusy] = useState<string>();
-  const [error, setError] = useState<{ name: string; text: string }>();
-  const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+/**
+ * Une écriture à la fois par vue : son nom tant qu'elle dure, puis le refus du service. `key` nomme la vue : la quitter et y revenir pendant l'appel
+ * la retrouve occupée, et un second clic ne crée rien deux fois. `place` : ce que la vue montre ouvert.
+ */
+export function useBotAct(bots: BotsStore, key: string, place = "") {
+  const [busy, setBusy] = useKept<string>(`${key}/busy`);
+  const [error, setError] = useKept<{ name: string; text: string }>(`${key}/error`);
+  const alive = useRef(true), now = useRef(place), from = useRef(place);
+  now.current = place;
+  useEffect(() => { alive.current = true; return () => { alive.current = false; setError(undefined); }; }, [key]);
   return {
     busy, error,
     clear: () => setError(undefined),
-    /** Faux quand la personne a quitté la vue pendant l'appel : la réponse ne l'y ramène pas. */
-    here: () => alive.current,
+    /** Faux quand la personne a quitté la vue, ou ouvert autre chose, pendant l'appel : la réponse ne l'y ramène pas. */
+    here: () => alive.current && now.current === from.current,
     async run<A extends BotCall["action"]>(name: string, request: CallOf<A>): Promise<BotAnswer<A> | undefined> {
+      from.current = now.current;
       setBusy(name);
       setError(undefined);
       try { return await bots.call(request); }
-      catch (cause) { if (alive.current) setError({ name, text: reason(cause) }); return undefined; }
-      finally { if (alive.current) setBusy(undefined); }
+      catch (cause) { setError({ name, text: reason(cause) }); return undefined; }
+      finally { setBusy(undefined); }
     },
   };
 }

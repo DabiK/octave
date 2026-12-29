@@ -19,7 +19,7 @@ const Row = ({ name, sub, tall, children }: { name: string; sub?: ComponentChild
 
 export function BotSettings({ desk, defaults, onRemoved }: { desk: Desk; defaults?: { model: string; effort: string }; onRemoved(): void }) {
   const { bot, bots, launcher, store, client } = desk, { settings } = bot, { consolidation, notifications } = settings;
-  const act = useBotAct(bots);
+  const act = useBotAct(bots, `${bot.id}/settings`);
   // Une écriture après l'autre, chacune sur les réglages que la précédente a laissés. Rien n'est désactivé pendant ce temps : le focus
   // reste où il est, et deux gestes rapprochés comptent tous les deux.
   const queue = useRef<Promise<unknown>>(Promise.resolve());

@@ -35,7 +35,7 @@ export function decisionsOf(bot: Bot): Decision[] {
 
 export function Decisions({ desk, only, limit = 3 }: { desk: Desk; only?: DecisionKind; limit?: number }) {
   const { bot } = desk;
-  const act = useBotAct(desk.bots);
+  const act = useBotAct(desk.bots, `${desk.bot.id}/decisions`);
   const [settled, setSettled] = useState<string>();
   const [whole, setWhole] = useState(false);
   const all = decisionsOf(bot).filter(item => !only || item.tab === only);

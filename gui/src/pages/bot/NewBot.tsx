@@ -18,7 +18,7 @@ const ROLES = [
 /** Un nom suffit. La pieuvre se rassemble à mesure qu'on décrit le bot. */
 export function NewBot({ bots, store, client, defaults, onCreated }: { bots: BotsStore; store: Store; client: EngineClient; defaults?: { model: string; effort: string }; onCreated(bot: string): void }) {
   useStore(store.page);
-  const act = useBotAct(bots);
+  const act = useBotAct(bots, "new");
   const [name, setName] = useState("");
   const [soul, setSoul] = useState("");
   const [model, setModel] = useState("");

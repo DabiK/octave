@@ -38,6 +38,9 @@ When("j'ajoute {texte} dans {texte}", async function (this: OctaveWorld, text: s
 Then("{texte} contient encore {texte}", async function (this: OctaveWorld, label: string, text: string) { await expect(panel(this).field(label)).toHaveValue(text); });
 Then("l'objectif en cours d'envoi ne se modifie plus", async function (this: OctaveWorld) { await expect(panel(this).newGoal).toBeDisabled(); });
 
+Then("la saisie d'un objectif est refermée", async function (this: OctaveWorld) { await expect(panel(this).newGoal).toBeHidden(); });
+Then("{texte} reste ouvert dans le panneau", async function (this: OctaveWorld, name: string) { await expect(panel(this).button(name)).toHaveAttribute("aria-expanded", "true"); });
+
 When("je crée une adresse à appeler {texte}", async function (this: OctaveWorld, name: string) {
   await panel(this).button("New automation").click();
   const form = panel(this).form("New automation");
