@@ -210,7 +210,7 @@ export class Memory {
       if (this.essentialTokens() + tokens(row.text) + 4 > ESSENTIAL_TOKENS) refuse("Essential memory is full. Remove something from it first.");
       this.patch(row, { essential, trust: "owner" });
     } else this.patch(row, { essential });
-    if (essential === "proposed") this.store.notify("memory", "Keep this in essential memory?", row.text, { view: "memory", id: row.id });
+    if (essential === "proposed") this.store.notify("memory", "Keep this in essential memory?", `${row.text}${row.trust === "external" ? "\nProposed after an outside event. Check it before you accept." : ""}`, { view: "memory", id: row.id });
     else this.store.settleNotifications(row.id);
   }
 

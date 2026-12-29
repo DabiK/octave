@@ -1,6 +1,6 @@
 // Envois d'un bot. L'agent demande, l'hôte envoie : l'état `sending` est écrit avant l'appel, et un envoi coupé devient `unknown`
 // au lieu de repartir. Sans réglage contraire, tout ce qui sort de l'interface attend l'accord de la personne.
-import type { BotActivity, BotChannel, OutboundStatus } from "../../gui/bot-contract.ts";
+import type { BotActivity, BotChannel, OutboundStatus, Trust } from "../../gui/bot-contract.ts";
 import { AgentRunError } from "../agent-run.ts";
 import { maskCredentialPatterns } from "../secrets.ts";
 import { Inbound } from "./inbound.ts";
@@ -13,10 +13,12 @@ const PAGE = 50, MAX_CHANNELS = 32, TIMEOUT_MS = 20_000;
 const GUI: BotChannel = { id: "gui", type: "gui", name: "gui", enabled: true };
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 
-export interface OutboundRow { id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string }
+export interface OutboundRow { id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string;
+  /** Confiance du tour qui l'a écrit. */
+  trust: Trust }
 interface ChannelRow { id: string; name: string; url: string; enabled: number }
 const activity = (row: OutboundRow): Extract<BotActivity, { type: "out" }> => ({ type: "out", id: row.id, at: row.at, channel: row.channel_name, text: row.text, status: row.status,
-  ...(row.error ? { error: row.error } : {}), ...(row.decided_at ? { decidedAt: row.decided_at } : {}) });
+  ...(row.error ? { error: row.error } : {}), ...(row.decided_at ? { decidedAt: row.decided_at } : {}), ...(row.trust === "external" ? { fromOutside: true } : {}) });
 
 export class Outbox {
   private readonly store: BotStore;
@@ -49,7 +51,7 @@ export class Outbox {
   }
 
   /** Demande de l'agent. Vers l'interface, le message arrive tout de suite comme notification. */
-  send(text: unknown, to: unknown = "gui", title?: unknown): OutboundRow {
+  send(text: unknown, to: unknown = "gui", title?: unknown, trust: Trust = "agent"): OutboundRow {
     if (typeof text !== "string" || !text.trim() || text.length > MESSAGE_CHARS) return refuse(`A message must be 1 to ${MESSAGE_CHARS} characters long.`);
     if (maskCredentialPatterns(text) !== text || this.mask(text) !== text) return refuse("Outgoing messages refuse passwords, keys and tokens.");
     const channel = this.channels().find(item => typeof to === "string" && (item.id === to || item.name.toLowerCase() === to.toLowerCase()))
@@ -57,9 +59,9 @@ export class Outbox {
     if (!channel.enabled) refuse("The owner disabled this channel.");
     return this.store.write(() => {
       const id = shortId("o"), at = this.store.iso(), settings = this.store.settings, gui = channel.type === "gui", ask = !gui && settings.outbox !== "allow";
-      this.store.insert("outbound", { id, at, channel: gui ? null : channel.id, channel_name: channel.name, text: text.trim(), status: gui ? "sent" : "waiting", decided_at: ask || gui ? null : at, changed_at: at });
+      this.store.insert("outbound", { id, at, channel: gui ? null : channel.id, channel_name: channel.name, text: text.trim(), status: gui ? "sent" : "waiting", decided_at: ask || gui ? null : at, changed_at: at, trust });
       if (gui) this.store.notify("message", typeof title === "string" && title.trim() ? title : settings.name, text, { view: "activity", id });
-      else if (ask) this.store.notify("approval", `Send to ${channel.name}?`, text, { view: "activity", id });
+      else if (ask) this.store.notify("approval", `Send to ${channel.name}?`, `${text}${trust === "external" ? "\nWritten after an outside event. Check it before you send it." : ""}`, { view: "activity", id });
       return this.row(id);
     });
   }

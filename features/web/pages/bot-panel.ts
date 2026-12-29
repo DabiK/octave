@@ -41,9 +41,14 @@ export class BotPanelPage {
 
   // ---------------------------------------------------------------- Décisions
   get decisions(): Locator { return this.root.getByRole("region", { name: "Waiting for you" }); }
-  async decide(text: string, answer: string): Promise<void> {
+  /** Une décision, par son texte ou par ce qu'elle demande. */
+  decision(text: string | RegExp): Locator { return this.decisions.getByRole("listitem").filter({ hasText: text }); }
+  async allDecisions(): Promise<void> {
     const more = this.decisions.getByRole("button", { name: /more decision/ });
     if (await more.isVisible()) await more.click();
+  }
+  async decide(text: string, answer: string): Promise<void> {
+    await this.allDecisions();
     await this.decisions.getByRole("group", { name: text, exact }).getByRole("button", { name: answer, exact }).click();
   }
   get settled(): Locator { return this.decisions.getByRole("status"); }

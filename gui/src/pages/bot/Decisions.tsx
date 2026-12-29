@@ -13,6 +13,7 @@ interface Decision { id: string; tab: DecisionKind; kind: string; text: string; 
 
 /** Un texte venu de l'extérieur a pu dicter cette proposition. */
 export const OUTSIDE = "Proposed after the bot read an outside message. Check it before you accept.";
+const WRITTEN = "Written after the bot read an outside message. Check it before you agree.";
 
 /** Un objectif arrêté faute de preuve attend la personne : le service ne lui prévoit plus de revue. */
 export const stuck = (goal: BotGoal) => goal.status === "waiting" && !goal.nextReviewAt;
@@ -22,11 +23,11 @@ export function decisionsOf(bot: Bot): Decision[] {
   const goal = (item: BotGoal, kind: string, yes: string, no: string, done: [string, string], actions: ["accept" | "resume", "decline" | "drop"]): Decision =>
     ({ id: item.id, tab: "goals", kind, text: item.title, yes, no, done, run: (act, agreed) => act.run(item.id, { action: "goal-status", bot: bot.id, id: item.id, do: actions[agreed ? 0 : 1] }) });
   return [
-    ...bot.outbox.map((item): Decision => ({ id: item.id, tab: "activity", kind: `Message to send, to ${item.channel}`, text: item.text, yes: "Send", no: "Reject",
+    ...bot.outbox.map((item): Decision => ({ id: item.id, tab: "activity", kind: `Message to send, to ${item.channel}`, text: item.text, ...(item.fromOutside ? { note: WRITTEN } : {}), yes: "Send", no: "Reject",
       done: [`Sending it to ${item.channel}.`, "Rejected. Nothing left."], run: (act, approve) => act.run(item.id, { action: "decide", bot: bot.id, id: item.id, approve }) })),
-    ...bot.proposals.map((fact): Decision => ({ id: fact.id, tab: "memory", kind: "To keep always in mind", text: fact.text, yes: "Keep", no: "No",
+    ...bot.proposals.map((fact): Decision => ({ id: fact.id, tab: "memory", kind: "To keep always in mind", text: fact.text, ...(fact.trust === "external" ? { note: OUTSIDE } : {}), yes: "Keep", no: "No",
       done: ["Always in mind from now on.", "Left as an ordinary memory."], run: (act, agreed) => act.run(fact.id, { action: "fact", bot: bot.id, id: fact.id, do: agreed ? "accept" : "decline" }) })),
-    ...bot.goals.flatMap(item => item.status === "claimed" ? [goal(item, "Goal it says is done", "Confirm", "Not yet", ["Confirmed. The goal is closed.", "Back to work. It will look for more evidence."], ["accept", "decline"])]
+    ...bot.goals.flatMap(item => item.status === "claimed" ? [goal(item, "Goal it says is done", "Confirm", "Not yet", ["Confirmed. The goal is closed.", "Back to work. It will look for more evidence."], ["accept", "decline"])].map(row => item.fromOutside ? { ...row, note: WRITTEN } : row)
       : item.status === "proposed" ? [goal(item, "Goal it proposes", "Accept", "Decline", ["Accepted. It starts from here.", "Declined."], ["accept", "decline"])].map(row => item.fromOutside ? { ...row, note: OUTSIDE } : row)
       : stuck(item) ? [goal(item, "Goal that is stuck", "Keep going", "Drop", ["It tries again.", "Dropped."], ["resume", "drop"])] : []),
   ];

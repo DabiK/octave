@@ -76,6 +76,20 @@ export class FakeBots {
     await engine.close();
     this.setState(name, "idle");
   }
+  /** Le moteur du bot reçoit les messages sans jamais les accuser. */
+  ignoreMessages(name: string): void {
+    const { hub } = this.engineOf(name), handle = hub.handle.bind(hub);
+    hub.handle = (peer, text) => { if (!text.includes('"type":"send"')) handle(peer, text); };
+  }
+  /** Le moteur du bot meurt sans prévenir, puis le service en démarre un autre. */
+  async crash(name: string): Promise<void> {
+    const kept = this.named(name), engine = this.engineOf(name);
+    delete kept.engine;
+    await engine.crash();
+    this.setState(name, "starting");
+    await new Promise(done => setTimeout(done, 300));
+    this.setState(name, "idle");
+  }
   notify(name: string, notification: Omit<BotNotification, "id" | "at" | "read">): void {
     const kept = this.named(name), entry: BotNotification = { id: `n_${++this.made}`, at: BOT_NOW, read: false, ...notification };
     kept.notifications.unshift(entry);
@@ -105,9 +119,17 @@ export class FakeBots {
     bot.automations.unshift({ id: "dehors", name: automation, instruction: "Relance la personne.", enabled: true, trigger: { type: "cron", expression: "0 9 * * 1", timezone: BOT_ZONE }, createdBy: "agent", fromOutside: true });
     this.touch();
   }
+  /** Tout ce qui attend l'accord de la personne vient d'un tour ouvert par l'extérieur. */
+  swayed(name: string): void {
+    const { bot, facts, activity } = this.named(name);
+    for (const fact of facts) if (fact.essential === "proposed") fact.trust = "external";
+    for (const item of activity) if (item.type === "out") item.fromOutside = true;
+    for (const goal of bot.goals) if (goal.status === "claimed") goal.fromOutside = true;
+    this.touch();
+  }
   /** Un passage qui n'a rien changé, et ce que le modèle n'a pas su lire. */
-  misread(name: string, rejected: BotPass["rejected"]): void {
-    this.named(name).bot.passes.unshift({ id: `c_${++this.made}`, kind: "week", status: "nothing", startedAt: BOT_NOW, finishedAt: BOT_NOW, summary: "", operations: [], rejected, undoable: false });
+  misread(name: string, rejected: BotPass["rejected"], summary = ""): void {
+    this.named(name).bot.passes.unshift({ id: `c_${++this.made}`, kind: "week", status: "nothing", startedAt: BOT_NOW, finishedAt: BOT_NOW, summary, operations: [], rejected, undoable: false });
     this.touch();
   }
   fail(): void { this.down = true; this.wake(); }

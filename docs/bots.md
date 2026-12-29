@@ -39,7 +39,7 @@ await memory.replace(f.id, "Les déploiements se font le jeudi")
 
 - **Remplacer garde l'ancien.** L'ancienne valeur reste dans l'historique, avec ses dates. Seule la nouvelle est rappelée.
 - **L'origine est écrite par le code, jamais par le modèle.** `owner` : écrit ou confirmé par la personne dans la page. `agent` : noté par le bot. `external` : noté pendant un tour qui a lu un texte venu de l'extérieur.
-- **La confiance ne monte pas seule.** Un texte extérieur ne peut pas changer un fait du bot, et le bot ne peut pas changer un fait que la personne a confirmé. Une échéance ou une étape d'objectif prévue pendant un tour extérieur garde la confiance de ce tour quand elle sonne, ou quand une revue la reprend.
+- **La confiance ne monte pas seule.** Un texte extérieur ne peut pas changer un fait du bot, et le bot ne peut pas changer un fait que la personne a confirmé. Une échéance ou une étape d'objectif prévue pendant un tour extérieur garde la confiance de ce tour quand elle sonne, quand une revue la reprend, ou quand son tour échoue.
 - **L'essentiel** est ce que le bot voit toujours, 2 000 jetons au plus. Il propose, la personne décide.
 - **Effacer** est définitif et retire aussi l'échange d'où venait le fait, ses copies dans les passages et leurs résumés. **Oublier** s'annule.
 - Un texte qui ressemble à un mot de passe ou à une clé est refusé.
@@ -76,7 +76,7 @@ Ce qui protège la mémoire dans la durée :
 
 - La semaine et le mois repartent des **faits**, jamais d'un résumé précédent.
 - Un texte venu de l'extérieur est relu dans un **appel à part**, qui ne voit pas le reste de la mémoire. Il avance de son côté : mille alertes ne retardent pas ce que la personne a dit.
-- Un échange que le modèle ne sait pas lire est isolé, puis réessayé seul. Après trois nuits, il est laissé et la personne est prévenue. Un fait illisible est isolé de la même façon, et la revue continue sans lui.
+- Un échange que le modèle ne sait pas lire est isolé, puis réessayé seul. Après trois nuits, il est laissé et la personne est prévenue. Un fait illisible est isolé de la même façon. Les passages suivants s'en passent, jusqu'à ce qu'il soit corrigé ou que le modèle change.
 - Une question témoin distingue ce texte refusé d'un modèle en panne. En cas de panne, rien n'est laissé : la nuit garde ce qui est déjà lu et la suivante reprend juste après.
 - Un passage ne retire jamais plus d'un cinquième des faits (ou dix, si la mémoire est petite).
 - Un fait modifié pendant l'appel du modèle n'est pas écrasé.
@@ -134,7 +134,7 @@ Un objectif a un critère de réussite, un rythme de revue et un nombre de tours
 
 Il ne peut modifier ni le but, ni le critère, ni les limites.
 
-Un objectif proposé pendant un tour qui a lu un texte extérieur le dit, dans la notification comme dans la liste. L'accord de la personne le fait sien.
+Un objectif proposé ou annoncé fini, un souvenir proposé comme essentiel et un message à envoyer le disent quand le tour a lu un texte extérieur : dans la notification comme dans la page. L'accord de la personne les fait siens.
 
 ## Où sont les données
 

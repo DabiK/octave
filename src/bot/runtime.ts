@@ -288,7 +288,7 @@ export class BotRuntime implements SessionExtension {
       case "bot.goals.next": return goal(goals.next(data.id, data.text, data.at, origin.trust));
       case "bot.goals.wait": return goal(goals.wait(data.id, data.text, origin.trust));
       case "bot.goals.claim": return goal(goals.claim(data.id, data.proof, origin.trust));
-      case "bot.outbox.send": { const { id, status, channel_name } = outbox.send(data.text, data.to ?? "gui", data.title); return { id, to: channel_name, status }; }
+      case "bot.outbox.send": { const { id, status, channel_name } = outbox.send(data.text, data.to ?? "gui", data.title, origin.trust); return { id, to: channel_name, status }; }
       case "bot.outbox.status": { const { id, status, channel_name, error } = outbox.row(data.id); return { id, to: channel_name, status, error }; }
       case "bot.outbox.channels": return outbox.channels().filter(item => item.enabled).map(item => item.name);
       case "schedule.at": case "schedule.cron": {

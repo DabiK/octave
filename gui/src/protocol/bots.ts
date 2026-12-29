@@ -106,7 +106,7 @@ const automation = shape<BotAutomation>({
   nextAt: maybe(text), lastAt: maybe(text), lastResult: maybe(word<"delivered" | "failed">({ delivered: true, failed: true })),
 });
 
-const sent = shape<Outbound>({ type: only("out"), id: text, at: text, channel: text, text, status: outbound, error: maybe(text), decidedAt: maybe(text) });
+const sent = shape<Outbound>({ type: only("out"), id: text, at: text, channel: text, text, status: outbound, error: maybe(text), decidedAt: maybe(text), fromOutside: maybe(only(true)) });
 const activity = either<BotActivity, "type">("type", {
   in: shape<Extract<BotActivity, { type: "in" }>>({ type: only("in"), id: text, at: text, source: text, text, status: word<"waiting" | "working" | "answered" | "failed">({ waiting: true, working: true, answered: true, failed: true }) }),
   out: sent,

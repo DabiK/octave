@@ -69,3 +69,10 @@ Fonctionnalité: Objectifs d'un bot
     Alors le panneau dit « Proposed after the bot read an outside message. Check it before you accept. »
     Quand j'ouvre la vue « Automations » du bot
     Alors « Rappel du compte » montre « Created by Nestor after an outside message »
+
+  Scénario: ce qui attend mon accord dit s'il vient d'un message extérieur
+    Étant donné le bot « Nestor » a tout écrit après un message extérieur
+    Et la vue « Memory » du bot « Nestor » ouverte
+    Alors la décision « Quand deux options se valent, tu veux une recommandation, pas un tableau. » prévient « Proposed after the bot read an outside message. Check it before you accept. »
+    Et la décision « Passer l’acompte à 30 % partout » prévient « Written after the bot read an outside message. Check it before you agree. »
+    Et le message à envoyer prévient « Written after the bot read an outside message. Check it before you agree. »

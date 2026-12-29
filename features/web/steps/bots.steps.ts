@@ -136,7 +136,7 @@ When("le service relance le moteur du bot {texte}", async function (this: Octave
   relaunched.set(this, fakeBots(this).named(name).bot.sessionId!);
   await fakeBots(this).relaunch(name);
 });
-const relaunched = new WeakMap<OctaveWorld, string>();
+export const relaunched = new WeakMap<OctaveWorld, string>();
 Then("la conversation du bot {texte} se rouvre sur une nouvelle session", async function (this: OctaveWorld, name: string) {
   await expect(this.app.page).not.toHaveURL(new RegExp(relaunched.get(this)!));
   await expect(this.app.page).toHaveURL(/\/sessions\//);

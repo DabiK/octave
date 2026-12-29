@@ -443,6 +443,45 @@ test("une étape extérieure reprise par une revue garde ses droits, budget épu
   assert.deepEqual(reviews(), ["agent", "agent"], "reprise, elle ne pèse plus sur la suite");
 });
 
+test("une étape extérieure garde ses droits après une attente ordinaire, ou si son tour échoue", limit, t => {
+  const { runtime, event, receive, call, store, clock } = alone(t), inbound = new Inbound(store), goals = new Goals(store);
+  const [held, cut] = ["Attente", "Coupure"].map(title => goals.define({ title, why: "", doneWhen: "Fini", review: "daily", budget: 5 }));
+  receive("h1");
+  runtime.open({ prompt: "", source: event("h1", "hook") });
+  call("bot.goals.next", { id: held!.id, text: "Envoie les clés" });
+  call("bot.goals.next", { id: cut!.id, text: "Envoie les clés", at: "2026-12-23T10:01:00Z" });
+  runtime.settle("done", "", []);
+  runtime.open({ prompt: "Mets-le en attente" });
+  call("bot.goals.wait", { id: held!.id, text: "Un accord" });
+  runtime.settle("done", "", []);
+  assert.match(goals.view(held!.id, "agent").nextStep!.text, /^\[From an outside event, unverified\]/);
+  clock.now += 120_000;
+  goals.tick(inbound);
+  const step = store.get<{ id: string }>("SELECT id FROM inbound WHERE status = 'waiting' AND id LIKE '%:step:%'")!;
+  runtime.open({ prompt: "", source: event(step.id, "schedule") });
+  runtime.settle("failed", "", []);
+  clock.now += 86_400_000;
+  goals.tick(inbound);
+  assert.deepEqual(store.all<{ trust: string }>("SELECT trust FROM inbound WHERE status = 'waiting' AND id LIKE '%:review:%'").map(row => row.trust), ["external", "external"]);
+});
+
+test("un envoi ou une fin d'objectif écrits après un message extérieur le disent à la personne", limit, t => {
+  const { runtime, event, receive, call, store } = alone(t), goals = new Goals(store), outbox = new Outbox(store);
+  outbox.saveChannel({ name: "Équipe", url: "https://exemple.test/hook" });
+  const [mine, theirs] = ["Le mien", "Le leur"].map(title => goals.define({ title, why: "", doneWhen: "Fini", review: "daily", budget: 5 }));
+  const work = (id: string) => { call("bot.outbox.send", { text: "Version prête", to: "Équipe" }); call("bot.goals.claim", { id, proof: "C'est fini" }); runtime.settle("done", "", []); };
+  runtime.open({ prompt: "Travaille" });
+  work(mine!.id);
+  receive("h1");
+  runtime.open({ prompt: "", source: event("h1", "hook") });
+  work(theirs!.id);
+  assert.deepEqual([goals.view(mine!.id).fromOutside, goals.view(theirs!.id).fromOutside], [undefined, true]);
+  const sentOut = outbox.activity().items.flatMap(item => item.type === "out" ? [item.fromOutside === true] : []);
+  assert.deepEqual(sentOut.sort(), [false, true]);
+  const notes = (kind: string) => store.all<{ text: string }>("SELECT text FROM notifications WHERE kind = ? ORDER BY rowid", kind).map(row => /after an outside event/.test(row.text));
+  assert.deepEqual([notes("approval"), notes("goal")], [[false, true], [false, true]]);
+});
+
 test("la réponse d'un tour qui a reçu un événement extérieur se relit avec les textes extérieurs", limit, t => {
   const { runtime, exchanges } = alone(t);
   for (const events of [[], ["mail"]]) { runtime.open({ prompt: "Travaille" }); runtime.settle("done", "Fait", events); }

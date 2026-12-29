@@ -140,7 +140,7 @@ export interface BotGoal extends GoalDefinition {
   id: string;
   status: GoalStatus;
   createdAt: string;
-  /** Proposé pendant un tour qui a lu un texte venu de l'extérieur : à relire avant d'accepter. */
+  /** Proposé, ou dit fini, pendant un tour qui a lu un texte venu de l'extérieur : à relire avant d'accepter. */
   fromOutside?: true;
   nextStep?: { text: string; at?: string };
   waitingFor?: string;
@@ -200,7 +200,7 @@ export type OutboundStatus = "waiting" | "sending" | "sent" | "rejected" | "fail
 /** Une ligne du trafic du bot, de la plus récente à la plus ancienne. */
 export type BotActivity =
   | { type: "in"; id: string; at: string; source: string; text: string; status: "waiting" | "working" | "answered" | "failed" }
-  | { type: "out"; id: string; at: string; channel: string; text: string; status: OutboundStatus; error?: string; decidedAt?: string };
+  | { type: "out"; id: string; at: string; channel: string; text: string; status: OutboundStatus; error?: string; decidedAt?: string; /** Écrit pendant un tour qui a lu un texte venu de l'extérieur. */ fromOutside?: true };
 
 /** Destination d'un envoi. `gui` existe toujours ; `webhook` envoie un POST JSON à une adresse choisie par la personne. */
 export interface BotChannel { id: string; type: "gui" | "webhook"; name: string; url?: string; enabled: boolean }
