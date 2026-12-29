@@ -235,7 +235,8 @@ test("un dépôt sans commit et un serveur avec Git LFS arrivent dans le bon ét
   const { code, text } = await box.move(["--yes"]);
   assert.equal(code, 0, text);
   assert.match(text, /Git LFS files are not moved/);
-  assert.equal(readFileSync(join(remote, "projet-2/gros.bin"), "utf8"), "pointeur\n");
+  // Un Git LFS installé pour tout le système, comme sur GitHub, a enregistré son propre pointeur.
+  assert.equal(readFileSync(join(remote, "projet-2/gros.bin"), "utf8"), git(project, "show", "HEAD:gros.bin"));
 });
 
 test("une panne de Git n'est jamais prise pour un dossier sans Git, et sans Git les secrets évidents restent ici", limit, async t => {
