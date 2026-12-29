@@ -1,24 +1,49 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { EngineClient } from "../../protocol/client.ts";
-import type { ProviderUsage } from "../../protocol/frames.ts";
+import type { ProviderAccess, ProviderUsage } from "../../protocol/frames.ts";
 import { providerChip, providerView } from "../../lib/provider-usage.ts";
 import type { QuotaRow } from "../../lib/provider-usage.ts";
 import type { AppState } from "../../store/state.ts";
+import { useNow } from "../../hooks/index.ts";
 import { useRequest } from "../../hooks/use-request.ts";
 
 /**
  * Relit l'analytique tant que `enabled` : au départ, puis à chaque changement d'activité ou de modèle ; avec `detailed` (panneau ouvert),
- * aussi à chaque nouvelle mesure du journal. Une seule lecture en vol, aucune minuterie : le moteur borne lui-même ses appels au point d'usage.
+ * aussi à chaque nouvelle mesure du journal. Si des limites ChatGPT sont affichées, vérifier aussi la connexion au retour
+ * sur la page et toutes les 30 secondes : une autre session peut avoir changé de compte pendant l’inactivité.
  */
 export function useProviderUsage(state: AppState, client: EngineClient, enabled: boolean, detailed = true): { error: string | undefined } {
   const read = useRequest(client);
   const inFlight = useRef(false);
+  const pending = useRef<(() => void) | undefined>(undefined);
   const session = state.session;
+  const connection = state.settings?.providers.find(p => p.id === "openai")?.connection;
+  const chatGPT = state.providerUsage?.providers.find(p => p.id === "openai");
+  const watchPlan = connection === "oauth" && !!(chatGPT?.limits || chatGPT?.planLimit);
   useEffect(() => {
-    if (!enabled || inFlight.current) return;
-    inFlight.current = true;
-    void read.run({ type: "provider_usage" }).finally(() => { inFlight.current = false; });
-  }, [enabled, detailed, session?.id, session?.activity, detailed ? session?.gauge?.tokens : 0, state.settings?.model]);
+    if (!enabled) return;
+    // Ne pas perdre la fin d’un tour ou un changement de compte pendant une lecture lente.
+    const refresh = () => {
+      pending.current = undefined;
+      inFlight.current = true;
+      void read.run({ type: "provider_usage" }).finally(() => {
+        inFlight.current = false;
+        pending.current?.();
+      });
+    };
+    const request = () => {
+      if (inFlight.current) pending.current = refresh;
+      else refresh();
+    };
+    request();
+    if (watchPlan) window.addEventListener("focus", request);
+    const timer = watchPlan ? window.setInterval(request, 30_000) : undefined;
+    return () => {
+      pending.current = undefined;
+      window.removeEventListener("focus", request);
+      window.clearInterval(timer);
+    };
+  }, [enabled, detailed, session?.id, session?.activity, detailed ? session?.gauge?.tokens : 0, state.settings?.model, connection, state.auth.openai?.state, watchPlan]);
   return { error: read.error };
 }
 
@@ -40,11 +65,27 @@ function QuotaRows({ windows }: { windows: QuotaRow[] }) {
 }
 
 /** Fenêtres de quota, en-têtes non reconnus et consommation d'un fournisseur. Ne montre que ce que le moteur a reçu. */
-export function ProviderAnalytics({ usage, providerId, error, live }: { usage: ProviderUsage | undefined; providerId: string; error?: string; live: boolean }) {
-  if (!usage) return <div class="usage"><p class="sub" role="status">{error ? `Analytics unavailable: ${error}` : live ? "Loading analytics…" : "Analytics unavailable offline."}</p></div>;
-  const view = providerView(usage, providerId, Date.now());
+export function ProviderAnalytics({ usage, providerId, connection, error, live }: { usage: ProviderUsage | undefined; providerId: string; connection?: ProviderAccess["connection"]; error?: string; live: boolean }) {
+  useNow(live && !!usage?.providers.find(p => p.id === providerId)?.limits);
+  const view = providerView(usage, providerId, Date.now(), connection);
+  const plan = view.plan && (
+    <>
+      <div class="usage-line">
+        <strong>Using ChatGPT plan</strong>
+        <span class="sub"><a class="link" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></span>
+      </div>
+      {view.plan.limit && <p class="warn-text" role="status">{view.plan.limit === "workspace"
+        ? "Workspace limit reached. Contact your workspace admin." : "ChatGPT reported a plan or app limit. Check usage for details."}</p>}
+      {view.plan.windows.length ? <>
+        <div class="usage-head">Reported quotas · {view.seen}</div>
+        <QuotaRows windows={view.plan.windows} />
+      </> : <p class="sub">Check ChatGPT for weekly and 5-hour limits where applicable.</p>}
+    </>
+  );
+  if (!usage) return <div class="usage">{plan}<p class="sub" role="status">{error ? `Analytics unavailable: ${error}` : live ? "Loading analytics…" : "Analytics unavailable offline."}</p></div>;
   return (
     <div class="usage">
+      {plan}
       {view.quota && (
         <>
           <div class="usage-head">{view.quota.source} · {view.quota.seen}</div>
@@ -52,7 +93,7 @@ export function ProviderAnalytics({ usage, providerId, error, live }: { usage: P
           {view.quota.reason && <p class="sub" role="status">{view.quota.reason}</p>}
         </>
       )}
-      {(!view.quota || view.windows.length > 0 || view.other.length > 0) && (
+      {((!view.quota && !view.plan) || view.windows.length > 0 || view.other.length > 0) && (
         <div class="usage-head">Provider limits{view.seen && ` · ${view.seen}`}{view.status !== undefined && view.status >= 400 && ` · response ${view.status}`}</div>
       )}
       {view.empty && <p class="sub">{view.empty}</p>}
@@ -90,13 +131,17 @@ export function ProviderGauge({ state, client, live, shown, setShown }: { state:
     return () => document.removeEventListener("keydown", close);
   }, [shown]);
   const model = state.settings?.model ?? state.session?.model ?? "";
+  // Actualise les échéances locales, sans relancer la lecture du fournisseur.
+  const timed = state.providerUsage?.providers.find(p => p.id === "openai")?.limits?.windows.some(w => w.resetsAt);
+  useNow(live && model.startsWith("openai/") && !!timed);
   if (!state.session || !model.includes("/")) return null;
   const providerId = model.slice(0, model.indexOf("/"));
-  const name = state.settings?.providers.find(provider => provider.id === providerId)?.name ?? providerId;
+  const provider = state.settings?.providers.find(provider => provider.id === providerId);
+  const name = provider?.name ?? providerId;
   return (
     <div class="ctx ctx-next">
       <button class={`chip ctx-toggle ${shown ? "on" : ""}`} aria-expanded={shown} title="Provider quotas and usage"
-        onClick={() => setShown(!shown)}>{providerChip(providerView(state.providerUsage, providerId, Date.now()), name)}</button>
+        onClick={() => setShown(!shown)}>{providerChip(providerView(state.providerUsage, providerId, Date.now(), provider?.connection), name)}</button>
       {shown && (
         <section class="ctx-panel" aria-label={`Provider ${name}`}>
           <div class="ctx-head">
@@ -105,8 +150,8 @@ export function ProviderGauge({ state, client, live, shown, setShown }: { state:
             <button class="link" onClick={() => setShown(false)}>Close</button>
           </div>
           <div class="ctx-body">
-            <ProviderAnalytics usage={state.providerUsage} providerId={providerId} error={usage.error} live={live} />
-            <p class="sub">Limits come from previous response headers. For OpenCode Go, the engine also checks the provider’s usage endpoint at most once per minute.</p>
+            <ProviderAnalytics usage={state.providerUsage} providerId={providerId} connection={provider?.connection} error={usage.error} live={live} />
+            <p class="sub">Limits come from previous response headers.{providerId === "opencode-go" && " The engine also checks the provider’s usage endpoint at most once per minute."}</p>
           </div>
         </section>
       )}

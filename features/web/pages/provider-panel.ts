@@ -13,6 +13,9 @@ export class ProviderPanel {
     this.root = page.getByRole("region", { name: /^Provider / });
   }
 
+  get manageUsage(): Locator { return this.root.getByRole("link", { name: "Manage usage" }); }
+
+  async elapse(seconds: number): Promise<void> { await this.page.clock.runFor(seconds * 1000); }
   async open(): Promise<void> { await this.gauge.click(); }
 
   /** Élément du panneau dont le texte entier est `text`. */
