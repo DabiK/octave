@@ -11,7 +11,7 @@ import type { Launch, OctaveRuntime } from "../bin/octave.ts";
 import { PAGE_STAMP, buildPage, ensurePage, pageFingerprint, pageState } from "../bin/page.ts";
 import { CHOICES, RUNNER, chromiumReady, defaultPrepareSteps, formatReadiness, prepareOctave, readiness, readinessFailed, runPrepare, runnerVersion, wantedFrom } from "../bin/prepare.ts";
 import type { PrepareSteps, Probe } from "../bin/prepare.ts";
-import { PYTHON_STAMP, UpdateIncomplete, UpdateRefusal, defaultSteps, pythonRecipe, shellQuote, updateOctave, withNodeFallback } from "../bin/update.ts";
+import { checkDesktopUpdate, installationVersion, lockUpdate, recordInstallation, PYTHON_STAMP, UpdateIncomplete, UpdateRefusal, defaultSteps, pythonRecipe, shellQuote, updateOctave, withNodeFallback } from "../bin/update.ts";
 import type { UpdateOptions } from "../bin/update.ts";
 import { Engines } from "../gui/server/launch.ts";
 import { createGondolinSetup } from "../src/infra/gondolin-setup.ts";
@@ -604,6 +604,52 @@ function copies(t: TestContext) {
     setDependencies: (step: () => void) => { dependencies = step; }, setPrepared: (code: number) => { prepared = code; } };
 }
 
+test("la mise à jour du bureau vérifie main sans l'installer, puis n'applique que le commit confirmé", t => {
+  const copy = copies(t), { home } = copy, before = copy.head();
+  const options = { home, environment: gitEnvironment, say: () => {}, steps: {
+    dependencies: () => { copy.calls.push("npm ci"); }, prepare: () => 0, service: () => {} } };
+  writeFileSync(join(home, "package.json"), JSON.stringify({ version: "1.0.0" }));
+  recordInstallation(home);
+  assert.equal(installationVersion(home).installed, before);
+  assert.throws(() => checkDesktopUpdate(options), /github.com\/DabiK\/octave/i);
+  // Le transport de l'essai remplace GitHub, sans contact réseau.
+  const local = git(home, "remote", "get-url", "origin");
+  git(home, "remote", "set-url", "origin", "https://github.com/DabiK/octave.git");
+  const tools = temporary(t);
+  // Intercepter uniquement le transport, pas la résolution de l’URL ni la fusion du commit.
+  writeFileSync(join(tools, "git"), `#!/bin/sh
+PATH="$REAL_PATH"
+if [ "$3" = fetch ]; then exec git -C "$2" fetch --quiet --no-tags "$LOCAL" refs/heads/main:refs/remotes/origin/main; fi
+exec git "$@"
+`, { mode: 0o755 });
+  options.environment = { ...gitEnvironment, PATH: tools + delimiter + gitEnvironment.PATH, REAL_PATH: gitEnvironment.PATH, LOCAL: local, GIT_ALLOW_PROTOCOL: "file" };
+  const unlock = lockUpdate(home);
+  try { assert.throws(copy.update, /already in progress/); } finally { unlock(); }
+  assert.deepEqual(checkDesktopUpdate(options), { before, target: before });
+  copy.publish("README.md", "nouveau\n", "nouveau");
+  const plan = checkDesktopUpdate(options);
+  assert.notEqual(plan.target, before);
+  assert.equal(copy.head(), before);
+  assert.deepEqual(copy.calls, []);
+  writeFileSync(join(home, "README.md"), "local");
+  assert.equal(installationVersion(home).dirty, true);
+  assert.throws(() => updateOctave({ ...options, plan }), /Modified tracked files/);
+  git(home, "restore", "README.md");
+  copy.publish("README.md", "encore\n", "encore");
+  const later = checkDesktopUpdate(options);
+  assert.notEqual(later.target, plan.target);
+  updateOctave({ ...options, plan });
+  assert.equal(copy.head(), plan.target);
+  assert.deepEqual(copy.calls, ["npm ci"]);
+  writeFileSync(join(home, "package.json"), JSON.stringify({ version: "2.0.0" }));
+  assert.equal(installationVersion(home).version, "1.0.0");
+  assert.equal(installationVersion(home).installed, before, "seul un bilan réussi pose le tampon");
+  recordInstallation(home);
+  assert.equal(installationVersion(home).installed, plan.target);
+  assert.equal(installationVersion(home).version, "2.0.0");
+  assert.throws(() => updateOctave({ ...options, plan: later }), /changed/);
+});
+
 test("octave update refuse hors de main, avec un fichier suivi modifié ou une divergence, sans rien toucher", { timeout: 60_000 }, t => {
   const copy = copies(t), start = copy.head();
   copy.publish("README.md", "deux\n", "distant");
@@ -837,6 +883,20 @@ test("moteur de VM absent après npm ci : réinstallation tentée, puis échec c
   const untouched = noted(linux.absent);
   assert.equal(readinessFailed(await prepareOctave(home, wantedFrom([]), untouched.steps, linux.probe, () => {})), true);
   assert.ok(!untouched.calls.includes("reinstallRunner"));
+});
+
+test("la version installée n’avance ni sur un bilan seul ni après l’échec de la nouvelle recette Python", async t => {
+  const home = pythonHome(t), { probe, absent } = machine("darwin", "arm64");
+  git(home, "init", "--quiet", "-b", "main");
+  commit(home, "package.json", '{"version":"1.0.0"}', "première version");
+  const run = { missing: () => undefined, probe: async () => probe, steps: () => noted(absent).steps, say: () => {}, error: () => {} };
+  assert.equal(await runPrepare([], home, run), 0);
+  const installed = git(home, "rev-parse", "HEAD");
+  assert.equal(installationVersion(home).installed, installed);
+  commit(home, "scripts/setup-python.ts", "// nouvelle recette", "seconde version");
+  assert.equal(await runPrepare(["--report"], home, run), 0);
+  assert.equal(await runPrepare([], home, { ...run, steps: () => noted(absent, {}, ["python"]).steps }), 1);
+  assert.equal(installationVersion(home).installed, installed);
 });
 
 test("la préparation ne refait Gondolin, Chromium et Python que s'ils manquent, et continue après un échec", async t => {

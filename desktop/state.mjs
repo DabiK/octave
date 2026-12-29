@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Code de l'app copié tel quel par `npm run package` : l'app empaquetée ne sert que s'il n'a pas changé, ni la version d'Electron. */
-export const APP_FILES = ["main.mjs", "rules.mjs", "icon/octave.png"];
+export const APP_FILES = ["main.mjs", "rules.mjs", "preload.cjs", "icon/octave.png"];
 
 function json(file) {
   try { return JSON.parse(readFileSync(file, "utf8")); } catch { return undefined; }

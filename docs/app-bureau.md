@@ -134,6 +134,14 @@ Dans la fenêtre, votre accord ne vaut que pour les tours qu’elle vous a montr
 
 Chaque session ouverte garde un moteur et son Python en mémoire. À partir de huit sessions ouvertes en plus de la première, la page refuse d’en créer une autre et dit comment en fermer. La page ne sait pas encore fermer une session seule : utilisez `octave service stop ID`. Ouvrir une fenêtre dans un dossier reste possible.
 
+### Mettre à jour depuis la fenêtre
+
+Dans **Settings → Updates**, le numéro de version et les dix premiers caractères du commit identifient la dernière installation réussie. `scripts/install.sh` et `octave update` écrivent ces deux informations dans `.harness-state/octave-version.json` après le bilan, jamais lors d’un simple `octave doctor`. Si ce fichier manque, Octave indique la version de la copie locale et le précise.
+
+**Check for updates** récupère `main` de `github.com/DabiK/octave` sans modifier les fichiers de travail. Comme pour `octave update`, la copie doit être sur `main`, sans modification suivie, et pouvoir avancer sans fusion. Le bureau exige que `main` suive `origin/main` sur ce dépôt GitHub. Fermez les autres fenêtres et les sessions du terminal, puis choisissez **Update and restart**. Une boîte du système vous demande de confirmer le commit. Le service refuse de s’arrêter si un tour est en cours ou si une autre fenêtre est ouverte.
+
+Le service sauvegarde et ferme les sessions. Le lanceur attend la sortie de l’app, applique le commit confirmé avec les étapes de `octave update`, puis rouvre Octave. Reprenez les sessions dans la barre latérale. Si l’installation échoue après la fermeture, lancez `octave update` dans un terminal pour voir le diagnostic et réessayer.
+
 ### Après une mise à jour
 
 Un service démarré avant `octave update` garde son ancien code et son ancienne page, mais ses nouvelles sessions lancent le moteur mis à jour : redémarrez-le dès que ses sessions peuvent se fermer. `octave update` le signale sans l’arrêter. À l’ouverture, la fenêtre compare le code du service à celui du dépôt :
@@ -192,7 +200,7 @@ Le script `desktop/icon/make-icon.mjs` dessine `desktop/icon/octave.png` avec le
 
 La page affiche des widgets écrits par l’agent. La fenêtre reste donc verrouillée :
 
-- `sandbox` et `contextIsolation` actifs, ni `nodeIntegration`, ni preload, ni `<webview>` ;
+- `sandbox` et `contextIsolation` actifs, ni `nodeIntegration` ni `<webview>` ; `preload.cjs` ne propose au cadre principal que la lecture de la version, la vérification et la demande de mise à jour. Electron vérifie le cadre et son origine, sans accepter de chemin ni de commande de la page ;
 - l’origine reste `http://127.0.0.1:port` : les contrôles Host, Origin et jeton du serveur local ne changent pas ;
 - la navigation (`will-navigate`, redirections) reste dans l’origine du lanceur, où la page change de moteur en naviguant. Un cadre ne charge que cette origine ou un cadre vide (`about:blank`, `srcdoc`) : les widgets restent dans leur cadre ;
 - un lien `target=_blank` (liens du fil, page de connexion ChatGPT) s’ouvre dans le navigateur du système s’il est en `http` ou `https`, sans identifiants dans l’adresse. La fenêtre refuse tous les autres et n’ouvre jamais de seconde fenêtre ;

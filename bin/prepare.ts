@@ -11,7 +11,7 @@ import type { PackagedState } from "../desktop/state.mjs";
 import { pageState } from "./page.ts";
 import { discoveryEnabled } from "../src/discovery-config.ts";
 import type { PageState } from "./page.ts";
-import { PYTHON_STAMP, findInPath, npmFor, pythonRecipe, run, shellQuote, withNode } from "./update.ts";
+import { recordInstallation, PYTHON_STAMP, findInPath, npmFor, pythonRecipe, run, shellQuote, withNode } from "./update.ts";
 // Type seulement : le module importe des paquets de node_modules, chargé plus bas une fois les dépendances vérifiées.
 import type { SandboxCheck } from "../src/infra/gondolin-setup.ts";
 
@@ -173,7 +173,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  */
 export async function prepareOctave(home: string, wanted: Wanted, steps: PrepareSteps, probe: Probe, say: (line: string) => void): Promise<ReadinessLine[]> {
   const attempt = (name: string, step: () => void) => {
-    try { step(); } catch (error) { say(`${name} failed: ${message(error)}`); }
+    try { step(); return true; } catch (error) { say(`${name} failed: ${message(error)}`); return false; }
   };
   const ready = async (id: string) => (await probe.sandbox()).find(check => check.id === id)?.ok ?? false;
   const supported = await ready("platform");
@@ -186,11 +186,11 @@ export async function prepareOctave(home: string, wanted: Wanted, steps: Prepare
   }
 
   // setup:python recrée le .venv : seulement s'il ne répond plus, ou si la recette n'est plus celle de son tampon.
-  let stamp = "";
+  let stamp = "", pythonFailed = false;
   try { stamp = readFileSync(join(home, PYTHON_STAMP), "utf8").trim(); } catch { /* .venv d'avant le tampon, ou absent. */ }
   if (!steps.pythonReady() || stamp !== pythonRecipe(home)) {
     say("Python (npm run setup:python)…");
-    attempt("Python", () => steps.python());
+    pythonFailed = !attempt("Python", () => steps.python());
   }
 
   attempt("Page", () => steps.page());
@@ -223,7 +223,10 @@ export async function prepareOctave(home: string, wanted: Wanted, steps: Prepare
     say("Chromium (npm run setup:browser)…");
     attempt("Chromium", () => steps.browser());
   }
-  return readiness(home, wanted, probe, true);
+  const lines = await readiness(home, wanted, probe, true);
+  // Un ancien .venv qui répond encore ne valide pas une nouvelle recette qui vient d’échouer.
+  if (pythonFailed) lines.push({ label: "Python setup", state: "missing", action: `run cd ${shellQuote(home)} && npm run setup:python` });
+  return lines;
 }
 
 /** Version du moteur de VM que Gondolin attend : dans son manifeste installé, sinon dans le verrou npm. */
@@ -336,7 +339,9 @@ export async function runPrepare(args: readonly string[], home: string, run: Pre
       : `Discover is off. To enable it with local Ollama (~622 MB model if missing), run cd ${where} && npm run setup:discovery.`);
   }
   run.say(formatReadiness(lines));
-  return readinessFailed(lines) ? 1 : 0;
+  if (readinessFailed(lines)) return 1;
+  if (!args.includes("--bilan")) recordInstallation(home);
+  return 0;
 }
 
 // Chemins réels : Node résout les liens symboliques dans import.meta.url, pas dans argv.

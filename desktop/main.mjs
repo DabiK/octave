@@ -2,8 +2,8 @@
 // dans le dossier de travail. Il relie la fenêtre au service d'arrière-plan, qui possède les moteurs : fermer la fenêtre ou
 // quitter l'app n'arrête aucune session. Ce processus n'importe aucun code du dépôt.
 // La page affiche des widgets écrits par l'agent : fenêtre isolée, navigation bornée à l'origine du lanceur, permissions refusées.
-import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
-import { spawn } from "node:child_process";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -80,7 +80,7 @@ function prepare() {
   if (folder !== undefined && (!existsSync(folder) || !statSync(folder).isDirectory())) throw new Error(`Working folder not found: ${folder}`);
   // Comme start.mjs, qui ne passe pas par ici : les clés du dépôt, jamais celles du dossier courant.
   const env = finder ? { OCTAVE_ENV_FILE: join(home, ".env.local"), ...finderEnvironment(process.env, homedir(), installed, existsSync) } : process.env;
-  return { node: nodeCommand(env), launch: join(home, "gui/server/launch.ts"), env,
+  return { home, node: nodeCommand(env), launch: join(home, "gui/server/launch.ts"), env,
     ...(folder === undefined ? { folder: homedir(), args: ["--choose-folder", ...options.launcher] } : { folder, args: options.launcher }) };
 }
 
@@ -140,6 +140,13 @@ function askService(purpose) {
 
 /** Question ou état venus du lanceur. Une réponse n'est envoyée qu'après le choix de la personne. `confirm` : un tour a commencé depuis son accord, il faut le redemander. */
 async function answer(message) {
+  if (message.type === "update-error") { updateReply?.({ error: message.error }); return; }
+  if (message.type === "update-exit" && updateReply) {
+    // Le lanceur attend notre sortie avant de reconstruire l’app. Ne pas lui envoyer SIGTERM.
+    quitting = true;
+    app.exit(0);
+    return;
+  }
   const outdated = outdatedDialog(message);
   if (outdated) {
     const { choices, ...box } = outdated;
@@ -154,10 +161,44 @@ async function answer(message) {
   }
 }
 
+// Un seul contrôle à la fois. Le commit présenté par la boîte native ne vient jamais de la page.
+let checking = false, checked, updateReply;
+ipcMain.handle("octave:updates", async (event, action) => {
+  if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
+    || !navigationAllowed(origin, event.senderFrame.url) || quitting || !launcher?.connected)
+    return { error: "Updates are unavailable in this window." };
+  if (checking || updateReply) return { error: "An update is already in progress." };
+  checking = true;
+  try {
+    if (action === "version" || action === "check") {
+      if (action === "check") checked = undefined;
+      const result = await new Promise(done => {
+        execFile(plan.node, [join(plan.home, "bin/desktop-update.ts"), action], {
+          cwd: plan.home, env: { ...plan.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 60_000,
+        }, (error, stdout) => {
+          if (!error) try { done(JSON.parse(stdout)); return; } catch { /* Réponse illisible. */ }
+          done({ error: "Could not check this installation. Check Git and your connection, then try again." });
+        });
+      });
+      if (action === "check" && result.target) checked = result;
+      return result;
+    }
+    if (action !== "install" || !checked) return { error: "Check for updates first." };
+    const choice = await ask({ type: "question", message: `Install Octave ${checked.target.slice(0, 10)} and restart?`,
+      detail: "Octave will save and close idle sessions, quit, install from GitHub main and reopen. You can resume saved sessions from the sidebar. Close other windows and terminal sessions first. The update may take several minutes.",
+      buttons: ["Update and restart", "Cancel"], defaultId: 1, cancelId: 1 });
+    if (choice !== 0 || quitting || !launcher?.connected) return { cancelled: true };
+    return await new Promise(done => {
+      updateReply = done;
+      tell({ type: "install-update", plan: checked });
+    });
+  } finally { checking = false; updateReply = undefined; }
+});
+
 function openWindow(link) {
   window = new BrowserWindow({
     width: 1280, height: 860, minWidth: 640, minHeight: 480, show: false, title: "Octave", ...(process.platform === "darwin" ? {} : { icon: ICON }),
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
+    webPreferences: { preload: join(import.meta.dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
       webviewTag: false, webSecurity: true, allowRunningInsecureContent: false, navigateOnDragDrop: false, spellcheck: false, safeDialogs: true,
       // Cachée pour les essais, la page tourne comme dans une fenêtre affichée : minuteries non ralenties, visibilité « visible ».
       backgroundThrottling: !hidden },

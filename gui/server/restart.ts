@@ -1,0 +1,61 @@
+// Le lanceur Node survit à Electron pour pouvoir remplacer même l’app empaquetée et ses dépendances.
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import lockfile from "proper-lockfile";
+import { lockUpdate, type UpdatePlan } from "../../bin/update.ts";
+import { HOME } from "./release.ts";
+import { readService, serviceStatus, stopService } from "./service-client.ts";
+import type { ServiceInfo } from "./service-client.ts";
+
+interface Restart {
+  directory: string; info: ServiceInfo; window: string; plan: UpdatePlan;
+  cwd: string; environment: NodeJS.ProcessEnv; args: string[];
+  quit(): void;
+}
+
+/** Sans force ni liste de tours à interrompre : le service revérifie l’activité et les fenêtres au moment de l’arrêt. */
+export async function installAndRestart(options: Restart): Promise<void> {
+  const { directory, info, window, plan, cwd, environment, args } = options;
+  if (info.release.home !== HOME) throw new Error("The background service is running from another copy of Octave. Restart it first.");
+  const parent = process.ppid;
+  // Même verrou que startService. Le processus enfant fait le travail synchrone pour laisser battre le verrou.
+  const release = await lockfile.lock(directory, { lockfilePath: join(directory, "start.lock"), stale: 10_000 });
+  try {
+    const unlock = lockUpdate(HOME);
+    try { await replaceInstallation(); } finally { unlock(); }
+  } finally { await release(); }
+
+  async function replaceInstallation() {
+    if (readService(directory)?.instance !== info.instance || !await stopService(directory, info, { unused: window }))
+      throw new Error("The background service did not stop. No update was installed.");
+    options.quit();
+    for (let i = 0; process.ppid === parent && i < 200; i++) await sleep(50);
+    if (process.ppid === parent || readService(directory)) throw new Error("Octave is still running.");
+    const child = spawn(process.execPath, [join(HOME, "bin/desktop-update.ts"), "apply", plan.before, plan.target],
+      { cwd: HOME, env: { ...environment, GIT_TERMINAL_PROMPT: "0" }, stdio: "ignore" });
+    const [code] = await once(child, "exit");
+    if (code !== 0) throw new Error("The installation did not complete.");
+  }
+  const app = spawn(process.execPath, [join(HOME, "desktop/start.mjs"), ...args], {
+    cwd, detached: true, stdio: "ignore", env: { ...environment, OCTAVE_HOME: HOME, OCTAVE_NODE: process.execPath },
+  });
+  await once(app, "spawn");
+  app.unref();
+  // spawn ne garantit que le lancement de Node. Vérifier qu’Electron a pu rejoindre le nouveau service.
+  const deadline = Date.now() + 60_000;
+  while (app.exitCode === null && app.signalCode === null && Date.now() < deadline) {
+    if ((await serviceStatus(readService(directory)))?.windows) return;
+    await sleep(200);
+  }
+  if (app.exitCode !== 0) throw new Error("Octave did not reopen.");
+}
+
+/** La page n’existe plus. Ne jamais reprendre de sortie de Git ou de npm dans la notification. */
+export function reportUpdateFailure(): void {
+  const message = "Octave could not finish updating and restarting. Run octave update in a terminal, then reopen Octave.";
+  if (process.env.OCTAVE_DESKTOP_HIDDEN === "1") return;
+  if (process.platform === "darwin") spawnSync("/usr/bin/osascript", ["-e", `display alert "Octave" message "${message}"`]);
+  else if (spawnSync("zenity", ["--error", "--text", message]).error) spawnSync("notify-send", ["Octave", message]);
+}

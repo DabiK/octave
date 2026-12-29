@@ -2,7 +2,7 @@
 // Aucun message n'est envoyé : aucun modèle n'est appelé. Prérequis : npm ci à la racine, npm --prefix desktop ci, page construite.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -154,6 +154,68 @@ async function threadPage(app) {
   await page.getByRole("region", { name: "Composer", exact: true }).waitFor({ timeout: 60_000 });
   return page;
 }
+
+async function openUpdates(page) {
+  for (const name of ["Set up Octave", "Later", "Settings", "Updates"]) {
+    await page.getByRole("button", { name, exact: true }).click({ timeout: 10000 });
+  }
+}
+
+test("les réglages affichent la version locale du dépôt d'Octave et non celle du projet", timeout, async t => {
+  const box = sandbox(t), { app } = await launch(t, box), page = await threadPage(app);
+  const head = execFileSync("git", ["-C", desktop, "rev-parse", "HEAD"], { encoding: "utf8" }).slice(0, 10);
+  await openUpdates(page);
+  await page.getByText(head, { exact: false }).first().waitFor({ timeout: 5000 });
+  const frame = await page.evaluate(() => {
+    const iframe = document.createElement("iframe");
+    document.body.append(iframe);
+    return typeof iframe.contentWindow.octaveUpdates;
+  });
+  assert.equal(frame, "undefined");
+});
+
+test("la mise à jour du bureau attend la sortie de la fenêtre et du service avant l’installation et la relance", timeout, async t => {
+  const box = sandbox(t), home = join(box.root, "octave"), source = dirname(desktop);
+  // Copie jetable : vrai lanceur et vrai service, doublures pour l’installation et l’ouverture de la nouvelle app.
+  for (const dir of ["desktop", "gui", "bin"]) mkdirSync(join(home, dir), { recursive: true });
+  for (const path of ["src", "node_modules", "gui/dist", "gui/session-id.ts", "desktop/rules.mjs", "bin/update.ts"])
+    symlinkSync(join(source, path), join(home, path));
+  cpSync(join(source, "gui/server"), join(home, "gui/server"), { recursive: true });
+  writeFileSync(join(home, "package.json"), '{"type":"module"}');
+  writeFileSync(join(home, "bin/desktop-update.ts"), `import { writeFileSync, existsSync, readFileSync } from "node:fs";
+    const [action, before, target] = process.argv.slice(2);
+    const plan = { before: "a".repeat(40), target: "b".repeat(40) };
+    if (action === "version") console.log(JSON.stringify({ version: "1.0.0", head: plan.before }));
+    if (action === "check") console.log(JSON.stringify(plan));
+    if (action === "apply") {
+      try { process.kill(Number(readFileSync("pid", "utf8")), 0); process.exit(1); } catch {}
+      if (existsSync(process.env.HARNESS_AUTH_DIR + "/service/service.json")) process.exit(1);
+      writeFileSync("installed", before + ":" + target);
+    }`);
+  writeFileSync(join(home, "desktop/start.mjs"), `import { writeFileSync } from "node:fs";
+    writeFileSync(process.env.OCTAVE_HOME + "/restarted", process.cwd());`);
+  box.env.OCTAVE_HOME = home;
+  box.env.OCTAVE_DESKTOP_ANSWER = "Update and restart";
+  const { app, child, exited } = await launch(t, box);
+  const page = await threadPage(app);
+  await openUpdates(page);
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await page.getByText("Update available · bbbbbbbbbb").waitFor({ timeout: 10000 });
+  const other = await launch(t, { ...box, profile: join(box.root, "autre-profil") });
+  await other.app.firstWindow();
+  await page.getByRole("button", { name: "Update and restart" }).click();
+  await page.getByText(/Another window uses/).waitFor({ timeout: 10000 });
+  assert.equal(existsSync(join(home, "installed")), false);
+  await other.app.close();
+  await other.exited;
+  writeFileSync(join(home, "pid"), String(child.pid));
+  await page.getByRole("button", { name: "Update and restart" }).click();
+  assert.equal((await exited).code, 0);
+  const marker = join(home, "restarted");
+  for (let i = 0; i < 100 && !existsSync(marker); i++) await sleep(100);
+  assert.equal(readFileSync(join(home, "installed"), "utf8"), "a".repeat(40) + ":" + "b".repeat(40));
+  assert.equal(readFileSync(marker, "utf8"), realpathSync(box.project));
+});
 
 test("la fenêtre ouvre le fil, garde ses liens hors d'elle et laisse ses sessions ouvertes à sa fermeture", timeout, async t => {
   const box = sandbox(t);

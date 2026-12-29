@@ -228,6 +228,7 @@ export class EngineHub {
     const current = this.btw;
     if (!current) return;
     this.btw = undefined;
+    this.log.setSideBusy(false);
     this.broadcast({ type: "btw", chat: null, busy: false });
     void current.fork.close().catch(() => {});
   }
@@ -254,6 +255,7 @@ export class EngineHub {
     const publish = (item?: BtwItem) => {
       const current = this.btw;
       if (!current || current.chat !== chat) return;
+      this.log.setSideBusy(current.busy);
       if (item) current.items.push(item);
       this.broadcast({ type: "btw", chat, busy: current.busy, item });
     };

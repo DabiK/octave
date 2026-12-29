@@ -2,6 +2,8 @@
 // il rejoint ou démarre le service, reçoit le lien de la page et le remet à la fenêtre par IPC. Il vit autant que la fenêtre ;
 // sa fin ne touche ni au service, ni aux moteurs, ni aux tours en cours.
 import { join, resolve } from "node:path";
+import { UpdateRefusal, type UpdatePlan } from "../../bin/update.ts";
+import { installAndRestart, reportUpdateFailure } from "./restart.ts";
 import { currentRelease, HOME, sameRelease } from "./release.ts";
 import type { Release } from "./release.ts";
 import { ServiceBusy, ensureService, openWindow, serviceDirectory, serviceStatus, stopService } from "./service-client.ts";
@@ -33,11 +35,23 @@ export async function runWindow(options: WindowOptions): Promise<number> {
   let answer: ((choice: OutdatedChoice) => void) | undefined;
   /** Tours en cours que la fenêtre a montrés à la personne : son accord ne vaut que pour eux. */
   let running: string[] = [];
+  let installing: Promise<void> | undefined;
   process.on("message", message => {
     const { type, choice } = (message ?? {}) as { type?: unknown; choice?: unknown };
     if (type === "answer" && (choice === "restart" || choice === "keep" || choice === "cancel")) answer?.(choice);
     else if (type === "status") void describe(false);
-    else if (type === "stop") void requestStop();
+    else if (type === "stop" && !installing) void requestStop();
+    else if (type === "install-update" && !installing && info && window && OCTAVE_WINDOW_DIALOGS === "1") {
+      const plan = (message as { plan: UpdatePlan }).plan;
+      let quitting = false;
+      installing = installAndRestart({ directory, info, window, plan, cwd, environment, args: process.argv.slice(2),
+        quit: () => { quitting = true; tell({ type: "update-exit" }); },
+      }).catch(error => {
+        if (quitting) reportUpdateFailure();
+        else tell({ type: "update-error", error: error instanceof UpdateRefusal ? error.message : error instanceof ServiceBusy ? `${error.message} Close other windows and wait for all turns to finish.`
+          : "Could not stop this installation’s background service. Restart Octave and try again." });
+      }).finally(() => { installing = undefined; });
+    }
     else if (type === "unreachable") { abandoned = true; close(); }
   });
   const tell = (message: unknown) => { if (process.connected) process.send!(message, () => { /* Fenêtre déjà partie. */ }); };
@@ -127,7 +141,8 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     return 1;
   } finally {
     stream.abort();
-    await farewell();
+    if (installing) await installing;
+    else await farewell();
     if (process.connected) process.disconnect();
   }
 }
