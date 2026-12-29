@@ -35,6 +35,7 @@ import { Files } from "../pages/session/Files.tsx";
 import { Branches } from "../pages/session/Branches.tsx";
 import { Home } from "../pages/Home.tsx";
 import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
+import { useElsewhere } from "../store/elsewhere.ts";
 import { Past } from "../pages/Past.tsx";
 import { WidgetHostContext } from "../components/thread/Widget.tsx";
 import type { ThemeControl } from "../preferences/theme.ts";
@@ -149,6 +150,7 @@ export function App(props: Props) {
   const turn = state.session?.activity === "turn";
   const lastUserMessageSeq = connection.phase === "live" ? state.lastUserMessageSeq : undefined;
   useEffect(() => { readHome(); }, [launcher, turn, lastUserMessageSeq]);
+  useElsewhere(launcher, listing?.source === launcher ? listing?.data.changes : undefined, readHome);
   const openHome = () => { navigate({ page: "home" }); readHome(); };
   // Sans projet, la page n'a pas de session à montrer : toute adresse qui y mène demande un dossier.
   const waiting = home?.choosing && (route.page === "root" || (route.page === "session" && route.sessionId === sessionId));

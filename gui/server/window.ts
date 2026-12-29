@@ -78,7 +78,7 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     const release = options.release ?? currentRelease();
     for (;;) {
       const joined = await ensureService({ directory, environment, port: options.port, entry: options.entry, signal: closed.signal });
-      if (sameRelease(joined.info.release, release)) return joined;
+      if (sameRelease(joined.status.release, release)) return joined;
       const sessions = sessionsOf(joined.status);
       running = runningIn(joined.status);
       let choice: OutdatedChoice = "restart";
@@ -130,7 +130,7 @@ export async function runWindow(options: WindowOptions): Promise<number> {
       else if (event.type === "log") { say(event.line); if (event.line.startsWith("[error] ")) shown = event.line; }
       else if (event.type === "link") tell(event.link);
       else if (event.type === "stopping") return 0;
-      else { abandoned = true; throw new Error(event.message.replace(/^Engine stopped: /, "")); }
+      else if (event.type === "error") { abandoned = true; throw new Error(event.message.replace(/^Engine stopped: /, "")); }
     }
     throw new Error(LOST);
   } catch (error) {

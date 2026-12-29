@@ -14,10 +14,10 @@ import lockfile from "proper-lockfile";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
 import { readJournalIn, SESSION_ID } from "./home.ts";
 import { Engines, parseGuiArgs } from "./launch.ts";
-import { currentRelease } from "./release.ts";
+import { currentRelease, pageRelease, sameRelease } from "./release.ts";
 import type { Release } from "./release.ts";
 import { logPath, privateServiceDirectory, publishService, readService, serviceDirectory, serviceStatus, withdrawService } from "./service-client.ts";
-import type { ServiceStatus, WindowEvent, WindowRequest } from "./service-client.ts";
+import type { OpenedSession, ServiceStatus, WindowEvent, WindowRequest } from "./service-client.ts";
 import type { Bots } from "./bots.ts";
 import { startGuiServer } from "./static.ts";
 
@@ -31,13 +31,14 @@ const text = (value: unknown): value is string => typeof value === "string" && !
 
 /** Vérifie ce qu'une fenêtre envoie. Le jeton prouve que c'est la même personne ; la forme évite un moteur mal lancé. */
 function windowRequest(value: Record<string, unknown>): WindowRequest {
-  const { folder, flags, environment, envFile } = value;
+  const { folder, flags, environment, envFile, terminal } = value;
   if (folder !== undefined && !text(folder) || !Array.isArray(flags) || !flags.every(text) || !text(envFile) || !environment || typeof environment !== "object"
     || Array.isArray(environment) || !Object.values(environment).every(text)) throw new Error("Invalid window request.");
-  return { ...(folder === undefined ? {} : { folder }), flags: parseGuiArgs(flags).engine, environment: environment as NodeJS.ProcessEnv, envFile };
+  return { ...(terminal === true ? { terminal } : {}), ...(folder === undefined ? {} : { folder }), flags: parseGuiArgs(flags).engine, environment: environment as NodeJS.ProcessEnv, envFile };
 }
 
-export interface ServiceOptions { settings?: string; /** Dossier de la page construite. */ page?: string; port?: number; release?: Release }
+export interface ServiceOptions { settings?: string; /** Dossier de la page construite. */ page?: string; port?: number; release?: Release;
+  /** Version installée au moment de l'appel ; `octave update` la change sous un service qui dure. */ installed?: () => Release }
 
 /**
  * Prend la place du service, ou rend `undefined` si un autre répond déjà. Le verrou couvre la vérification et la publication :
@@ -54,13 +55,13 @@ export async function startService(options: ServiceOptions = {}) {
     if (await serviceStatus(previous)) return undefined;
     withdrawService(directory, previous?.instance);
     if ((statSync(logPath(directory), { throwIfNoEntry: false })?.size ?? 0) > MAX_LOG) truncateSync(logPath(directory));
-    if (!existsSync(join(page, "index.html"))) throw new Error("The interface has not been built. Run npm run gui or npm run gui:build.");
-    const service = await serve({ settings, directory, page, port: options.port, release: options.release ?? currentRelease(), held: () => !lost });
+    const service = await serve({ settings, directory, page, port: options.port, release: options.release ?? currentRelease(),
+      installed: options.installed ?? (options.release ? () => options.release! : () => currentRelease()), held: () => !lost });
     return service;
   } finally { await release().catch(() => { /* Verrou déjà perdu. */ }); }
 }
 
-async function serve(options: { settings: string; directory: string; page: string; port?: number; release: Release; held: () => boolean }) {
+async function serve(options: { settings: string; directory: string; page: string; port?: number; release: Release; installed: () => Release; held: () => boolean }) {
   const { settings, directory } = options, instance = randomUUID(), token = randomBytes(32).toString("hex"), startedAt = new Date().toISOString();
   const windows = new Map<string, (event: WindowEvent) => void>();
   let engines: Engines | undefined, stopping: Promise<void> | undefined, bots: Promise<Bots> | undefined;
@@ -72,28 +73,42 @@ async function serve(options: { settings: string; directory: string; page: strin
     await opened.start();
     return opened;
   })().catch(error => { bots = undefined; throw error; });
+  // Sur un serveur, la page n'est peut-être jamais construite. Sa version ne compte qu'à partir de la première fenêtre d'app.
+  const { page: _unread, ...code } = options.release;
+  let release: Release = code;
+  /** La conversation d'un bot s'ouvre avec son bot, d'où qu'on la reprenne : une page, un terminal ou `--resume`. */
+  async function botEngine(session: string | undefined): Promise<string | undefined> {
+    const known = session === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(session!);
+    return bot && (await known!.request({ action: "open", bot }) as { engine: string }).engine;
+  }
+  const start = async (request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string) => await botEngine(request.resume) ?? engines!.start(request, window);
 
   const page = await startGuiServer({ root: options.page, port: options.port, keepPage: true, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
       projectFolder: engine => engines!.projectFolder(engine), opened: (engine, window) => engines!.opened(engine, window),
       rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
       manageSessions: (action, ids, window) => engines!.manageSessions(action, ids, window),
-      workflows: engine => engines!.workflows(engine), start: async (request, window) => {
-        // La conversation d'un bot s'ouvre avec son bot, d'où qu'on la reprenne.
-        const known = request.resume === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(request.resume!);
-        return bot ? (await known!.request({ action: "open", bot }) as { engine: string }).engine : engines!.start(request, window);
-      },
+      workflows: engine => engines!.workflows(engine), start, changes: () => engines!.changes(), closeSession: id => engines!.closeSession(id),
       journal: async (id, window) => {
         // Le début de la conversation d'un bot, avant ses reprises : son dossier n'est pas un projet de la personne.
         const known = SESSION_ID.test(id) ? (await bots?.catch(() => undefined))?.conversation(id) : undefined;
         return known ? readJournalIn(known.root, id) : engines!.journal(id, window);
       }, pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window),
       bots: async request => (await openBots()).request(request) } });
+  // Lue dès maintenant : après une mise à jour, le service sert encore la page de sa propre version.
+  const early = await page.loadPage().then(() => true, () => false);
+  /** La page de la première fenêtre d'app, relue si le code installé est encore celui du service : elle a pu être construite depuis. */
+  async function appPage(): Promise<string> {
+    if (release.page) return release.page;
+    const { page: _built, ...now } = options.installed(), current = sameRelease(now, code);
+    if (!current && !early) throw new Error("Octave was updated after its background service started without a page. Run octave service restart, then open the app again.");
+    return pageRelease(await page.loadPage(current));
+  }
   // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.
   engines = new Engines({ origins: page.origins, settings, envFile, say: () => {},
     trace: (event, engine, code) => note(`engine ${engine.id} ${event}${engine.sessionId ? ` session=${engine.sessionId}` : ""}${code === undefined ? "" : ` code=${code}`}`) });
 
-  const status = (): ServiceStatus => ({ instance, pid: process.pid, startedAt, release: options.release, port: page.port,
+  const status = (): ServiceStatus => ({ instance, pid: process.pid, startedAt, release, port: page.port,
     stopping: stopping !== undefined, windows: windows.size, sessions: engines!.sessions() });
 
   function reply(response: ServerResponse, code: number, body: unknown): void {
@@ -115,32 +130,60 @@ async function serve(options: { settings: string; directory: string; page: strin
 
   /** La réponse reste ouverte autant que la fenêtre. Sa fermeture oublie la fenêtre et son environnement, pas ses moteurs. */
   async function openWindow(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const { folder, flags, environment, envFile } = windowRequest(await read(request)), id = randomUUID();
+    const { folder, flags, environment, envFile, terminal } = windowRequest(await read(request)), id = randomUUID();
     response.on("error", () => { /* Fenêtre partie pendant une écriture. */ });
     response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
     const send = (event: WindowEvent) => { if (!response.writableEnded && !response.destroyed) response.write(`${JSON.stringify(event)}\n`); };
     windows.set(id, send);
-    engines!.addWindow(id, { environment, envFile, flags, say: line => { if (windows.has(id)) send({ type: "log", line }); } });
+    const log = (line: string) => { if (windows.has(id)) send({ type: "log", line }); };
+    // L'écran d'un terminal dit déjà l'état de son moteur : il ne reçoit que ce que le lanceur a à lui dire.
+    engines!.addWindow(id, { environment, envFile, flags, say: terminal ? () => {} : log, notice: log });
     response.once("close", () => { windows.delete(id); engines!.removeWindow(id); page.forgetWindow(id); note(`window closed, ${windows.size} left`); });
     note(`window opened, ${windows.size} open`);
     send({ type: "opened", window: id });
     if (stopping) { send({ type: "stopping" }); response.end(); return; }
     try {
-      // La conversation d'un bot s'ouvre avec son bot, reprise par son identifiant ou depuis une page.
-      const at = flags.indexOf("--resume"), wanted = at >= 0 && !flags[at + 1]?.startsWith("--") ? flags[at + 1] : undefined;
-      const known = wanted === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(wanted!);
+      if (!terminal) release = { ...code, page: await appPage() };
+      const at = flags.indexOf("--resume"), bot = await botEngine(at >= 0 && !flags[at + 1]?.startsWith("--") ? flags[at + 1] : undefined);
       if (bot) {
-        const { engine } = await known!.request({ action: "open", bot }) as { engine: string };
-        engines!.opened(engine, id);
-        send({ type: "link", link: page.mintLink(engine, undefined, id) });
+        engines!.opened(bot, id);
+        send(terminal ? { type: "session", session: engines!.openedSession(bot) } : { type: "link", link: page.mintLink(bot, undefined, id) });
         return;
       }
       const engine = await engines!.open(id, { ...(folder === undefined ? {} : { folder }), flags });
-      send({ type: "link", link: page.mintLink(engine.id, engine.waiting && `/sessions/new?moteur=${engine.id}`, id) });
+      // Le terminal est parti pendant le démarrage : personne n'a rien pu y dire.
+      if (terminal && !windows.has(id)) { if (engine.sessionId) engines!.leaveBlank(engine.sessionId, id); }
+      else if (terminal) send({ type: "session", session: engines!.openedSession(engine.id) });
+      else send({ type: "link", link: page.mintLink(engine.id, engine.waiting && `/sessions/new?moteur=${engine.id}`, id) });
     } catch (error) {
       send({ type: "error", message: error instanceof Error ? error.message : "Engine unavailable." });
       response.end();
     }
+  }
+
+  /** Ce que la page demande par le serveur de l'interface, un terminal le demande ici : mêmes règles, mêmes sessions. */
+  async function sessions(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const { window, folder, resume, session, name, action, sessions } = await read(request);
+    if (typeof window !== "string" || !windows.has(window)) return reply(response, 404, "This window is closed.");
+    if (request.url === "/sessions") return reply(response, 200, await engines!.home(undefined, window));
+    if (request.url === "/open") {
+      if (!text(folder) || resume !== undefined && !text(resume)) return reply(response, 400, "Invalid folder or session.");
+      const engine = await start({ folder, ...(resume === undefined ? {} : { resume }) }, window), opened: OpenedSession = engines!.openedSession(engine);
+      if (!windows.has(window)) { engines!.leaveBlank(opened.id, window); return reply(response, 404, "This window is closed."); }
+      engines!.opened(engine, window);
+      return reply(response, 200, opened);
+    }
+    if (request.url === "/leave") {
+      if (typeof session !== "string") return reply(response, 400, "Invalid session.");
+      return reply(response, 200, { closed: engines!.leaveBlank(session, window) });
+    } else if (request.url === "/rename") {
+      if (typeof session !== "string" || typeof name !== "string") return reply(response, 400, "Invalid session or name.");
+      await engines!.rename(session, name, window);
+    } else {
+      if (action !== "archive" && action !== "restore" && action !== "delete" || !Array.isArray(sessions)) return reply(response, 400, "Invalid session selection.");
+      await engines!.manageSessions(action, sessions, window);
+    }
+    reply(response, 200, {});
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -150,6 +193,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (!timingSafeEqual(digest(supplied), digest(token))) return reply(response, 401, "Missing or invalid token.");
     if (request.method === "GET" && request.url === "/status") return reply(response, 200, status());
     if (request.method === "POST" && request.url === "/window") return openWindow(request, response);
+    if (request.method === "POST" && ["/sessions", "/open", "/leave", "/rename", "/manage"].includes(request.url!)) return sessions(request, response);
     if (request.method === "POST" && request.url === "/stop") {
       const { session, force, interrupt, unused, kill } = await read(request);
       if (kill === true) {
@@ -208,7 +252,7 @@ async function serve(options: { settings: string; directory: string; page: strin
   }
   try {
     if (!options.held()) throw new Error("Lost the background service lock while starting. Try again.");
-    publishService(directory, { version: 1, instance, pid: process.pid, url: `http://127.0.0.1:${port}/`, token, startedAt, release: options.release });
+    publishService(directory, { version: 1, instance, pid: process.pid, url: `http://127.0.0.1:${port}/`, token, startedAt, release: code });
   } catch (error) {
     control.close();
     await page.close();

@@ -19,6 +19,8 @@ export interface SessionEntry {
   /** Dossier de la session, sans barre finale ; vide s'il n'est pas encore connu. */
   folder: string;
   session?: RecentSession;
+  /** Un tour est en cours, dans une autre fenêtre ou un terminal. */
+  running?: true;
 }
 
 /** Dossier de la barre latérale et ses sessions. `current` : le dossier de la session de cette page. */
@@ -84,13 +86,14 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
     if (matches(entry)) current = entry;
   }
   const seen = new Set<string>();
-  const live = new Set(home?.live);
+  const live = new Set(home?.live), running = new Set(home?.running);
   const origin = collection === "sessions" && sessionCollection(home, currentId) === "sessions" ? currentOrigin : undefined;
   const replaces = currentRow?.id ?? origin;
   for (const session of rows) {
     if (session.id === replaces && current) { out.push(current); current = undefined; }
     if (session.id === currentId || session.id === origin || seen.has(session.id) || seen.size >= limit) continue;
-    const entry: SessionEntry = { id: session.id, kind: live.has(session.id) ? "live" : "past", title: session.name ?? session.title ?? "Session without messages", folder: trimFolder(session.folder), session };
+    const entry: SessionEntry = { id: session.id, kind: live.has(session.id) ? "live" : "past", title: session.name ?? session.title ?? "Session without messages", folder: trimFolder(session.folder), session,
+      ...(live.has(session.id) && running.has(session.id) ? { running: true } : {}) };
     if (!matches(entry)) continue;
     out.push(entry);
     seen.add(session.id);

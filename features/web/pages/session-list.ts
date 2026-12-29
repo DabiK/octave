@@ -26,6 +26,9 @@ export class SessionList {
   get confirmDeletion(): Locator { return this.button("Move to Trash"); }
   get cancelDeletion(): Locator { return this.button("Cancel"); }
 
+  /** Raison d'un geste refusé, sous la liste. */
+  get failure(): Locator { return this.root.getByRole("alert"); }
+
   selectionCount(count: number): Locator { return this.root.getByText(`${count} selected`, { exact: true }); }
 
   private sessionOption(name: string): Locator {

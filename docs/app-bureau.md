@@ -100,13 +100,13 @@ Electron ouvre un canal privé (IPC) avec le lanceur. Quand le moteur est prêt,
 
 ## Service d’arrière-plan
 
-Un processus détaché, un seul par personne, possède tous les moteurs et sert leur page. La fenêtre le rejoint, ou le démarre s’il manque. Quand vous fermez la fenêtre, le service, les sessions ouvertes, le tour en cours et les variables Python restent.
+Un processus détaché, un seul par personne, possède tous les moteurs et sert leur page. La fenêtre et la commande `octave` le rejoignent, ou le démarrent s’il manque : leurs [sessions sont les mêmes](tui.md#sessions). Un terminal n’a besoin ni d’Electron ni de la page construite. Quand vous fermez la fenêtre ou le terminal, le service, les sessions ouvertes, le tour en cours et les variables Python restent.
 
 ### Rouvrir
 
 | Ouverture | Session affichée |
 | --- | --- |
-| Dans un dossier, sans option | La dernière session ouverte de ce dossier qu’aucune autre fenêtre n’affiche, sinon une nouvelle |
+| Dans un dossier, sans option (`octave` ou `octave --gui`) | La dernière session ouverte de ce dossier qu’aucune autre fenêtre n’affiche, sinon une nouvelle |
 | Sans projet (Finder, Dock) | La dernière session ouverte, tous dossiers confondus, sinon l’accueil |
 | Avec des options (`--model`, `--effort`…) | Une nouvelle session |
 | Avec `--resume id` | La session, rejointe si elle est encore ouverte, reprise sinon |
@@ -121,7 +121,7 @@ Dans la fenêtre, le menu **Octave** (**File** sous Linux) contient **Background
 
 | Commande | Effet |
 | --- | --- |
-| `octave service` | État : version, fenêtres, sessions avec leur dossier et leur activité |
+| `octave service` | État : version, fenêtres et terminaux, sessions avec leur dossier et leur activité |
 | `octave service stop` | Sauvegarde et ferme toutes les sessions, puis arrête le service et ferme ses fenêtres |
 | `octave service stop ID` | Sauvegarde et ferme une seule session. Les premiers caractères de l’identifiant suffisent. |
 | `octave service start` | Démarre le service sans fenêtre |
@@ -132,7 +132,7 @@ Si un tour est en cours, `stop` et `restart` ne font rien et le disent. `--force
 
 Dans la fenêtre, votre accord ne vaut que pour les tours qu’elle vous a montrés. Si un autre tour commence avant votre réponse, elle redemande.
 
-Chaque session ouverte garde un moteur et son Python en mémoire. À partir de huit sessions ouvertes en plus de la première, la page refuse d’en créer une autre et dit comment en fermer. La page ne sait pas encore fermer une session seule : utilisez `octave service stop ID`. Ouvrir une fenêtre dans un dossier reste possible.
+Chaque session ouverte garde un moteur et son Python en mémoire. À partir de huit sessions ouvertes en plus de la première, la page refuse d’en créer une autre et dit comment en fermer. Pour en fermer une seule, choisissez **Close session** dans son menu de la barre latérale, `/sessions` puis **Tab** dans le terminal, ou `octave service stop ID`. Ouvrir une fenêtre dans un dossier reste possible.
 
 ### Mettre à jour depuis la fenêtre
 
@@ -144,7 +144,7 @@ Le service sauvegarde et ferme les sessions. Le lanceur attend la sortie de l’
 
 ### Après une mise à jour
 
-Un service démarré avant `octave update` garde son ancien code et son ancienne page, mais ses nouvelles sessions lancent le moteur mis à jour : redémarrez-le dès que ses sessions peuvent se fermer. `octave update` le signale sans l’arrêter. À l’ouverture, la fenêtre compare le code du service à celui du dépôt :
+Un service démarré avant `octave update` garde son ancien code et son ancienne page (si elle était construite à son démarrage), mais ses nouvelles sessions lancent le moteur mis à jour : redémarrez-le dès que ses sessions peuvent se fermer. `octave update` le signale sans l’arrêter. À l’ouverture, la fenêtre compare le code du service à celui du dépôt :
 
 - sans session ni fenêtre ouverte, elle remplace le service sans rien demander ;
 - sinon, elle demande : redémarrer (les sessions sont sauvegardées et fermées), redémarrer plus tard, ou annuler. Si un tour est en cours, le choix par défaut est de redémarrer plus tard.

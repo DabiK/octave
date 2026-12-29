@@ -14,7 +14,7 @@ import type { Workflows } from "./workflows.ts";
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string; lastActivityAt?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 /** `defaults` : modèle et effort d'une nouvelle session lancée sans choix, tels que le lanceur les calcule. */
-export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; archived?: RecentSession[]; trashed?: RecentSession[]; currentCollection?: Exclude<SessionCollection, "sessions">; currentName?: string; /** Page ouverte sans projet : il reste à choisir un dossier. */ choosing?: true; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
+export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; archived?: RecentSession[]; trashed?: RecentSession[]; currentCollection?: Exclude<SessionCollection, "sessions">; currentName?: string; /** Page ouverte sans projet : il reste à choisir un dossier. */ choosing?: true; current?: string; currentSession?: string; live: string[]; /** Sessions ouvertes dont un tour est en cours. */ running?: string[]; /** Marque de cette lecture, à comparer à `Launcher.changes`. */ changes?: string; defaults?: { model: string; effort: string } }
 
 const text = (value: unknown): value is string => typeof value === "string";
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -41,6 +41,8 @@ export function parseHome(value: unknown): Home | undefined {
     ...(text(value.currentName) ? { currentName: value.currentName } : {}),
     ...(text(value.currentSession) ? { currentSession: value.currentSession } : {}),
     live: Array.isArray(value.live) ? value.live.filter(text) : [],
+    ...(Array.isArray(value.running) ? { running: value.running.filter(text) } : {}),
+    ...(text(value.changes) ? { changes: value.changes } : {}),
     ...(fields(value.defaults) && text(value.defaults.model) && text(value.defaults.effort) ? { defaults: { model: value.defaults.model, effort: value.defaults.effort } } : {}),
   };
 }
@@ -95,6 +97,10 @@ export interface Launcher {
   home(): Promise<Home>;
   rename(sessionId: string, name: string): Promise<void>;
   manageSessions(action: SessionAction, ids: string[]): Promise<void>;
+  /** Sauvegarde et ferme une session ouverte. Refusé pendant un tour. */
+  close(sessionId: string): Promise<void>;
+  /** Marque des sessions : différente dès que l'une s'ouvre, se ferme, travaille ou est rangée, d'où que vienne le geste. */
+  changes(): Promise<string>;
   workflows(): Promise<Workflows>;
   journal(sessionId: string): Promise<Journal>;
   /**
@@ -141,6 +147,12 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
     },
     async rename(sessionId, name) { await post("/api/rename", { session: sessionId, name }); },
     async manageSessions(operation, sessions) { await post("/api/manage-sessions", { operation, sessions }); },
+    async close(session) { await post("/api/close", { session }); },
+    async changes() {
+      const reply = await post("/api/changes", {});
+      if (!fields(reply) || !text(reply.changes)) throw new Error("Invalid launcher response.");
+      return reply.changes;
+    },
     async journal(sessionId) {
       const reply = await post("/api/journal", { session: sessionId });
       const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;

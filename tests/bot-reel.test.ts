@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import type { BotReply, BotRequest } from "../gui/bot-contract.ts";
-import { readService, stopService } from "../gui/server/service-client.ts";
+import { openWindow, readService, stopService } from "../gui/server/service-client.ts";
 import { engineArgs } from "../gui/server/launch.ts";
 import { parseServeArgs, parseSubagentsArgs } from "../src/cli-options.ts";
 import { family, gone, http, openPage, post, sandbox, timeout, until } from "./fixtures/service.ts";
@@ -93,6 +93,12 @@ test("un bot créé depuis la page apprend, reçoit un hook, consolide, et repre
   // `octave --gui --resume`, même avec l'identifiant d'avant la reprise.
   const line = await openPage(await box.open({ engine: ["--resume", page.session.slice(0, 8)] }).link());
   assert.equal(line.session, (await ask({ action: "get", bot: id })).bot.sessionId);
+  // Et la commande `octave --resume` d'un terminal rejoint le même moteur.
+  const closed = new AbortController();
+  for await (const event of openWindow(readService(box.directory)!, { terminal: true, folder: box.project, flags: ["--resume", page.session.slice(0, 8)], environment: box.environment, envFile: join(box.root, ".env.local") }, closed.signal)) {
+    if (event.type !== "opened") { assert.equal(event.type === "session" && event.session.id, line.session); break; }
+  }
+  closed.abort();
   const traces = readFileSync(join(box.directory, "service.log"), "utf8");
   for (const word of ["Lyon", "thé", "Nova", secret!]) assert.equal(traces.includes(word), false, `« ${word} » n'a rien à faire dans le journal du service`);
   await ask({ action: "remove", bot: id });

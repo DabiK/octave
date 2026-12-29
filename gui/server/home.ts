@@ -263,7 +263,7 @@ export function saveSessionName(directory: string, id: string, name: string): vo
   } catch { throw new Error("Could not save the session name."); }
 }
 
-function sessionName(directory: string, id: string): string | undefined {
+export function sessionName(directory: string, id: string): string | undefined {
   if (!SESSION_ID.test(id)) return;
   const path = join(directory, "noms-sessions", id);
   try { if (existsSync(path)) return readFileSync(path, "utf8"); } catch { /* Le titre automatique reste disponible. */ }
@@ -319,7 +319,12 @@ export async function manageSessions(directory: string, action: SessionAction, i
   } finally { rmSync(temporary, { force: true }); }
 }
 
-export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env, currentId?: string): Promise<Home> {
+/** Dates des rangements, des noms et des dossiers : elles changent avec un geste fait depuis une autre fenêtre. */
+export function homeStamp(directory: string): string {
+  return [COLLECTIONS_FILE, "noms-sessions", FOLDERS_FILE].map(name => statSync(join(directory, name), { throwIfNoEntry: false })?.mtimeMs ?? 0).join(" ");
+}
+
+export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env, currentId?: string, /** Sessions ouvertes, toujours listées. */ open?: ReadonlySet<string>): Promise<Home> {
   const folders: RecentFolder[] = [], sessions: RecentSession[] = [], archived: RecentSession[] = [], trashed: RecentSession[] = [];
   const roots = new Map<string, RecentSession[]>(), collections = sessionCollections(directory);
   const recentAt = (row: RecentSession): string => {
@@ -395,8 +400,8 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
   const currentCollection = currentId ? collections.get(currentId)?.collection : undefined;
   const currentRows = currentCollection === "archived" ? archived : currentCollection === "trashed" ? trashed : sessions;
   const currentName = currentId && (currentRows.find(row => row.id === currentId)?.name ?? sessionName(directory, currentId));
-  // The ordinary recency window must not hide a restored conversation from sidebar search.
-  const visible = sessions.filter((row, index) => index < MAX_SESSIONS || row[restoredAt] !== undefined);
+  // The ordinary recency window must not hide a restored conversation from sidebar search, nor an open one: it must stay closable.
+  const visible = sessions.filter((row, index) => index < MAX_SESSIONS || row[restoredAt] !== undefined || open?.has(row.id));
   return { folders, sessions: visible, ...(archived.length ? { archived } : {}), ...(trashed.length ? { trashed } : {}),
     ...(currentCollection && currentCollection !== "sessions" ? { currentCollection } : {}), ...(currentName ? { currentName } : {}) };
 }
