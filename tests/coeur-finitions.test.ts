@@ -12,6 +12,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import type { Terminal } from "@earendil-works/pi-tui";
+import "./fixtures/terminal.ts";
 import { ChatUI } from "../src/chat-ui.ts";
 import { runChat } from "../src/chat.ts";
 import { createModelAccess, DEFAULT_MODEL } from "../src/models.ts";
@@ -53,7 +54,7 @@ async function startup(t: TestContext, selected: string, expected: RegExp, model
   const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: signal(), onInterrupt() {}, ui,
     modelAccess, verifyAccess: modelAccess.verifyAccess });
   try {
-    await until(ui, rows => expected.test(rows[1] ?? ""));
+    await until(ui, rows => expected.test(rows[0] ?? ""));
     assert.equal(calls, 0);
     return screen(ui).join("\n");
   } finally { input.end(); await chat; }
@@ -93,7 +94,7 @@ test("une clé expirée est signalée avant le premier message", async t => {
     requests.push(new Request(input, init));
     return Response.json({ error: "fixture-refuse-secret" }, { status: 401 });
   });
-  const denied = await startup(t, DEFAULT_MODEL, /^Access denied · effort/);
+  const denied = await startup(t, DEFAULT_MODEL, / access denied /);
   assert.match(denied, /Access denied for opencode-go.*OPENCODE_GO_API_KEY/);
   assert.doesNotMatch(denied, /fixture-refuse-secret|cle-test-go/);
   const credentials = new InMemoryCredentialStore();
@@ -138,8 +139,8 @@ test("un accès valide affiche Prêt sans appel d'inférence", async t => {
       expires_in: 3600, scope: "chatgpt.tokens.use.direct" });
     return Response.json({ data: [{ id: "gpt-4.1-mini" }] });
   });
-  await startup(t, selector, /^Ready · effort/);
-  await startup(t, selector, /^Ready \(access unverified\) · effort/);
+  await startup(t, selector, / ready /);
+  await startup(t, selector, / ready \(access unverified\) /);
   const credentials = new InMemoryCredentialStore();
   await credentials.modify("openai", async () => oauth(0));
   const openai = createModelAccess({ OPENAI_API_KEY: "cle-test-openai" }, { credentials });
@@ -197,17 +198,17 @@ test("le minuteur du tour ne repart pas à chaque changement d'état", async t =
   ui.beginTurn("Démarrer");
   t.mock.timers.tick(2000);
   ui.trace({ type: "model_input", agentId: "main" });
-  await until(ui, rows => /Thinking · 2 s/.test(rows[1] ?? ""));
+  await until(ui, rows => rows.some(row => /Thinking +2 s/.test(row)));
   t.mock.timers.tick(3000);
   ui.trace({ type: "cell_start", agentId: "main", cellId: "cell-1", code: "x = 1" });
-  await until(ui, rows => /Running Python · 5 s/.test(rows[1] ?? ""));
+  await until(ui, rows => rows.some(row => /Running Python +5 s/.test(row)));
   t.mock.timers.tick(4000);
   ui.trace({ type: "runtime_event", agentId: "main", event: { event: "host_request", data: { type: "task.wait" } } });
-  await until(ui, rows => /Waiting for workers · 9 s/.test(rows[1] ?? ""));
+  await until(ui, rows => rows.some(row => /Waiting for workers +9 s/.test(row)));
   ui.finishTurn("Terminé.");
-  await until(ui, rows => rows[1]?.trim() === "Ready");
+  await until(ui, rows => / ready /.test(rows[0] ?? ""));
   ui.beginTurn("Repartir");
-  await until(ui, rows => /Preparing request · 0 s/.test(rows[1] ?? ""));
+  await until(ui, rows => rows.some(row => /Preparing request +0 s/.test(row)));
 });
 
 test("le principal qui a répondu annonce qu'il attend ses workers", async t => {
@@ -219,12 +220,12 @@ test("le principal qui a répondu annonce qu'il attend ses workers", async t => 
   ui.beginTurn("Déléguer");
   ui.trace({ type: "child_admitted", agentId: "child:1", name: "analyste", model: "m", objective: "Lire src/" });
   answer();
-  await until(ui, rows => /Waiting for workers/.test(rows[1] ?? ""));
+  await until(ui, rows => rows.some(row => /Waiting for analyste/.test(row)));
   ui.trace({ type: "agent_settled", agentId: "child:1", status: "done" });
   ui.trace({ type: "model_input", agentId: "main" });
-  await until(ui, rows => /Thinking/.test(rows[1] ?? ""));
+  await until(ui, rows => rows.some(row => /Thinking/.test(row)));
   answer();
-  await until(ui, rows => /Responding/.test(rows[1] ?? ""));
+  await until(ui, rows => rows.some(row => /Responding/.test(row)));
 });
 
 test("le dernier signal de vie est affiché pendant un tour", async t => {
@@ -237,14 +238,14 @@ test("le dernier signal de vie est affiché pendant un tour", async t => {
   t.mock.timers.tick(4000);
   ui.trace({ type: "model_input", agentId: "main" });
   t.mock.timers.tick(9000);
-  await until(ui, rows => rows[1]?.includes("13 s") === true);
+  await until(ui, rows => rows.some(row => /Thinking +13 s/.test(row)));
   assert.doesNotMatch(screen(ui).join("\n"), /last signal/);
   t.mock.timers.tick(2000);
-  await until(ui, rows => rows.slice(0, 3).some(row => row.includes("last signal 11 s ago")));
+  await until(ui, rows => rows.some(row => row.includes("last signal 11 s ago")));
   ui.trace({ type: "model_input", agentId: "child:1" });
   await until(ui, rows => !rows.join("\n").includes("last signal"));
   t.mock.timers.tick(12000);
-  await until(ui, rows => rows.slice(0, 3).some(row => row.includes("last signal 12 s ago")));
+  await until(ui, rows => rows.some(row => row.includes("last signal 12 s ago")));
   ui.failTurn("Arrêt.");
   await until(ui, rows => !rows.join("\n").includes("last signal"));
 });
@@ -254,14 +255,14 @@ test("le libellé d'une cellule est tiré de son code", async t => {
   ui.start(selector);
   ui.trace({ type: "cell_start", cellId: "cell-1", code: "\n  # Examiner les index et identifier les doublons éventuels\n# Ignorer ce libellé\npass" });
   ui.trace({ type: "cell_start", cellId: "cell-2", code: "\n\nresultat = calculer(42)\nprint(resultat)" });
-  await until(ui, rows => rows.some(row => row.includes("Python #2 · running · resultat = calculer(42)")));
-  assert.match(screen(ui).join("\n"), /Python #1 · running · Examiner les index et identifier les doublons…/);
+  await until(ui, rows => rows.some(row => /Cell 2 · resultat = calculer\(42\) +running/.test(row)));
+  assert.match(screen(ui).join("\n"), /Cell 1 · Examiner les index et identifier les doublons… +running/);
   assert.doesNotMatch(screen(ui).join("\n"), /Ignorer ce libellé|print\(resultat\)/);
 });
 
 test("le titre du terminal est Octave", async t => {
   const ui = chatUI(t);
   ui.start(selector);
-  await until(ui, rows => /^OCTAVE · openai\/gpt-4\.1-mini/.test(rows[0] ?? ""));
+  await until(ui, rows => / octave /.test(rows[0] ?? ""));
   assert.doesNotMatch(screen(ui)[0] ?? "", /HARNESS/);
 });

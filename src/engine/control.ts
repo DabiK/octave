@@ -8,7 +8,7 @@ import { updateDiscovery } from "./discovery-setup.ts";
 import { AgentRunError } from "../agent-run.ts";
 import { COMPACT_AT_INVALID, MIN_COMPACT_AT } from "../compaction/service.ts";
 import { ADVISOR_OFF } from "../advisor.ts";
-import { DEFAULT_ADVISOR_MODEL, DEFAULT_DECISION_MODEL, EFFORT_LEVELS, PROVIDERS, SUGGESTED_MODELS } from "../models.ts";
+import { DEFAULT_ADVISOR_MODEL, DEFAULT_DECISION_MODEL, EFFORT_LEVELS, PROVIDERS, SUGGESTED_MODELS, saveCheckedKey } from "../models.ts";
 import type { ManagedModelAccess, ModelAccessCheck, ProviderAccess } from "../models.ts";
 import { readPreferences, writePreferences } from "../preferences.ts";
 import type { Preferences } from "../preferences.ts";
@@ -195,10 +195,7 @@ export function createEngineControl(options: {
     },
     async setKey(provider, key) {
       storage();
-      // « Vérifier » tient parole : une clé que le fournisseur refuse n'est pas enregistrée et ne remplace rien.
-      // Sans réseau, la clé est gardée, non vérifiée.
-      if (await access.probeKey(provider, key, signal) === "denied") throw new AgentRunError(`The provider rejected the key. It was not saved.${provider === "anthropic" ? " If the key is correct, check that it is scoped to one workspace." : ""}`);
-      try { await access.setKey(provider, key, signal); } finally { stale(); }
+      await saveCheckedKey({ probeKey: access.probeKey, setKey: (...args) => access.setKey(...args).finally(stale) }, provider, key, signal);
     },
   };
 }

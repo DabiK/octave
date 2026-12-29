@@ -176,7 +176,7 @@ def edit_code(action):            # lit comme read_only, écrit src/ et tests/
 
 **L’agent pilote ses workers depuis son code.** `task.spawn` rend une poignée `h` pendant que le worker tourne. `await task.collect(h)` le lit sans attendre, `await task.steer(h, "…")` le réoriente en cours de tâche et `await task.cancel(h)` l’arrête. `await task.list()` liste chaque worker et son statut, et un worker lancé avec `keep=True` peut reprendre un tour avec `task.follow_up`. Dans la page web, l’agent peut aussi dessiner son propre tableau de bord en direct : un widget s’abonne à `workflows` et à `agents`. Les widgets et leurs gestionnaires reviennent quand la session est reprise.
 
-**Vous gardez la main.** Une correction envoyée pendant le tour (`/steer` dans le terminal, la zone de saisie dans la page web) parvient à l’agent après la cellule en cours. Si cette cellule attend des workers, l’attente s’arrête tout de suite et les workers continuent. Répartissez le flux sur plusieurs cellules et vous pourrez le réorienter entre deux étapes. Dans le terminal, `/agents` suit n’importe quel worker.
+**Vous gardez la main.** Une correction envoyée pendant le tour (la zone de saisie, dans le terminal comme dans la page web) parvient à l’agent après la cellule en cours. Si cette cellule attend des workers, l’attente s’arrête tout de suite et les workers continuent. Répartissez le flux sur plusieurs cellules et vous pourrez le réorienter entre deux étapes. Dans le terminal, `/agents` suit n’importe quel worker.
 
 ## Démarrage
 
@@ -408,11 +408,13 @@ L’agent choisit les extraits à afficher. Les valeurs des variables restent da
 | :--- | :--- |
 | Suivre un agent et parcourir ses cellules | `/agents` · `/cells` |
 | Examiner une variable quand Python est au repos | `/vars nom` |
-| Répondre à une question ou préciser la consigne | `/answer q1 texte` · `/steer consigne` |
-| Vérifier la place disponible dans le contexte | `/compact status` |
+| Répondre à une question ou préciser la consigne | Écrire puis **Entrée** |
+| Vérifier la place, l’usage et les limites du compte | `/context` |
+| Relire, fusionner ou jeter les changements d’un worker | `/branches` |
+| Aller à une commande, un agent ou une cellule | **Ctrl+G** |
 | Afficher l’aide ou interrompre le tour | **F1** · **Ctrl+C** |
 
-Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve` et laissez ce terminal ouvert. Depuis un second terminal, utilisez `node src/cli.ts --attach`. Vous pouvez fermer ce client et le reconnecter sans interrompre le travail.
+Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve` et laissez ce terminal ouvert. Depuis un second terminal, utilisez `node src/cli.ts --attach`. Vous pouvez fermer ce client et le reconnecter sans interrompre le travail. Les connexions et les réglages se font aussi depuis ce client, [sur un serveur par SSH](docs/tui.md#travailler-sur-un-serveur) compris.
 
 `npm run gui` reconstruit l’interface, lance le moteur et ouvre la [fenêtre Octave](docs/app-bureau.md) avec Electron.
 

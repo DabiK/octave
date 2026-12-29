@@ -176,7 +176,7 @@ def edit_code(action):            # read like read_only, write src/ and tests/
 
 **The agent manages its workers from code.** `task.spawn` returns a handle `h` while the worker runs. `await task.collect(h)` reads it without waiting, `await task.steer(h, "…")` redirects it mid-task and `await task.cancel(h)` stops it. `await task.list()` lists every worker and its status, and a worker started with `keep=True` can take another round with `task.follow_up`. In the web page, the agent can also draw its own live dashboard: a widget subscribes to `workflows` and `agents`. Widgets and their handlers come back when the session is resumed.
 
-**You keep the last word.** A correction sent during the turn (`/steer` in the terminal, the input field in the web page) reaches the agent after the current cell. If that cell is waiting on workers, the wait stops right away and the workers keep running. Split the run across several cells and you can redirect it between steps. In the terminal, `/agents` follows any worker.
+**You keep the last word.** A correction sent during the turn (the input field, in the terminal and in the web page) reaches the agent after the current cell. If that cell is waiting on workers, the wait stops right away and the workers keep running. Split the run across several cells and you can redirect it between steps. In the terminal, `/agents` follows any worker.
 
 ## Quickstart
 
@@ -406,11 +406,13 @@ Assigning a value to a variable keeps it in Python. The agent chooses what to pr
 | :--- | :--- |
 | Follow an agent and browse its cells | `/agents` · `/cells` |
 | Inspect a variable while Python is idle | `/vars name` |
-| Answer a question or steer the current task | `/answer q1 text` · `/steer instruction` |
-| Check how much context is available | `/compact status` |
+| Answer a question or steer the current task | Type, then **Enter** |
+| Check the space left, usage and account limits | `/context` |
+| Review, merge or discard a worker’s changes | `/branches` |
+| Go to a command, an agent or a cell | **Ctrl+G** |
 | Open help or interrupt the current turn | **F1** · **Ctrl+C** |
 
-Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve` and leave that terminal open. Run `node src/cli.ts --attach` in a second terminal. You can close the client and reconnect without interrupting the work.
+Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve` and leave that terminal open. Run `node src/cli.ts --attach` in a second terminal. You can close the client and reconnect without interrupting the work. Accounts and settings are managed from this client too, including [on a server over SSH](docs/tui.md#travailler-sur-un-serveur).
 
 `npm run gui` rebuilds the interface, starts the engine and opens the [Octave desktop app](docs/app-bureau.md) with Electron.
 
