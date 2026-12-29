@@ -119,6 +119,10 @@ const PERIODS: [RegExp, "week" | "month" | "year", -1 | 0 | 1][] = ([
 ] as const).map(([words, unit, step]) => [new RegExp(`${LEFT}(?:${words})(?!\\p{L})`, "u"), unit, step]);
 const ABOUT = new RegExp(`${LEFT}(fin|late|end of|début|early|beginning of|mi|mid)[ -](?:de${SPACE}|d['’])?(\\p{L}+)`, "gu");
 const RANK = new RegExp(`${LEFT}(?:le|du|au|the|am|den|el|il)${SPACE}(\\d{1,2})(?:er|st|nd|rd|th)?(?![\\p{L}\\p{N}%]|[.,:/-]\\p{N})(?:${SPACE}(\\p{L}+))?`, "gu");
+/** Jours qui partagent un mois : « du 14 au 28 février », « les 3, 4 et 5 mars », « February 14 to 28 ». */
+const TIE = `(?:${SPACE}?[,–&-]${SPACE}?(?:(?:et|ou|and|or)${SPACE})?|${SPACE}(?:et|ou|au|à|and|or|to|through|until|al|y|e|bis|und)${SPACE})(?:(?:le|les|the)${SPACE})?`, NTH = "\\d{1,2}(?:er|st|nd|rd|th)?";
+const SHARED = [new RegExp(`${BEFORE}(?<days>(?:${NTH}${TIE}){1,6})${NTH}${SPACE}(?:(?:de|of)${SPACE})?(?<name>\\p{L}+)(?:\\.?,?${SPACE}(?<year>(?:19|20)\\d\\d)(?!\\d))?`, "gu"),
+  new RegExp(`(?<!\\p{L})(?<name>\\p{L}+)\\.?${SPACE}(?<days>${NTH}(?:${TIE}${NTH}){1,6})(?![\\p{L}\\p{N}:%]|[.,]\\p{N})(?:,?${SPACE}(?<year>(?:19|20)\\d\\d)(?!\\d))?`, "gu")];
 
 /** Ce qu'une source dit d'une date sans l'écrire, depuis son propre jour `at`. */
 function relative(text: string, at: string, { dates, spans, years, keys }: Source): void {
@@ -176,6 +180,10 @@ function source(texts: readonly string[], near: readonly string[] = []): Source 
     for (const name of text.match(/\p{L}+/gu) ?? []) {
       const month = MONTHS.get(name);
       if (month && !COMMON.has(name)) dates.push({ month });
+    }
+    for (const form of SHARED) for (const { groups } of text.matchAll(form)) {
+      const month = MONTHS.get(groups!.name!);
+      if (month && !COMMON.has(groups!.name!)) dates.push(...groups!.days!.match(/\d+/gu)!.map(day => ({ month, day: Number(day), ...(groups!.year ? { year: Number(groups!.year) } : {}) })).filter(real));
     }
     for (const [, part, name] of text.matchAll(ABOUT)) {
       const month = MONTHS.get(name!);
