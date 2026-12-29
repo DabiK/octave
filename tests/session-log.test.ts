@@ -771,11 +771,12 @@ test("tour réveillé par un événement : id et source bornés et masqués, jam
   assert.deepEqual(of("user_message").map(event => (event.data.excerpt as { text: string }).text), ["message de la personne", "marque retirée"]);
   for (const leak of ["TEXTE-ÉVÉNEMENT", "CHARGE-UTILE", "External events", secret]) assert.ok(!raw.includes(leak), `${leak} absent du journal`);
 
-  // Les lecteurs actuels ne connaissent pas cet événement : ils le passent sans erreur ni ligne fausse.
+  // Le fil dit ce qui a ouvert le tour, avec le seul nom gardé par le journal.
   const state = initialState();
   const hello = { type: "hello", protocol: 1, schemaVersion: 1, sessionId: log.identity.sessionId, model: modelName, activity: "idle" };
   for (const frame of [hello, ...events.map(event => ({ type: "event", event }))]) reduce(state, parseFrame(JSON.stringify(frame))!);
-  assert.deepEqual(state.thread.map(item => item.kind), ["user", "user", "wake"]);
+  assert.deepEqual(state.thread.map(item => item.kind), ["wake", "user", "wake", "user", "wake"]);
+  assert.deepEqual(state.thread.flatMap(item => item.kind === "wake" ? [item.events?.[0]] : []), [{ id: "evt-1", source: "rapport [REDACTED]" }, { id: "lot-0", source: "webhook" }, undefined]);
   const inspected = await inspectSession(root, log.identity.sessionId, { tail: 100 });
   assert.equal(inspected.incompleteTail, false);
   assert.equal(inspected.workers.main!.status, "idle");
