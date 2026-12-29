@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { request } from "node:http";
 import { createModelAccess } from "../src/models.ts";
 import { costOf, sendThrough, startRelay, UsageScanner, type Send } from "../tools/bench-rapide/relay.ts";
 
@@ -7,12 +9,12 @@ const done = (input: number, cached: number, output: number) => "event: response
   response: { status: "completed", usage: { input_tokens: input, input_tokens_details: { cached_tokens: cached }, output_tokens: output, output_tokens_details: { reasoning_tokens: 1 } } } }) + "\n\n";
 const reply = (body: string, headers: Record<string, string> = {}, status = 200): Response => new Response(body, { status, headers: { "content-type": "text/event-stream", ...headers } });
 const body = (extra: object = {}) => JSON.stringify({ model: "gpt-6.2-sol", stream: true, reasoning: { effort: "medium" }, input: [{ role: "user", content: "SECRET-CONTENT" }], ...extra });
-async function setup(t: { after(run: () => Promise<void>): void }, send: Send, options: { capPoints?: number; spentPoints?: number } = {}) {
+async function setup(t: { after(run: () => Promise<void>): void }, send: Send, options: { capPoints?: number; spentPoints?: number; model?: string } = {}) {
   const relay = await startRelay({ send, capPoints: options.capPoints ?? 10, spentPoints: options.spentPoints });
   t.after(() => relay.stop());
-  const path = relay.open({ id: "essai-1", model: "gpt-6.2-sol", effort: "medium" });
+  const path = relay.open({ id: "essai-1", model: options.model ?? "gpt-6.2-sol", effort: "medium" });
   const post = (payload: string, route = "/responses") => fetch(`http://127.0.0.1:${relay.port}${path}${route}`, { method: "POST", body: payload });
-  return { relay, post };
+  return { relay, post, path };
 }
 
 test("le relais transmet la requête et le flux sans les modifier, et ne garde que des compteurs", async t => {
@@ -103,4 +105,60 @@ test("l'envoi par Pi garde la requête de l'outil, sans second essai, et rend un
   assert.equal((await post(body())).status, 502);
   assert.equal(seen.length, 2);
   assert.deepEqual(relay.rows.map(row => row.end), ["completed", "relay_failure"]);
+});
+
+test("le relais refuse tout outil hébergé, même rangé dans un espace de noms", async t => {
+  const { relay, post } = await setup(t, async () => assert.fail("rien ne doit partir"));
+  const types = ["web_search", "web_search_preview", "file_search", "code_interpreter", "computer", "computer_use_preview", "image_generation", "mcp"];
+  for (const type of types) assert.equal((await post(body({ tools: [{ type }] }))).status, 403, type);
+  assert.equal((await post(body({ tools: [{ type: "namespace", name: "web", tools: [{ type: "function", name: "ok" }, { type: "web_search" }] }] }))).status, 403);
+  assert.equal((await post(body({ input: [{ type: "additional_tools", tools: [{ type: "namespace", name: "a", tools: [{ type: "namespace", name: "b", tools: [{ type: "mcp" }] }] }] }] }))).status, 403);
+  assert.deepEqual(relay.rows.map(row => row.reason), [...types, "web_search", "mcp"].map(type => `hosted_tool:${type}`));
+});
+
+test("un appel en cours réserve sa part du plafond", async t => {
+  const waiting: (() => void)[] = [];
+  const { relay, post } = await setup(t, () => new Promise(resolve => waiting.push(() => resolve(reply(done(1, 0, 1))))), { capPoints: 10, spentPoints: 9.9, model: "gpt-6.3-astra" });
+  const first = post(body({ model: "gpt-6.3-astra" }));
+  while (!waiting.length) await new Promise(next => setImmediate(next));
+  let refused: number | undefined;
+  const second = post(body({ model: "gpt-6.3-astra" })).then(response => { refused = response.status; });
+  while (refused === undefined && waiting.length < 2) await new Promise(next => setImmediate(next));
+  for (const send of waiting) send();
+  await second;
+  assert.equal(refused, 429);
+  assert.equal((await first).status, 200);
+  assert.equal(relay.halted(), "cap");
+});
+
+test("le relais s'arrête quand le fournisseur annonce 97 % du quota", async t => {
+  const { relay, post } = await setup(t, async () => reply(done(1, 0, 1), { "x-codex-primary-used-percent": "97" }), { capPoints: 40 });
+  await (await post(body())).text();
+  assert.equal(relay.halted(), "provider quota");
+});
+
+test("le relais exige un flux, refuse le WebSocket et abandonne l'appel quand l'outil part", async t => {
+  let aborted = false;
+  const { relay, post, path } = await setup(t, (_payload, signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => { aborted = true; reject(signal.reason); })));
+  assert.equal((await post(body({ stream: false }))).status, 400);
+  const upgrade = request({ host: "127.0.0.1", port: relay.port, path: `${path}/responses`, headers: { connection: "Upgrade", upgrade: "websocket" } });
+  upgrade.end();
+  const [answer] = await once(upgrade, "response");
+  assert.equal(answer.statusCode, 426);
+  answer.resume();
+  const call = request({ host: "127.0.0.1", port: relay.port, path: `${path}/responses`, method: "POST" });
+  call.on("error", () => {});
+  call.end(body());
+  setTimeout(() => call.destroy(), 50);
+  while (relay.rows.length < 2) await new Promise(next => setTimeout(next, 5));
+  assert.equal(aborted, true);
+  assert.equal(relay.rows[1]!.end, "client_closed");
+});
+
+test("Astra est compté à son tarif et à son taux de quota", async t => {
+  const usage = { input: 1_000, cacheRead: 600, cacheWrite: 100, output: 50, reasoning: 0 };
+  assert.equal(costOf("gpt-6.3-astra", usage).toFixed(6), ((300 * 8 + 600 * 0.4 + 100 * 10 + 50 * 40) / 1e6).toFixed(6));
+  const { relay, post } = await setup(t, async () => reply(done(0, 0, 48_250)), { model: "gpt-6.3-astra" });
+  await (await post(body({ model: "gpt-6.3-astra" }))).text();
+  assert.equal(relay.spentPoints().toFixed(6), "1.000000");
 });
