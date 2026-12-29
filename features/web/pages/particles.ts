@@ -46,6 +46,25 @@ export class ParticlesView {
     return { before: spot.lit, after: (await count(spot)).lit };
   }
 
+  /** Éclat total du logo le plus faible des `duration` prochaines millisecondes, rapporté à celui qu'il a à la fin, une fois posé. */
+  async dimmestLogo(duration: number): Promise<number> {
+    return this.logo.evaluate(async (element, duration) => {
+      const canvas = element as HTMLCanvasElement, light = () => {
+        const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+        let sum = 0;
+        for (let i = 3; i < data.length; i += 4) sum += data[i]!;
+        return sum;
+      };
+      const end = performance.now() + duration;
+      let lowest = Infinity;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        lowest = Math.min(lowest, light());
+      }
+      return lowest / light();
+    }, duration);
+  }
+
   /** Petit logo animé à côté du texte d'attente. */
   get waitingLogo() { return this.page.locator(".working canvas"); }
 

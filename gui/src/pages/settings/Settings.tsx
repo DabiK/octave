@@ -1,4 +1,4 @@
-import { LogoBerth, Passage } from "../../particles/Particles.tsx";
+import { LogoBerth } from "../../particles/Particles.tsx";
 import { navigate } from "../../app/history.ts";
 import type { Section } from "../../app/route.ts";
 import { Discover, type DiscoveryRequest } from "./Discover.tsx";
@@ -39,13 +39,12 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
   const connectedProviders = providers.filter(provider => provider.connection !== "none"), otherProviders = providers.filter(provider => provider.connection === "none");
   return (
     <div class="settings">
-      <LogoBerth role="back" id="settings" />
+      <LogoBerth role="back" id="settings" plain />
       <nav class="settings-nav" aria-label="Sections">
         {/* /settings n'est qu'une entrée : y choisir une rubrique la remplace, et Précédent rend la page d'avant les réglages. */}
         {sections.map(([id, label]) => <button key={id} class={`nav-row ${section === id ? "on" : ""}`} aria-current={section === id ? "page" : undefined} onClick={() => navigate({ page: "settings", section: id }, { replace: !chosenSection || id === section })}>{label}</button>)}
       </nav>
       <section class="settings-body">
-        <Passage id={section} />
         <h1 class="settings-title">Settings</h1>
         {section === "providers" ? <p class="sub">Keys and sign-ins are saved in {settings?.storage || "the Octave settings folder"}, for every project.</p>
           : section !== "setup" && section !== "updates" && <p class="sub">Each row shows where the setting is saved.</p>}

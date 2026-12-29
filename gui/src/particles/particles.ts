@@ -4,8 +4,11 @@ import { logoCloud } from "./cloud.ts";
 import { FLIGHT, HUSH, RIPPLE, ROLES, burst, carry, dice, drift, ease, lift, midway, pace, part, ripple, stir, sweep, swim, travel } from "./motion.ts";
 import type { Box, Grain, Mark, Place, Role } from "./motion.ts";
 
-/** Emplacement du logo, déclaré par une vue. `id` : ce qu'elle montre ; en changer défait puis refait le logo. `busy` : un tour court. */
-export interface Berth { element: HTMLElement; role: Role; id: string; busy: boolean }
+/**
+ * Emplacement du logo, déclaré par une vue. `id` : ce qu'elle montre ; en changer défait puis refait le logo. `busy` : un tour court.
+ * `plain` : une vue sobre, comme les réglages ; le logo y vient et en part en s'éteignant, et aucun grain n'y mène.
+ */
+export interface Berth { element: HTMLElement; role: Role; id: string; busy: boolean; plain: boolean }
 export type Speck = "orb" | "stream" | "logo";
 
 const NOWHERE: Place = { x: 0, y: 0, size: 0, opacity: 0, share: 1 };
@@ -77,8 +80,8 @@ function createParticles() {
       from = to.opacity ? midway(from, to, (now - since) / FLIGHT) : { ...target, opacity: 0 };
       to = target;
       since = now;
-      // Pendant un tour, rien de grand ne traverse la page.
-      calm = next?.busy === true || shown?.busy === true;
+      // Pendant un tour ou autour d'une vue sobre, rien de grand ne traverse la page.
+      calm = [next, shown].some(view => view?.busy || view?.plain);
     }
     shown = next && { ...next };
     stale = true;
@@ -238,6 +241,7 @@ function createParticles() {
       if (!act || off() || still()) return;
       const before = new Set(document.querySelectorAll(CHOSEN)), start = boxOf(act);
       requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (shown?.plain) return;
         for (const chosen of document.querySelectorAll(CHOSEN)) {
           if (before.has(chosen) || chosen === act || act.contains(chosen) || chosen.contains(act)) continue;
           const end = boxOf(chosen);

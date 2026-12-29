@@ -37,6 +37,19 @@ Then("le petit logo d'attente s'anime à vue d'œil", async function (this: Octa
   expect(await particles(this).waitingLogoChange()).toBeGreaterThan(0.35);
 });
 
+/** Éclat le plus faible du logo pendant l'ouverture des réglages, 1 étant son éclat une fois posé. */
+const dimmest = new WeakMap<OctaveWorld, number>();
+
+When("j'ouvre les réglages en regardant le logo du fond", async function (this: OctaveWorld) {
+  const [lowest] = await Promise.all([particles(this).dimmestLogo(1500), this.app.sidebar.settings.click()]);
+  dimmest.set(this, lowest);
+});
+
+Then("le logo du fond s'est éteint sur place avant de se rallumer", function (this: OctaveWorld) {
+  // En vol, les points restent allumés d'une place à l'autre.
+  expect(dimmest.get(this)).toBeLessThan(0.6);
+});
+
 /** Les grains de l'arrivée dans la vue sont retombés : ceux qu'on compte ensuite viennent du geste. */
 async function countGrains(world: OctaveWorld) {
   await expect(particles(world).grains).toBeHidden();

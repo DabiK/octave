@@ -82,6 +82,13 @@ Fonctionnalité: Particules de la page
     Alors le fil montre mon message « Bonjour »
     Et aucun grain n'apparaît
 
+  Scénario: les réglages s'ouvrent sans rien faire voler
+    Étant donné l'interface ouverte sur la session
+    Quand les grains de l'ouverture sont retombés
+    Et j'ouvre les réglages en regardant le logo du fond
+    Alors le logo du fond s'est éteint sur place avant de se rallumer
+    Et moins de 10 grains apparaissent, sans prendre aucun clic
+
   Scénario: une coupure de connexion ne lâche aucun grain
     Étant donné une connexion entre la page et le moteur qui peut tomber
     Et l'interface ouverte sur la session
