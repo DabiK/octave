@@ -32,6 +32,8 @@ export class FakeControl implements EngineControl {
   model: string;
   effort = "max";
   advisor = "openai/gpt-essai-pro";
+  /** Absent : un moteur plus ancien, qui refuse d'enregistrer un advisor par défaut. */
+  originalAdvisor?: string = "openai/gpt-essai-pro";
   defaults: Preferences = {};
   /** Réglages par défaut enregistrés, dans l'ordre reçu. */
   readonly saved: Preferences[] = [];
@@ -122,7 +124,7 @@ export class FakeControl implements EngineControl {
     const provider = this.model.slice(0, this.model.indexOf("/")), denied = this.denied.has(provider);
     const available = (this.connections[provider] ?? "none") !== "none" && !denied;
     return {
-      model: this.model, effort: this.effort, advisor: this.advisor, effectiveEffort: this.effort, efforts: ["low", "medium", "high", "max"],
+      model: this.model, effort: this.effort, advisor: this.advisor, originalAdvisor: this.originalAdvisor, effectiveEffort: this.effort, efforts: ["low", "medium", "high", "max"],
       available, ...(available ? {} : { reason: denied ? `Access denied for ${provider}.` : "Accès non configuré : connecte un fournisseur." }),
       providers: PROVIDERS.map(item => ({ ...item, connection: this.connections[item.id] ?? "none" })),
       models: this.catalog.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),

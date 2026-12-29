@@ -84,7 +84,7 @@ export function Setup({ state, settings, client, live, discoveryRequest, onIntro
     const provider = settings.advisor.split("/")[0]!;
     rows.push({ id: "advisor", name: "Ask for a second opinion", on: !off && connected,
       what: off ? <>Turned off in this session. Choose a model with <code>/advisor</code>.</>
-        : <>The agent calls <code>advise</code>. It consults {nameOf(settings.advisor)}. Change it with <code>/advisor</code> in a session.</>,
+        : <>The agent calls <code>advise</code>. It consults {nameOf(settings.advisor)}. Change it with <code>/advisor</code> in a session{settings.originalAdvisor && ", or for future ones under “Model, effort and context”"}.</>,
       ...(off || connected ? {} : missingProvider(settings, provider)) });
   }
   if (decisions) rows.push({ id: "decisions", name: "Take small typed decisions in code", on: decisions.available,

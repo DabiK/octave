@@ -73,5 +73,43 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
     Et un moteur qui compacte automatiquement la session à 300 000 jetons
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages du modèle
-    Alors les réglages du modèle proposent seulement « Default model », « Default effort » et « Default threshold »
+    Alors les réglages du modèle proposent seulement « Default model », « Default effort », « Default advisor » et « Default threshold »
     Et les réglages du modèle renvoient à la zone de saisie pour régler la session
+
+  Scénario: l'advisor par défaut se choisit, se coupe et revient au réglage d'origine
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages du modèle
+    Alors l'advisor par défaut affiché est « Original setting (Essai pro) »
+    Quand je choisis « deepseek-v4.1-flash » comme advisor par défaut
+    Alors le moteur a enregistré l'advisor par défaut « opencode-go/deepseek-v4.1-flash »
+    Et l'advisor par défaut affiché est « deepseek-v4.1-flash »
+    Quand je choisis « Off » comme advisor par défaut
+    Alors le moteur a enregistré l'advisor par défaut « off »
+    Et l'advisor par défaut affiché est « Off »
+    Quand je choisis « Original setting (Essai pro) » comme advisor par défaut
+    Alors le moteur n'a plus d'advisor par défaut enregistré
+    Et l'advisor par défaut affiché est « Original setting (Essai pro) »
+
+  Scénario: un advisor par défaut sans connexion reste affiché
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter
+    Et l'advisor par défaut « opencode-go/deepseek-v4.1-flash » déjà enregistré
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages du modèle
+    Alors l'advisor par défaut affiché est « deepseek-v4.1-flash (not connected) »
+
+  Scénario: un advisor par défaut absent du catalogue est signalé
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et l'advisor par défaut « openai/gpt-retire » déjà enregistré
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages du modèle
+    Alors l'advisor par défaut affiché est « gpt-retire (unavailable) »
+
+  Scénario: un moteur qui ne sait pas enregistrer l'advisor par défaut ne le propose pas
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et un moteur plus ancien, sans advisor par défaut
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages du modèle
+    Alors les réglages du modèle proposent « Default effort » mais pas « Default advisor »
+    Quand j'ouvre les réglages
+    Alors Setup dit « Change it with /advisor in a session. » pour « Ask for a second opinion »

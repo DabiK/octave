@@ -33,6 +33,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
   }, [client, live, section]);
   const request = useRequest(client);
   const settings = state.settings, compaction = settings?.compaction;
+  const originalAdvisor = settings?.originalAdvisor && (settings.models.find(model => model.id === settings.originalAdvisor)?.name || settings.originalAdvisor);
   const usage = useProviderUsage(state, client, live && section === "providers");
   // Les abonnements d'abord, comme au premier lancement : ils ne demandent aucune clé.
   const providers = (["oauth", "key"] as const).flatMap(method => settings?.providers.filter(provider => provider.method === method) ?? []);
@@ -106,6 +107,14 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
               <span class="pill plain">Global · {settings.storage}</span>
               <EffortSelect id="defaut-effort" value={settings.defaults.effort ?? ""} levels={EFFORT_CHOICES} empty="Original setting (max)" disabled={request.busy || !live} onChange={effort => request.run({ type: "set_default", effort })} />
             </div></div>
+            {/* Un moteur plus ancien ne publie pas cet advisor et refuserait de l'enregistrer. */}
+            {originalAdvisor && (
+              <div class="provider row-like"><div class="provider-head">
+                <div class="grow-wide"><label class="provider-name" for="defaut-advisor">Default advisor</label><div class="sub">Gives agents a second opinion in future sessions. For this one, use <code>/advisor</code>.</div></div>
+                <span class="pill plain">Global · {settings.storage}</span>
+                <ModelSelect id="defaut-advisor" value={settings.defaults.advisor ?? ""} settings={settings} empty={`Original setting (${originalAdvisor})`} off="Off" disabled={request.busy || !live} onChange={advisor => request.run({ type: "set_default", advisor })} />
+              </div></div>
+            )}
             <h2 class="settings-heading">Auto-compaction</h2>
             {!compaction && <p class="sub pad-top">This engine does not report its auto-compaction setting.</p>}
             {compaction && (

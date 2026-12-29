@@ -95,10 +95,39 @@ Given("un moteur qui compacte automatiquement la session à {jetons} jetons", fu
   controlOf(this).compaction = { enabled: true, window: 400_000, automatic: tokens, chosen: tokens };
 });
 
-Then("les réglages du modèle proposent seulement {texte}, {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string, third: string) {
-  await expect.poll(() => settings(this).choiceLabels()).toEqual([first, second, third]);
+Then("les réglages du modèle proposent seulement {texte}, {texte}, {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string, third: string, fourth: string) {
+  await expect.poll(() => settings(this).choiceLabels()).toEqual([first, second, third, fourth]);
 });
 
 Then("les réglages du modèle renvoient à la zone de saisie pour régler la session", async function (this: OctaveWorld) {
   await expect(settings(this).body.getByText("Change this session’s model, effort and compaction threshold in the composer and its Context panel.", { exact: true })).toBeVisible();
+});
+
+Given("l'advisor par défaut {texte} déjà enregistré", function (this: OctaveWorld, model: string) {
+  controlOf(this).defaults = { advisor: model };
+});
+
+When("je choisis {texte} comme advisor par défaut", async function (this: OctaveWorld, choice: string) {
+  await settings(this).defaultAdvisor.selectOption({ label: choice });
+});
+
+Then("l'advisor par défaut affiché est {texte}", async function (this: OctaveWorld, choice: string) {
+  await expect(ComposerSettings.chosen(settings(this).defaultAdvisor)).toHaveText(choice);
+});
+
+Then("le moteur a enregistré l'advisor par défaut {texte}", async function (this: OctaveWorld, advisor: string) {
+  await expect.poll(() => controlOf(this).saved.at(-1)).toEqual({ advisor });
+});
+
+Then("le moteur n'a plus d'advisor par défaut enregistré", async function (this: OctaveWorld) {
+  await expect.poll(() => controlOf(this).saved.at(-1)).toEqual({ advisor: "" });
+});
+
+Given("un moteur plus ancien, sans advisor par défaut", function (this: OctaveWorld) {
+  controlOf(this).originalAdvisor = undefined;
+});
+
+Then("les réglages du modèle proposent {texte} mais pas {texte}", async function (this: OctaveWorld, present: string, absent: string) {
+  await expect.poll(() => settings(this).choiceLabels()).toContain(present);
+  expect(await settings(this).choiceLabels()).not.toContain(absent);
 });

@@ -40,7 +40,7 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string }
   | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
-  | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
+  | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string; childSandbox?: SandboxProfile }
   | { type: "set_favorite"; id: string; model: string; favorite: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
@@ -134,7 +134,6 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if ((value.type === "configure" || value.type === "set_default") && [fields.model, fields.effort, fields.advisor].every(item => item === undefined || typeof item === "string")
     && (compactAt === undefined || (typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= 0))
     && (childSandbox === undefined || (value.type === "set_default" && isSandboxProfile(childSandbox)))
-    && (fields.advisor === undefined || value.type === "configure")
     && (fields.model !== undefined || fields.effort !== undefined || fields.advisor !== undefined || compactAt !== undefined || childSandbox !== undefined)) {
     const model = field("model"), effort = field("effort"), advisor = field("advisor");
     return { type: value.type, id, ...(childSandbox !== undefined ? { childSandbox } : {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(advisor !== undefined ? { advisor } : {}), ...(compactAt !== undefined ? { compactAt } : {}) };

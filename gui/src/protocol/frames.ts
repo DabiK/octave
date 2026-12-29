@@ -55,13 +55,15 @@ export interface Settings {
   model: string; effort: string; effectiveEffort: string; efforts: string[];
   /** Modèle consulté par les agents, ou « off » ; absent avec un moteur qui ne le publie pas. */
   advisor?: string;
+  /** Advisor des sessions quand aucun défaut n'est enregistré. */
+  originalAdvisor?: string;
   available: boolean; reason?: string;
   providers: ProviderAccess[]; models: ModelChoice[];
   /** Modèle par défaut des décisions typées et son accès ; absent avec un moteur qui ne le publie pas. */
   decisions?: { model: string; name: string; available: boolean };
   /** Modèles favoris, dans l'ordre où ils ont été ajoutés ; absent avec un moteur qui ne les garde pas. */
   favoriteModels?: string[];
-  defaults: { model?: string; effort?: string; compactAt?: number };
+  defaults: { model?: string; effort?: string; compactAt?: number; advisor?: string };
   storage: string;
   /** Compactage automatique du principal ; absent avec un moteur qui ne le publie pas. */
   compaction?: Compaction;
@@ -157,7 +159,7 @@ export type Command =
 export type ControlCommand =
   | { type: "settings" | "login_cancel"; id: string }
   | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string }
-  | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
+  | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string; childSandbox?: SandboxProfile }
   | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
   | { type: "set_favorite"; id: string; model: string; favorite: boolean }
@@ -239,10 +241,10 @@ function settings(value: unknown): Settings | undefined {
   return {
     model: value.model, effort: value.effort, effectiveEffort: typeof value.effectiveEffort === "string" ? value.effectiveEffort : value.effort,
     efforts: texts(value.efforts) ? value.efforts : [], available: value.available, ...(text(value.reason) ? { reason: value.reason } : {}),
-    providers, models, ...(text(value.advisor) ? { advisor: value.advisor } : {}),
+    providers, models, ...(text(value.advisor) ? { advisor: value.advisor } : {}), ...(text(value.originalAdvisor) ? { originalAdvisor: value.originalAdvisor } : {}),
     ...(isFields(decisions) && text(decisions.model) && text(decisions.name) && typeof decisions.available === "boolean"
       ? { decisions: { model: decisions.model, name: decisions.name, available: decisions.available } } : {}),
-    defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}),
+    defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}), ...(text(defaults.advisor) ? { advisor: defaults.advisor } : {}),
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
     ...(texts(value.favoriteModels) ? { favoriteModels: value.favoriteModels } : {}),
