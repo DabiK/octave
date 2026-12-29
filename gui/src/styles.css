@@ -123,7 +123,7 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .nav-row.session > .dot { margin: 0 9px 0 8px; }
 .nav-open { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; }
 .nav-open { gap: 8px; flex: 1; min-width: 0; min-height: 34px; padding-right: 6px; }
-.nav-open:disabled { cursor: default; opacity: .6; }
+.nav-open[aria-disabled="true"] { cursor: default; opacity: .6; }
 .nav-open:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; border-radius: 6px; }
 .nav-empty.nested { padding-left: 34px; }
 .nav-row:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
@@ -141,6 +141,16 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .nav-control.danger:not(:disabled) { color: var(--red); }
 .nav-bulk { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; margin: 0 0 4px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
 .nav-bulk-count { padding-left: 4px; color: var(--muted); }
+.nav-menu-trigger[aria-expanded="true"] { opacity: 1; color: var(--text); }
+.nav-session-menu { position: fixed; z-index: 20; width: min(200px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
+  padding: 4px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--raised); color: var(--text); box-shadow: 0 8px 22px #0005; }
+.nav-menu-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 5px;
+  background: none; color: var(--text); font-size: 13px; text-align: left; }
+.nav-menu-item svg { flex: none; color: var(--muted); }
+.nav-menu-item:hover, .nav-menu-item:focus { background: var(--panel); }
+.nav-menu-item:focus-visible { outline-offset: -2px; }
+.nav-menu-item.danger, .nav-menu-item.danger svg { color: var(--red); }
+.nav-menu-section { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line-strong); }
 .nav-bulk-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
 .nav-delete { display: grid; gap: 4px; width: 100%; padding: 4px; }
 .nav-delete ul { margin: 0; padding-left: 20px; max-height: 84px; overflow: auto; overflow-wrap: anywhere; }

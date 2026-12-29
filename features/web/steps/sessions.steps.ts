@@ -140,12 +140,16 @@ When("je sélectionne les sessions {texte} dans la barre latérale", async funct
   await list(this).selectSessions(titles.split(", "));
 });
 
-Then("la barre latérale indique {int} sessions sélectionnées", async function (this: OctaveWorld, count: number) {
-  await expect(list(this).selectionCount(count)).toBeVisible();
+When("je choisis {texte} sur la session {texte} par un clic droit", async function (this: OctaveWorld, action: string, title: string) {
+  await list(this).chooseSessionOption(title, action);
 });
 
-When("j'archive les sessions sélectionnées", async function (this: OctaveWorld) {
-  await list(this).archiveSelection.click();
+When("je choisis {texte} sur la session {texte} par le menu clavier", async function (this: OctaveWorld, action: string, title: string) {
+  await list(this).chooseSessionOption(title, action, "keyboard");
+});
+
+Then("la barre latérale indique {int} sessions sélectionnées", async function (this: OctaveWorld, count: number) {
+  await expect(list(this).selectionCount(count)).toBeVisible();
 });
 
 When("je restaure les sessions sélectionnées", async function (this: OctaveWorld) {

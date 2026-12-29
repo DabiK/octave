@@ -21,7 +21,6 @@ export class SessionList {
 
   private button(name: string): Locator { return this.root.getByRole("button", { name, exact: true }); }
 
-  get archiveSelection(): Locator { return this.button("Archive"); }
   get restoreSelection(): Locator { return this.button("Restore"); }
   get deleteSelection(): Locator { return this.button("Delete"); }
   get confirmDeletion(): Locator { return this.button("Move to Trash"); }
@@ -29,11 +28,26 @@ export class SessionList {
 
   selectionCount(count: number): Locator { return this.root.getByText(`${count} selected`, { exact: true }); }
 
+  private sessionOption(name: string): Locator {
+    return this.root.getByRole("menu").getByRole("menuitem", { name, exact: true });
+  }
+
+  async chooseSessionOption(title: string, name: string, via: "right-click" | "keyboard" | "button" = "right-click"): Promise<void> {
+    if (via === "keyboard") await this.sessionButton(title).press("Shift+F10");
+    else if (via === "button") await this.session(title).getByRole("button", { name: `Actions for ${title}`, exact: true }).click();
+    else await this.session(title).locator(".nav-row.session").click({ button: "right" });
+    await this.sessionOption(name).click();
+  }
+
   async selectSessions(titles: string[]): Promise<void> {
-    const cancel = this.button("Cancel selection");
-    if (!await cancel.isVisible()) await this.button("Select sessions").click();
-    await expect(cancel).toBeVisible();
-    for (const title of titles) await this.root.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
+    const [first, ...others] = titles;
+    if (!first) return;
+    const checkbox = (title: string) => this.root.getByRole("checkbox", { name: `Select ${title}`, exact: true });
+    if (!await this.button("Cancel selection").isVisible()) {
+      await this.chooseSessionOption(first, "Select multiple");
+      await expect(checkbox(first)).toBeChecked();
+    } else await checkbox(first).check();
+    for (const title of others) await checkbox(title).check();
   }
 
   async showView(name: "Sessions" | "Archived" | "Trash"): Promise<void> {
@@ -83,7 +97,7 @@ export class SessionList {
   sessionButton(title: string): Locator { return this.session(title).getByRole("button", { name: startsWith(title) }).first(); }
 
   async editName(title: string, name: string): Promise<void> {
-    await this.session(title).getByRole("button", { name: `Rename ${title}`, exact: true }).click();
+    await this.chooseSessionOption(title, "Rename", "button");
     const input = this.root.getByRole("textbox", { name: "Session name" });
     await input.fill(name);
   }
@@ -97,7 +111,7 @@ export class SessionList {
   sessionStatusDot(title: string): Locator { return this.session(title).locator(".nav-row.session > .dot"); }
 
   /** Contrôles de repli éventuels, limités à la ligne de session et non au dossier. */
-  sessionDisclosure(title: string): Locator { return this.session(title).locator(".nav-row.session button[aria-expanded]"); }
+  sessionDisclosure(title: string): Locator { return this.session(title).locator('.nav-row.session button[aria-expanded]:not([aria-haspopup="menu"])'); }
 
   /** État écrit à droite de la session : « prête », « ouverte », « il y a 3 jours »… */
   sessionState(title: string): Locator { return this.sessionButton(title).locator(".nav-state"); }
