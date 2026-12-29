@@ -1,17 +1,18 @@
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { particles } from "./particles.ts";
-import type { Berth, Speck as Kind } from "./particles.ts";
+import type { Berth, Layer, Speck as Kind } from "./particles.ts";
 import type { Role } from "./motion.ts";
 
 /**
  * Emplacement du logo en particules : la feuille de style lui donne sa place et sa taille. `id` : ce que montre la vue.
  * `busy` : un tour court, le logo ralentit et pâlit. `plain` : une vue sobre, où le logo change de place en s'éteignant.
+ * `layer` : ce que la vue dessine avec lui. `frame` : sélecteur de la zone qui défile autour de lui.
  */
-export function LogoBerth({ role, id, busy = false, plain = false }: { role: Role; id: string; busy?: boolean; plain?: boolean }) {
+export function LogoBerth({ role, id, busy = false, plain = false, layer, frame }: { role: Role; id: string; busy?: boolean; plain?: boolean; layer?: Layer; frame?: string }) {
   const element = useRef<HTMLSpanElement>(null);
   const berth = useRef<Berth | undefined>(undefined);
   useLayoutEffect(() => {
-    berth.current = { element: element.current!, role, id, busy, plain };
+    berth.current = { element: element.current!, role, id, busy, plain, layer, frame: frame && element.current!.closest(frame) || undefined };
     return particles.moor(berth.current);
   }, [role]);
   useLayoutEffect(() => { particles.shift(berth.current!, { id, busy }); }, [id, busy]);

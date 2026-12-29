@@ -6,12 +6,13 @@ export interface Point { angle: number; radius: number; order: number; glow: num
 /** Place du logo dans la page : centre, côté et opacité. */
 export interface Place { x: number; y: number; size: number; opacity: number; share: number }
 
-/** « hero » : logo au centre d'une page vide. « back » : logo en fond, derrière du texte. */
-export type Role = "hero" | "back";
+/** « hero » : logo au centre d'une page vide. « back » : logo en fond, derrière du texte. « map » : carte de la mémoire d'un bot. */
+export type Role = "hero" | "back" | "map";
 /** Opacité, part des points dessinés, ampleur et allure de la nage. Derrière du texte, tout baisse. */
 export const ROLES: Record<Role, { opacity: number; share: number; sway: number; rate: number }> = {
   hero: { opacity: 0.9, share: 1, sway: 0.085, rate: 1 },
   back: { opacity: 0.17, share: 0.7, sway: 0.06, rate: 0.7 },
+  map: { opacity: 0.5, share: 1, sway: 0.05, rate: 0.85 },
 };
 /** Pendant un tour, le logo de fond pâlit encore : l'œil reste sur la réponse. */
 export const HUSH = 0.62;
