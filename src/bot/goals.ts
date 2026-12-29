@@ -158,7 +158,7 @@ export class Goals {
     this.store.write(() => {
       for (const row of this.store.all<GoalRow>("SELECT * FROM goals WHERE status IN ('active', 'waiting') AND (next_review_at <= ? OR next_at <= ?)", now, now)) {
         // Le texte d'une revue vient de la définition acceptée par la personne, celui d'une étape du tour qui l'a écrite.
-        const wake = (kind: "review" | "step", at: string, prompt: string) => inbound.receive({ id: `${row.id}:${kind}:${at}`, source: oneLine(row.title, 80), origin: "goal", ref: row.id, prompt, trust: kind === "step" ? row.trust : "agent" });
+        const wake = (kind: "review" | "step", at: string, prompt: string) => inbound.receive({ id: `${row.id}:${kind}:${at}`, source: oneLine(row.title, 80), origin: "goal", ref: row.id, prompt, trust: kind === "step" ? row.trust : "agent", shown: kind === "step" ? row.next_text! : `Review against: ${row.done_when}` });
         if (row.next_review_at && row.next_review_at <= now) {
           const last = this.store.get<{ id: number | null }>("SELECT max(id) AS id FROM goal_log WHERE goal = ? AND kind = 'evidence'", row.id)!.id ?? 0;
           const stalled = last > row.reviewed_log ? 0 : row.stalled + 1;

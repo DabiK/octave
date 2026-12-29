@@ -108,10 +108,10 @@ export class Inbound {
   }
 
   /** Faux si cet identifiant a déjà été reçu. */
-  receive(input: { id: string; source: string; origin: InboundOrigin; ref: string; prompt: string; trust: Trust }): boolean {
+  receive(input: { id: string; source: string; origin: InboundOrigin; ref: string; prompt: string; trust: Trust; /** Ce que la personne lit à la place de la consigne. */ shown?: string }): boolean {
     const prompt = bounded(input.prompt.replaceAll("\0", "").trim() || "[Empty event]", EVENT_TEXT_CHARS);
     return this.store.run("INSERT OR IGNORE INTO inbound (id, at, source, origin, ref, text, prompt, trust, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
-      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(prompt), EXCERPT_CHARS), prompt, input.trust) > 0;
+      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(input.shown ?? prompt), EXCERPT_CHARS), prompt, input.trust) > 0;
   }
 
   /** Appel reçu sur l'adresse d'un hook. `key` : identifiant donné par l'appelant, pour ne compter qu'une fois un envoi répété. */
