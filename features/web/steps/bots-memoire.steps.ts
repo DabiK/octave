@@ -45,6 +45,11 @@ When("je le corrige en {texte}", async function (this: OctaveWorld, text: string
   await form.getByRole("button", { name: "Save" }).click();
   current.set(this, text);
 });
+When("j'enregistre le souvenir, et le service tarde à répondre", async function (this: OctaveWorld) {
+  fakeBots(this).hold("remember");
+  await panel(this).root.getByLabel("About", { exact: true }).fill("lieux");
+  await panel(this).button("Remember it").click();
+});
 Then("la correction saisie reste {texte}", async function (this: OctaveWorld, text: string) { await expect(panel(this).correction).toHaveValue(text); });
 When("je commence à le corriger en {texte}", async function (this: OctaveWorld, text: string) {
   await panel(this).factButton(subject(this), "Correct").click();
