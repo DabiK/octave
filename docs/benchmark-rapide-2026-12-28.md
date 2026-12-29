@@ -1,8 +1,8 @@
 # Banc court : Octave, Codex et OpenCode
 
-48 essais lancés le 28 décembre 2026 : 8 tâches de DeepSWE v1.1, 3 outils, GPT-6.2 Sol et GPT-6.3 Astra, effort `medium`, une seule passe. Le [protocole](benchmark-protocole.md#à-lancer-dabord--un-banc-court) a été fixé avant les essais, sauf la règle sur les coupures, ajoutée après le quatrième. Les 48 comptent, aucun n'a été rejoué ni écarté.
+48 essais lancés le 28 décembre 2026 : 8 tâches de DeepSWE v1.1, 3 outils, GPT-6.2 Sol et GPT-6.3 Astra, effort `medium`, une seule passe. Le [protocole](benchmark-protocole.md#à-lancer-dabord--un-banc-court) a été fixé avant les essais, sauf la règle sur les coupures, ajoutée après le quatrième (voir « Validité »). Les 48 comptent, aucun n'a été rejoué ni écarté.
 
-**Octave réussit à peu près autant que les deux autres, en lisant nettement moins de jetons.** Il coûte environ 20 % de moins que Codex au tarif API, à durée égale, et un peu moins qu'OpenCode. Ces écarts sont indicatifs. Le banc est trop petit pour classer les outils sur la réussite.
+**La réussite ne départage pas les trois outils, et Octave lit nettement moins de jetons.** Il coûte environ 20 % de moins que Codex au tarif API, à durée égale. L'écart de coût avec OpenCode, 11 % en moyenne, peut tenir au hasard. Ces chiffres sont indicatifs : le banc est trop petit pour classer les outils.
 
 ## Résultats
 
@@ -36,12 +36,12 @@ Les coûts sont calculés au tarif API à partir des jetons. Les essais sont pas
 
 ## Ce que les écarts valent
 
-Rapport moyen entre Octave et l'autre outil sur la même tâche et le même modèle. L'intervalle à 95 % tire au sort les 8 tâches.
+Moyenne géométrique des rapports entre Octave et l'autre outil, sur la même tâche et le même modèle. L'intervalle à 95 % tire au sort les 8 tâches.
 
 | Octave par rapport à | Coût | Temps | Jetons lus |
 |---|---|---|---|
 | Codex | **× 0,80** (0,70 à 0,90) | × 0,99 (0,86 à 1,14) | **× 0,54** (0,44 à 0,65) |
-| OpenCode | × 0,89 (0,81 à 1,00) | × 0,84 (0,79 à 0,89) | **× 0,68** (0,57 à 0,82) |
+| OpenCode | × 0,89 (0,81 à 1,01) | × 0,84 (0,79 à 0,89) | **× 0,68** (0,57 à 0,82) |
 
 Octave coûte moins que Codex dans 13 comparaisons sur 16, et moins qu'OpenCode dans 12 sur 16. Ces intervalles sont trop étroits : avec une seule passe, ils ignorent la variation d'un essai à l'autre. Seule mesure disponible, `kea` sur Sol, faite aussi pendant l'essai préalable : le coût a monté de 6 % pour Codex, 20 % pour Octave et 24 % pour OpenCode, qui est passé de réussi à raté. Une case isolée du tableau ne veut donc rien dire ; seule la tendance sur les 8 tâches compte.
 
@@ -78,11 +78,11 @@ Les neuf échecs rendent un travail commité, sans casser de test existant.
 ## Validité
 
 - **Accès.** Les trois outils passent par le même relais et la même connexion. Sur 2 136 appels, aucun n'a été refusé par le relais. Les seuls appels hors `medium` sont les titres de session d'OpenCode, un par essai.
-- **Coupures.** Quatre appels de Codex ont échoué en trois secondes sur `fastapi`, et un appel d'OpenCode a reçu une erreur 503 sur `arktype`. Les deux outils ont repris seuls. Ces appels ne sont pas dans les coûts.
+- **Coupures.** Quatre appels de Codex ont échoué en trois secondes sur `fastapi`, et un appel d'OpenCode a reçu une erreur 503 sur `arktype`. Les deux outils ont repris seuls, et aucun essai ne s'est terminé sur une coupure. Ces appels ne sont pas dans les coûts : leur prix est inconnu, et le relais les compte pour un forfait qui protège le quota. Cette exclusion a été décidée après avoir vu le cas de Codex. Elle lui retire 0,40 $, donc elle ne favorise pas Octave.
 - **Correctifs.** Les 48 ne touchent que des sources, des tests et de la documentation en Markdown. Aucun fichier de configuration ou de dépendances n'est modifié, aucun fichier n'est supprimé.
 - **Prix.** L'abonnement ne signale pas les écritures de cache, que l'API facture 25 % plus cher. En les supposant sur tous les jetons neufs, les totaux passent à 16,03 $ pour Octave, 19,71 $ pour Codex et 18,10 $ pour OpenCode : l'ordre ne change pas.
-- **Code du banc.** Seul le script de résumé, `report.ts`, a changé pendant les essais, pour sortir des coûts les appels sans réponse. Le lanceur, le relais et les adaptateurs sont restés identiques.
+- **Code du banc.** Pendant les essais, seul le script de résumé a changé, pour cette exclusion. Après les essais, une relecture a fait corriger le relais (outils hébergés rangés dans un espace de noms, appels simultanés près du plafond), le rejeu des essais coupés et le résumé. Aucun essai publié n'était concerné par ces défauts.
 - **Ordre de passage.** Le tirage a placé Octave en premier dans 7 blocs sur 16, OpenCode dans 6 et Codex dans 3.
 - **Quota.** 22 points estimés pour les 48 essais et l'essai préalable, sur les 40 autorisés. Le pourcentage réel n'a pas été relevé.
 
-Données brutes : `benchmark-results/bench-rapide-2026-12-28/final/`, hors du dépôt Git. Pour refaire les tableaux : `node tools/bench-rapide/report.ts benchmark-results/bench-rapide-2026-12-28/final`.
+Données brutes : `benchmark-results/bench-rapide-2026-12-28/`, hors du dépôt Git. `node tools/bench-rapide/report.ts DOSSIER` redonne les tableaux, rapports, temps, contextes et totaux de cette page à partir de `final/`, et l'essai préalable à partir de `pilote/`. Les tests ratés, le contenu des correctifs et le nombre d'agents viennent de `final/jobs/`.
