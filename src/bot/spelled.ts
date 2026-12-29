@@ -42,7 +42,7 @@ function values(run: string): number[] {
 
 /** « 1 500 », « 1,5 », « 1.500 » : un séparateur suivi de trois chiffres groupe, sinon c'est une décimale. */
 export function amount(text: string): number {
-  const plain = text.replace(/[ \u00a0\u202f]/g, "");
+  const plain = text.replace(/[ \u00a0\u202f'’]/g, "");
   return Number(/^\d{1,3}(?:[.,]\d{3})+$/.test(plain) ? plain.replace(/[.,]/g, "") : plain.replace(",", "."));
 }
 export const digits = (value: number) => Number.isFinite(value) ? String(Math.round(value * 1e4) / 1e4) : "";

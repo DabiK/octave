@@ -30,6 +30,7 @@ const BEFORE = "(?<![\\p{L}\\p{N}_/@:~-]|\\p{N}[.,])", AFTER = "(?![\\p{N}_/@~]|
 
 /** Formes reconnues, de la plus précise à la plus vague. Un texte lu par l'une n'est pas relu par les suivantes. */
 const FORMS: [RegExp, (...groups: (string | undefined)[]) => Way[]][] = [
+  [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu, text => [{ keys: [`=${text}`] }]],
   [/https?:\/\/[^\s)\]»"']+/gu, text => [{ keys: [`=${text!.replace(/[.,:;/]+$/u, "")}`] }]],
   // 2026-11-07, 2026-11 et le début de 2026-11-07T10:00.
   [new RegExp(`${BEFORE}((?:19|20)\\d\\d)-(\\d\\d)(?:-(\\d\\d))?(?:t(?=\\d\\d:)|(?![\\p{L}\\p{N}_/@~-]))`, "gu"), (_, year, month, day) => [{ date: { year: Number(year), month: Number(month), ...(day ? { day: Number(day) } : {}) } }]],
@@ -51,7 +52,7 @@ const FORMS: [RegExp, (...groups: (string | undefined)[]) => Way[]][] = [
   // Numéro de téléphone ou de compte : au moins quatre groupes.
   [new RegExp(`${BEFORE}\\+?\\d{1,4}(?:[ .\\u00a0\\u202f-]\\d{2,4}){3,}${AFTER}`, "gu"), text => [{ keys: [`d:${text!.replace(/\D/gu, "")}`] }, { keys: text!.match(/\d+/gu)!.map(number) }]],
   // « ports 80 443 » : une liste. Ailleurs, « 250 000 € » ne dit ni 250 ni 0.
-  [new RegExp(`(?<=(?<!\\p{L})(?:ports?|codes?|pages?|lignes?|lines?|issues?|tickets?|numéros?|numbers?|n[°o]s?|ids?)${SPACE}?:?${SPACE}?)\\d{1,3}(?:(?:,|${SPACE})\\d{3})+(?!\\p{N}|[.,]\\p{N})`, "gu"), text => [{ keys: text!.match(/\d+/gu)!.map(number) }, { keys: [number(text!.replace(/\D/gu, ""))] }]],
+  [new RegExp(`(?<=(?<!\\p{L})(?:ports?)${SPACE}?:?${SPACE}?)\\d{1,3}(?:(?:,|${SPACE})\\d{3})+(?!\\p{N}|[.,]\\p{N})`, "gu"), text => [{ keys: text!.match(/\d+/gu)!.map(number) }, { keys: [number(text!.replace(/\D/gu, ""))] }]],
   // 1 500, 1,500, 1.500, 1 250,50.
   [new RegExp(`${BEFORE}(\\d{1,3})(?:([ \\u00a0\\u202f.,'’])\\d{3})(?:\\2\\d{3})*(?:[.,]\\d+)?(?!\\p{N}|[.,]\\p{N})`, "gu"), (text, _first, mark) => {
     const decimals = /[.,]\d+$/u.exec(text!)?.[0] ?? "", grouped = text!.split(mark!).length > 2 || !decimals.startsWith(mark!), whole = grouped && decimals && !decimals.startsWith(mark!) ? text!.slice(0, -decimals.length) : text!;
@@ -63,16 +64,30 @@ const FORMS: [RegExp, (...groups: (string | undefined)[]) => Way[]][] = [
 ];
 
 /** Écritures d'une même unité. « 30 min » ne dit pas « 30 h », « 80 % » ne dit pas « 80 € ». */
-const MEASURES = new Map(Object.entries({ "%": "%", "€": "€ eur euro euros", $: "$ usd dollar dollars", "£": "£ gbp pound pounds", CHF: "chf", "¥": "¥ jpy yen yens", CAD: "cad", t: "t tonne tonnes", mg: "mg", l: "l litre litres liter liters",
-  mm: "mm", cm: "cm", m: "m mètre mètres meter meters metre metres", W: "w watt watts", kW: "kw", kWh: "kwh", Hz: "hz", kHz: "khz", MHz: "mhz", GHz: "ghz", kbps: "kbps", Mbps: "mbps", Gbps: "gbps", "°": "° °c", km: "km kilomètre kilomètres kilometer kilometers kilometre kilometres", mile: "mile miles", kg: "kg kilo kilos", g: "g gramme grammes gram grams",
+const MEASURES = new Map(Object.entries({ "%": "%", "€": "€ eur euro euros", $: "$ usd dollar dollars", "£": "£ gbp pound pounds", CHF: "chf", "¥": "¥ jpy yen yens", MAD: "mad dirham dirhams", INR: "inr roupie roupies rupee rupees", t: "t tonne tonnes", kg: "kg kilo kilos", g: "g gramme grammes gram grams", mg: "mg", µg: "µg μg mcg", lb: "lb lbs", oz: "oz ounce ounces",
+  l: "l litre litres liter liters", dl: "dl", cl: "cl", ml: "ml millilitre millilitres", gallon: "gallon gallons", km: "km kilomètre kilomètres kilometer kilometers kilometre kilometres", m: "m mètre mètres meter meters metre metres", cm: "cm", mm: "mm", mile: "mile miles", foot: "ft feet foot", inch: "inch inches",
+  "km/h": "km/h kmh kph", mph: "mph", W: "w watt watts", kW: "kw", kWh: "kwh", Hz: "hz", kHz: "khz", MHz: "mhz", GHz: "ghz", kbps: "kbps", Mbps: "mbps", Gbps: "gbps", "°": "° °c degré degrés degree degrees celsius", "°F": "°f fahrenheit",
   Ko: "ko kb kio kib", Mo: "mo mb mio mib", Go: "go gb gio gib", To: "to tb tio tib", Po: "po pb pio pib", ms: "ms", s: "s sec secs seconde secondes second seconds", min: "min mn minute minutes", h: "h heure heures hour hours",
   day: "jour jours day days", week: "semaine semaines week weeks", month: "mois month months", year: "an ans année années year years" }).flatMap(([unit, words]) => words.split(" ").map(word => [word, unit] as const)));
-const MEASURED = new RegExp(`(?<![\\p{L}\\p{N}_/@:~.,-])(\\d+(?:[.,\\u00a0\\u202f ]\\d{1,3}){0,5})${SPACE}?([\\p{L}%€$£¥°]+)(?![\\p{N}'’])`, "gu"), PRICED = new RegExp(`([€$£¥]|(?<!\\p{L})(?:eur|usd|gbp|chf|jpy|cad))${SPACE}?(\\d+(?:[.,\\u00a0\\u202f ]\\d{1,3}){0,5})`, "giu");
-function measures(text: string): { text: string; count: string; unit: string }[] {
-  // « 3 to 5 » n'est pas en téraoctets. Une capitale seule (100 M, 5 G) compte autre chose.
-  const unit = (word: string) => /^(?:to|[MGTSH])$/u.test(word) ? undefined : MEASURES.get(word.toLowerCase());
-  return [...[...text.matchAll(MEASURED)].map(([whole, count, word]) => ({ text: whole, count: digits(amount(count!)), unit: unit(word!) })),
-    ...[...text.matchAll(PRICED)].map(([whole, word, count]) => ({ text: whole, count: digits(amount(count!)), unit: unit(word!) }))].filter((item): item is { text: string; count: string; unit: string } => !!item.unit && !!item.count);
+/** « 5m », « 7d », « 512M » : collée au nombre, une lettre seule s'abrège de plusieurs façons. */
+const LETTER: Record<string, string[]> = { k: ["Ko"], K: ["Ko"], M: ["Mo"], G: ["Go"], T: ["To"], g: ["g", "Go"], m: ["m", "min"], d: ["day"], j: ["day"], w: ["week"], y: ["year"] };
+const GROUPED = "(\\d+(?:[.,'’\\u00a0\\u202f ]\\d{1,3}){0,5})", ALONE = "(?<![\\p{L}\\p{N}_/@:~.,)−-])([-−](?=[\\d€$£¥]))?";
+const MEASURED = new RegExp(`${ALONE}${GROUPED}${SPACE}?(?:(?:de|of)${SPACE}|d['’])?([\\p{L}%€$£¥°]+(?:/h(?!\\p{L}))?)(?![\\p{N}'’])`, "gu"), PRICED = new RegExp(`${ALONE}([€$£¥]|(?:eur|usd|gbp|chf|jpy)(?=[\\d ]))${SPACE}?${GROUPED}`, "giu");
+/** Mots qui disent la baisse à la place du signe : « remise de 10 % ». */
+const FALLING = /(?<!\p{L})(?:(?<!(?:au|du|le) )moins|minus|négati\p{L}+|negative|sous|below|baiss\p{L}+|remise|rabais|réduction|réduit\p{L}*|perte|perd\p{L}*|recul\p{L}*|chut\p{L}+|discount|off|drop\p{L}*|down|decrease\p{L}*|loss|lost|fell|cut)(?!\p{L})/iu;
+/** `units` : unité du nombre, avec son signe. Sans signe, dans une phrase qui parle de baisse, les deux se valent. */
+const GLUED = /(?<![\p{L}\p{N}_/@:~.,-])(\d+(?:[.,]\d+)?)([kKMGTgmdjwy])(?![\p{L}\p{N}_/@:~-])/gu;
+function measures(raw: string): { text: string; count: string; units: string[] }[] {
+  const text = raw.replace(/(?<!\p{L})(?<!(?:au|du|le|en|et) )(?:moins|minus|negative) (?=\d)/giu, "-");
+  // « 3 to 5 » n'est pas en téraoctets. Une capitale seule (100 M, 5 G) compte autre chose. Un code inconnu (SEK, MAD) reste une unité à lui seul.
+  const unit = (word: string) => /^(?:to|[MGTSH])$/u.test(word) ? undefined : MEASURES.get(word.toLowerCase()) ?? (/^\p{Lu}{3}$/u.test(word) ? word : undefined);
+  return [...[...text.matchAll(MEASURED)].map(found => [found, found[2]!, found[3]!] as const), ...[...text.matchAll(PRICED)].map(found => [found, found[3]!, found[2]!] as const)].flatMap(([found, count, word]) => {
+    const name = unit(word), value = digits(amount(count)), start = found.index, end = start + found[0].length;
+    if (!name || !value) return [];
+    // « 5 -10 % » est un intervalle. La phrase s'arrête à la ponctuation qui entoure le nombre.
+    const minus = !!found[1] && !/\p{N}[ \u00a0\u202f]$/u.test(text.slice(Math.max(0, start - 2), start)), clause = /[^.;:!?,\n]*$/u.exec(text.slice(Math.max(0, start - 80), start))![0] + /^[^.;:!?,\n]*/u.exec(text.slice(end, end + 80))![0];
+    return [{ text: found[0].trim(), count: value, units: minus ? [`-${name}`] : FALLING.test(clause) ? [name, `-${name}`] : [name] }];
+  });
 }
 
 function named(name: string, day: string | undefined, year: string | undefined): Way[] {
@@ -176,13 +191,17 @@ function halves(text: string, { keys }: Source, measured: (count: string, unit: 
 /** `near` : date de chaque source, dans le même ordre. */
 function source(texts: readonly string[], near: readonly string[] = []): Source {
   const found: Source = { text: "", keys: new Set(), dates: [], spans: [], years: new Set(), units: new Map() }, { keys, dates } = found;
-  const measured = (count: string, unit: string) => { found.units.set(count, (found.units.get(count) ?? new Set()).add(unit)); };
+  const measured = (count: string, unit: string): void => { found.units.set(count, (found.units.get(count) ?? new Set()).add(unit)); };
   for (const [index, raw] of texts.entries()) {
     const cased = digitsOf(raw.normalize("NFC")), text = cased.toLowerCase();
     // L'original aussi : une adresse ou un nom s'y lit tel quel.
     found.text += `${text}\n${raw.normalize("NFC").toLowerCase()}\n`;
-    for (const { count, unit } of measures(cased)) measured(count, unit);
+    for (const { count, units } of measures(cased)) for (const unit of units) measured(count, unit);
     halves(text, found, measured);
+    for (const [, count, letter] of raw.matchAll(GLUED)) { keys.add(number(count!.replace(",", "."))); for (const unit of LETTER[letter!]!) measured(digits(amount(count!)), unit); }
+    // Quinze jours, une quinzaine : deux semaines. Une semaine compte sept jours.
+    for (const unit of [...found.units.get("15") ?? [], ...found.units.get("14") ?? []]) if (unit === "day") { keys.add("n:2"); measured("2", "week"); }
+    for (const [count, units] of [...found.units]) if (units.has("week")) { const days = digits(Number(count) * 7); keys.add(number(days)); measured(days, "day"); if (count === "2") { keys.add("n:15"); measured("15", "day"); } }
     for (const { ways } of claims(raw, 0)) for (const way of ways) {
       for (const key of way.keys ?? []) {
         keys.add(key);
@@ -236,30 +255,21 @@ function said(claim: Claim, from: Source, near: readonly string[]): boolean {
   return claim.ways.some(way => way.date ? dated(way.date, from, near) : way.keys!.every(key => from.keys.has(key) || key.startsWith("=") && literal(key)));
 }
 
+/** Mot au pluriel, hors des petits mots en « s ». */
+const PLURAL = /^(?!(?:sans|dans|mais|plus|pas|très|puis|depuis|vers|sous|chez|alors|après|jamais|toujours|dès|hors|les|des|ces|ses|mes|tes|nos|vos|leurs|dont|aux|deux)$)\p{L}{2,}[sx]$/iu;
+const TWO = /(?<!\p{L}|\p{L}-)(?<!(?<!\p{L})(?:les|ces|ses|mes|tes|nos|vos|leurs|aux|des|the|both|these|those|my|our|your|their|his|her|its|all|sur|of) )(?:deux|two)(?= \p{L})/iu;
+const PAIR = /(?<!\p{L})(?:un|une|a|an|one)(?!\p{L})[^.;!?\n]{1,60}(?<!\p{L})(?:et|and) (?:un|une|a|an|one|l['’]autre|another)(?!\p{L})|[\p{Lu}\p{N}][\p{L}\p{N}._-]*(?: et | and | & )(?:\p{L}{1,4} )?\p{L}*[\p{Lu}\p{N}]|(?<!\p{L})(?:paire|pair|couple|both|twice|twins?|jumeaux|jumelles|double|un autre|une autre|another|second)(?!\p{L})/u;
 const NEUF = /(?<![\p{L}\p{N}-]|(?:vingt|trente|quarante|cinquante|soixante|cent) )neuf(?![\p{L}-])(?=(?:[ \u00a0\u202f](\p{L}+))?)/giu;
-/** « -10 % » et « 10 % » se contredisent, sauf quand la phrase dit la baisse en mots : « remise de 10 % ». */
-const SIGNED = new RegExp(`(?<![\\p{L}\\p{N}_/@:~.,)-]|\\p{N}${SPACE})([-−]?)${SPACE}?(\\d+(?:[.,]\\d+)?)${SPACE}?([%°€$£])`, "gu");
-const FALLING = /(?<!\p{L})(?:moins|minus|négati\p{L}+|negative|sous|below|baiss\p{L}+|remise|rabais|réduction|réduit\p{L}*|perte|perd\p{L}*|recul\p{L}*|chut\p{L}+|discount|off|drop\p{L}*|down|decrease\p{L}*|loss|lost|fell|cut)(?!\p{L})/iu;
-function signs(text: string): Map<string, { text: string; signs: Set<string> }> {
-  const found = new Map<string, { text: string; signs: Set<string> }>();
-  for (const [whole, sign, count, unit] of text.matchAll(SIGNED)) {
-    const key = `${digits(amount(count!))}${unit}`, item = found.get(key) ?? { text: whole.trim(), signs: new Set() };
-    found.set(key, { ...item, signs: item.signs.add(sign ? "-" : "+") });
-  }
-  return found;
-}
-
 /** Première valeur de `text` qu'aucune source ne dit. `near` : dates de ces sources. */
 export function invented(text: string, sources: readonly string[], near: readonly string[] = []): string | undefined {
   const from = source(sources, near);
-  // « Un serveur neuf » n'en compte pas neuf : le mot n'est un nombre que devant une unité.
-  const judged = text.normalize("NFC").replace(NEUF, (word, next: string | undefined) => next && MEASURES.has(next.toLowerCase()) ? word : "nouveau");
-  const known = FALLING.test(text) || sources.some(source => FALLING.test(source)) ? new Map() as ReturnType<typeof signs> : signs(sources.join("\n"));
+  // « Un serveur neuf » n'en compte pas neuf : le mot n'est un nombre que devant une unité ou un pluriel.
+  const judged = text.normalize("NFC").replace(NEUF, (word, next: string | undefined) => next && (MEASURES.has(next.toLowerCase()) || PLURAL.test(next)) ? word : "nouveau");
   return claims(judged, 3).find(claim => !said(claim, from, near))?.text
-    ?? [...signs(text)].find(([key, item]) => known.has(key) && ![...item.signs].some(sign => known.get(key)!.signs.has(sign)))?.[1].text
-    // Un nombre dit avec une autre unité n'est pas la même valeur. Dit sans unité, il passe : « ports 80 et 443 », « 3 réplicas ».
-    // « Deux », lui, ne se vérifie que devant une unité : « les deux serveurs » se dit aussi de deux serveurs nommés.
-    ?? measures(digitsOf(judged, 2)).find(({ count, unit }) => from.units.has(count) ? !from.units.get(count)!.has(unit) : count === "2" && !from.keys.has("n:2"))?.text;
+    // Un nombre dit avec une autre unité ou un autre signe n'est pas la même valeur. Dit sans unité, il passe : « ports 80 et 443 », « 3 réplicas ».
+    ?? measures(digitsOf(judged, 2)).find(({ count, units }) => from.units.has(count) ? !units.some(unit => from.units.get(count)!.has(unit)) : count === "2" && !from.keys.has("n:2"))?.text
+    // « Les deux serveurs » se dit de deux serveurs nommés, « deux serveurs » d'un et d'un autre. « Des serveurs » n'en font pas deux.
+    ?? (from.keys.has("n:2") || sources.some(source => PAIR.test(source) || TWO.test(source)) ? undefined : TWO.exec(judged)?.[0]);
 }
 /** Première valeur des sources que `text` ne dit plus. */
 export function lost(text: string, sources: readonly string[]): string | undefined {
