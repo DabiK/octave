@@ -75,8 +75,13 @@ export function offeredTools(payload: Record<string, unknown>): { type?: unknown
   return [...(Array.isArray(payload.tools) ? payload.tools : []), ...items];
 }
 function hostedTool(payload: Record<string, unknown>): string | undefined {
-  const found = offeredTools(payload).find(tool => hosted.test(String(tool?.type)));
-  return found && String(found.type).slice(0, 40);
+  // Codex range ses outils dans des espaces de noms : la liste s'allonge pendant le parcours.
+  const tools: { type?: unknown; tools?: unknown }[] = offeredTools(payload);
+  for (const tool of tools) {
+    if (hosted.test(String(tool?.type))) return String(tool.type).slice(0, 40);
+    if (Array.isArray(tool?.tools)) tools.push(...tool.tools);
+  }
+  return undefined;
 }
 
 /** Effort réellement demandé : un élément `configuration_update` l'emporte sur `reasoning.effort`. */
@@ -107,7 +112,8 @@ export async function startRelay(options: {
   send: Send; capPoints: number; spentPoints?: number; onRow?(row: CallRow): void; port?: number;
 }): Promise<Relay> {
   const runs = new Map<string, Run>(), rows: CallRow[] = [];
-  let points = options.spentPoints ?? 0, halt: string | undefined;
+  // Un appel n'est compté qu'à sa fin. Chacun réserve donc, tant qu'il court, le plus cher vu jusque-là : le dépassement se limite à un appel hors norme.
+  let points = options.spentPoints ?? 0, reserved = 0, dearest = 0, halt: string | undefined;
   let quotaStart: number | undefined;
   const add = (row: CallRow) => { rows.push(row); options.onRow?.(row); };
 
@@ -138,10 +144,12 @@ export async function startRelay(options: {
     const forbidden = hostedTool(payload);
     if (forbidden) { refuse(403, `hosted_tool:${forbidden}`); return; }
     if (payload.stream !== true) { refuse(400, "stream_required"); return; }
-    if (!halt && points >= options.capPoints) halt = "cap";
+    if (!halt && points + reserved >= options.capPoints) halt = "cap";
     if (halt) { refuse(429, "bench_quota_cap"); return; }
     const effort = requestedEffort(payload), stripped = UNSUPPORTED_FIELDS.filter(field => field in payload);
     for (const field of stripped) delete payload[field];
+    const hold = Math.max(dearest, UNMETERED_USD[run.model]! / USD_PER_POINT[run.model]!);
+    reserved += hold;
     const abort = new AbortController();
     res.once("close", () => abort.abort());
     let status = 0, quota: Record<string, string> | undefined;
@@ -168,6 +176,8 @@ export async function startRelay(options: {
     const usd = scan.usage ? costOf(run.model, scan.usage) : status >= 400 ? 0 : UNMETERED_USD[run.model]!;
     const spent = usd / USD_PER_POINT[run.model]!;
     points += spent;
+    reserved -= hold;
+    dearest = Math.max(dearest, spent);
     const used = Number(quota?.["x-codex-primary-used-percent"] ?? NaN);
     if (Number.isFinite(used)) {
       quotaStart ??= used;
