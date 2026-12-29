@@ -178,6 +178,8 @@ export class Bots {
     // La personne a pu réparer ou restaurer son dossier.
     let back: Bot;
     try { back = this.load(id); } catch { return refuse(UNREADABLE); }
+    // Son hook était peut-être le seul : rien n'écoutait sans lui.
+    this.listen().then(() => this.changed(), () => this.trace("hooks unavailable"));
     this.guard(back, "start", () => { if (this.wanted(back)) this.keep(back); });
     return back;
   }

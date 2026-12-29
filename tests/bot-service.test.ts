@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -41,7 +41,7 @@ async function setup(t: TestContext, options: Partial<BotsOptions> = {}) {
     const ask = <A extends BotRequest["action"]>(request: Extract<BotRequest, { action: A }> | BotRequest & { action: A }) => bots.request(request as BotRequest) as Promise<BotReply<A>>;
     return { bots, ask, close: async () => { await bots.close(); bots.release(); } };
   };
-  t.after(async () => { for (const bots of opened) { await bots.close(); bots.release(); } for (const store of stores) store.close(); rmSync(settings, { recursive: true, force: true }); });
+  t.after(async () => { for (const bots of opened) { await bots.close(); bots.release(); } for (const store of stores) try { store.close(); } catch { /* Déjà fermée par l'essai. */ } rmSync(settings, { recursive: true, force: true }); });
   const service = await open();
   /** Bot créé et démarré, avec la base vue du moteur et une vraie boîte d'événements. */
   const create = async (change: object = {}) => {
@@ -182,6 +182,21 @@ test("une base abîmée ne prive les autres bots ni de leur départ, ni de leurs
   await assert.rejects(ask({ action: "get", bot: c.id }), /data cannot be read/);
   for (const { id } of [a, c]) await ask({ action: "remove", bot: id });
   assert.deepEqual([(await ask({ action: "list" })).bots.map(bot => bot.id), readdirSync(join(settings, "bots")).filter(name => name.startsWith("b_"))], [[b.id], [b.id]]);
+});
+
+test("un bot réparé pendant que le service tourne reçoit de nouveau ses hooks, à la même adresse", limit, async t => {
+  const { settings, open, create, ask: first, close } = await setup(t), { id, store } = await create();
+  const { automation, secret } = await first({ action: "automation", bot: id, draft: { name: "CI", instruction: "Lis", enabled: true, trigger: { type: "hook" } } });
+  const url = automation.trigger.type === "hook" ? automation.trigger.url : assert.fail(), path = join(settings, "bots", id, "bot.db");
+  await close();
+  store.close();
+  const sound = readFileSync(path);
+  writeFileSync(path, "pas une base");
+  const { ask } = await open();
+  await assert.rejects(ask({ action: "get", bot: id }), /data cannot be read/);
+  writeFileSync(path, sound);
+  await until(async () => { const { trigger } = (await ask({ action: "get", bot: id })).bot.automations[0]!; return trigger.type === "hook" && trigger.url === url; }, "adresse du hook");
+  assert.equal((await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${secret}` }, body: "Panne" })).status, 202);
 });
 
 test("un bot arrêté puis redémarré pendant son départ finit avec un moteur", limit, async t => {
