@@ -1015,24 +1015,42 @@ test("un message tapé avant la fin du raccordement attend le moteur, et revient
   assert.match(remaining, /Not sent: et sa suite/, "le second message en file ne disparaît pas");
 });
 
-test("un message sans accusé laissé dans une autre session est rendu comme non confirmé", timeout, async t => {
+for (const cut of [false, true]) test(`un message sans accusé laissé dans une autre session${cut ? " pendant une coupure" : ""} est rendu une fois, comme non confirmé`, timeout, async t => {
   const { log, tui } = await engine(t, model => response(model, [text("inattendu")]));
   const sessions = { open: async () => ({ engine: { ...log.identity, sessionId: randomUUID(), url: "ws://127.0.0.1:49153/", token: secret }, folder: "/autre" }),
     leaveBlank: async () => false, listen() {} } as unknown as Sessions;
   const client = tui(undefined, undefined, sessions);
   await client.ready();
+  const { socket } = client.sockets[0]!;
   let gone = false;
-  client.sockets[0]!.socket.send = json => { gone ||= (JSON.parse(json) as EngineCommand).type === "send"; };
+  socket.send = json => { gone ||= (JSON.parse(json) as EngineCommand).type === "send"; };
   client.screen.type("message incertain");
   await until(() => gone, "message parti, sans accusé");
+  if (cut) { socket.close(); await until(() => client.screen.output.includes("reconnecting"), "coupure affichée"); }
   client.screen.type("/new ..");
-  await until(() => client.sockets.length === 2, "autre session");
+  await until(() => client.sockets.some(({ url }) => url.port === "49153"), "autre session");
   await client.ready();
   client.screen.type("/exit");
   assert.equal(await client.done, 0);
-  // Il a pu arriver : « Not sent » pousserait à l'envoyer deux fois.
+  // Il a pu arriver : « Not sent » pousserait à l'envoyer deux fois. Il peut encore être confirmé en y revenant : rien n'est dit avant la fin.
   assert.match(client.screen.output, /Not confirmed in a new session:\r\nmessage incertain\r\n/);
-  assert.doesNotMatch(client.screen.output, /Not sent in/);
+  assert.doesNotMatch(client.screen.output, /Not sent in|Not confirmed by the engine/);
+});
+
+test("un moteur qui s'arrête rend le message qu'il n'a pas confirmé", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = tui();
+  await client.ready();
+  const { socket } = client.sockets[0]!, { screen } = client;
+  let gone = false;
+  socket.send = json => { gone ||= (JSON.parse(json) as EngineCommand).type === "send"; };
+  screen.type("message incertain");
+  await until(() => gone, "message parti, sans accusé");
+  socket.deliver({ type: "closing", reason: "Session closed." });
+  assert.equal(await client.done, 0);
+  const remaining = stripTerminalSequences(screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l")));
+  assert.match(remaining, /Not confirmed by the engine\./);
+  assert.match(remaining, /│ +message incertain/);
 });
 
 test("quitter pendant une coupure rend le message que le moteur n'a pas confirmé", timeout, async t => {

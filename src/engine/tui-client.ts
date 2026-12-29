@@ -352,8 +352,9 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
 
   function finish(code: number): void {
     if (finished) return;
-    // Hors liaison, le terminal rendu garde la saisie et les derniers avis : ce qui n'a pas eu d'accusé s'y lit.
-    if (!live || code === 1) for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) ui.refused(text, "Not confirmed by the engine.");
+    // Sans moteur pour l'accuser, le terminal rendu garde la saisie et les derniers avis : ce qui n'est pas confirmé s'y lit.
+    // En passant à une autre session, `kept` le garde.
+    if (!next && (!live || closed || code === 1)) for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) ui.refused(text, "Not confirmed by the engine.");
     exitCode = code; finished = true; attached(); stop.abort(); connection?.close(); ui.endInput();
   }
   function endInput(): void { ui.endInput(); }
