@@ -40,6 +40,17 @@ Then("la session dit qu'Ollama ne répond pas", async function (this: OctaveWorl
   await expect(new SetupSettings(this.app.page).sessionAlert).toContainText(OLLAMA_OFF);
 });
 
+Given("Ollama qui démarre dès que la page a reçu ses réglages", function (this: OctaveWorld) { controlOf(this).ollamaStartsAfterRead = true; });
+
+Given("un retour à la fenêtre d'Octave à l'instant où la session signale l'accès manquant", function (this: OctaveWorld) {
+  const previous = this.beforeOpen;
+  this.beforeOpen = async page => { await previous?.(page); await SetupSettings.returnOnSessionAlert(page); };
+});
+
+Then("la session a signalé l'accès manquant", async function (this: OctaveWorld) {
+  await expect.poll(() => new SetupSettings(this.app.page).returnedOnSessionAlert()).toBe(true);
+});
+
 When("je reviens à la fenêtre d'Octave", async function (this: OctaveWorld) {
   await this.app.page.evaluate(() => window.dispatchEvent(new Event("focus")));
 });

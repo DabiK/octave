@@ -17,4 +17,20 @@ export class SetupSettings {
 
   /** Avis au-dessus de la saisie quand le modèle de la session n'a pas d'accès. */
   get sessionAlert(): Locator { return this.page.getByRole("alert").filter({ has: this.page.getByRole("button", { name: "Open settings", exact: true }) }); }
+
+  /** À appeler avant le chargement : rend le focus à la fenêtre une fois, dès que l'avis entre dans la page et avant l'image suivante. */
+  static async returnOnSessionAlert(page: Page): Promise<void> {
+    await page.addInitScript(() => {
+      new MutationObserver((_, observer) => {
+        if (![...document.querySelectorAll("[role=alert] button")].some(button => button.textContent === "Open settings")) return;
+        observer.disconnect();
+        (window as unknown as { octaveReturned?: boolean }).octaveReturned = true;
+        window.dispatchEvent(new Event("focus"));
+      }).observe(document, { childList: true, subtree: true });
+    });
+  }
+  /** Vrai une fois l'avis affiché et le retour à la fenêtre joué. */
+  async returnedOnSessionAlert(): Promise<boolean> {
+    return this.page.evaluate(() => (window as unknown as { octaveReturned?: boolean }).octaveReturned === true);
+  }
 }
