@@ -15,8 +15,13 @@ import type { BotInvite, BotLink } from "../bot-contract.ts";
 /** Attente après une écoute coupée. Elle double jusqu'au plafond, et repart de zéro dès que la messagerie répond. */
 const RETRY_MS = 1000, RETRY_MAX_MS = 60_000, CONFLICT_MS = 30_000, CHECK_MS = 30_000;
 /** Une messagerie efface vite « écrit… » : il se redit avant. */
-const TYPING_MS = 4500;
+const TYPING_MS = 3000;
+/** Un signe encore en route quand la réponse est prête s'afficherait après elle. Elle l'attend jusque-là, puis l'annule. */
+const SHOWN_MS = 2000;
+/** Un envoi qui n'est pas parti recommence vite une fois, puis au rythme d'une vraie panne. */
+const SLIP_MS = 500;
 const refuse = (message: string): never => { throw new AgentRunError(message); };
+const reason = ({ kind, code }: ConnectorError) => `${kind}${code ? ` (${code})` : ""}`;
 
 export interface LinkedBot { id: string; store: BotStore; inbound: Inbound; outbox: Outbox; links: Links }
 export interface LinkHost {
@@ -29,7 +34,8 @@ export interface LinkHost {
   /** Vrai s'il ne répondra pas tant que la personne ne fait rien. */ idle(bot: LinkedBot): string | undefined;
   /** Un message attend un tour, ou un état vient de changer. */ moved(): void;
 }
-interface Live { connector: Connector; line: Line; abort: AbortController; done: Promise<void>; state: BotLink["state"]; problem?: string; sending?: Promise<void>; /** Pas d'envoi avant cette date. */ until: number; typed: number }
+interface Live { connector: Connector; line: Line; abort: AbortController; done: Promise<void>; state: BotLink["state"]; problem?: string; sending?: Promise<void>; /** Pas d'envoi avant cette date. */ until: number; /** Envois de suite qui ne sont pas partis. */ slips: number;
+  /** Prochain signe, et date avant laquelle la messagerie n'en veut pas. */ sign: number; hush: number; showing?: { abort: AbortController; done: Promise<void> }; /** Attente montrée à la personne : le message auquel le bot répond. */ waiting?: { event: string; bubble: number; step: number } }
 
 export class BotLinks {
   private readonly host: LinkHost;
@@ -37,6 +43,8 @@ export class BotLinks {
   /** Bots dont le journal d'écriture montre peut-être encore des identifiants effacés. */
   private readonly stained = new Set<string>();
   private readonly closing = new AbortController();
+  /** Dernier numéro donné à une attente. Il part de l'heure : un redémarrage n'en reprend pas un ancien. */
+  private bubbles = 0;
   constructor(host: LinkHost) { this.host = host; }
 
   private connector(type: string): Connector { return this.host.connectors.find(item => item.type === type) ?? refuse("Octave does not know this messaging app."); }
@@ -105,7 +113,7 @@ export class BotLinks {
 
   private open(bot: LinkedBot, link: Link, connector: Connector): Live {
     const abort = new AbortController(), signal = AbortSignal.any([abort.signal, this.closing.signal]);
-    const live: Live = { connector, abort, line: { credentials: link.credentials, account: link.account, signal, fetch: this.host.fetch }, state: "connecting", until: 0, typed: 0, done: Promise.resolve() };
+    const live: Live = { connector, abort, line: { credentials: link.credentials, account: link.account, signal, fetch: this.host.fetch }, state: "connecting", until: 0, slips: 0, sign: 0, hush: 0, done: Promise.resolve() };
     this.lives.set(link.id, live);
     live.done = this.listen(bot, link.id, live).catch(() => this.host.trace(`${bot.id} ${link.type} listening ended`));
     return live;
@@ -131,12 +139,12 @@ export class BotLinks {
 
   private async listen(bot: LinkedBot, id: string, live: Live): Promise<void> {
     const { connector, line } = live, { signal } = line, first = this.host.retryMs ?? RETRY_MS;
-    let delay = first;
+    let delay = first, slips = 0;
     while (!signal.aborted) {
       let wait: number;
       try {
         const cursor = bot.links.get(id)?.cursor;
-        await connector.listen({ ...line, ...(cursor === undefined ? {} : { cursor }), online: () => { delay = first; this.turn(live, "online"); },
+        await connector.listen({ ...line, ...(cursor === undefined ? {} : { cursor }), online: () => { delay = first; slips = 0; this.turn(live, "online"); },
           receive: (arrivals, next) => {
             const outcomes = bot.links.receive(id, connector, bot.inbound, arrivals, next);
             // Sans attendre : « stop » ne doit pas faire la queue derrière une commande lente.
@@ -147,8 +155,9 @@ export class BotLinks {
       } catch (error) {
         if (signal.aborted) return;
         const failure = error instanceof ConnectorError ? error : new ConnectorError("retry", `${connector.label} stopped answering.`);
-        this.host.trace(`${bot.id} ${connector.type} ${failure.kind}`);
-        this.turn(live, "offline", failure.message);
+        this.host.trace(`${bot.id} ${connector.type} ${reason(failure)}`);
+        // Une seule demande perdue en route n'est pas une panne : la suivante le dira.
+        if (live.state !== "online" || slips++ || failure.retryMs !== undefined || failure.kind !== "retry" && failure.kind !== "unknown") this.turn(live, "offline", failure.message);
         if (failure.kind === "credentials") {
           bot.store.notify("error", `${connector.label} is disconnected`, failure.message, { view: "connections", id });
           this.host.moved();
@@ -214,8 +223,10 @@ export class BotLinks {
 
   private flush(bot: LinkedBot, id: string, live: Live): void {
     if (live.sending || this.host.now() < live.until || live.line.signal.aborted) return;
+    if (!bot.outbox.due(id)) return;
     const { connector, line } = live;
-    live.sending = bot.outbox.carry(id, {
+    // Avant de prendre un message : pendant cette attente il reste à envoyer, même si Octave s'arrête ou si la personne est remplacée.
+    live.sending = this.hide(live).then(() => bot.outbox.carry(id, {
       split: row => connector.split(row.purpose === "send" && row.trust === "external" ? `${row.text}\n\n(Written after reading text from outside.)` : row.text),
       send: async (part, last, row) => {
         const to = row.address ? JSON.parse(row.address) as Address : bot.links.get(id)?.address;
@@ -224,17 +235,33 @@ export class BotLinks {
         const awaited = row.purpose === "command" || row.purpose === "reply" && bot.inbound.inbound(row.event!)?.origin === "channel";
         const choices = last && row.choices ? bot.links.offer(id, JSON.parse(row.choices) as NonNullable<Reply["choices"]>) : undefined;
         await connector.send(line, to, { text: part, ...(choices ? { choices } : {}), ...(!awaited && this.host.quiet(bot) ? { quiet: true } : {}) });
-      } }, line.signal).then(result => {
-      if (result?.retryMs !== undefined) live.until = this.host.now() + result.retryMs;
-      if (result) this.host.trace(`${bot.id} ${connector.type} send ${result.failure.kind}`);
+        // Ce message a pris la place du signe : si le bot travaille encore, un autre le suit aussitôt.
+        live.sign = 0; delete live.waiting;
+      } }, line.signal)).then(result => {
+      const slipped = result?.failure.kind === "retry";
+      if (result?.retryMs !== undefined) live.until = this.host.now() + (slipped && !live.slips && result.failure.retryMs === undefined ? SLIP_MS : result.retryMs);
+      live.slips = slipped ? live.slips + 1 : 0;
+      if (result) this.host.trace(`${bot.id} ${connector.type} send ${reason(result.failure)}`);
     }, () => { live.until = this.host.now() + RETRY_MS; this.host.trace(`${bot.id} ${connector.type} send failed`); }).finally(() => { live.sending = undefined; });
   }
 
+  /** Le signe en route aboutit, ou s'arrête : la réponse qui suit ne doit pas le voir arriver après elle. */
+  private async hide({ showing }: Live): Promise<void> {
+    if (!showing) return;
+    await Promise.race([showing.done, pause(SHOWN_MS, undefined, { ref: false })]);
+    showing.abort.abort();
+  }
   private show(bot: LinkedBot, link: Link, live: Live): void {
-    if (!live.connector.typing || live.line.signal.aborted || live.state !== "online" || this.host.now() - live.typed < TYPING_MS) return;
-    const row = bot.store.get<{ address: string | null }>("SELECT address FROM inbound WHERE ref = ? AND origin = 'channel' AND status = 'working' LIMIT 1", link.id), to = row?.address ? JSON.parse(row.address) as Address : undefined;
-    if (!to) return;
-    live.typed = this.host.now();
-    void live.connector.typing(live.line, to).catch(() => { /* Un signe, pas un message. */ });
+    const { connector, line } = live, now = this.host.now();
+    if (!connector.typing || line.signal.aborted || live.state !== "online" || live.showing || live.sending || now < Math.max(live.sign, live.hush) || this.host.idle(bot)) return;
+    const row = bot.store.get<{ id: string; address: string | null }>("SELECT id, address FROM inbound WHERE ref = ? AND origin = 'channel' AND status = 'working' ORDER BY rowid LIMIT 1", link.id), to = row?.address ? JSON.parse(row.address) as Address : undefined;
+    if (!row || !to) return;
+    live.sign = now + TYPING_MS;
+    const { event, bubble, step } = live.waiting ?? { event: "", bubble: 0, step: 0 }, abort = new AbortController();
+    live.waiting = event === row.id ? { event, bubble, step: step + 1 } : { event: row.id, bubble: this.bubbles = Math.max(this.bubbles + 1, Math.floor(now / 1000)), step: 0 };
+    // Un signe, pas un message : son échec ne se dit pas. Une demande de ralentir se respecte.
+    const done = connector.typing({ ...line, signal: AbortSignal.any([line.signal, abort.signal]) }, to, live.waiting)
+      .catch((error: unknown) => { if (error instanceof ConnectorError && error.retryMs !== undefined) live.hush = this.host.now() + error.retryMs; }).finally(() => { delete live.showing; });
+    live.showing = { abort, done };
   }
 }

@@ -6,3 +6,4 @@ export const CONNECTORS: readonly Connector[] = [telegram];
 
 export type * from "./contract.ts";
 export { ConnectorError, unreached } from "./contract.ts";
+export { trackedFetch } from "./request.ts";

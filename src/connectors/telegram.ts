@@ -1,6 +1,7 @@
 // Telegram, par l'API des bots : Octave demande les messages, Telegram ne l'appelle jamais. Aucun port à ouvrir, ni adresse publique.
 import type { Account, Address, Choice, Connector, Incoming, Line, Outgoing, Person } from "./contract.ts";
 import { ConnectorError, splitText, unreached } from "./contract.ts";
+import { failureCode } from "./request.ts";
 
 const API = "https://api.telegram.org", TOKEN = /^\d{3,20}:[A-Za-z0-9_-]{30,100}$/;
 /** Telegram accepte 4096 caractères, mise en forme comprise dans le texte lu, pas dans ses balises. */
@@ -24,7 +25,7 @@ async function call(line: Omit<Line, "account">, method: string, body: Fields, w
     reply = fields(await response.json());
   } catch (error) {
     const code = unreached(error);
-    throw code ? new ConnectorError("retry", `Could not reach Telegram (${code}).`) : new ConnectorError("unknown", "The connection to Telegram was cut.");
+    throw code ? new ConnectorError("retry", `Could not reach Telegram (${code}).`, undefined, code) : new ConnectorError("unknown", "The connection to Telegram was cut.", undefined, failureCode(error));
   }
   if (reply.ok === true) return reply.result;
   const reason = text(reply.description).replace(/^(Bad Request|Forbidden|Conflict|Unauthorized): /, "").slice(0, 200) || `HTTP ${status}`, wait = fields(reply.parameters).retry_after;
@@ -124,6 +125,13 @@ export const telegram: Connector = {
   split: value => splitText(value, TEXT_CHARS),
   invite: ({ handle }, code) => `https://t.me/${handle?.slice(1) ?? ""}?start=${code}`,
   async settle(line, arrival) { await call(line, "answerCallbackQuery", { callback_query_id: arrival }); },
-  async typing(line, to) { await call(line, "sendChatAction", { ...target(to), action: "typing" }); },
+  async typing(line, to, { bubble, step }) {
+    // « écrit… » se voit aussi dans la liste des conversations. La bulle est un brouillon : Telegram la retire au message suivant, ou seul après
+    // 30 s. Il en a une toute faite pour un texte vide, que ses applications d'avant mai 2026 ne montrent pas.
+    const signs = await Promise.allSettled([call(line, "sendChatAction", { ...target(to), action: "typing" }),
+      call(line, "sendMessageDraft", { ...target(to), draft_id: bubble, text: `💭 Thinking${".".repeat(step % 3 + 1)}` })]);
+    // L'un sans l'autre suffit. Seule une demande de ralentir compte.
+    for (const sign of signs) if (sign.status === "rejected" && sign.reason instanceof ConnectorError && sign.reason.retryMs !== undefined) throw sign.reason;
+  },
   async publish(line, commands) { await call(line, "setMyCommands", { commands: commands.map(({ name, description }) => ({ command: name, description })) }); },
 };

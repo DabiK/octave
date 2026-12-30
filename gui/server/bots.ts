@@ -21,7 +21,7 @@ import { BotSessions } from "../../src/bot/sessions.ts";
 import { BotStore, DEFAULT_SETTINGS, oneLine } from "../../src/bot/store.ts";
 import type { Row } from "../../src/bot/store.ts";
 import type { BotControls } from "../../src/connectors/commands.ts";
-import { CONNECTORS } from "../../src/connectors/index.ts";
+import { CONNECTORS, trackedFetch } from "../../src/connectors/index.ts";
 import type { Connector } from "../../src/connectors/index.ts";
 import type { EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
@@ -148,7 +148,7 @@ export class Bots {
     this.revision = Date.now();
     this.root = join(options.settings, "bots");
     const known = (id: string) => this.find(id);
-    this.links = new BotLinks({ connectors: options.connectors ?? CONNECTORS, fetch: options.fetch ?? fetch, now: this.now, ...(options.retryMs ? { retryMs: options.retryMs[0] ?? 0 } : {}), trace: line => this.trace(line),
+    this.links = new BotLinks({ connectors: options.connectors ?? CONNECTORS, fetch: options.fetch ?? trackedFetch, now: this.now, ...(options.retryMs ? { retryMs: options.retryMs[0] ?? 0 } : {}), trace: line => this.trace(line),
       controls: ({ id }, mark) => this.controls(known(id), mark), removed: ({ id }) => this.bots.get(id)?.removed ?? !this.bots.has(id), asks: ({ id }) => this.asks(known(id)), quiet: ({ store }) => quiet(store.settings, this.now()),
       idle: ({ id }) => { const bot = known(id), state = this.state(bot); return state === "stopped" ? `${bot.store.settings.name} is stopped.` : state === "error" ? `${bot.store.settings.name} cannot answer now. ${bot.problem ?? bot.store.meta("problem") ?? ""}`.trim() : undefined; },
       // Hors de l'appel en cours : un connecteur ne doit pas attendre la base d'un autre bot.

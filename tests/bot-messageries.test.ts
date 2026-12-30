@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -19,12 +21,13 @@ import { Outbox } from "../src/bot/outbox.ts";
 import type { OutboundRow } from "../src/bot/outbox.ts";
 import { BotSessions } from "../src/bot/sessions.ts";
 import { BotStore } from "../src/bot/store.ts";
-import { ConnectorError, splitText } from "../src/connectors/contract.ts";
+import { ConnectorError, splitText, unreached } from "../src/connectors/contract.ts";
+import type { Connector } from "../src/connectors/contract.ts";
 import type { EngineControl } from "../src/engine/command.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { paired } from "../src/chat-bots.ts";
-import { AUTRE, CLE, messagerie } from "./fixtures/messagerie.ts";
+import { AUTRE, CAMILLE, CLE, messagerie } from "./fixtures/messagerie.ts";
 
 const limit = { timeout: 20_000 };
 async function until(done: () => unknown, what: string) { for (const end = Date.now() + 5000; !await done(); await pause(3)) if (Date.now() > end) assert.fail(`Attente trop longue : ${what}`); }
@@ -174,6 +177,151 @@ test("une réponse repart d'où la demande est venue, en morceaux, sans jamais d
   bot.inbound.settle(await receive("f4"), "failed");
   await says(/^I could not finish this request/);
   assert.equal(wire.sent.findLast(item => /could not finish/.test(item.text))?.to.thread, "f4");
+});
+
+test("une réponse qui n'est pas partie repart aussitôt, puis au rythme d'une vraie panne", limit, async t => {
+  const { wire, linked, says, traces, clock, get } = await setup(t), bot = await linked();
+  const lost = () => ({ error: new ConnectorError("retry", "Could not reach Essai (ECONNRESET).", undefined, "ECONNRESET") });
+  const answer = async (text: string) => { const n = bot.rows().length; wire.write("Question"); await until(() => bot.rows().length === n + 1, "question"); bot.inbound.settle(bot.rows().at(-1)!.id, "answered", text); };
+  wire.failures.send.push(lost());
+  const asked = performance.now();
+  await answer("Première");
+  await says(/^Première$/);
+  assert.ok(performance.now() - asked < 2500, "bien avant les cinq secondes d'une vraie panne");
+  assert.deepEqual([wire.texts().filter(text => text === "Première").length, bot.out().at(-1)!.status], [1, "sent"]);
+  assert.ok(traces.some(line => line.endsWith("essai send retry (ECONNRESET)")), "le journal dit quelle panne");
+  // Rien n'est annoncé comme perdu.
+  assert.equal(bot.store.get("SELECT 1 FROM notifications WHERE kind = 'error'"), undefined);
+  wire.failures.send.push(lost(), lost());
+  await answer("Seconde");
+  await until(() => !wire.failures.send.length, "deux essais perdus");
+  await pause(700);
+  assert.equal(wire.texts().includes("Seconde"), false);
+  clock.ahead += 5000;
+  await says(/^Seconde$/);
+  // Une demande d'écoute perdue ne fait pas passer la messagerie pour coupée ; deux de suite, si.
+  const seen: string[] = [], watch = async (failures: number) => { seen.length = 0; const n = wire.calls.listen; for (let i = 0; i < failures; i++) wire.failures.listen.push(lost().error); while (wire.calls.listen < n + failures) { seen.push((await get(bot.id)).links[0]!.state); await pause(1); } };
+  await watch(1);
+  assert.deepEqual([...new Set(seen)], ["online"]);
+  await watch(40);
+  assert.ok(seen.includes("offline"));
+  // La messagerie demande d'attendre : rien n'est écouté pendant ce temps, et cela se voit dès la première fois.
+  await until(async () => (await get(bot.id)).links[0]!.state === "online", "rattrapage");
+  wire.failures.listen.push(new ConnectorError("retry", "Slow down.", 400));
+  await until(async () => (await get(bot.id)).links[0]!.state === "offline", "écoute freinée");
+});
+
+test("une bulle montre que le bot réfléchit, et la réponse attend celle qui est en route, ou l'annule", limit, async t => {
+  const { wire, linked, says, clock, ask } = await setup(t), bot = await linked();
+  const receive = async (id: string) => { const n = bot.rows().length; wire.write("Question", { id }); await until(() => bot.rows().length === n + 1, id); return bot.rows().at(-1)!.id; };
+  const first = await receive("b1");
+  await pause(40);
+  assert.equal(wire.waits.length, 0, "pas lu, le bot ne réfléchit pas encore");
+  bot.inbound.settle(first, "working");
+  for (const n of [1, 2, 3]) { await until(() => wire.waits.length === n, `signe ${n}`); await pause(30); assert.equal(wire.waits.length, n, "pas plus d'un toutes les trois secondes"); clock.ahead += 3000; }
+  await until(() => wire.waits.length === 4, "signe 4");
+  const { bubble } = wire.waits[0]!;
+  assert.ok(Number.isSafeInteger(bubble) && bubble > 0 && bubble < 2 ** 31);
+  assert.deepEqual(wire.waits.map(item => [item.to.conversation, item.bubble === bubble, item.step]), [["c-7001", true, 0], ["c-7001", true, 1], ["c-7001", true, 2], ["c-7001", true, 3]]);
+  // Un message en cours de route la remplace : une autre s'ouvre aussitôt.
+  bot.outbox.send("J'avance", "essai");
+  await says(/^J'avance$/);
+  await until(() => wire.waits.length === 5, "nouvelle bulle");
+  assert.deepEqual([wire.waits[4]!.bubble > bubble, wire.waits[4]!.step], [true, 0]);
+  // Un signe encore en route quand la réponse est prête : elle l'attend, sinon il s'afficherait après elle.
+  let arrive = () => {};
+  wire.slow.typing = new Promise(done => { arrive = done; });
+  clock.ahead += 3000;
+  await until(() => wire.waits.length === 6, "signe en route");
+  bot.inbound.settle(first, "answered", "Voilà");
+  await pause(60);
+  assert.deepEqual([wire.texts().includes("Voilà"), bot.out().at(-1)!.status, wire.waits[5]!.signal.aborted], [false, "waiting", false]);
+  arrive();
+  await says(/^Voilà$/);
+  clock.ahead += 3000;
+  await pause(60);
+  assert.equal(wire.waits.length, 6, "plus rien après la réponse");
+  // Un signe qui n'aboutit pas s'arrête avant la réponse, et ne retient pas chacun de ses morceaux.
+  wire.slow.typing = new Promise(() => {});
+  const second = await receive("b2");
+  bot.inbound.settle(second, "working");
+  await until(() => wire.waits.length === 7, "signe perdu");
+  assert.ok(wire.waits[6]!.bubble > wire.waits[5]!.bubble);
+  const from = performance.now();
+  bot.inbound.settle(second, "answered", `${"a".repeat(3995)}\n\n${"b".repeat(3995)}\n\nQuand même`);
+  await says(/^Quand même$/);
+  assert.ok(performance.now() - from < 3500, "une seule attente pour trois morceaux");
+  assert.equal(wire.waits[6]!.signal.aborted, true);
+  delete wire.slow.typing;
+  // La messagerie demande de ralentir : les signes l'écoutent.
+  wire.slow.refusal = new ConnectorError("retry", "Slow down.", 60_000);
+  const third = await receive("b3");
+  bot.inbound.settle(third, "working");
+  await until(() => wire.waits.length === 8, "signe refusé");
+  delete wire.slow.refusal;
+  clock.ahead += 30_000;
+  await pause(60);
+  assert.equal(wire.waits.length, 8);
+  clock.ahead += 31_000;
+  await until(() => wire.waits.length === 9, "signes repris");
+  // Arrêté, le bot ne réfléchit plus, même si sa demande n'est pas encore close.
+  await ask({ action: "stop", bot: bot.id });
+  bot.store.run("UPDATE inbound SET status = 'working' WHERE id = ?", third);
+  const shown = wire.waits.length;
+  clock.ahead += 3000;
+  await pause(60);
+  assert.equal(wire.waits.length, shown);
+});
+
+test("une réponse prête pendant qu'une bulle est en route n'est ni perdue à l'arrêt, ni envoyée à la personne remplacée", limit, async t => {
+  const { wire, linked, open, close, says } = await setup(t), bot = await linked();
+  const thinking = async (id: string, from = CAMILLE) => {
+    const rows = bot.rows().length, signs = wire.waits.length;
+    wire.write("Question", { id, from });
+    await until(() => bot.rows().length === rows + 1, id);
+    const row = bot.rows().at(-1)!.id;
+    wire.slow.typing = new Promise(() => {});
+    bot.inbound.settle(row, "working");
+    await until(() => wire.waits.length > signs, "bulle en route");
+    return row;
+  };
+  bot.inbound.settle(await thinking("p1"), "answered", "Gardée");
+  await pause(40);
+  await close();
+  assert.deepEqual([bot.out().at(-1)!.status, wire.texts().includes("Gardée")], ["waiting", false]);
+  delete wire.slow.typing;
+  const { ask } = await open();
+  await says(/^Gardée$/);
+  await until(async () => (await ask({ action: "get", bot: bot.id })).bot.links[0]!.state === "online", "relié");
+  bot.inbound.settle(await thinking("p2"), "answered", "Pour Camille seule");
+  await pause(40);
+  const { invite } = await ask({ action: "link-invite", bot: bot.id, id: bot.link });
+  wire.write(invite.code, { from: AUTRE });
+  await until(() => bot.out().some(row => row.text === "Pour Camille seule" && row.status === "failed"), "personne remplacée");
+  await says(/You are connected to/);
+  assert.equal(wire.texts().includes("Pour Camille seule"), false);
+});
+
+test("le service sait lui-même qu'une demande n'était pas partie, vers une messagerie comme vers un webhook", limit, async t => {
+  let cuts = 0;
+  const server = createServer(socket => { socket.on("error", () => {}); socket.once("data", () => { cuts++; socket.resetAndDestroy(); }); });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.close(); });
+  const url = `https://127.0.0.1:${(server.address() as AddressInfo).port}/`, wire = messagerie(), codes: unknown[] = [];
+  const connector: Connector = { ...wire.connector, async send(line, to, message) {
+    if (codes.length) return wire.connector.send(line, to, message);
+    await line.fetch(url, { method: "POST", body: "{}" }).catch((error: unknown) => { codes.push(unreached(error)); throw new ConnectorError(unreached(error) ? "retry" : "unknown", "Cut."); });
+  } };
+  const { ask, create } = await setup(t, { connectors: [connector], fetch: undefined }), bot = await create();
+  const { invite } = await ask({ action: "link", bot: bot.id, type: "essai", credentials: { key: CLE } });
+  wire.write(invite!.code);
+  await until(() => wire.texts().some(text => /You are connected to/.test(text)), "message reparti");
+  assert.deepEqual([codes, cuts], [["ECONNRESET"], 1]);
+  await ask({ action: "update", bot: bot.id, change: { outbox: "allow" } });
+  await ask({ action: "channel", bot: bot.id, name: "Équipe", url, enabled: true });
+  const { id } = bot.outbox.send("Bonjour", "Équipe");
+  await until(() => bot.outbox.row(id).status === "failed", "webhook coupé");
+  assert.equal(bot.outbox.row(id).error, "Could not reach the destination (ECONNRESET).");
 });
 
 test("les commandes agissent sur Octave sans ouvrir de tour, et leurs choix se confirment", limit, async t => {

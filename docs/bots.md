@@ -89,6 +89,7 @@ Une commande agit sur Octave. Elle n'ouvre pas de tour et n'appelle pas le modè
 - **Vos messages valent ceux de la page.** Le code le sait par la base du bot, pas par le modèle : un hook ou un texte lu ne peut pas se faire passer pour vous. Un message que vous transférez reste le texte de quelqu'un d'autre : le bot le lit et répond, sans vos droits.
 - **La réponse part sans accord**, puisque vous l'avez demandée. Les notifications du bot et le résultat des sessions arrivent aussi, sans son pendant les heures calmes. Un envoi vers une autre destination attend toujours votre accord : la demande arrive avec le message entier et ses deux boutons.
 - **Un travail confié à une session répond aussi là-bas.** Quand la session demandée depuis Telegram finit ou pose une question, la réponse du bot vous y est envoyée par le code, sans dépendre du modèle. Si vous en demandez la suite dans Octave, elle y reste. Un hook ou un réveil qui relance une session finie ne vous écrit pas là-bas.
+- **Une bulle « 💭 Thinking… » montre que le bot réfléchit**, tant qu'il prépare sa réponse. Elle n'est pas un message : elle disparaît quand la réponse arrive, ou seule après une trentaine de secondes. Son texte ne dit rien du raisonnement. Telegram pour Mac 12.6 la montre aussi en haut, comme un message épinglé, le temps qu'elle dure.
 - **Vos messages se suivent.** Ceux que vous écrivez pendant une réponse attendent sa fin, puis n'ouvrent qu'un tour. Un long texte, que Telegram coupe en plusieurs messages, aussi, jusqu'à 32 768 caractères. Modifier un message déjà envoyé n'a pas d'effet.
 - **Texte seulement.** Une photo ou un message vocal est signalé, pas lu. Une question avec un formulaire ou un widget ne s'affiche pas là-bas : le bot écrit sa question. De même quand un réveil ou un hook l'a fait travailler et que vous êtes relié : `user.ask` est refusé, car il retiendrait vos messages sans que vous sachiez pourquoi.
 - **Un bot arrêté garde vos messages** et le dit, avec un bouton pour le démarrer. Quand Octave ne tourne pas, Telegram garde les messages 24 heures.
@@ -102,7 +103,8 @@ Le jeton est écrit en clair dans `bot.db`, un fichier privé. Il n'est ni affic
 | Jeton refusé | L'écoute s'arrête et une notification le dit. Les envois attendent le nouveau jeton. |
 | Le même jeton sert ailleurs | Octave l'affiche et réessaie, d'abord après 30 s, puis toutes les minutes |
 | Le modèle ne répond pas | Le bot le dit une fois et réessaiera. Votre message suivant ouvre un tour sans attendre cet essai. |
-| Envoi coupé en route | `unknown` : le message est peut-être arrivé, il ne repart pas |
+| Envoi coupé avant de partir | Il repart seul, d'abord après une demi-seconde, puis toutes les 5 s |
+| Envoi coupé en route | `unknown` : le message est peut-être arrivé, il ne repart pas. Il reste lisible dans Octave, et une notification le dit. |
 | Long message coupé au milieu | Les morceaux déjà partis ne se répètent pas |
 
 ### Ajouter une messagerie
@@ -116,9 +118,9 @@ Un connecteur est un fichier dans `src/connectors/`, inscrit dans `src/connector
 | `check` | Vérifier les identifiants et rendre le compte, sans rien changer |
 | `listen` | Recevoir. `receive` écrit les messages et le curseur ensemble ; confirmer à la messagerie seulement après. `forwarded` marque un texte écrit par quelqu'un d'autre. |
 | `send`, `split` | Envoyer un morceau, couper un texte |
-| `invite`, `settle`, `typing`, `publish` | Facultatifs : lien d'association, bouton traité, « écrit… », liste des commandes |
+| `invite`, `settle`, `typing`, `publish` | Facultatifs : lien d'association, bouton traité, signe que le bot réfléchit, liste des commandes |
 
-Une panne se dit avec `ConnectorError` : `credentials`, `conflict`, `refused`, `retry` ou `unknown`. Le commun décide de la suite. `unreached` dit si la connexion ne s'est jamais ouverte : c'est le seul cas de réseau où renvoyer ne risque pas de doubler un message.
+Une panne se dit avec `ConnectorError` : `credentials`, `conflict`, `refused`, `retry` ou `unknown`. Le commun décide de la suite. `unreached` dit si la demande n'est pas partie : c'est le seul cas de réseau où renvoyer ne risque pas de doubler un message. Le code de l'erreur n'y suffit pas, car une connexion coupée avant l'envoi et une autre coupée après donnent le même. `line.fetch` le sait, parce que Node annonce le moment où il écrit la demande.
 
 - **Slack** convient tel quel, par son mode Socket, sans adresse publique. Il réserve `/` à ses propres commandes : prendre un autre `prefix`, comme `!`.
 - **WhatsApp** demande plus. Meta appelle une adresse HTTPS publique, ce que le service n'offre pas encore, et n'autorise les messages libres que dans les 24 heures qui suivent un message de la personne.
@@ -222,7 +224,7 @@ m = await outbox.send("Version 2 publiée", to="Équipe")
 
 Sans destination, le message arrive dans les notifications d'Octave. Avec un canal, Octave envoie un `POST` JSON à l'adresse réglée. Le texte y est deux fois, sous `text` et `content`, les noms attendus par les webhooks courants. `id` et `bot` l'accompagnent. Le bot connaît le nom du canal, pas son adresse.
 
-Par défaut, **chaque envoi vers l'extérieur attend un accord**. Un réglage permet de les laisser partir seuls. Un envoi coupé en route devient `unknown` : Octave ne sait pas s'il est arrivé et ne le renvoie pas. Le bot apprend le sort de ses messages au tour suivant.
+Par défaut, **chaque envoi vers l'extérieur attend un accord**. Un réglage permet de les laisser partir seuls. Un envoi coupé en route devient `unknown` : Octave ne sait pas s'il est arrivé et ne le renvoie pas. Un envoi que l'arrêt d'Octave coupe avant son départ repart au démarrage suivant. Le bot apprend le sort de ses messages au tour suivant.
 
 ## Objectifs
 
