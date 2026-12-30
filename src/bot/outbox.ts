@@ -2,6 +2,9 @@
 // au lieu de repartir. Sans réglage contraire, tout ce qui sort de l'interface attend l'accord de la personne.
 import type { BotActivity, BotChannel, OutboundStatus, Trust } from "../../gui/bot-contract.ts";
 import { AgentRunError } from "../agent-run.ts";
+import type { Reply } from "../connectors/commands.ts";
+import type { Address } from "../connectors/contract.ts";
+import { ConnectorError, CONNECTORS, unreached } from "../connectors/index.ts";
 import { maskCredentialPatterns } from "../secrets.ts";
 import { Inbound } from "./inbound.ts";
 import type { InboundRow } from "./inbound.ts";
@@ -15,7 +18,11 @@ const refuse = (message: string): never => { throw new AgentRunError(message); }
 
 export interface OutboundRow { id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string;
   /** Confiance du tour qui l'a écrit. */
-  trust: Trust }
+  trust: Trust;
+  /** `send` : demandé par l'agent. `reply` : réponse à un message reçu. `notice`, `command` : écrits par Octave. */
+  purpose: "send" | "reply" | "notice" | "command"; /** Dans une messagerie, sans adresse : la conversation de la personne. */ address: string | null; choices: string | null; /** Morceaux déjà partis. */ parts: number; event: string | null }
+/** Envoie un morceau d'un message à une messagerie. */
+export interface Carrier { split(row: OutboundRow): string[]; send(part: string, last: boolean, row: OutboundRow): Promise<void> }
 interface ChannelRow { id: string; name: string; url: string; enabled: number }
 const activity = (row: OutboundRow): Extract<BotActivity, { type: "out" }> => ({ type: "out", id: row.id, at: row.at, channel: row.channel_name, text: row.text, status: row.status,
   ...(row.error ? { error: row.error } : {}), ...(row.decided_at ? { decidedAt: row.decided_at } : {}), ...(row.trust === "external" ? { fromOutside: true } : {}) });
@@ -26,11 +33,18 @@ export class Outbox {
   constructor(store: BotStore, mask: (text: string) => string = text => text) { this.store = store; this.mask = mask; }
 
   channels(): BotChannel[] {
-    return [GUI, ...this.store.all<ChannelRow>("SELECT * FROM channels ORDER BY name").map(({ enabled, ...row }): BotChannel => ({ ...row, type: "webhook", enabled: !!enabled }))];
+    const webhooks = this.store.all<ChannelRow>("SELECT * FROM channels ORDER BY name"), taken = (name: string) => webhooks.some(item => item.name.toLowerCase() === name.toLowerCase());
+    return [GUI, ...this.store.all<{ id: string; type: string }>("SELECT id, type FROM links WHERE person IS NOT NULL ORDER BY type").map(({ id, type }): BotChannel => {
+      const name = CONNECTORS.find(item => item.type === type)?.label ?? type;
+      // Un webhook créé avant les messageries peut porter ce nom : l'agent qui l'écrit vise toujours le webhook.
+      return { id, type: "link", name: taken(name) ? `${name} (you)` : name, enabled: true };
+    }), ...webhooks.map(({ enabled, ...row }): BotChannel => ({ ...row, type: "webhook", enabled: !!enabled }))];
   }
   saveChannel(input: { id?: string; name: unknown; url: unknown; enabled?: unknown }): BotChannel {
     const name = typeof input.name === "string" ? oneLine(input.name, 60) : "", url = typeof input.url === "string" ? URL.parse(input.url.trim()) : null;
-    if (!name || name.toLowerCase() === "gui") refuse("Give the channel its own name.");
+    // Le nom d'une messagerie désigne la personne : un webhook qui le prendrait recevrait ses messages.
+    const kept = input.id !== undefined && this.store.get("SELECT 1 FROM channels WHERE id = ? AND lower(name) = lower(?)", String(input.id), name);
+    if (!name || !kept && (name.toLowerCase() === "gui" || CONNECTORS.some(({ label, type }) => [label.toLowerCase(), type].includes(name.toLowerCase())))) refuse("Give the channel its own name.");
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) refuse("The address must be an http or https URL without a user name or password.");
     return this.store.write(() => {
       const known = this.channels(), old = input.id === undefined ? undefined : known.find(item => item.id === input.id && item.type === "webhook") ?? refuse("This channel does not exist.");
@@ -50,7 +64,13 @@ export class Outbox {
     });
   }
 
-  /** Demande de l'agent. Vers l'interface, le message arrive tout de suite comme notification. */
+  /** Message d'Octave à la personne, dans une messagerie : l'avis d'une demande, ou le résultat d'une commande. */
+  tell(link: { id: string; name: string }, { text, choices }: Reply, purpose: "notice" | "command", address?: Address): void {
+    const at = this.store.iso();
+    this.store.insert("outbound", { id: shortId("o"), at, channel: link.id, channel_name: link.name, text, status: "waiting", decided_at: at, changed_at: at, purpose, address: address ? JSON.stringify(address) : null, choices: choices?.length ? JSON.stringify(choices) : null });
+  }
+
+  /** Demande de l'agent. Vers la personne, dans l'interface ou sa messagerie, il part sans accord. Vers l'interface, le message arrive tout de suite comme notification. */
   send(text: unknown, to: unknown = "gui", title?: unknown, trust: Trust = "agent"): OutboundRow {
     if (typeof text !== "string" || !text.trim() || text.length > MESSAGE_CHARS) return refuse(`A message must be 1 to ${MESSAGE_CHARS} characters long.`);
     if (maskCredentialPatterns(text) !== text || this.mask(text) !== text) return refuse("Outgoing messages refuse passwords, keys and tokens.");
@@ -58,7 +78,7 @@ export class Outbox {
       ?? refuse(`Unknown channel. Available channels: ${this.channels().filter(item => item.enabled).map(item => item.name).join(", ")}.`);
     if (!channel.enabled) refuse("The owner disabled this channel.");
     return this.store.write(() => {
-      const id = shortId("o"), at = this.store.iso(), settings = this.store.settings, gui = channel.type === "gui", ask = !gui && settings.outbox !== "allow";
+      const id = shortId("o"), at = this.store.iso(), settings = this.store.settings, gui = channel.type === "gui", ask = channel.type === "webhook" && settings.outbox !== "allow";
       this.store.insert("outbound", { id, at, channel: gui ? null : channel.id, channel_name: channel.name, text: text.trim(), status: gui ? "sent" : "waiting", decided_at: ask || gui ? null : at, changed_at: at, trust });
       if (gui) this.store.notify("message", typeof title === "string" && title.trim() ? title : settings.name, text, { view: "activity", id });
       else if (ask) this.store.notify("approval", `Send to ${channel.name}?`, `${text}${trust === "external" ? "\nWritten after an outside event. Check it before you send it." : ""}`, { view: "activity", id });
@@ -87,7 +107,8 @@ export class Outbox {
 
   private finish(id: string, status: OutboundStatus, error?: string): void {
     this.store.run("UPDATE outbound SET status = ?, error = ?, changed_at = ? WHERE id = ?", status, error ?? null, this.store.iso(), id);
-    if (status === "failed" || status === "unknown") this.store.notify("error", status === "failed" ? "A message was not sent" : "A message may not have been sent", error ?? "", { view: "activity", id });
+    // L'avis d'un avis perdu se perdrait aussi. Ce qu'il dit est déjà dans Octave.
+    if ((status === "failed" || status === "unknown") && !["notice", "command"].includes(this.row(id).purpose)) this.store.notify("error", status === "failed" ? "A message was not sent" : "A message may not have been sent", error ?? "", { view: "activity", id });
   }
 
   /** Au démarrage du service : un envoi coupé a pu partir. Il n'est pas renvoyé. */
@@ -108,7 +129,7 @@ export class Outbox {
     // Arrêté, il laisse les suivants en attente : ils n'ont pas été tentés.
     this.settle();
     const first = () => this.store.get<OutboundRow & { url: string | null }>(`SELECT outbound.*, channels.url AS url FROM outbound LEFT JOIN channels ON channels.id = outbound.channel AND channels.enabled = 1
-      WHERE outbound.status = 'waiting' AND outbound.decided_at IS NOT NULL ORDER BY outbound.at LIMIT 1`);
+      WHERE outbound.status = 'waiting' AND outbound.decided_at IS NOT NULL AND outbound.channel NOT IN (SELECT id FROM links) ORDER BY outbound.at LIMIT 1`);
     // Lu d'abord : sans rien à envoyer, le service ne demande pas la base au moteur.
     while (!signal?.aborted && first()) {
       const next = this.store.write(() => {
@@ -127,9 +148,9 @@ export class Outbox {
         await response.body?.cancel();
         if (!response.ok) [status, error] = ["failed", `The destination answered HTTP ${response.status}.`];
       } catch (failure) {
-        const code = ((failure as Error).cause as NodeJS.ErrnoException | undefined)?.code;
-        // Aucune connexion ouverte : rien n'est parti. Sinon, la destination a pu recevoir le message.
-        [status, error] = code && ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"].includes(code) ? ["failed", `Could not reach the destination (${code}).`]
+        const code = unreached(failure);
+        // Sinon, la destination a pu recevoir le message.
+        [status, error] = code ? ["failed", `Could not reach the destination (${code}).`]
           : ["unknown", "The connection was cut. Check the destination before sending it again."];
       }
       this.late.set(next.id, () => this.finish(next.id, status, error));
@@ -137,14 +158,41 @@ export class Outbox {
     }
   }
 
-  /** Issues que l'agent n'a pas vues, depuis une date. */
-  since(at: string): OutboundRow[] { return this.store.all<OutboundRow>("SELECT * FROM outbound WHERE channel IS NOT NULL AND changed_at > ? AND status IN ('sent', 'rejected', 'failed', 'unknown') ORDER BY changed_at LIMIT 20", at); }
+  /**
+   * Envoie ce qui attend dans une messagerie, dans l'ordre. Rend l'attente avant de réessayer, quand rien n'est parti ; un message
+   * coupé en route devient `unknown` et ne repart pas, même s'il lui restait des morceaux. Si la personne est remplacée pendant ce temps,
+   * `Links` l'a déjà mis en échec : le reste ne part pas, et il ne revient pas en attente.
+   */
+  async carry(link: string, { split, send }: Carrier, signal?: AbortSignal): Promise<{ retryMs?: number; failure: ConnectorError } | undefined> {
+    this.settle();
+    const first = () => this.store.get<OutboundRow>("SELECT * FROM outbound WHERE channel = ? AND status = 'waiting' AND decided_at IS NOT NULL ORDER BY rowid LIMIT 1", link);
+    while (!signal?.aborted && first()) {
+      const next = this.store.write(() => { const row = first(); if (row) this.store.run("UPDATE outbound SET status = 'sending', changed_at = ? WHERE id = ?", this.store.iso(), row.id); return row; });
+      if (!next) return undefined;
+      const pieces = split(next), kept = () => this.row(next.id).status === "sending";
+      let done = next.parts, failure: ConnectorError | undefined;
+      try { for (; done < pieces.length; done++) { signal?.throwIfAborted(); if (!kept()) return undefined; await send(pieces[done]!, done === pieces.length - 1, next); } }
+      catch (error) { failure = error instanceof ConnectorError ? error : signal?.aborted ? new ConnectorError("retry", "Octave is stopping.") : new ConnectorError("unknown", "The connection was cut."); }
+      // Identifiants refusés ou compte déjà pris : la personne va le régler, et ce message l'attend.
+      const status = !failure ? "sent" : failure.kind === "unknown" ? "unknown" : failure.kind === "refused" ? "failed" : "waiting";
+      this.late.set(next.id, () => {
+        if (status === "waiting") this.store.run("UPDATE outbound SET status = 'waiting', parts = ?, changed_at = ? WHERE id = ? AND status = 'sending'", done, this.store.iso(), next.id);
+        else this.finish(next.id, status, failure && (status === "unknown" ? `${failure.message} Part of the message may have arrived.` : failure.message));
+      });
+      this.settle();
+      if (failure) return { failure, ...(status === "waiting" ? { retryMs: failure.retryMs ?? (failure.kind === "retry" ? 5000 : 60_000) } : {}) };
+    }
+    return undefined;
+  }
+
+  /** Issues que l'agent n'a pas vues, depuis une date. Ce qu'Octave écrit lui-même ne le regarde pas. */
+  since(at: string): OutboundRow[] { return this.store.all<OutboundRow>("SELECT * FROM outbound WHERE channel IS NOT NULL AND purpose = 'send' AND changed_at > ? AND status IN ('sent', 'rejected', 'failed', 'unknown') ORDER BY changed_at LIMIT 20", at); }
 
   /** Entrées et sorties mêlées, de la plus récente à la plus ancienne. `before` : identifiant de la dernière ligne reçue. */
   activity(before?: unknown): { items: BotActivity[]; more: boolean } {
     const last = typeof before === "string" ? this.store.get<{ at: string; id: string }>("SELECT at, id FROM (SELECT at, id FROM inbound UNION ALL SELECT at, id FROM outbound) WHERE id = ?", before) ?? refuse("This line does not exist.") : { at: "9999", id: "" };
-    const where = "WHERE at < ? OR at = ? AND id < ? ORDER BY at DESC, id DESC LIMIT ?", values = [last.at, last.at, last.id, PAGE + 1] as const;
-    const items = [...this.store.all<InboundRow>(`SELECT * FROM inbound ${where}`, ...values).map(row => Inbound.activity(row)), ...this.store.all<OutboundRow>(`SELECT * FROM outbound ${where}`, ...values).map(activity)]
+    const where = (rule: string) => `WHERE ${rule} AND (at < ? OR at = ? AND id < ?) ORDER BY at DESC, id DESC LIMIT ?`, values = [last.at, last.at, last.id, PAGE + 1] as const;
+    const items = [...this.store.all<InboundRow>(`SELECT * FROM inbound ${where("TRUE")}`, ...values).map(row => Inbound.activity(row)), ...this.store.all<OutboundRow>(`SELECT * FROM outbound ${where("purpose IN ('send', 'reply')")}`, ...values).map(activity)]
       .sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : -1);
     return { items: items.slice(0, PAGE), more: items.length > PAGE };
   }

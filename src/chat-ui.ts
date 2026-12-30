@@ -468,20 +468,23 @@ export class ChatUI {
   /** Liste au-dessus du fil. `filter` ajoute une recherche ; `current` est repérée et présélectionnée, sauf si `selected` en désigne une autre. */
   /** `tab` : une seconde action sur la ligne choisie, sous la touche Tab. La liste se ferme alors sans choix.
    * `about` : un texte à lire avant de choisir, entier ; s'il dépasse l'écran, Page haut et Page bas le font défiler. */
-  choose({ title, items, about, current, selected, filter = false, enter = "confirm", tab }: { title: string; items: readonly Choice[]; about?: string; current?: string; selected?: string; filter?: boolean;
-    enter?: string; tab?: { label: string; pick(value: string): void } }): Promise<string | undefined> {
+  choose({ title, items, about, current, selected, filter = false, enter = "confirm", tab, signal }: { title: string; items: readonly Choice[]; about?: string; current?: string; selected?: string; filter?: boolean;
+    enter?: string; tab?: { label: string; pick(value: string): void }; /** Ferme la liste sans choix. */ signal?: AbortSignal }): Promise<string | undefined> {
     const tui = this.tui, terminal = this.terminal;
-    if (!tui || !terminal || this.inputEnded) return Promise.resolve(undefined);
+    if (!tui || !terminal || this.inputEnded || signal?.aborted) return Promise.resolve(undefined);
     const rowsOf = items.map(({ value, label, description }) => ({ value, label: clean(label ?? value), description: [...(value === current ? ["Current"] : []), ...(description ? [clean(description)] : [])].join(" · ") }));
     const search = new Input({ prompt: "Filter: " });
     return new Promise(resolve => {
       let overlay: OverlayHandle;
       const finish = (value?: string) => {
         this.cancelOverlay = undefined;
+        signal?.removeEventListener("abort", cancel);
         overlay.hide();
         resolve(value);
       };
-      this.cancelOverlay = () => finish();
+      const cancel = () => finish();
+      this.cancelOverlay = cancel;
+      signal?.addEventListener("abort", cancel, { once: true });
       let list: SelectList;
       let rows = 0;
       const theme = this.theme, { symbols } = theme;
@@ -561,11 +564,11 @@ export class ChatUI {
       items: [...(off ? [{ value: "off", description: off }] : []), ...models.map(model => ({ value: `${model.provider}/${model.id}`, description: model.name }))] });
   }
   /** Saisie d'un secret : l'écran n'en montre que la longueur. Rien n'entre dans le fil, l'historique de saisie ni le journal. */
-  promptSecret({ title, about, url, signal }: { title: string; about?: string; url?: string; signal?: AbortSignal }): Promise<string | undefined> {
+  promptSecret({ title, about, url, label = "Key", signal }: { title: string; about?: string; url?: string; label?: string; signal?: AbortSignal }): Promise<string | undefined> {
     return this.prompt(title, new Input(), (inner, input) => {
       const typed = input.getValue().trim().length, { muted, symbols } = this.theme;
       return [...new Text([about, url && `Create one at ${url}`].filter(Boolean).join("\n"), 0, 0).render(inner), "",
-        `Key: ${symbols.secret.repeat(Math.min(typed, Math.max(0, inner - 24)))}${typed ? ` ${typed} characters` : muted("hidden while you type")}`, ""];
+        `${label}: ${symbols.secret.repeat(Math.min(typed, Math.max(0, inner - 21 - label.length)))}${typed ? ` ${typed} characters` : muted("hidden while you type")}`, ""];
     }, signal);
   }
   /** Saisie d'une ligne, avec sa valeur du moment à corriger. */

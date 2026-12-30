@@ -8,18 +8,26 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { AgentRunError } from "../../src/agent-run.ts";
+import { asksOf } from "../../src/bot/asks.ts";
 import { Consolidation } from "../../src/bot/consolidation.ts";
 import type { Ask } from "../../src/bot/consolidation.ts";
 import { Goals } from "../../src/bot/goals.ts";
 import { Inbound } from "../../src/bot/inbound.ts";
+import { Links } from "../../src/bot/links.ts";
 import { factView, Memory } from "../../src/bot/memory.ts";
 import type { Origin } from "../../src/bot/memory.ts";
 import { Outbox } from "../../src/bot/outbox.ts";
 import { BotSessions } from "../../src/bot/sessions.ts";
 import { BotStore, DEFAULT_SETTINGS, oneLine } from "../../src/bot/store.ts";
 import type { Row } from "../../src/bot/store.ts";
+import type { BotControls } from "../../src/connectors/commands.ts";
+import { CONNECTORS } from "../../src/connectors/index.ts";
+import type { Connector } from "../../src/connectors/index.ts";
+import type { EngineControl } from "../../src/engine/command.ts";
+import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { lineageRoot, publish } from "../../src/execution-store.ts";
 import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
+import { BotLinks } from "./bot-links.ts";
 import { resolveFolder, sessionDefaults } from "./home.ts";
 import { SessionFollower } from "./bot-sessions.ts";
 import type { FollowerOptions } from "./bot-sessions.ts";
@@ -40,7 +48,7 @@ const KINDS: readonly NotificationKind[] = ["message", "approval", "goal", "memo
 const OWNER: Origin = { trust: "owner", author: "owner", label: "Written by you" };
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 
-export interface BotEngine { id: string; stop(): Promise<void> }
+export interface BotEngine { id: string; stop(): Promise<void>; /** Donne une commande au moteur, comme une page le ferait. */ command?(command: EngineControl): Promise<EngineMessage[]> }
 export interface BotsOptions {
   settings: string;
   /** Clés et réglages que liront les moteurs, pour annoncer leur modèle par défaut. */
@@ -54,10 +62,10 @@ export interface BotsOptions {
   ask(model: string, ...call: Parameters<Ask>): ReturnType<Ask>;
   /** Étapes et identifiants, jamais un texte. */
   trace?(line: string): void;
-  now?: () => number; fetch?: typeof fetch; tickMs?: number; retryMs?: readonly number[]; watchMs?: number;
+  now?: () => number; fetch?: typeof fetch; /** Messageries connues, remplacées dans les essais. */ connectors?: readonly Connector[]; tickMs?: number; retryMs?: readonly number[]; watchMs?: number;
 }
 interface Bot {
-  id: string; directory: string; store: BotStore; memory: Memory; goals: Goals; inbound: Inbound; outbox: Outbox; sessions: BotSessions; follower: SessionFollower; consolidation: Consolidation;
+  id: string; directory: string; store: BotStore; memory: Memory; goals: Goals; inbound: Inbound; outbox: Outbox; links: Links; sessions: BotSessions; follower: SessionFollower; consolidation: Consolidation;
   engine?: BotEngine; startedAt?: number; starting?: Promise<void>; stopping?: Promise<void>; problem?: string;
   failures: number; retryAt?: number; /** Réglages lus au lancement seulement, changés depuis. */ restart?: boolean;
   revision: string; seen: number; last?: BotSummary; flushing?: Promise<void>; removed?: true;
@@ -132,12 +140,19 @@ export class Bots {
   private listening?: Promise<void>;
   private port?: number;
   private readonly calls = new Map<string, number[]>();
+  private readonly links: BotLinks;
 
   constructor(options: BotsOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
     this.revision = Date.now();
     this.root = join(options.settings, "bots");
+    const known = (id: string) => this.find(id);
+    this.links = new BotLinks({ connectors: options.connectors ?? CONNECTORS, fetch: options.fetch ?? fetch, now: this.now, ...(options.retryMs ? { retryMs: options.retryMs[0] ?? 0 } : {}), trace: line => this.trace(line),
+      controls: ({ id }, mark) => this.controls(known(id), mark), removed: ({ id }) => this.bots.get(id)?.removed ?? !this.bots.has(id), asks: ({ id }) => this.asks(known(id)), quiet: ({ store }) => quiet(store.settings, this.now()),
+      idle: ({ id }) => { const bot = known(id), state = this.state(bot); return state === "stopped" ? `${bot.store.settings.name} is stopped.` : state === "error" ? `${bot.store.settings.name} cannot answer now. ${bot.problem ?? bot.store.meta("problem") ?? ""}`.trim() : undefined; },
+      // Hors de l'appel en cours : un connecteur ne doit pas attendre la base d'un autre bot.
+      moved: () => { setImmediate(() => { if (!this.stop.signal.aborted) this.tick(); }); } });
   }
 
   /** Ouvre les bots connus et relance ceux que la personne n'a pas arrêtés. Un bot illisible n'empêche pas les autres. */
@@ -166,7 +181,7 @@ export class Bots {
 
   private load(id: string, create = false): Bot {
     const directory = join(this.root, id), store = new BotStore(directory, { create, now: this.now, busyMs: BUSY_MS }), sessions = new BotSessions(store);
-    const bot: Bot = { id, directory, store, memory: new Memory(store), goals: new Goals(store), inbound: new Inbound(store), outbox: new Outbox(store), sessions,
+    const bot: Bot = { id, directory, store, memory: new Memory(store), goals: new Goals(store), inbound: new Inbound(store), outbox: new Outbox(store), links: new Links(store), sessions,
       follower: new SessionFollower({ sessions, name: () => store.settings.name, open: this.options.session, guard: (step, work) => this.guard(bot, step, work), changed: () => this.changed(), ...(this.options.connect ? { connect: this.options.connect } : {}) }),
       consolidation: new Consolidation(store, (...call) => this.options.ask(this.passModel(bot), ...call)), failures: 0, revision: store.revision,
       seen: 0 };
@@ -304,6 +319,8 @@ export class Bots {
   }
 
   private beat(bot: Bot): void {
+    // Sa suppression attend la fin de ses écoutes et de son moteur : rien ne doit repartir d'ici là.
+    if (bot.removed) return;
     this.recover(bot);
     this.announce(bot);
     const running = this.wanted(bot), idle = bot.store.meta("busy") === undefined;
@@ -320,6 +337,8 @@ export class Bots {
     }
     this.guard(bot, "sessions start", () => bot.follower.beat(running));
     if (bot.restart && idle && bot.engine && !bot.stopping) this.relaunch(bot);
+    // Arrêté, il reste joignable : la personne peut le relancer d'où elle est.
+    this.links.beat(bot);
     // Un accord donné part même si le bot est arrêté : la personne vient de le demander.
     bot.flushing ??= bot.outbox.flush(this.options.fetch, this.stop.signal).then(() => this.guard(bot, "outbox", () => {}), error => this.guard(bot, "outbox", () => { throw error; })).finally(() => { bot.flushing = undefined; });
   }
@@ -342,7 +361,7 @@ export class Bots {
   private changed(): void {
     let moved = false;
     this.each("state", bot => {
-      const { revision } = bot.store, state = this.state(bot), mark = `${revision} ${state} ${bot.problem ?? ""}`;
+      const { revision } = bot.store, state = this.state(bot), mark = `${revision} ${state} ${bot.problem ?? ""} ${this.links.mark(bot)}`;
       if (mark === bot.revision) return;
       bot.revision = mark;
       moved = true;
@@ -448,8 +467,48 @@ export class Bots {
     return [...[...this.bots.values()].map(bot => { try { return bot.last = this.summary(bot); } catch { return unreadable(bot.id, bot.last); } }), ...[...this.broken].map(id => unreadable(id))];
   }
   private detail(bot: Bot): BotDetail {
-    return { ...this.summary(bot), settings: bot.store.settings, goals: bot.goals.list(), sessions: bot.sessions.rows().map(row => bot.sessions.view(row)), automations: bot.inbound.rows().map(row => bot.inbound.view(row, this.hookUrl)), channels: bot.outbox.channels(),
+    return { ...this.summary(bot), settings: bot.store.settings, goals: bot.goals.list(), sessions: bot.sessions.rows().map(row => bot.sessions.view(row)), automations: bot.inbound.rows().map(row => bot.inbound.view(row, this.hookUrl)), channels: bot.outbox.channels(), links: this.links.view(bot),
       passes: bot.consolidation.list(), proposals: bot.memory.proposals().map(factView), outbox: bot.outbox.pending() };
+  }
+
+  private asks(bot: Bot) { return asksOf({ id: bot.id, outbox: bot.outbox.pending(), proposals: bot.memory.proposals().map(factView), goals: bot.goals.list() }); }
+
+  /** Ce que les commandes d'une messagerie peuvent faire. Elles passent par les mêmes demandes que la page et le terminal. */
+  private controls(bot: Bot, mark?: number): BotControls {
+    const { name } = bot.store.settings;
+    const engine = async (command: EngineControl) => (bot.engine?.command && !bot.stopping ? bot.engine : refuse(!this.wanted(bot) ? `${name} is stopped. Start it first.` : this.state(bot) === "error" ? `${name} cannot answer now. ${bot.problem ?? ""}`.trim() : `${name} is starting. Try again in a moment.`)).command!(command);
+    const settings = async () => (await engine({ type: "settings" })).findLast(frame => frame.type === "settings")?.settings ?? refuse("The settings are unavailable. Try again in a moment.");
+    return { name,
+      status: async () => {
+        const { state, problem, nextAt } = this.summary(bot), frames: EngineMessage[] = state === "idle" || state === "working" ? await engine({ type: "context" }).catch(() => []) : [], context = frames.findLast(frame => frame.type === "context")?.context;
+        return { state, ...(problem ? { problem } : {}), ...this.choice(bot), ...(context ? { context: context.percent } : {}),
+          ...(nextAt ? { next: new Intl.DateTimeFormat("en-GB", { timeZone: bot.store.settings.timezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(nextAt)) } : {}) };
+      },
+      start: async () => { const { bot: after } = await this.answer({ action: "start", bot: bot.id }) as BotReply<"start">; if (after.state === "error") refuse(`${name} did not start. ${after.problem ?? ""}`.trim()); },
+      stop: async () => {
+        // Les messages d'abord : l'un d'eux ouvrirait un tour juste après l'arrêt.
+        const dropped = bot.inbound.withdraw({ ...(mark === undefined ? {} : { upTo: mark }) }), open = !!bot.engine?.command && !bot.stopping, running = open && bot.store.meta("busy") !== undefined;
+        // Un moteur qui redémarre n'a pas de réponse en cours, et écartera ce qui vient d'être retiré.
+        if (running || dropped && open) await engine({ type: "interrupt" });
+        return { running, dropped };
+      },
+      models: async () => {
+        const { model, models, favoriteModels = [] } = await settings(), rank = (id: string) => { const at = favoriteModels.indexOf(id); return at < 0 ? favoriteModels.length : at; };
+        return { current: model, models: models.filter(item => item.connected).sort((a, b) => rank(a.id) - rank(b.id)).map(({ id, name }) => ({ id, name })) };
+      },
+      efforts: async () => { const { effort, efforts } = await settings(); return { current: effort, levels: efforts }; },
+      configure: async change => { await engine({ type: "configure", ...change }); },
+      compact: async instructions => { await engine({ type: "compact", ...(instructions ? { instructions } : {}) }); },
+      renew: async () => {
+        await this.halt(bot);
+        this.forgetSession(bot);
+        if (this.wanted(bot)) await this.launch(bot);
+      },
+      asks: async () => this.asks(bot),
+      blocked: () => bot.goals.list().filter(goal => goal.status === "waiting" && goal.nextReviewAt === undefined).map(({ title }) => title),
+      sessions: () => bot.sessions.open().map(row => bot.sessions.view(row)),
+      answer: async (id, yes) => { const ask = this.asks(bot).find(item => item.id === id); if (ask) await this.answer(ask.reply(yes)); return ask !== undefined; },
+    };
   }
 
   /** Bot dont c'est la conversation, à ce jour ou avant une reprise : l'ouvrir comme une session ordinaire lui prendrait ses événements. `session` : ce que `--resume` accepte. */
@@ -492,6 +551,7 @@ export class Bots {
         return {};
       }
       case "remove": await this.remove(request.bot); return {};
+      case "connectors": return { connectors: (this.options.connectors ?? CONNECTORS).map(({ type, label, setup }) => ({ type, label, ...setup })) };
       case "create": {
         const full = () => { if (this.bots.size + this.broken.size >= MAX_BOTS) refuse(`Octave can keep up to ${MAX_BOTS} bots. Remove one first.`); };
         full();
@@ -588,6 +648,13 @@ export class Bots {
       case "automation-secret": return { secret: inbound.rotate(request.id) };
       case "channel": return { channel: outbox.saveChannel(request) };
       case "channel-remove": outbox.removeChannel(request.id); return {};
+      case "link": return this.links.connect(bot, String(request.type), request.credentials, (type, account) => {
+        let owner: string | undefined;
+        this.each("links", item => { if (item !== bot && item.links.all().some(link => link.type === type && link.account.id === account)) owner = item.store.settings.name; });
+        return owner;
+      });
+      case "link-invite": return { invite: this.links.invite(bot, request.id) };
+      case "link-remove": await this.links.remove(bot, request.id); return {};
       case "activity": return outbox.activity(request.before);
       case "decide": {
         const item = outbox.decide(request.id, request.approve === true);
@@ -613,6 +680,7 @@ export class Bots {
       bot.removed = true;
       try {
         this.guard(bot, "stop", () => bot.store.setMeta("wanted", "stopped"));
+        await this.links.drop(bot);
         await this.halt(bot);
         await bot.flushing;
         bot.follower.drop();
@@ -659,6 +727,7 @@ export class Bots {
     this.server?.close();
     this.server?.closeAllConnections();
     for (const bot of this.bots.values()) bot.follower.close();
+    await this.links.close();
     await Promise.all([...this.bots.values()].map(bot => bot.flushing));
   }
   /** Une fois les moteurs sortis. */

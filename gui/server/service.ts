@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { existsSync, statSync, truncateSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,8 @@ import { startGuiServer } from "./static.ts";
 
 /** Journal du service : des étapes, des identifiants et des codes, jamais le texte d'un moteur. */
 const MAX_LOG = 1024 * 1024;
+/** Temps laissé à une adresse pour répondre avant d'essayer la suivante. Les 250 ms de Node coupent un serveur lointain, et toutes les adresses échouent. */
+const CONNECT_MS = 2500;
 /** L'environnement d'une fenêtre tient largement dans cette borne (ARG_MAX vaut 1 Mio sous macOS). */
 const MAX_BODY = 4 * 1024 * 1024;
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -305,6 +308,7 @@ export async function runService(options: ServiceOptions = {}): Promise<number> 
     else done();
   });
   process.on("disconnect", () => { /* Le lanceur est parti : le service reste. */ });
+  setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_MS);
   process.stderr.on("error", () => { /* service.log refuse une ligne (disque plein) : elle est perdue, pas les sessions. */ });
   try {
     const service = await startService(options);

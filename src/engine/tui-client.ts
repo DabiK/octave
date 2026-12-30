@@ -23,6 +23,8 @@ import { ADVISOR_OFF } from "../advisor.ts";
 import { connectProvider, disconnectProvider } from "../chat-connect.ts";
 import type { ConnectAccess } from "../chat-connect.ts";
 import type { ChatSource } from "../chat-source.ts";
+import { CONNECTORS } from "../connectors/index.ts";
+import { CHANNEL_SOURCE } from "../event-inbox.ts";
 import { LOGIN_PROVIDERS, PROVIDERS } from "../models.ts";
 import { terminalText as clean } from "../chat-cells.ts";
 
@@ -442,7 +444,9 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
     } else if (type === "event_wake") {
       // Horaire ou source externe : l'hôte a ouvert le tour, le journal n'en donne que l'id et la source.
       if (live && !turn?.begun) begin();
-      ui.note("A scheduled or external event started this turn without a message from you.");
+      // Son nom complet est dans la note de l'hôte : ici, seule la messagerie se lit dans la source.
+      const from = Array.isArray(data.events) ? (data.events[0] as { source?: unknown } | undefined)?.source : undefined;
+      ui.note(typeof from === "string" && from.startsWith(CHANNEL_SOURCE) ? `Message from ${CONNECTORS.find(item => CHANNEL_SOURCE + item.type === from)?.label ?? "a messaging app"}.` : "A scheduled or external event started this turn without a message from you.");
     } else if (type === "user_message") {
       spoken = true;
       const prompt = journalText(data.excerpt);

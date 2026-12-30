@@ -1,6 +1,6 @@
 // Bots persistants : demandes `POST /api/bots` et validation de leurs réponses. Les types viennent du contrat commun avec le service
 // (gui/bot-contract.ts) ; un champ ajouté ou renommé là-bas fait échouer le contrôle de types ici.
-import type { AutomationTrigger, BotActivity, BotAutomation, BotChannel, BotDetail, BotFact, BotGoal, BotNotification, BotPage, BotPass, BotReply,
+import type { AutomationTrigger, BotActivity, BotAutomation, BotChannel, BotConnector, BotDetail, BotFact, BotGoal, BotInvite, BotLink, BotNotification, BotPage, BotPass, BotReply,
   BotRequest, BotSession, BotSettings, BotState, BotSummary, FactKind, FactStatus, GoalReview, GoalStatus, MemoryView, NotificationKind, OutboundStatus, PassKind,
   PassOperation, Trust } from "../../bot-contract.ts";
 
@@ -116,14 +116,17 @@ const activity = either<BotActivity, "type">("type", {
   in: shape<Extract<BotActivity, { type: "in" }>>({ type: only("in"), id: text, at: text, source: text, text, status: word<"waiting" | "working" | "answered" | "failed">({ waiting: true, working: true, answered: true, failed: true }) }),
   out: sent,
 });
-const channel = shape<BotChannel>({ id: text, type: word<BotChannel["type"]>({ gui: true, webhook: true }), name: text, url: maybe(text), enabled: flag });
+const channel = shape<BotChannel>({ id: text, type: word<BotChannel["type"]>({ gui: true, webhook: true, link: true }), name: text, url: maybe(text), enabled: flag });
+const link = shape<BotLink>({ id: text, type: text, label: text, account: text, person: maybe(text), linkedAt: maybe(text), pairing: maybe(only(true)), state: word<BotLink["state"]>({ connecting: true, online: true, offline: true }), problem: maybe(text) });
+const invite = shape<BotInvite>({ code: text, until: text, url: maybe(text) });
+const connector = shape<BotConnector>({ type: text, label: text, steps: list(text), fields: list(shape<BotConnector["fields"][number]>({ name: text, label: text, help: text, secret: maybe(only(true)) })) });
 type Target = NonNullable<BotNotification["target"]>;
 const notificationFields = {
   id: text, at: text, kind: notificationKind, title: text, text, read: flag,
   target: maybe(shape<Target>({ view: word<Target["view"]>({ conversation: true, memory: true, passes: true, goals: true, automations: true, activity: true }), id: maybe(text) })),
 };
 
-const detail = shape<Bot>({ ...summaryFields, settings, goals: list(goal), sessions: list(session), automations: list(automation), channels: list(channel), passes: list(pass), proposals: list(fact), outbox: list(sent) });
+const detail = shape<Bot>({ ...summaryFields, settings, goals: list(goal), sessions: list(session), automations: list(automation), channels: list(channel), links: list(link), passes: list(pass), proposals: list(fact), outbox: list(sent) });
 const withBot = shape<{ bot: Bot }>({ bot: detail });
 const nothing: Read<Record<string, never>> = value => { record(value); return {}; };
 
@@ -142,6 +145,7 @@ const readers: { [A in Action]: Read<BotAnswer<A>> } = {
   automation: shape<BotAnswer<"automation">>({ automation, secret: maybe(text) }), "automation-do": shape<BotAnswer<"automation-do">>({ automation: maybe(automation) }),
   "automation-secret": shape<BotAnswer<"automation-secret">>({ secret: text }),
   channel: shape<BotAnswer<"channel">>({ channel }), "channel-remove": nothing,
+  connectors: shape<BotAnswer<"connectors">>({ connectors: list(connector) }), link: shape<BotAnswer<"link">>({ link, invite: maybe(invite) }), "link-invite": shape<BotAnswer<"link-invite">>({ invite }), "link-remove": nothing,
   activity: shape<BotAnswer<"activity">>({ items: list(activity), more: flag }), decide: shape<BotAnswer<"decide">>({ item: activity }),
   notifications: shape<BotAnswer<"notifications">>({ items: list(shape<BotNotification & { bot: string }>({ ...notificationFields, bot: text })), more: flag }), read: nothing,
 };

@@ -20,3 +20,21 @@ Fonctionnalité: Bots au terminal
     Et une touche Entrée de trop n'envoie rien
     Et un objectif proposé se lance de la même façon
     Et supprimer le bot affiché rend la main sans proposer d'y revenir
+
+  Scénario: un bot se relie à Telegram au terminal, y répond, obéit aux commandes et se déconnecte
+    Étant donné un bot créé au terminal, et le jeton donné par BotFather
+    Quand la personne le relie à Telegram
+    Alors le terminal affiche un lien et un code, sans jamais montrer le jeton
+    Quand elle envoie ce code depuis Telegram
+    Alors le bot lui répond là-bas, avec la même conversation que dans Octave
+    Et les commandes montrent son état, arrêtent un tour, résument ou recommencent la conversation
+    Quand elle le déconnecte
+    Alors plus rien n'y est relié
+
+  Scénario: l'écran /bots relie Telegram, attend le code, puis le retire
+    Étant donné la conversation d'un bot ouverte au terminal
+    Quand la personne ouvre /bots, puis Connections, et colle son jeton
+    Alors le jeton ne s'affiche pas, et l'écran attend le code
+    Quand le code arrive depuis Telegram
+    Alors l'écran le dit, et ce qu'elle écrit depuis Telegram paraît aussi dans la conversation
+    Et la même liste permet de déconnecter le bot

@@ -10,6 +10,9 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { engineCommand } from "../../src/engine/command.ts";
+import type { EngineControl } from "../../src/engine/command.ts";
+import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { EFFORT_LEVELS } from "../../src/models.ts";
 import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, resumePoint, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
 import type { Home, ResumePoint, SessionDefaults } from "./home.ts";
@@ -450,12 +453,12 @@ export class Engines implements Supervisor {
    * Moteur d'un bot, avec l'environnement neutre du service : il doit pouvoir repartir sans fenêtre. Il ne compte pas dans la limite
    * des sessions ouvertes. `ended` reçoit `true` si l'arrêt a été demandé par `stopSession`.
    */
-  async startBot(folder: string, flags: readonly string[], ended: (requested: boolean) => void): Promise<{ id: string; stop(): Promise<void> }> {
+  async startBot(folder: string, flags: readonly string[], ended: (requested: boolean) => void): Promise<{ id: string; stop(): Promise<void>; command(command: EngineControl): Promise<EngineMessage[]> }> {
     const engine = Object.assign(this.launch(folder, flags, this.base, true), { bot: true as const });
     void engine.exited.then(() => ended(engine.closing === true));
     const timeout = setTimeout(() => this.close(engine), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
-    return { id: engine.id, stop: async () => { this.close(engine); await engine.exited; } };
+    return { id: engine.id, stop: async () => { this.close(engine); await engine.exited; }, command: command => engineCommand(engine.access!, command) };
   }
 
   /**

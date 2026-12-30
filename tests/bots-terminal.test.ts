@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
@@ -10,14 +12,16 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Screen } from "./fixtures/terminal.ts";
 import { openPage, post, release, sandbox, services, timeout, until } from "./fixtures/service.ts";
+import { fakeTelegram, TOKEN } from "./fixtures/telegram.ts";
 import type { Box } from "./fixtures/service.ts";
-import { runBotCommand } from "../bin/bot.ts";
+import { runBotCommand, secretReader } from "../bin/bot.ts";
 import type { BotRuntime } from "../bin/bot.ts";
 import { runChat } from "../bin/chat.ts";
 import { UsageError, parseBotArgs, parseOctaveArgs, runOctave } from "../bin/octave.ts";
 import type { Launch } from "../bin/octave.ts";
 import type { BotReply, BotRequest } from "../gui/bot-contract.ts";
 import { askBots, openWindow, readService, stopService } from "../gui/server/service-client.ts";
+import type { ServiceInfo } from "../gui/server/service-client.ts";
 import { browseBots } from "../src/chat-bots.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { Goals } from "../src/bot/goals.ts";
@@ -39,7 +43,7 @@ function commands(box: Box, extra: Partial<BotRuntime> = {}) {
   return async (...args: string[]) => {
     const lines: string[] = [];
     const code = await runBotCommand(args, { home: box.root, cwd: box.project, environment: box.environment, directory: box.directory, entry: join(box.root, "service.mjs"), release: release(box, "v1"),
-      terminal: true, say: line => lines.push(line), ask: async () => false, ...extra });
+      terminal: true, say: line => lines.push(line), ask: async () => false, secret: async () => assert.fail("aucun secret attendu"), ...extra });
     return { code, text: lines.join("\n") };
   };
 }
@@ -164,11 +168,11 @@ test("l'écran /bots crée un bot, ouvre sa conversation, répond à ses demande
   await client.see(/Nova · (ready|working).*Notifications/s);
   assert.equal(goals.list().find(item => item.id === goal.id)?.status, "active");
 
-  client.press(DOWN, DOWN, DOWN, ENTER);
+  client.press(DOWN, DOWN, DOWN, DOWN, ENTER);
   await client.see(/Delete Nova\?.*Keep it/s);
   client.press(ENTER);
   await client.see(/Nova · (ready|working)/);
-  client.press(DOWN, DOWN, DOWN, ENTER);
+  client.press(DOWN, DOWN, DOWN, DOWN, ENTER);
   await client.see(/Delete Nova\?/);
   client.press(DOWN, ENTER);
   assert.equal(await done, 0, "la conversation supprimée rend la main");
@@ -357,4 +361,118 @@ test("sans compte, le bot créé existe et le terminal dit comment en connecter 
   while (!left) { const { value } = await held.next(); if (value?.type === "opened") first = value.window; if (value?.type === "session") left = value.session.id; if (value?.type === "error") assert.fail(value.message); }
   await askBots(info, { action: "open", bot: bot!.id }, first);
   assert.equal((await window()).session, left, "une autre fenêtre reprend la session quittée");
+});
+
+test("un bot se relie à Telegram au terminal, y répond, obéit aux commandes et se déconnecte", timeout, async t => {
+  const place = box(t), telegram = await fakeTelegram(t, place);
+  let code = "";
+  const lines: string[] = [], octave = commands(place, { secret: async () => TOKEN, say: line => { lines.push(line); const found = /start=(\w+)/.exec(line)?.[1]; if (found) { code = found; telegram.write(`/start ${found}`); } } });
+  await octave("create", "Mon bot");
+  await assert.rejects(octave("disconnect", "Mon bot"), /Mon bot is not connected to Telegram\./);
+  assert.equal((await octave("connect", "Mon bot", "Telegram")).code, 0);
+  const shown = lines.join("\n");
+  assert.match(shown, /1\. In Telegram, open @BotFather[^]*Mon bot is connected to Telegram, as @nova_bot\.\nOpen https:\/\/t\.me\/nova_bot\?start=\w{10}\nor send \w{10} to @nova_bot in Telegram\.[^]*Mon bot now answers you in Telegram/);
+  assert.equal(shown.includes(TOKEN), false);
+  await telegram.says(/^You are connected to Mon bot\./);
+  // Celui de Node, 250 ms, coupe un serveur lointain avant sa réponse.
+  assert.ok(telegram.patience() >= 2000);
+  await octave("connect", "Mon bot");
+  assert.match(lines.at(-1)!, /^Mon bot is already connected to Telegram, as @nova_bot\. Online, for @camille\./);
+
+  // Un vrai tour, avec un vrai moteur et Python.
+  telegram.write("retiens");
+  await telegram.says(/^variable posée$/);
+  telegram.write("relis");
+  await telegram.says(/^la variable vaut 42$/);
+  // Pendant un tour, les commandes répondent, et l'arrêt n'attend pas.
+  telegram.write("attends");
+  const info = readService(place.directory)!, bot = async () => (await askBots(info, { action: "list" })).bots[0]!;
+  await until(async () => (await bot()).state === "working", "tour en cours");
+  await until(() => telegram.methods.includes("sendChatAction"), "« écrit… » pendant le tour");
+  telegram.write("/status");
+  await telegram.says(/<b>Mon bot<\/b> is working\.[^]*Context: \d+% used/);
+  telegram.write("/effort");
+  await telegram.says(/^The reasoning effort is/);
+  telegram.write("/stop");
+  await telegram.says(/^Stopping\./);
+  await telegram.says(/^Stopped before the end\.$/);
+  telegram.write("/compact");
+  await telegram.says(/^The conversation will be summarized/);
+  telegram.write("/new");
+  await telegram.says(/^Start a new conversation\?/);
+  const { sessionId } = await bot();
+  telegram.press("Start a new one");
+  await telegram.says(/^New conversation\./);
+  await until(async () => { const { state, sessionId: next } = await bot(); return state === "idle" && next !== undefined && next !== sessionId; }, "nouvelle conversation");
+  telegram.write("bonjour");
+  await telegram.says(/^prêt$/);
+
+  assert.equal((await octave("disconnect", "Mon bot", "telegram")).code, 0);
+  assert.match(lines.at(-1)!, /^Mon bot is disconnected from Telegram\./);
+  assert.deepEqual((await askBots(info, { action: "get", bot: (await bot()).id })).bot.links, []);
+  assert.equal(code.length, 10);
+});
+
+test("l'écran /bots relie Telegram, attend le code, puis le retire", timeout, async t => {
+  const place = box(t), telegram = await fakeTelegram(t, place), { screen, chat, see, press, type } = terminal(t, place), octave = commands(place, { chat });
+  await octave("create", "Nova");
+  const opened = octave("open", "Nova");
+  await see(/ready/);
+  type("/bots");
+  await see(/New bot/);
+  press(TAB);
+  await see(/Connections/);
+  press(DOWN, DOWN, ENTER);
+  await see(/Connect Nova to Telegram[^]*Bot token: hidden while you type/);
+  press(...TOKEN, ENTER);
+  await see(/Link your Telegram account/);
+  assert.equal(screen.output.includes(TOKEN), false);
+  telegram.write(`/start ${/start=(\w{10})/.exec(screen.output)![1]}`);
+  // La fenêtre se ferme seule.
+  await see(/Nova now answers you in Telegram\./);
+  await see(/Rename/);
+  press("\x1b");
+  await see(/New bot/);
+  press("\x1b");
+  telegram.write("bonjour");
+  await see(/Message from Telegram\./);
+  await telegram.says(/^prêt$/);
+  type("/bots");
+  await see(/New bot/);
+  press(TAB);
+  await see(/Connections/);
+  press(DOWN, DOWN, ENTER);
+  await see(/Telegram · @nova_bot[^]*Online, for @camille/);
+  press(DOWN, DOWN, ENTER);
+  // De retour au menu du bot : plus rien n'est relié. L'annonce et le menu se dessinent dans un ordre ou dans l'autre.
+  await see(/Nova is disconnected from Telegram\./);
+  await see(/Talk to it from a messaging app/);
+  press("\x1b");
+  await see(/New bot/);
+  press("\x1b");
+  type("/exit");
+  await opened;
+});
+
+test("les secrets d'une entrée redirigée se lisent un par ligne, et une entrée vide le dit", async () => {
+  const input = new PassThrough(), secrets = secretReader(input, new PassThrough(), false);
+  input.end("premier\n second \n");
+  assert.deepEqual([await secrets.read("Clé"), await secrets.read("Secret")], ["premier", "second"]);
+  await assert.rejects(secrets.read("Jeton"), /Jeton is missing/);
+  secrets.close();
+});
+
+test("un service plus ancien est signalé, et un jeton tapé par erreur ne s'affiche pas", timeout, async t => {
+  const server = createServer((request, response) => void (async () => {
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) body += chunk;
+    if (JSON.parse(body).action === "connectors") response.writeHead(400).end("This bot does not exist."); else response.end("{}");
+  })());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await assert.rejects(askBots({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: "essai" } as ServiceInfo, { action: "connectors" }), /older version of Octave[^]*octave service restart/);
+  const octave = commands(box(t), { secret: async () => TOKEN });
+  await octave("create", "Nova");
+  await assert.rejects(octave("connect", "Nova", "telegram", TOKEN), (error: Error) => /No bot has this name\. Your bots: Nova\./.test(error.message) && !error.message.includes(TOKEN));
 });

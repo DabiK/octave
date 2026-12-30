@@ -229,8 +229,31 @@ export type BotActivity =
   | { type: "in"; id: string; at: string; source: string; text: string; status: "waiting" | "working" | "answered" | "failed" }
   | { type: "out"; id: string; at: string; channel: string; text: string; status: OutboundStatus; error?: string; decidedAt?: string; /** Écrit pendant un tour qui a lu un texte venu de l'extérieur. */ fromOutside?: true };
 
-/** Destination d'un envoi. `gui` existe toujours ; `webhook` envoie un POST JSON à une adresse choisie par la personne. */
-export interface BotChannel { id: string; type: "gui" | "webhook"; name: string; url?: string; enabled: boolean }
+/** Destination d'un envoi. `gui` existe toujours ; `webhook` envoie un POST JSON à une adresse choisie par la personne ; `link` est sa propre conversation dans une messagerie reliée. */
+export interface BotChannel { id: string; type: "gui" | "webhook" | "link"; name: string; url?: string; enabled: boolean }
+
+// ---------------------------------------------------------------- Messageries
+
+/** Messagerie qu'Octave sait relier. Les écrans se font à partir d'ici : une nouvelle n'en demande pas d'autre. */
+export interface BotConnector { type: string; label: string; steps: string[]; fields: { name: string; label: string; help: string; secret?: true }[] }
+export interface BotLink {
+  id: string;
+  type: string;
+  label: string;
+  /** Compte du bot dans cette messagerie, par exemple `@nova_bot`. */
+  account: string;
+  /** La seule personne écoutée. Absente tant que le code n'a pas été reçu. */
+  person?: string;
+  /** Quand elle a été reliée : la même personne peut l'être de nouveau. */
+  linkedAt?: string;
+  /** Un code attend encore sa personne. */
+  pairing?: true;
+  /** `offline` : `problem` dit pourquoi. Octave réessaie, sauf si les identifiants sont refusés. */
+  state: "connecting" | "online" | "offline";
+  problem?: string;
+}
+/** Montré une seule fois : le service n'en garde que l'empreinte. `url` ouvre la conversation et envoie le code. */
+export interface BotInvite { code: string; until: string; url?: string }
 
 // ---------------------------------------------------------------- Demandes
 
@@ -241,6 +264,7 @@ export interface BotDetail extends BotSummary {
   sessions: BotSession[];
   automations: BotAutomation[];
   channels: BotChannel[];
+  links: BotLink[];
   passes: BotPass[];
   /** Souvenirs que le bot propose pour l'essentiel. */
   proposals: BotFact[];
@@ -281,6 +305,11 @@ export type BotRequest =
   | { action: "automation-secret"; bot: string; id: string }
   | { action: "channel"; bot: string; id?: string; name: string; url: string; enabled: boolean }
   | { action: "channel-remove"; bot: string; id: string }
+  | { action: "connectors" }
+  /** Vérifie les identifiants auprès de la messagerie, les garde, puis attend la personne avec un code. */
+  | { action: "link"; bot: string; type: string; credentials: Record<string, string> }
+  /** Nouveau code, pour relier une autre personne ou après un code expiré. L'ancienne reste reliée jusque-là. */
+  | { action: "link-invite" | "link-remove"; bot: string; id: string }
   /** `before` : identifiant de la dernière ligne reçue, ici et pour les notifications. */
   | { action: "activity"; bot: string; before?: string }
   | { action: "decide"; bot: string; id: string; approve: boolean }
@@ -316,6 +345,11 @@ interface BotReplies {
   "automation-secret": { secret: string };
   channel: { channel: BotChannel };
   "channel-remove": Record<string, never>;
+  connectors: { connectors: BotConnector[] };
+  /** `invite` absent : la personne était déjà reliée à ce compte. */
+  link: { link: BotLink; invite?: BotInvite };
+  "link-invite": { invite: BotInvite };
+  "link-remove": Record<string, never>;
   activity: { items: BotActivity[]; more: boolean };
   decide: { item: BotActivity };
   notifications: { items: (BotNotification & { bot: string })[]; more: boolean };

@@ -9,6 +9,7 @@ import type { BotAct } from "../../hooks/use-bots.ts";
 import { askPermission, permission } from "../../lib/notify.ts";
 import { timeZones } from "../../lib/when.ts";
 import type { BotChannel, BotSettings as Settings, NotificationKind, SettingsChange } from "../../protocol/bots.ts";
+import { Connections } from "./Connections.tsx";
 import type { Desk } from "./desk.ts";
 
 const NOTICES: Record<NotificationKind, string> = { message: "Messages", approval: "Approvals", goal: "Goals", memory: "Memory", automation: "Automations", error: "Problems" };
@@ -64,6 +65,9 @@ export function BotSettings({ desk, defaults, onRemoved }: { desk: Desk; default
       <Row name="Every month" sub="Retires what no longer serves, on the 1st."><Switch on={consolidation.monthly} label="Every month" onChange={monthly => void night({ monthly })} /></Row>
       {models && <Row name="Model for these passes"><ModelPicker id="bot-night-model" label="Model for passes" value={consolidation.model} settings={models} client={client} empty="Same as the bot" onChange={model => night({ model })} /></Row>}
       <Refusal act={act} name="night" />
+
+      <h3 class="settings-heading">Where you can write to it</h3>
+      <Connections desk={desk} act={act} />
 
       <h3 class="settings-heading">Messages it sends</h3>
       <Row name="Before a message leaves" sub={settings.outbox === "ask" ? "Each one waits for you." : "They leave on their own."}>
@@ -170,7 +174,7 @@ function Channels({ desk, act }: { desk: Desk; act: BotAct }) {
       {!form?.id && sheet()}
       <ul aria-label="Destinations">{bot.channels.map(channel => form?.id === channel.id ? <li key={channel.id}>{sheet(channel)}</li> : (
         <li key={channel.id} class="channel">
-          <div><span>{channel.type === "gui" ? "This app" : channel.name}</span><span class="sub">{channel.type === "gui" ? "Arrives in Activity, without approval." : channel.url}</span></div>
+          <div><span>{channel.type === "gui" ? "This app" : channel.name}</span><span class="sub">{channel.type === "gui" ? "Arrives in Activity, without approval." : channel.type === "link" ? "Your own conversation with it, without approval." : channel.url}</span></div>
           {channel.type === "webhook" && <div><button type="button" class="link" onClick={() => { act.clear(); setForm({ id: channel.id, name: channel.name, url: channel.url ?? "" }); }}>Edit</button><button type="button" class="link" onClick={() => setRemoving(channel.id)}>Remove</button>
             <Switch on={channel.enabled} label={`${channel.name} is on`} disabled={act.busy !== undefined} onChange={enabled => void save({ id: channel.id, name: channel.name, url: channel.url ?? "", enabled })} /></div>}
           {removing === channel.id && <Confirm text="Remove this destination? Messages waiting for it will not leave." yes="Remove it" busy={act.busy !== undefined} onNo={() => setRemoving(undefined)} onYes={async () => { if (await act.run("channel", { action: "channel-remove", bot: bot.id, id: channel.id })) setRemoving(undefined); }} />}

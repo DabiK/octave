@@ -1,5 +1,8 @@
-import type { BotDetail, BotNotification, BotState, BotSummary } from "../gui/bot-contract.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { BotDetail, BotInvite, BotLink, BotNotification, BotState, BotSummary } from "../gui/bot-contract.ts";
 import { AgentRunError } from "./agent-run.ts";
+import { asksOf } from "./bot/asks.ts";
+import type { Ask } from "./bot/asks.ts";
 import { formatAgo } from "./chat-theme.ts";
 import type { ChatTheme } from "./chat-theme.ts";
 import type { ChatUI } from "./chat-ui.ts";
@@ -21,28 +24,20 @@ export function botNews({ waiting, unread }: Pick<BotSummary, "waiting" | "unrea
   return [...(waiting ? [`${waiting} waiting for you`] : []), ...(unread ? [`${unread} unread`] : [])];
 }
 
-/** Preuves montrées avant de confirmer un objectif, les plus récentes. */
-const EVIDENCE = 10;
-const NEW = "new", OUTSIDE = "Written during a turn that read text from outside. Check it before you accept.";
-/** Une demande du bot : ce qu'elle dit en entier, et les deux réponses. */
-interface Decision { label: string; title: string; about: string; yes: string; no: string; answer(accept: boolean): Promise<unknown> }
-
-function decisions({ id: bot, outbox, proposals, goals }: BotDetail, { ask }: BotDesk): Decision[] {
-  const outside = (text: string, flag?: boolean) => flag ? `${OUTSIDE}\n\n${text}` : text;
-  return [
-    ...outbox.map((item): Decision => ({ label: `Send to ${item.channel}`, title: `Send this to ${item.channel}?`, about: outside(item.text, item.fromOutside), yes: "Send", no: "Reject",
-      answer: approve => ask({ action: "decide", bot, id: item.id, approve }) })),
-    ...proposals.map((fact): Decision => ({ label: "Always remember", title: "Keep this in every conversation?", about: outside(fact.text, fact.trust === "external"), yes: "Keep", no: "Decline",
-      answer: accept => ask({ action: "fact", bot, id: fact.id, do: accept ? "accept" : "decline" }) })),
-    ...goals.filter(goal => goal.status === "proposed" || goal.status === "claimed").map((goal): Decision => {
-      const proposed = goal.status === "proposed", proofs = proposed ? [] : goal.log.filter(item => item.kind === "evidence").map(item => `Evidence${item.fromOutside ? ", from outside" : ""}: ${item.text}${item.source ? ` (${item.source})` : ""}`),
-        evidence = proofs.length > EVIDENCE ? [...proofs.slice(0, EVIDENCE), `${proofs.length - EVIDENCE} earlier pieces of evidence are not shown here.`] : proofs;
-      return { label: proposed ? "New goal" : "Goal finished", title: proposed ? "Start this goal?" : "Is this goal finished?", yes: proposed ? "Start it" : "It is finished", no: proposed ? "Decline" : "Not yet",
-        about: outside([goal.title, ...(goal.why ? [`Why: ${goal.why}`] : []), `Done when: ${goal.doneWhen}`, ...(goal.deadline ? [`Deadline: ${goal.deadline}`] : []), ...(goal.limits ? [`Limits: ${goal.limits}`] : []), `Review: ${goal.review}, up to ${count(goal.budget, "paid turn")} in between`, ...evidence].join("\n"), goal.fromOutside),
-        answer: accept => ask({ action: "goal-status", bot, id: goal.id, do: accept ? "accept" : "decline" }) };
-    }),
-  ];
+/** Attend que la personne envoie son code depuis sa messagerie. Rien si le code a expiré ou s'est éteint, ou si `signal` coupe l'attente. `before` : ce qui était relié quand le code a été demandé. */
+export async function paired(read: () => Promise<BotDetail>, before: BotLink, { until }: BotInvite, signal?: AbortSignal): Promise<BotLink | undefined> {
+  while (!signal?.aborted && Date.now() < Date.parse(until)) {
+    const link = (await read()).links.find(item => item.id === before.id);
+    if (!link?.pairing) return link?.linkedAt === before.linkedAt ? undefined : link;
+    await sleep(PAIR_MS, undefined, { signal }).catch(() => { /* Coupée. */ });
+  }
+  return undefined;
 }
+/** Comment relier son compte, dans les mots de l'écran et de `octave bot connect`. */
+export const inviteText = ({ label, account }: BotLink, { code, url }: BotInvite) => `${url ? `Open ${url}\nor send` : "Send"} ${code} to ${account} in ${label}.\nThe code works once, for 10 minutes. After that, only you can write to it there.`;
+export const linkState = ({ person, pairing, state, problem }: BotLink) => state === "offline" ? problem ?? "Offline" : !person ? pairing ? "Waiting for your code" : "Not linked to you yet" : `${state === "online" ? "Online" : "Connecting"}, for ${person}`;
+
+const NEW = "new", PAIR_MS = 1000;
 
 /** La liste des bots, partagée avec l'app. Entrée ouvre la conversation, Tab gère, Échap ferme. Une action revient à la liste, relue. */
 export async function browseBots(host: BotHost): Promise<void> {
@@ -71,7 +66,7 @@ export async function browseBots(host: BotHost): Promise<void> {
 async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name, unreadable }: BotSummary): Promise<boolean> {
   for (;;) {
     // Des données illisibles ne laissent qu'un geste. Le service les relit à chaque demande : la personne a pu les restaurer.
-    const read = bots.ask({ action: "get", bot: id }), { bot } = unreadable ? await read.catch(() => ({ bot: undefined })) : await read, shown = !!bot && bot.sessionId === current, waiting = bot ? decisions(bot, bots) : [];
+    const read = bots.ask({ action: "get", bot: id }), { bot } = unreadable ? await read.catch(() => ({ bot: undefined })) : await read, shown = !!bot && bot.sessionId === current, waiting = bot ? asksOf(bot) : [];
     // Un objectif au point mort attend aussi : il se règle en parlant au bot.
     const talk = bot ? bot.waiting - waiting.length : 0;
     const action = await ui.choose({ title: bot ? `${bot.name} · ${BOT_STATES[bot.state]}` : name, ...(bot?.problem ? { about: bot.problem } : bot ? {} : { about: "Its data cannot be read. Restore its folder, or delete it." }), items: [
@@ -79,11 +74,11 @@ async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name
       ...(bot && !shown ? [{ value: "open", label: "Open the conversation", ...(talk > 0 ? { description: `${count(talk, "goal")} to discuss` } : {}) }] : []),
       ...(bot ? [{ value: "notifications", label: "Notifications", description: bot.unread ? `${bot.unread} new` : "" },
         bot.state === "stopped" || bot.state === "error" ? { value: "start", label: "Start" } : { value: "stop", label: "Stop", description: "It keeps its memory and wakes up for nothing" },
-        { value: "rename", label: "Rename" }] : []),
+        ...(bot.links ? [{ value: "links", label: "Connections", description: bot.links.map(({ label, state }) => state === "offline" ? `${label}, offline` : label).join(", ") || "Talk to it from a messaging app" }] : []), { value: "rename", label: "Rename" }] : []),
       { value: "remove", label: "Delete", description: "With its conversation, memory and goals" },
     ] });
     if (action === "open") { await open(bot!); return true; }
-    if (action === "decide") await decide(ui, waiting);
+    if (action === "decide") { const answer = await decide(ui, waiting); if (answer) await bots.ask(answer); }
     else if (action === "notifications") {
       const items: BotNotification[] = [];
       // Page après page, tant qu'il reste du nouveau : sans l'app, rien d'autre ne le montrerait.
@@ -101,7 +96,8 @@ async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name
       ui.note(`${after.name} is ${BOT_STATES[after.state]}.`);
       // Le moteur de cet écran annonce lui-même sa fermeture.
       return shown && action === "stop";
-    } else if (action === "rename") {
+    } else if (action === "links") await connections(ui, bots, bot!);
+    else if (action === "rename") {
       const next = await ui.promptText({ title: "Rename the bot", value: bot!.name });
       if (next) { await bots.ask({ action: "update", bot: id, change: { name: next } }); if (shown) ui.setTitle(next); }
     } else if (action === "remove") {
@@ -116,13 +112,49 @@ async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name
   }
 }
 
+/** Les messageries d'un bot : en relier une, changer ce qui la relie, ou l'enlever. Tout vient de ce que chacune demande. */
+async function connections(ui: ChatUI, bots: BotDesk, { id, name }: BotDetail): Promise<void> {
+  const { connectors } = await bots.ask({ action: "connectors" }), { bot } = await bots.ask({ action: "get", bot: id });
+  const free = connectors.filter(({ type }) => !bot.links.some(link => link.type === type));
+  const picked = bot.links.length + free.length === 1 ? bot.links[0]?.id ?? free[0]!.type : await ui.choose({ title: `Connections · ${name}`, items: [
+    ...bot.links.map(link => ({ value: link.id, label: link.label, description: linkState(link) })), ...free.map(({ type, label }) => ({ value: type, label: `+ ${label}`, description: `Talk to ${name} from there` }))] });
+  const known = bot.links.find(link => link.id === picked);
+  let type = picked;
+  if (known) {
+    const action = await ui.choose({ title: `${known.label} · ${known.account}`, about: linkState(known), items: [{ value: "code", label: known.person ? "Link another account" : "Get a code", description: known.person ? "It replaces yours once its code is received" : "To link your account" },
+      { value: "keys", label: "Change its access", description: connectors.find(item => item.type === known.type)?.fields.map(field => field.label).join(", ") ?? "" }, { value: "remove", label: "Disconnect", description: `${name} stops answering there` }] });
+    if (action === "remove") { await bots.ask({ action: "link-remove", bot: id, id: known.id }); ui.note(`${name} is disconnected from ${known.label}.`); return; }
+    if (action === "code") return invited(ui, bots, id, name, known, (await bots.ask({ action: "link-invite", bot: id, id: known.id })).invite);
+    type = action === "keys" ? known.type : undefined;
+  }
+  const connector = connectors.find(item => item.type === type);
+  if (!connector) return;
+  const credentials: Record<string, string> = {}, steps = connector.steps.map((step, index) => `${index + 1}. ${step}`).join("\n");
+  for (const { name: field, label, help, secret } of connector.fields) {
+    const value = secret ? await ui.promptSecret({ title: `Connect ${name} to ${connector.label}`, about: `${steps}\n\n${help}`, label }) : await ui.promptText({ title: label, value: "" });
+    if (!value) return;
+    credentials[field] = value;
+  }
+  ui.note(`Checking with ${connector.label}`);
+  const { link, invite } = await bots.ask({ action: "link", bot: id, type: connector.type, credentials });
+  if (invite) await invited(ui, bots, id, name, link, invite); else ui.note(`${name} is connected to ${link.account}, for ${link.person}.`);
+}
+/** Montre le code, et se ferme seul une fois qu'il est reçu. */
+async function invited(ui: ChatUI, bots: BotDesk, bot: string, name: string, link: BotLink, invite: BotInvite): Promise<void> {
+  const closed = new AbortController(), received = new AbortController();
+  const waiting = paired(async () => (await bots.ask({ action: "get", bot })).bot, link, invite, closed.signal).then(found => { if (!closed.signal.aborted) ui.note(found ? `${name} now answers you in ${link.label}.` : `This code no longer works. Ask for a new one in Connections.`); }, () => { /* Le code reste bon : seul son suivi s'arrête. */ }).finally(() => received.abort());
+  await ui.choose({ title: `Link your ${link.label} account`, about: inviteText(link, invite), items: [{ value: "close", label: "Close", description: "The code keeps working" }], signal: received.signal });
+  closed.abort();
+  await waiting;
+}
+
 /** Une demande à la fois, lue en entier avant de répondre. */
-async function decide(ui: ChatUI, waiting: Decision[]): Promise<void> {
+async function decide(ui: ChatUI, waiting: Ask[]): Promise<ReturnType<Ask["reply"]> | undefined> {
   const picked = waiting.length === 1 ? "0" : await ui.choose({ title: "Waiting for you", enter: "read",
-    items: waiting.map(({ label, about }, index) => ({ value: String(index), label, description: about.replace(`${OUTSIDE}\n\n`, "").replace(/\s+/g, " ").slice(0, 120) })) });
-  if (picked === undefined) return;
-  const { title, about, yes, no, answer } = waiting[Number(picked)]!;
+    items: waiting.map(({ label, brief }, index) => ({ value: String(index), label, description: brief })) });
+  if (picked === undefined) return undefined;
+  const { title, about, yes, no, reply } = waiting[Number(picked)]!;
   // « Plus tard » d'abord : une touche Entrée de trop n'envoie rien.
-  const reply = await ui.choose({ title, about, items: [{ value: "later", label: "Later" }, { value: "yes", label: yes }, { value: "no", label: no }] });
-  if (reply === "yes" || reply === "no") await answer(reply === "yes");
+  const answer = await ui.choose({ title, about, items: [{ value: "later", label: "Later" }, { value: "yes", label: yes }, { value: "no", label: no }] });
+  return answer === "yes" || answer === "no" ? reply(answer === "yes") : undefined;
 }

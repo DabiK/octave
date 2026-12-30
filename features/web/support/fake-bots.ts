@@ -3,7 +3,7 @@
 import { After } from "@cucumber/cucumber";
 import { Cron } from "croner";
 import type { Route } from "playwright";
-import type { BotAnswer, BotAutomation, BotCall, BotFact, BotGoal, BotNotification, BotPass, BotSession, BotState, BotSummary, CallOf, FreshNotification, PassOperation } from "../../../gui/src/protocol/bots.ts";
+import type { BotAnswer, BotAutomation, BotCall, BotFact, BotGoal, BotLink, BotNotification, BotPass, BotSession, BotState, BotSummary, CallOf, FreshNotification, PassOperation } from "../../../gui/src/protocol/bots.ts";
 import { BOT_NOW, BOT_ZONE, defaults, emptyBot, seasonedBot } from "./bot-seed.ts";
 import type { Seed } from "./bot-seed.ts";
 import { homeLauncher, settledTurn } from "./home-launcher.ts";
@@ -231,6 +231,8 @@ export class FakeBots {
       this.touch();
       return this.detail(kept);
     }
+    if (body.action === "connectors") return { connectors: [{ type: "telegram", label: "Telegram", steps: ["In Telegram, open @BotFather and send /newbot.", "BotFather answers with a token. Give it to Octave."],
+      fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }] }] } satisfies BotAnswer<"connectors">;
     if (body.action === "notifications" || body.action === "read") {
       const chosen = body.bot ? [this.get(body.bot)] : [...this.bots.values()];
       if (body.action === "read") {
@@ -247,7 +249,16 @@ export class FakeBots {
     return reply;
   }
 
-  private async about(kept: Kept, body: Exclude<BotCall, { action: "list" | "watch" | "create" | "notifications" | "read" }>): Promise<unknown> {
+  private invite() { return { code: "ABCDE23456", until: "2099-01-01T00:00:00.000Z", url: "https://t.me/nova_essai_bot?start=ABCDE23456" }; }
+  /** La personne a envoyé son code depuis sa messagerie. */
+  pair(name: string, person: string): void {
+    const { bot } = this.named(name), [link] = bot.links;
+    delete link!.pairing;
+    link!.person = person;
+    this.touch();
+  }
+
+  private async about(kept: Kept, body: Exclude<BotCall, { action: "list" | "watch" | "create" | "notifications" | "read" | "connectors" }>): Promise<unknown> {
     const { bot, facts } = kept;
     if (bot.unreadable && body.action !== "remove") refuse(bot.problem!);
     const known = (id: string) => facts.find(item => item.id === id) ?? refuse("This memory no longer exists.");
@@ -298,6 +309,14 @@ export class FakeBots {
         else fact.status = body.do === "forget" ? "forgotten" : "active";
         return { fact } satisfies BotAnswer<"fact">;
       }
+      case "link": {
+        if (!/^\d+:/.test(body.credentials.token ?? "")) refuse("This is not a Telegram bot token. BotFather gives one that looks like 123456:ABC-DEF.");
+        const link: BotLink = { id: `l_${++this.made}`, type: body.type, label: "Telegram", account: "@nova_essai_bot", pairing: true, state: "online" };
+        bot.links = [link];
+        return { link, invite: this.invite() } satisfies BotAnswer<"link">;
+      }
+      case "link-invite": return { invite: this.invite() } satisfies BotAnswer<"link-invite">;
+      case "link-remove": bot.links = bot.links.filter(link => link.id !== body.id); return {};
       case "consolidate": {
         if (bot.passes.some(pass => pass.status === "running")) refuse("A pass is already running.");
         const pass: BotPass = { id: `c_${++this.made}`, kind: body.kind, status: "running", startedAt: BOT_NOW, summary: "", operations: [], rejected: [], undoable: false };
