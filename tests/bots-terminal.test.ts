@@ -17,7 +17,7 @@ import { runChat } from "../bin/chat.ts";
 import { UsageError, parseBotArgs, parseOctaveArgs, runOctave } from "../bin/octave.ts";
 import type { Launch } from "../bin/octave.ts";
 import type { BotReply, BotRequest } from "../gui/bot-contract.ts";
-import { askBots, openWindow, readService } from "../gui/server/service-client.ts";
+import { askBots, openWindow, readService, stopService } from "../gui/server/service-client.ts";
 import { browseBots } from "../src/chat-bots.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { Goals } from "../src/bot/goals.ts";
@@ -215,6 +215,15 @@ async function list(t: TestContext, columns: number, options: Parameters<ChatUI[
     mouse(button: number, label: string) { const { row, col, lines } = place(), y = row + lines.findIndex(line => line.includes(label)) + 1; for (const end of button === 0 ? ["M", "m"] : ["M"]) screen.input!(`\x1b[<${button};${col + 6};${y}${end}`); } };
 }
 const ANSWERS = [{ value: "later", label: "Later" }, { value: "yes", label: "Send" }, { value: "no", label: "Reject" }];
+
+test("un bot qui n'a pas démarré n'est pas confondu avec ceux que le service relance", timeout, async t => {
+  const place = box(t), octave = commands(place);
+  for (const name of ["Un", "Deux", "Trois"]) assert.equal((await octave("create", name)).code, 0);
+  assert.equal(await stopService(place.directory, readService(place.directory)!, { force: true }), true);
+  // Le service relancé démarre aussi les trois autres : leurs moteurs n'ont pas encore d'identifiant, celui-ci n'en aura jamais.
+  const wrong = await octave("create", "Mauvais", "--model", "inconnu/modele");
+  assert.deepEqual([wrong.code, /Mauvais did not start\./.test(wrong.text), /\/login/.test(wrong.text)], [1, true, false], wrong.text);
+});
 
 test("un clic choisit la ligne visée, même sous un titre de plusieurs lignes", async t => {
   const { mouse, picked, lines } = await list(t, 60, { title: "Send this to the operations and on-call channel for the west region?", about: "Bonjour", items: ANSWERS });

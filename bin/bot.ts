@@ -50,7 +50,7 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
   };
   const report = async (bot: BotDetail, done: string): Promise<number> => {
     // Son moteur tourne : seul l'accès au modèle manque, souvent faute de compte sur un serveur neuf. Il se donne de là.
-    if (bot.state === "error" && (await serviceStatus(info))?.sessions.some(session => session.id === bot.sessionId && !session.closing)) { say(`${bot.name} is running, but cannot answer yet. ${bot.problem ?? ""}`.trimEnd()); say(`To connect a provider from here, open it with octave bot open ${quoted(bot.name)}, then type /login.`); return 0; }
+    if (bot.state === "error" && bot.sessionId && (await serviceStatus(info))?.sessions.some(session => session.id === bot.sessionId && !session.closing)) { say(`${bot.name} is running, but cannot answer yet. ${bot.problem ?? ""}`.trimEnd()); say(`To connect a provider from here, open it with octave bot open ${quoted(bot.name)}, then type /login.`); return 0; }
     if (bot.state === "error") { say(`${bot.name} did not start. ${bot.problem ?? ""}`.trimEnd()); return 1; }
     say(`${done} Talk to it with octave bot open ${quoted(bot.name)}.`);
     return 0;
