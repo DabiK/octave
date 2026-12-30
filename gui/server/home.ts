@@ -20,7 +20,7 @@ const restoredAt = Symbol("restoredAt");
 const originFolder = Symbol("originFolder");
 /** `lastActivityAt` is the last user message, or inherited recency for a continuation without a message. */
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string;
-  lastActivityAt?: string; [activitySession]?: string; [restoredAt]?: string; [originFolder]?: string }
+  lastActivityAt?: string; /** Sessions dont celle-ci continue la conversation, de la plus proche à la plus ancienne. */ lineage?: string[]; [activitySession]?: string; [restoredAt]?: string; [originFolder]?: string }
 const sessionRecency = (session: RecentSession) => session.lastActivityAt ?? session.startedAt;
 const newestFirst = (a: RecentSession, b: RecentSession) => sessionRecency(b).localeCompare(sessionRecency(a))
   || (a[activitySession] ?? a.id).localeCompare(b[activitySession] ?? b.id);
@@ -226,7 +226,7 @@ function conversationEntry(session: RecentSession, byId: Map<string, RecentSessi
     next = origin.resumedFrom;
   }
   const source = activity ?? oldest;
-  return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}), lastActivityAt: sessionRecency(source),
+  return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}), lastActivityAt: sessionRecency(source), lineage: [...seen].slice(1),
     [activitySession]: source.id, ...(restored ? { [restoredAt]: restored } : {}) };
 }
 
@@ -247,6 +247,27 @@ export function conversations(sessions: RecentSession[], restorations?: Readonly
     }
   }
   return sessions.filter(session => !continued.has(session.id)).map(session => conversationEntry(session, byId, restorations));
+}
+
+/** Ce que garde la conversation à rouvrir : tout ce qu'a reçu la session demandée, seulement ce qui la précède, ou rien. */
+export interface ResumePoint { id: string; kept: "all" | "before" | "nothing" }
+/**
+ * Où reprendre la conversation de `id`, d'après ce qui est enregistré. D'abord la suite la plus récente : la personne a pu continuer
+ * elle-même, et repartir de `id` perdrait ce qui s'est dit. Puis `id`, puis de la même façon les sessions d'où il vient : une
+ * reprise coupée avant son premier tour n'a rien gardé. `open` : un moteur la sert encore, elle ne s'ouvre pas deux fois.
+ */
+export async function resumePoint(folder: string, id: string, state: { saved(directory: string): boolean; open(id: string): boolean }, environment: NodeJS.ProcessEnv = process.env): Promise<ResumePoint | undefined> {
+  const { root, sessions, origins } = await folderSessions(folder, environment), byId = new Map([...sessions, ...origins].map(row => [row.id, row]));
+  const rows = conversations(sessions, undefined, origins).sort(newestFirst), saved = (item: string) => state.saved(join(root, item)), seen = new Set<string>();
+  const here = !saved(id) && state.open(id);
+  for (let at: string | undefined = id; at !== undefined && !seen.has(at); at = byId.get(at)?.resumedFrom) {
+    seen.add(at);
+    const later = rows.flatMap(row => { const depth = row.lineage?.indexOf(at!) ?? -1; return depth < 0 ? [] : [row.id, ...row.lineage!.slice(0, depth)]; });
+    // Une origine introuvable n'est pas une conversation vide : le lanceur dira ce qui manque.
+    const found = [...later, at].find(item => saved(item) || !byId.has(item));
+    if (found) return here ? { id, kept: "before" } : { id: found, kept: at === id ? "all" : "before" };
+  }
+  return here ? { id, kept: "nothing" } : undefined;
 }
 
 /** Un fichier privé par identifiant : deux lanceurs peuvent renommer des sessions différentes sans conflit. */

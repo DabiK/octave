@@ -138,6 +138,9 @@ export class SessionList {
   /** Contrôles de repli éventuels, limités à la ligne de session et non au dossier. */
   sessionDisclosure(title: string): Locator { return this.session(title).locator('.nav-row.session button[aria-expanded]:not([aria-haspopup="menu"])'); }
 
+  /** Bot qui a lancé la session, écrit sur sa ligne. */
+  sessionStarter(title: string): Locator { return this.sessionButton(title).locator(".nav-by"); }
+
   /** État écrit à droite de la session : « prête », « ouverte », « il y a 3 jours »… */
   sessionState(title: string): Locator { return this.sessionButton(title).locator(".nav-state"); }
 }

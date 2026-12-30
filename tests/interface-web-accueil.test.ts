@@ -168,6 +168,61 @@ test("sans projet, le moteur d'attente ne propose ni son dossier ni sa session",
   assert.deepEqual([chosen.choosing, chosen.current, chosen.live.length, chosen.folders.map(folder => folder.path)], [undefined, project, 1, [project]]);
 });
 
+test("la session d'un bot est une session ordinaire : nommée, comptée, et gardée si une fenêtre l'a montrée", { timeout: 120_000 }, async t => {
+  const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet"), settings = join(root, "auth");
+  mkdirSync(project);
+  const environment = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", HARNESS_AUTH_DIR: settings, HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
+  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings, environment, envFile: join(root, "absent.env"), max: 2 }), ended: boolean[] = [];
+  running.push(engines);
+  const first = await engines.startFor({ folder: project, name: "Test de connexion" }, requested => ended.push(requested));
+  const home = await engines.home() as { live: string[]; sessions: { id: string; name?: string }[] };
+  assert.ok(home.live.includes(first.session));
+  assert.equal(home.sessions.find(item => item.id === first.session)?.name, "Test de connexion");
+  // Une fenêtre qui s'ouvre ne tombe pas sur elle : la personne n'a rien demandé.
+  assert.equal(engines.access(), undefined);
+  // Au prochain démarrage de la machine, le bot décidera de la sienne. Celle que la personne a montrée est à elle.
+  assert.deepEqual([first.kept, engines.openList()], ["nothing", []]);
+  const second = await engines.startFor({ folder: project, name: "Vue par la personne" }, requested => ended.push(requested));
+  await assert.rejects(engines.startFor({ folder: project, name: "De trop" }, () => {}), /already has 2 sessions open/);
+  engines.opened(engines.engineForSession(second.session)!, "fenetre");
+  assert.equal(second.leave(), false);
+  assert.deepEqual(engines.openList().map(item => item.id), [second.session]);
+  assert.equal(first.leave(), true);
+  await until(() => ended.length === 1);
+  assert.deepEqual(ended, [true]);
+  assert.ok(engines.engineForSession(second.session), "la session montrée reste ouverte");
+});
+
+test("un bot poursuit la suite que la personne a donnée à sa session, ou la précédente si rien n'y est enregistré", async t => {
+  const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet"), environment = { HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
+  mkdirSync(project);
+  const session = (message: string, resumedFrom?: string) => {
+    const log = new SessionLog({ cwd: project, mode: "chat", model: selector, environment, resumedFrom });
+    let emit: (event: unknown) => void = () => {};
+    log.onAgent({ subscribe(next: (event: unknown) => void) { emit = next; return () => {}; } } as never, "main");
+    emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: message }] } });
+    log.finish("finished");
+    return log.identity.sessionId;
+  };
+  const save = (id: string) => { mkdirSync(join(root, "sessions", id, "resume"), { recursive: true }); writeFileSync(join(root, "sessions", id, "resume", "current.json"), "{}"); };
+  const first = session("Mission du bot"), second = session("Message de la personne", first);
+  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "auth"), environment, envFile: join(root, "absent.env"), max: 2 }), tried: (string | undefined)[] = [];
+  engines.start = async ({ resume }) => { tried.push(resume); throw new Error("Engine stopped: Access not configured."); };
+  const ask = () => engines.startFor({ folder: project, resume: first, name: "Session" }, () => {});
+  // Aucune n'a de sauvegarde : rien à reprendre, et le service relancera la mission.
+  await assert.rejects(ask(), /No saved session found to resume/);
+  save(first);
+  await assert.rejects(ask(), /Access not configured/);
+  save(second);
+  await assert.rejects(ask(), /Access not configured/);
+  assert.deepEqual(tried, [first, second]);
+  // Archivée, elle attend la personne : le bot sait à qui le demander.
+  rememberFolder(join(root, "auth"), project);
+  await engines.manageSessions("archive", [second]);
+  await assert.rejects(ask(), /The person archived or deleted this session\. Only they can restore it/);
+  assert.equal(tried.length, 2);
+});
+
 test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec lui", { timeout: 120_000 }, async t => {
   const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet");
   mkdirSync(project);

@@ -5,6 +5,7 @@ import type { TaskResult } from "./task-result.ts";
 import { ADVISOR_OFF } from "./advisor.ts";
 import { AgentRunError } from "./agent-run.ts";
 import type { ChatUI } from "./chat-ui.ts";
+import { renderChatAnswer } from "./chat-answer.ts";
 import { CHAT_HELP, PIPED_HELP } from "./chat-commands.ts";
 import { inspectPython, inspectPythonValue } from "./chat-python.ts";
 import { terminalText } from "./chat-cells.ts";
@@ -13,18 +14,6 @@ import type { ConnectAccess } from "./chat-connect.ts";
 import { EFFORT_LEVELS, LOGIN_PROVIDERS, SUGGESTED_MODELS, saveCheckedKey } from "./models.ts";
 import type { ManagedModelAccess } from "./models.ts";
 
-
-/** Use the host result, never infer a task envelope from arbitrary assistant JSON. */
-export function renderChatAnswer(answer: string, result?: TaskResult): string {
-  if (!result) return answer;
-  const artifact = result.artifact;
-  const body = artifact && typeof artifact === "object" && !Array.isArray(artifact)
-    ? (artifact as Record<string, unknown>).answer ?? (artifact as Record<string, unknown>).source ?? artifact
-    : artifact;
-  return [`[${result.status}]`, typeof body === "string" ? body : JSON.stringify(body, null, 2),
-    ...(result.checks.length ? [`Checks: ${result.checks.join(", ")}`] : []),
-    ...(result.remaining.length ? [`Remaining: ${result.remaining.join(", ")}`] : [])].join("\n");
-}
 
 export interface ChatOptions {
   input: Readable;

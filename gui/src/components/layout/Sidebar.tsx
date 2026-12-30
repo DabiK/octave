@@ -269,8 +269,11 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
     const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
     const on = entry.kind === "current" ? selected : entry.id === pastOpen;
     const tone = status?.tone ?? (entry.kind === "live" ? "run" : "off");
+    // Reprise par la personne, elle garde le nom de qui l'a lancée.
+    const by = bots && [entry.id, ...entry.session?.lineage ?? [entry.session?.resumedFrom ?? ""]].map(id => bots.started[id]).find(Boolean);
     const label = <>
       <span class="ellipsis">{opening === entry.id ? "Opening…" : closing === entry.id ? "Saving and closing…" : entry.title}</span>
+      {by && <span class="nav-by">Started by {by}</span>}
       <span class="nav-state">{status ? status.text : entry.kind === "live" ? entry.running ? "running" : "open" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
     </>;
     const checked = selection?.has(entry.id) ?? false;

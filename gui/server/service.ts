@@ -70,7 +70,7 @@ async function serve(options: { settings: string; directory: string; page: strin
   /** Ouverts au démarrage s'il y en a, sinon à la première demande d'une page. */
   const openBots = () => stopping ? Promise.reject(new Error("Octave is shutting down.")) : bots ??= (async () => {
     const [{ Bots }, { modelAsk }] = await Promise.all([import("./bots.ts"), import("./bot-model.ts")]);
-    const opened = new Bots({ settings, envFile, launch: (folder, flags, ended) => engines!.startBot(folder, flags, ended), ask: modelAsk({ settings, envFile }), trace: note });
+    const opened = new Bots({ settings, envFile, launch: (folder, flags, ended) => engines!.startBot(folder, flags, ended), session: (request, ended) => engines!.startFor(request, ended), ask: modelAsk({ settings, envFile }), trace: note });
     await opened.start();
     return opened;
   })().catch(error => { bots = undefined; throw error; });

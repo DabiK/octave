@@ -118,10 +118,10 @@ export interface Seed { bot: Bot; facts: BotFact[]; activity: BotActivity[]; not
 
 /** Réglages d'un bot neuf, tels que le service les choisit. */
 export const defaults = (name: string): Bot["settings"] => ({ name, soul: "", folder: "", model: "", effort: "", timezone: BOT_ZONE, recall: 8,
-  consolidation: { model: "", time: "03:00", nightly: true, weekly: true, monthly: true }, notifications: { desktop: true, muted: [] }, outbox: "ask" });
+  consolidation: { model: "", time: "03:00", nightly: true, weekly: true, monthly: true }, notifications: { desktop: true, muted: [] }, outbox: "ask", sessions: 3 });
 
 export function emptyBot(id: string, name: string): Seed {
-  return { facts: [], activity: [], notifications: [], bot: { id, name, state: "idle", model: "openai/gpt-essai", unread: 0, waiting: 0, settings: defaults(name), goals: [], automations: [],
+  return { facts: [], activity: [], notifications: [], bot: { id, name, state: "idle", model: "openai/gpt-essai", unread: 0, waiting: 0, started: [], settings: defaults(name), goals: [], sessions: [], automations: [],
     channels: [{ id: "gui", type: "gui", name: "gui", enabled: true }], passes: [], proposals: [], outbox: [] } };
 }
 

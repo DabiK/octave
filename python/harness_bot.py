@@ -1,9 +1,9 @@
-"""Memory, goals and outbox of a persistent agent. The host stores them outside the session and stamps their origin."""
+"""Memory, goals, sessions and outbox of a persistent agent. The host stores them outside the session and stamps their origin."""
 from datetime import datetime
 from rlm import host_request
 from harness_record import record
 
-NAMES = ('memory', 'goals', 'outbox')
+NAMES = ('memory', 'goals', 'sessions', 'outbox')
 
 
 async def _call(action, **fields):
@@ -98,6 +98,35 @@ class Goals(_Facade):
         return await _call("goals.claim", id=id, proof=proof)
 
 
+class Sessions(_Facade):
+    """Octave sessions that work for you. Each one is a separate agent with its own conversation, which the person can open. You are woken when one finishes, asks something or stops."""
+    __slots__ = ()
+    _help = ("sessions: s = await sessions.start('complete mission', folder='/path/to/project', title='Short title') opens a session and returns at once. End your turn: you are woken when it finishes, asks something or stops. "
+             "await sessions.send(s.id, 'text') answers its question, corrects it while it works or continues it afterwards. "
+             "r = await sessions.get(s.id) has r.status, r.questions, r.reply and r.problem. await sessions.list(), await sessions.stop(s.id).")
+
+    async def start(self, mission, *, folder=None, title=None, model=None, effort=None):
+        """Open a session and give it a mission. It sees neither this conversation nor your memory, so the mission must stand alone: context, limits, what done means and how to check it.
+        folder is the project directory, required unless the person gave you a project folder. folder='.' is where you work. model='provider/model' and effort follow Octave's defaults when omitted."""
+        return await _call("sessions.start", mission=mission, folder=None if folder is None else str(folder), title=title, model=model, effort=effort)
+
+    async def send(self, id, text, *, question=None):
+        """Write to a session. This answers its oldest question if it asks one (question='q2' picks another, about 4,000 characters at most), corrects its turn if it works, and opens a new turn otherwise, even after a stop."""
+        return await _call("sessions.send", id=id, text=text, question=question)
+
+    async def get(self, id):
+        """Read a session: status (starting, working, asking, done, failed, stopped), questions, full reply, problem and mission."""
+        return await _call("sessions.get", id=id)
+
+    async def list(self):
+        """List your sessions, most recently changed first, without their replies."""
+        return await _call("sessions.list")
+
+    async def stop(self, id):
+        """Stop a session's work. Its conversation and files stay, and send() can continue it."""
+        return await _call("sessions.stop", id=id)
+
+
 class Outbox(_Facade):
     """Messages to the person or to the outside. The host sends them, sometimes after the person's approval."""
     __slots__ = ()
@@ -117,7 +146,7 @@ class Outbox(_Facade):
         return await _call("outbox.channels")
 
 
-memory, goals, outbox = Memory(), Goals(), Outbox()
+memory, goals, sessions, outbox = Memory(), Goals(), Sessions(), Outbox()
 
 
 def _enable():

@@ -1,9 +1,9 @@
-// Page object du panneau d'un bot, à droite de sa conversation : mémoire, passages, objectifs, automatisations, activité, réglages.
+// Page object du panneau d'un bot, à droite de sa conversation : mémoire, passages, objectifs, sessions, automatisations, activité, réglages.
 import { expect } from "playwright/test";
 import type { Locator, Page } from "playwright";
 import { ModelPicker } from "./model-picker.ts";
 
-export type BotTab = "Memory" | "Consolidation" | "Goals" | "Automations" | "Activity" | "Settings";
+export type BotTab = "Memory" | "Consolidation" | "Goals" | "Sessions" | "Automations" | "Activity" | "Settings";
 const exact = true;
 
 export class BotPanelPage {
@@ -91,6 +91,12 @@ export class BotPanelPage {
   }
   get secret(): Locator { return this.root.getByRole("region", { name: "Hook secret" }); }
   get newGoal(): Locator { return this.form("New goal").getByLabel("Goal", { exact: true }); }
+
+  // ---------------------------------------------------------------- Sessions lancées
+  /** Ligne d'une session lancée par le bot : son titre, son état, puis sa question, sa réponse ou ce qui l'a arrêtée. */
+  session(title: string): Locator { return this.root.getByRole("list", { name: "Sessions", exact }).getByRole("listitem").filter({ hasText: title }); }
+  async openSession(title: string): Promise<void> { await this.button(`Open: ${title}`).click(); }
+  sessionStop(title: string): Locator { return this.button(`Stop: ${title}`); }
 
   // ---------------------------------------------------------------- Activité, réglages
   get notices(): Locator { return this.root.getByRole("list", { name: "Notifications" }).getByRole("listitem"); }

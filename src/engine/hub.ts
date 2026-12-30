@@ -6,7 +6,7 @@ import type { UserEvent } from "../user-channel.ts";
 import type { WidgetFrame, WidgetWake } from "../widgets.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { AgentRunError } from "../agent-run.ts";
+import { AgentRunError, TURN_INTERRUPTED } from "../agent-run.ts";
 import type { Receipt } from "../execution-store.ts";
 import type { InboxEvent } from "../event-inbox.ts";
 import { eventPrompt } from "../session-events.ts";
@@ -42,7 +42,7 @@ interface HubOptions {
 /** Au-delà, le diff d'une branche arrive coupé à la page : la trame reste bien sous le seuil du client lent (1 Mio). */
 export const BRANCH_DIFF_BYTES = 256 * 1024;
 /** Même seuil pour la liste des échéances : au-delà, chaque texte arrive coupé à la page. */
-const SCHEDULES_TEXT_CHARS = 1000;
+const SCHEDULES_TEXT_CHARS = 1000, MAX_TAKEN = 200;
 
 export class EngineHub {
   /** Seuls les messages explicitement transmis survivent dans le fil principal, en mémoire. */
@@ -60,6 +60,8 @@ export class EngineHub {
   private unavailableReason?: string;
   private readonly relay: EngineLiveRelay;
   private pending?: Promise<void>;
+  /** Dernières corrections et réponses acceptées. */
+  private readonly taken = new Set<string>();
   private command?: { id: string; text: string; bundle?: string; attachments?: Attachment[]; receipt?: Receipt };
   private turnId?: string;
   /** Présent tant qu'un tour demandé attend la fin d'une inspection : la session ne le connaît pas encore, l'arrêt passe par ici. */
@@ -589,16 +591,19 @@ export class EngineHub {
       if (pending) { this.session?.events?.pause(); this.session?.btwInbox?.takeWake(); this.session?.widgets?.cancelWake(); clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
       if (pending) queueMicrotask(() => {
         if (this.pending !== pending) return;
-        if (this.waiting) this.waiting.abort(new AgentRunError("Turn interrupted.")); else this.session?.interrupt();
+        if (this.waiting) this.waiting.abort(new AgentRunError(TURN_INTERRUPTED)); else this.session?.interrupt();
       });
       this.send(peer, { type: "ack", id, ok: true });
       return;
     }
     const session = this.session;
+    // Renvoyée après une coupure qui a emporté son accusé : elle a déjà servi.
+    if ((command.type === "answer" || command.type === "steer") && this.taken.has(id)) { this.send(peer, { type: "ack", id, ok: true }); return; }
     if (command.type === "answer") {
       try {
         if (!this.pending || !session?.user) throw new AgentRunError("No pending question.");
         session.user.answer(command.question, command.text);
+        this.take(id);
         this.send(peer, { type: "ack", id, ok: true });
       } catch (error) {
         this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Answer rejected." });
@@ -609,6 +614,7 @@ export class EngineHub {
       try {
         if (!this.pending || !session?.steer) throw new AgentRunError("No active turn to steer.");
         session.steer(command.text);
+        this.take(id);
         this.send(peer, { type: "ack", id, ok: true });
       } catch (error) {
         this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Steering rejected." });
@@ -656,6 +662,12 @@ export class EngineHub {
     if (admission) this.log.accept(id);
     this.startTurn(session, saved?.prompt ?? command.text, admission?.row);
     this.send(peer, { type: "ack", id, ok: true });
+  }
+
+  private take(id: string): void {
+    // Comme pour une demande : seul un identifiant unique d'une connexion à l'autre désigne la même.
+    if (SESSION_ID_PATTERN.test(id)) this.taken.add(id);
+    if (this.taken.size > MAX_TAKEN) this.taken.delete(this.taken.values().next().value!);
   }
 
   /** Un tour en cours lit la demande à sa prochaine décision. Si elle arrive pendant

@@ -1,7 +1,7 @@
 // Bots persistants : demandes `POST /api/bots` et validation de leurs réponses. Les types viennent du contrat commun avec le service
 // (gui/bot-contract.ts) ; un champ ajouté ou renommé là-bas fait échouer le contrôle de types ici.
 import type { AutomationTrigger, BotActivity, BotAutomation, BotChannel, BotDetail, BotFact, BotGoal, BotNotification, BotPage, BotPass, BotReply,
-  BotRequest, BotSettings, BotState, BotSummary, FactKind, FactStatus, GoalReview, GoalStatus, MemoryView, NotificationKind, OutboundStatus, PassKind,
+  BotRequest, BotSession, BotSettings, BotState, BotSummary, FactKind, FactStatus, GoalReview, GoalStatus, MemoryView, NotificationKind, OutboundStatus, PassKind,
   PassOperation, Trust } from "../../bot-contract.ts";
 
 export type * from "../../bot-contract.ts";
@@ -55,14 +55,14 @@ const kindOfFact = word<FactKind>({ preference: true, decision: true, fact: true
 const notificationKind = word<NotificationKind>({ message: true, approval: true, goal: true, memory: true, automation: true, error: true });
 const outbound = word<OutboundStatus>({ waiting: true, sending: true, sent: true, rejected: true, failed: true, unknown: true });
 
-const summaryFields = { id: text, name: text, state, problem: maybe(text), unreadable: maybe(flag), model: text, sessionId: maybe(text), unread: number, waiting: number, nextAt: maybe(text) };
+const summaryFields = { id: text, name: text, state, problem: maybe(text), unreadable: maybe(flag), model: text, sessionId: maybe(text), unread: number, waiting: number, started: list(text), nextAt: maybe(text) };
 const summary = shape<BotSummary>(summaryFields);
 
 const settings = shape<BotSettings>({
   name: text, soul: text, folder: text, model: text, effort: text, timezone: text, recall: number,
   consolidation: shape<BotSettings["consolidation"]>({ model: text, time: text, nightly: flag, weekly: flag, monthly: flag }),
   notifications: shape<BotSettings["notifications"]>({ desktop: flag, muted: list(notificationKind), quiet: maybe(shape<{ from: string; to: string }>({ from: text, to: text })) }),
-  outbox: word<BotSettings["outbox"]>({ ask: true, allow: true }),
+  outbox: word<BotSettings["outbox"]>({ ask: true, allow: true }), sessions: number,
 });
 
 const fact = shape<BotFact>({
@@ -96,6 +96,11 @@ const goal = shape<BotGoal>({
   log: list(shape<BotGoal["log"][number]>({ at: text, kind: word<BotGoal["log"][number]["kind"]>({ evidence: true, step: true, review: true, status: true }), text, source: maybe(text), fromOutside: maybe(only(true)) })),
 });
 
+const session = shape<BotSession>({
+  id: text, title: text, folder: text, status: word<BotSession["status"]>({ starting: true, working: true, asking: true, done: true, failed: true, stopped: true }), createdAt: text, changedAt: text,
+  sessionId: maybe(text), question: maybe(text), reply: maybe(text), problem: maybe(text), fromOutside: maybe(only(true)),
+});
+
 const trigger = either<AutomationTrigger, "type">("type", {
   cron: shape<Extract<AutomationTrigger, { type: "cron" }>>({ type: only("cron"), expression: text, timezone: text }),
   once: shape<Extract<AutomationTrigger, { type: "once" }>>({ type: only("once"), at: text }),
@@ -118,7 +123,7 @@ const notificationFields = {
   target: maybe(shape<Target>({ view: word<Target["view"]>({ conversation: true, memory: true, passes: true, goals: true, automations: true, activity: true }), id: maybe(text) })),
 };
 
-const detail = shape<Bot>({ ...summaryFields, settings, goals: list(goal), automations: list(automation), channels: list(channel), passes: list(pass), proposals: list(fact), outbox: list(sent) });
+const detail = shape<Bot>({ ...summaryFields, settings, goals: list(goal), sessions: list(session), automations: list(automation), channels: list(channel), passes: list(pass), proposals: list(fact), outbox: list(sent) });
 const withBot = shape<{ bot: Bot }>({ bot: detail });
 const nothing: Read<Record<string, never>> = value => { record(value); return {}; };
 
@@ -133,7 +138,7 @@ const readers: { [A in Action]: Read<BotAnswer<A>> } = {
   trace: shape<FactTrace>({ fact, before: list(fact), merged: list(fact) }),
   remember: shape<BotAnswer<"remember">>({ fact }), fact: shape<BotAnswer<"fact">>({ fact: maybe(fact) }),
   consolidate: shape<BotAnswer<"consolidate">>({ pass }), undo: shape<BotAnswer<"undo">>({ pass }),
-  goal: shape<BotAnswer<"goal">>({ goal }), "goal-status": shape<BotAnswer<"goal-status">>({ goal }),
+  "session-stop": shape<BotAnswer<"session-stop">>({ session }), goal: shape<BotAnswer<"goal">>({ goal }), "goal-status": shape<BotAnswer<"goal-status">>({ goal }),
   automation: shape<BotAnswer<"automation">>({ automation, secret: maybe(text) }), "automation-do": shape<BotAnswer<"automation-do">>({ automation: maybe(automation) }),
   "automation-secret": shape<BotAnswer<"automation-secret">>({ secret: text }),
   channel: shape<BotAnswer<"channel">>({ channel }), "channel-remove": nothing,

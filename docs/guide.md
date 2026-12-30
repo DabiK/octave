@@ -544,7 +544,7 @@ Le moteur doit tourner à l’heure prévue. Sinon, les occurrences manquées ar
 
 ## Bots persistants
 
-Un bot est une session que le service d’arrière-plan garde ouverte. Il a une mémoire durable, des objectifs, des réveils, des hooks et des envois soumis à votre accord. Une consolidation relit ses échanges chaque nuit. [Fonctionnement, réglages et limites](bots.md).
+Un bot est une session que le service d’arrière-plan garde ouverte. Il a une mémoire durable, des objectifs, des réveils, des hooks et des envois soumis à votre accord. Il confie le long travail à d’autres sessions, que vous voyez dans la barre latérale. Une consolidation relit ses échanges chaque nuit. [Fonctionnement, réglages et limites](bots.md).
 
 ## Cellules en arrière-plan
 

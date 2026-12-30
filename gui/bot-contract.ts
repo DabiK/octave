@@ -20,6 +20,8 @@ export interface BotSummary {
   unread: number;
   /** Ce qui attend une décision de la personne : envois, souvenirs proposés pour l'essentiel, objectifs proposés ou à confirmer. */
   waiting: number;
+  /** Sessions d'Octave que ce bot a lancées, pour le dire dans la liste des sessions. */
+  started: string[];
   /** Prochain réveil, tous types confondus. */
   nextAt?: string;
 }
@@ -58,6 +60,8 @@ export interface BotSettings {
   };
   /** `ask` : tout envoi vers l'extérieur attend un accord. `allow` : il part seul. */
   outbox: "ask" | "allow";
+  /** Sessions que le bot peut garder au travail en même temps, 8 au plus. Zéro : il n'en lance pas. */
+  sessions: number;
 }
 
 // ---------------------------------------------------------------- Mémoire
@@ -155,6 +159,27 @@ export interface BotGoal extends GoalDefinition {
   log: { at: string; kind: "evidence" | "step" | "review" | "status"; text: string; source?: string; fromOutside?: true }[];
 }
 
+// ---------------------------------------------------------------- Sessions lancées par le bot
+
+/** Une session ordinaire à qui le bot a confié un travail. `asking` : elle attend une réponse. `stopped` : arrêtée par le bot ou la personne, ou coupée. */
+export interface BotSession {
+  id: string;
+  title: string;
+  folder: string;
+  status: "starting" | "working" | "asking" | "done" | "failed" | "stopped";
+  createdAt: string;
+  changedAt: string;
+  /** Session d'Octave à ouvrir. Absente tant qu'elle n'a pas démarré. */
+  sessionId?: string;
+  question?: string;
+  /** Début de sa dernière réponse. */
+  reply?: string;
+  /** Pourquoi elle s'est arrêtée. */
+  problem?: string;
+  /** Le bot lui a écrit pendant un tour qui a lu un texte venu de l'extérieur. */
+  fromOutside?: true;
+}
+
 // ---------------------------------------------------------------- Automatisations : crons et hooks
 
 export type AutomationTrigger =
@@ -212,6 +237,8 @@ export interface BotChannel { id: string; type: "gui" | "webhook"; name: string;
 export interface BotDetail extends BotSummary {
   settings: BotSettings;
   goals: BotGoal[];
+  /** De la plus récente à la plus ancienne. */
+  sessions: BotSession[];
   automations: BotAutomation[];
   channels: BotChannel[];
   passes: BotPass[];
@@ -246,6 +273,8 @@ export type BotRequest =
   | { action: "goal"; bot: string; id?: string; definition: GoalDefinition }
   /** `accept` : active un objectif proposé, ou confirme un objectif annoncé fini. `decline` : écarte l'un, relance l'autre. */
   | { action: "goal-status"; bot: string; id: string; do: "accept" | "decline" | "pause" | "resume" | "drop" }
+  /** Arrête le travail d'une session lancée par le bot, qui l'apprend. La conversation reste. */
+  | { action: "session-stop"; bot: string; id: string }
   | { action: "automation"; bot: string; draft: AutomationDraft }
   | { action: "automation-do"; bot: string; id: string; do: "run" | "enable" | "disable" | "remove" }
   /** Rend un nouveau secret, montré une seule fois. L'ancien cesse de marcher. */
@@ -280,6 +309,7 @@ interface BotReplies {
   undo: { pass: BotPass };
   goal: { goal: BotGoal };
   "goal-status": { goal: BotGoal };
+  "session-stop": { session: BotSession };
   /** `secret` : à la création d'un hook seulement, montré une seule fois. */
   automation: { automation: BotAutomation; secret?: string };
   "automation-do": { automation?: BotAutomation };

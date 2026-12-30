@@ -7,7 +7,7 @@ import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { Engines } from "../gui/server/launch.ts";
-import { conversations, folderSessions, readHome, readJournal, rememberFolder } from "../gui/server/home.ts";
+import { conversations, folderSessions, readHome, readJournal, rememberFolder, resumePoint } from "../gui/server/home.ts";
 import { parseHome } from "../gui/src/protocol/launcher.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
@@ -273,6 +273,49 @@ test("une session ouverte reste listée au-delà des trente dernières", { timeo
   const listed = async (open?: ReadonlySet<string>) => (await readHome(settings, environment, undefined, open)).sessions.map(row => row.id);
   assert.deepEqual(await listed(), ids.slice(2).reverse());
   assert.deepEqual(await listed(new Set([ids[0]!])), [...ids.slice(2).reverse(), ids[0]], "sinon rien, ni ici ni dans le terminal, ne permettrait de la fermer");
+});
+
+test("un bot reprend une session à sa dernière suite enregistrée", { timeout: 60_000 }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-suite-"))), project = join(root, "projet");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(project);
+  const environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  const session = async (resumedFrom?: string, message?: string) => {
+    const log = new SessionLog({ cwd: project, mode: "chat", model: "openai/gpt-essai", environment, resumedFrom }), { sessionId } = log.identity;
+    let emit: (event: unknown) => void = () => {};
+    log.onAgent({ subscribe(next: (event: unknown) => void) { emit = next; return () => {}; } } as never, "main");
+    if (message) emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: message }] } });
+    log.finish("finished");
+    await new Promise(done => setTimeout(done, 5));
+    return sessionId;
+  };
+  const first = await session(undefined, "Corrige le test"), other = await session(undefined, "Autre sujet");
+  const empty = new Set<string>(), opened = new Set<string>();
+  const point = async (id: string) => { const found = await resumePoint(project, id, { saved: directory => !empty.has(basename(directory)), open: item => opened.has(item) }, environment); return found && [found.id, found.kept]; };
+  assert.deepEqual(await point(first), [first, "all"]);
+  const second = await session(first, "Et le port ?"), third = await session(second, "Et le nom ?");
+  // Rouverte puis refermée sans un mot : la conversation est restée à la précédente.
+  empty.add(await session(third));
+  for (const [id, expected] of [[first, [third, "all"]], [third, [third, "all"]], [other, [other, "all"]]] as const) assert.deepEqual(await point(id), expected);
+  // Une reprise coupée avant d'enregistrer laisse la place à celle d'avant, qui n'a pas ce qu'elle avait reçu.
+  empty.add(third);
+  assert.deepEqual([await point(first), await point(third)], [[second, "all"], [second, "before"]]);
+  // La personne a continué de son côté depuis la même origine : c'est là que la conversation est allée.
+  const cut = await session(second, "Message perdu"), hers = await session(second, "Message de la personne");
+  empty.add(cut);
+  assert.deepEqual(await point(cut), [hers, "before"]);
+  // Rien d'enregistré nulle part : il n'y a rien à reprendre, sauf un moteur qui la sert encore.
+  const lone = await session(undefined, "Mission jamais commencée");
+  empty.add(lone);
+  assert.equal(await point(lone), undefined);
+  opened.add(lone).add(cut);
+  assert.deepEqual([await point(lone), await point(cut)], [[lone, "nothing"], [cut, "before"]]);
+  assert.deepEqual(await point(crypto.randomUUID()).then(found => found?.[1]), "all", "une session inconnue n'est pas une conversation vide");
+  // La page relie ainsi toute la conversation à ce qui l'a commencée, sans suivre d'identifiant malformé.
+  rememberFolder(join(root, "reglages"), project);
+  const row = (await readHome(join(root, "reglages"), environment)).sessions.find(item => item.id === hers)!;
+  assert.deepEqual(row.lineage, [second, first]);
+  assert.deepEqual(parseHome({ folders: [], sessions: [{ ...row, lineage: [first, "../x"] }] })?.sessions[0]?.lineage, [first]);
 });
 
 test("le lanceur indique de quelle session vient une session reprise", { timeout: 60_000 }, async t => {

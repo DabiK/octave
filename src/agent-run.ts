@@ -5,6 +5,8 @@ import { failureMessage, providerFailure } from "./model-retry.ts";
 import type { ProviderFailure } from "./model-retry.ts";
 
 export class AgentRunError extends Error {}
+/** Issue d'un tour que quelqu'un a arrêté. */
+export const TURN_INTERRUPTED = "Turn interrupted.";
 /** Échec d'un appel au modèle, nommé par sa catégorie : le message du fournisseur n'y figure jamais. */
 export class ProviderFailureError extends AgentRunError {
   readonly failure: ProviderFailure;

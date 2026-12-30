@@ -4,7 +4,7 @@ import { BOT_VIEWS } from "../../app/route.ts";
 import type { BotPanel as Panel, BotView } from "../../app/route.ts";
 import { BotMark } from "../../components/bots/BotMark.tsx";
 import { Pending } from "../../components/bots/parts.tsx";
-import { Bell, Clock, Expand, Flag, Gear, Memory as Dots, Moon, PanelRight, Restore } from "../../components/content/icons.tsx";
+import { Bell, Branch, Clock, Expand, Flag, Gear, Memory as Dots, Moon, PanelRight, Restore } from "../../components/content/icons.tsx";
 import { Boundary } from "../../components/layout/Boundary.tsx";
 import { useNow, useStore } from "../../hooks/index.ts";
 import { plural } from "../../lib/format.ts";
@@ -22,17 +22,18 @@ import type { DecisionKind } from "./Decisions.tsx";
 import { Goals } from "./Goals.tsx";
 import { Memory } from "./Memory.tsx";
 import { Passes } from "./Passes.tsx";
+import { Sessions } from "./Sessions.tsx";
 import type { Desk } from "./desk.ts";
 
 const TABS: Record<BotView, [label: string, icon: () => ComponentChildren]> = {
-  memory: ["Memory", Dots], passes: ["Consolidation", Moon], goals: ["Goals", Flag], automations: ["Automations", Clock], activity: ["Activity", Bell], settings: ["Settings", Gear] };
+  memory: ["Memory", Dots], passes: ["Consolidation", Moon], goals: ["Goals", Flag], sessions: ["Sessions", Branch], automations: ["Automations", Clock], activity: ["Activity", Bell], settings: ["Settings", Gear] };
 
 /**
  * Tout ce qu'un bot garde et fait, à droite de sa conversation. Il vit au-dessus du moteur : relancer le bot ne le ferme pas.
  */
-export function BotPanel({ bots, summary, panel, launcher, store, client, defaults, onGo, onTalk, onClose, onRemoved }: {
+export function BotPanel({ bots, summary, panel, launcher, store, client, defaults, onGo, onSession, onTalk, onClose, onRemoved }: {
   bots: BotsStore; summary: BotSummary; panel: Panel; launcher: Launcher; store: Store; client: EngineClient; defaults?: { model: string; effort: string };
-  onGo(panel: Panel, replace?: boolean): void; onTalk(): void; onClose(): void; onRemoved(): void;
+  onGo(panel: Panel, replace?: boolean): void; /** Montre une session lancée par le bot. */ onSession(id: string): Promise<void>; onTalk(): void; onClose(): void; onRemoved(): void;
 }) {
   // La liste des modèles vient du moteur de la page ; elle arrive après la connexion.
   useStore(store.page);
@@ -48,7 +49,7 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
   useLayoutEffect(() => { body.current?.scrollTo({ top: 0 }); }, [summary.id, view, panel.subject]);
   const counts = (id: BotView) => id === "memory" || id === "goals" || id === "activity" ? bot ? decisionsOf(bot).filter(item => item.tab === id satisfies DecisionKind).length : 0 : 0;
   const resize = expanded ? "Restore panel" : "Expand panel";
-  const desk = bot && ({ bots, bot, panel, now, zone: bot.settings.timezone, launcher, store, client, go: onGo, talk: onTalk } satisfies Desk);
+  const desk = bot && ({ bots, bot, panel, now, zone: bot.settings.timezone, launcher, store, client, go: onGo, talk: onTalk, openSession: onSession } satisfies Desk);
   return (
     <aside class={`session-panel bot-panel${expanded ? " expanded" : ""}`} aria-label="Bot panel" onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -87,7 +88,7 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
         <Boundary name={TABS[view][0]} key={`${summary.id}/${view}`}>
           {!desk ? <Pending error={bots.state.failures[summary.id]} onRetry={() => void bots.refresh(summary.id)} />
             : view === "memory" ? <Memory desk={desk} /> : view === "passes" ? <Passes desk={desk} /> : view === "goals" ? <Goals desk={desk} />
-            : view === "automations" ? <Automations desk={desk} /> : view === "activity" ? <Activity desk={desk} /> : <BotSettings desk={desk} defaults={defaults} onRemoved={onRemoved} />}
+            : view === "sessions" ? <Sessions desk={desk} /> : view === "automations" ? <Automations desk={desk} /> : view === "activity" ? <Activity desk={desk} /> : <BotSettings desk={desk} defaults={defaults} onRemoved={onRemoved} />}
         </Boundary>
       </div>
     </aside>

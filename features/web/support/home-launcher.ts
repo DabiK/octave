@@ -160,6 +160,11 @@ export class HomeLauncher implements Supervisor {
     throw new Error(`Aucun moteur du lanceur ne sert la session « ${title} ».`);
   }
 
+  /** Identifiant de la session titrée `title`, ouverte ou passée. */
+  sessionNamed(title: string): string | undefined {
+    return [...this.served.values()].find(item => item.session.title === title)?.session.id ?? this.byMessage.get(title);
+  }
+
   /** Expose a live journal to the real home reader instead of using a fixed launcher row. */
   track(engine: FakeEngine): void {
     const { identity, directory } = engine.log;

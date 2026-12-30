@@ -20,6 +20,7 @@ export class RealBots {
     this.service = new Bots({
       settings: launcher.settings, tickMs: 50, retryMs: [1500, 1500], ask: async () => ({ text: '{"summary":"","operations":[]}' }),
       fetch: async () => { throw new Error("Aucun envoi réel dans un scénario."); },
+      session: async () => { throw new Error("Aucune session lancée par un bot dans ces scénarios."); },
       launch: async (folder, flags, ended) => {
         if (this.refusal) throw new Error(this.refusal);
         const directory = flags[flags.indexOf("--bot") + 1]!, model = flags[flags.indexOf("--model") + 1]!;

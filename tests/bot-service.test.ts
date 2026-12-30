@@ -34,7 +34,7 @@ async function setup(t: TestContext, options: Partial<BotsOptions> = {}) {
     return { id: `m${engines.length}`, stop: async () => { await row.end(true); } };
   };
   const open = async () => {
-    const bots = new Bots({ settings, launch, now: () => clock.now, tickMs: 10, retryMs: [0, 0], watchMs: 200, ask: async () => ({ text: '{"summary":"","operations":[]}' }),
+    const bots = new Bots({ settings, launch, session: async () => { throw new Error("Aucune session dans cet essai."); }, now: () => clock.now, tickMs: 10, retryMs: [0, 0], watchMs: 200, ask: async () => ({ text: '{"summary":"","operations":[]}' }),
       fetch: (async (url: string, init: { body: string }) => { sent.push({ url, body: JSON.parse(init.body) }); return new Response("ok"); }) as unknown as typeof fetch, ...options });
     await bots.start();
     opened.push(bots);
@@ -293,6 +293,19 @@ test("un moteur qui n'a pas fini de sauvegarder ne fait pas perdre la conversati
   await until(() => engines.length === 2, "second essai");
   assert.deepEqual(engines[1]!.flags.slice(-2), ["--resume", store.meta("session")]);
   assert.deepEqual((await again.ask({ action: "notifications", bot: id })).items, []);
+});
+
+test("couper ou rendre les sessions relance le bot, changer leur nombre non", limit, async t => {
+  const { engines, ask, create } = await setup(t), { id } = await create();
+  await ask({ action: "update", bot: id, change: { sessions: 5 } });
+  await pause(50);
+  assert.equal(engines.length, 1);
+  // Sa consigne et ses fonctions Python sont lues au départ du moteur : sans relance, il croirait encore pouvoir en ouvrir.
+  await ask({ action: "update", bot: id, change: { sessions: 0 } });
+  await until(() => engines.length === 2, "relance sans sessions");
+  assert.ok(engines[1]!.flags.includes("--resume"));
+  await ask({ action: "update", bot: id, change: { sessions: 2 } });
+  await until(() => engines.length === 3, "relance avec sessions");
 });
 
 test("changer de dossier ouvre une autre conversation, changer de modèle attend la fin du tour", limit, async t => {

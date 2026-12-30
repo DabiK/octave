@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Terminal } from "@earendil-works/pi-tui";
 import type { Readable, Writable } from "node:stream";
 import { parseAnswer } from "../user-channel.ts";
-import { renderChatAnswer } from "../chat.ts";
+import { renderChatAnswer } from "../chat-answer.ts";
 import { CHAT_COMMANDS, SESSION_COMMANDS, chatHelp } from "../chat-commands.ts";
 import { browseSessions, folderFrom } from "../chat-sessions.ts";
 import { ChatTheme } from "../chat-theme.ts";

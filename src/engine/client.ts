@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { terminalText } from "../chat-cells.ts";
 import { parseAnswer, renderUserEvent } from "../user-channel.ts";
-import { renderChatAnswer } from "../chat.ts";
+import { renderChatAnswer } from "../chat-answer.ts";
 import { openEngineConnection } from "./connection.ts";
 import type { EngineInfo } from "./discovery.ts";
 import type { EngineActivity, EngineCommand, EngineMessage } from "./protocol.ts";

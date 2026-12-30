@@ -168,6 +168,11 @@ export function App(props: Props) {
   // Une réponse tardive agit sur l'adresse du moment, pas sur celle du geste.
   const latest = useRef({ route, bot });
   latest.current = { route, bot };
+  /** Session lancée par un bot, ou sa suite si la personne l'a reprise. Vivante, elle s'ouvre dans la page. Fermée, elle se relit. */
+  const openStarted = async (id: string) => {
+    const last = home?.sessions.find(row => row.lineage?.includes(id))?.id ?? id;
+    try { await launcher!.open({ live: last }); } catch { openThread(undefined, last); }
+  };
   const openPanel = (next: Panel | undefined, replace = false) => {
     const { route, bot } = latest.current;
     if (!bot) return;
@@ -221,7 +226,7 @@ export function App(props: Props) {
       </WakeNames.Provider>
       {/* Au-dessus du moteur affiché : un bot qui redémarre garde son panneau ouvert. */}
       {bot && panel && launcher && !onboarding && <Boundary name="Bot panel" key={bot.id}>
-        <BotPanel bots={bots} summary={bot} panel={panel} launcher={launcher} store={store} client={client} defaults={home?.defaults} onGo={openPanel}
+        <BotPanel bots={bots} summary={bot} panel={panel} launcher={launcher} store={store} client={client} defaults={home?.defaults} onGo={openPanel} onSession={openStarted}
           onTalk={() => { if (innerWidth < 1080) openPanel(undefined); requestAnimationFrame(() => document.getElementById("message")?.focus()); }}
           onClose={() => openPanel(undefined)} onRemoved={() => leave(bot.id)} />
       </Boundary>}

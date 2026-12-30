@@ -11,7 +11,7 @@ import { parseWorkflows } from "./workflows.ts";
 import type { Workflows } from "./workflows.ts";
 
 /** `resumedFrom` : la session reprise par celle-ci, dont elle continue la conversation. */
-export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string; lastActivityAt?: string }
+export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string; /** Sessions dont celle-ci continue la conversation. */ lineage?: string[]; lastActivityAt?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 /** `defaults` : modèle et effort d'une nouvelle session lancée sans choix, tels que le lanceur les calcule. */
 export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; archived?: RecentSession[]; trashed?: RecentSession[]; currentCollection?: Exclude<SessionCollection, "sessions">; currentName?: string; /** Page ouverte sans projet : il reste à choisir un dossier. */ choosing?: true; current?: string; currentSession?: string; live: string[]; /** Sessions ouvertes dont un tour est en cours. */ running?: string[]; /** Marque de cette lecture, à comparer à `Launcher.changes`. */ changes?: string; defaults?: { model: string; effort: string } }
@@ -26,9 +26,9 @@ export function parseHome(value: unknown): Home | undefined {
   if (!fields(value) || !Array.isArray(value.folders) || !Array.isArray(value.sessions)) return;
   const sessions = (items: unknown[]): RecentSession[] => items.filter((item): item is RecentSession => fields(item) && text(item.id) && text(item.folder)
     && text(item.startedAt) && text(item.status) && text(item.model) && (item.title === undefined || text(item.title)))
-    .map(({ id, folder, startedAt, status, model, title, name, resumedFrom, lastActivityAt }) => ({ id, folder, startedAt, status, model,
+    .map(({ id, folder, startedAt, status, model, title, name, resumedFrom, lineage, lastActivityAt }) => ({ id, folder, startedAt, status, model,
       ...(text(lastActivityAt) && lastActivityAt ? { lastActivityAt } : {}),
-      ...(title ? { title } : {}), ...(text(name) && name ? { name } : {}), ...(sessionId(resumedFrom) ? { resumedFrom } : {}) }));
+      ...(title ? { title } : {}), ...(text(name) && name ? { name } : {}), ...(sessionId(resumedFrom) ? { resumedFrom } : {}), ...(Array.isArray(lineage) ? { lineage: lineage.filter(sessionId) } : {}) }));
   return {
     folders: value.folders.filter((item): item is RecentFolder => fields(item) && text(item.path) && text(item.openedAt) && count(item.sessions) && count(item.active)
       && (item.lastAt === undefined || text(item.lastAt))).map(({ path, openedAt, sessions, lastAt, active }) => ({ path, openedAt, sessions, active, ...(lastAt ? { lastAt } : {}) })),

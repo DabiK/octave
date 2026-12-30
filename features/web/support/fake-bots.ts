@@ -3,7 +3,7 @@
 import { After } from "@cucumber/cucumber";
 import { Cron } from "croner";
 import type { Route } from "playwright";
-import type { BotAnswer, BotAutomation, BotCall, BotFact, BotGoal, BotNotification, BotPass, BotState, BotSummary, CallOf, FreshNotification, PassOperation } from "../../../gui/src/protocol/bots.ts";
+import type { BotAnswer, BotAutomation, BotCall, BotFact, BotGoal, BotNotification, BotPass, BotSession, BotState, BotSummary, CallOf, FreshNotification, PassOperation } from "../../../gui/src/protocol/bots.ts";
 import { BOT_NOW, BOT_ZONE, defaults, emptyBot, seasonedBot } from "./bot-seed.ts";
 import type { Seed } from "./bot-seed.ts";
 import { homeLauncher, settledTurn } from "./home-launcher.ts";
@@ -112,6 +112,19 @@ export class FakeBots {
     for (const text of texts) this.fact(kept, { text, subject: "projet", kind: "fact", trust: "agent", source: { label: "Conversation", at: BOT_NOW } });
     this.touch();
   }
+  /** Le bot a lancé une session, du même titre que celle du lanceur quand il y en a une. */
+  launched(name: string, title: string, change: Partial<BotSession> & Pick<BotSession, "status">): void {
+    const { bot } = this.named(name), sessionId = homeLauncher(this.world).sessionNamed(title);
+    bot.sessions.unshift({ id: `s_${++this.made}`, title, folder: "/projets/boutique", createdAt: BOT_NOW, changedAt: BOT_NOW, ...(sessionId ? { sessionId } : {}), ...change });
+    if (sessionId) bot.started.push(sessionId);
+    this.touch();
+  }
+  sessionFinished(name: string, title: string, reply: string): void {
+    const session = this.named(name).bot.sessions.find(item => item.title === title)!;
+    Object.assign(session, { status: "done", reply } satisfies Partial<BotSession>);
+    delete session.question;
+    this.touch();
+  }
   /** Le bot a lu un message extérieur, puis propose cet objectif et crée cette automatisation. */
   readOutside(name: string, goal: string, automation: string): void {
     const { bot } = this.named(name);
@@ -183,8 +196,8 @@ export class FakeBots {
   private list(): BotSummary[] {
     return [...this.bots.values()].map(kept => {
       this.count(kept);
-      const { id, name, state, problem, unreadable, model, sessionId, unread, waiting, nextAt } = kept.bot;
-      return { id, name, state, model, unread, waiting, ...(problem ? { problem } : {}), ...(unreadable ? { unreadable } : {}), ...(sessionId ? { sessionId } : {}), ...(nextAt ? { nextAt } : {}) };
+      const { id, name, state, problem, unreadable, model, sessionId, unread, waiting, started, nextAt } = kept.bot;
+      return { id, name, state, model, unread, waiting, started, ...(problem ? { problem } : {}), ...(unreadable ? { unreadable } : {}), ...(sessionId ? { sessionId } : {}), ...(nextAt ? { nextAt } : {}) };
     });
   }
   private detail(kept: Kept) { this.count(kept); return { bot: kept.bot }; }
@@ -310,6 +323,12 @@ export class FakeBots {
           : body.do === "pause" ? "paused" : body.do === "drop" ? "dropped" : "active";
         goal.stalled = 0;
         return { goal } satisfies BotAnswer<"goal-status">;
+      }
+      case "session-stop": {
+        const session = bot.sessions.find(item => item.id === body.id) ?? refuse("This session does not exist.");
+        Object.assign(session, { status: "stopped", problem: "You stopped it." } satisfies Partial<BotSession>);
+        delete session.question;
+        return { session } satisfies BotAnswer<"session-stop">;
       }
       case "automation": {
         const { draft } = body, old = draft.id ? bot.automations.find(item => item.id === draft.id) : undefined, id = old?.id ?? `a_${(++this.made).toString(16).padStart(10, "0")}`;

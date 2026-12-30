@@ -14,6 +14,8 @@ export interface Desk {
   /** Moteur de la page, pour la liste des modèles seulement. */
   store: Store; client: EngineClient;
   go(panel: BotPanel, replace?: boolean): void;
+  /** Montre une session lancée par le bot, vivante ou passée. */
+  openSession(id: string): Promise<void>;
   /** Revient à la conversation. */
   talk(): void;
 }
