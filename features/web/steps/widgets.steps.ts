@@ -58,9 +58,7 @@ Then("le widget {texte} occupe tout l'écran", async function (this: OctaveWorld
 });
 
 When("je quitte le plein écran du widget {texte}", async function (this: OctaveWorld, title: string) {
-  const widget = view(this, title);
-  await widget.restore.click();
-  await expect(widget.expand).toBeVisible();
+  await view(this, title).leaveFullscreen();
 });
 
 Then("le widget {texte} contient la saisie {texte}", async function (this: OctaveWorld, title: string, text: string) {
