@@ -282,7 +282,9 @@ test("un dépassement, une panne, une coupure et un arrêt restent des erreurs d
   const generationStopped = new Promise<void>(resolve => { closed = resolve; });
   const stop = new AbortController();
   server.chat = response => { response.once("close", closed); response.writeHead(200).write(`${JSON.stringify({ message: { role: "assistant", content: "je continue" } })}\n`); setTimeout(() => stop.abort(), 20); };
-  assert.equal((await run(access, selector, say("arrêt"), { signal: stop.signal })).message.stopReason, "aborted");
+  const { message: stopped } = await run(access, selector, say("arrêt"), { signal: stop.signal });
+  assert.equal(stopped.stopReason, "aborted");
+  assert.doesNotMatch(stopped.errorMessage!, /connection lost/, "un arrêt demandé n'est pas une panne");
   await generationStopped;
 });
 
