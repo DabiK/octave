@@ -509,6 +509,31 @@ test("un envoi attend l'accord, part une seule fois, et un refus ne part jamais"
   assert.equal(engines.length, 1);
 });
 
+test("un envoi que l'arrêt du service coupe avant son départ repart au démarrage suivant", limit, async t => {
+  const { Unsent } = await import("../src/connectors/request.ts"), { Outbox } = await import("../src/bot/outbox.ts");
+  const calls: string[] = [], stopping = [() => new Unsent("ABORTED"), () => new DOMException("Arrêté.", "AbortError")];
+  const request = (_url: string, { signal, body }: { signal: AbortSignal; body: string }) => {
+    calls.push((JSON.parse(body) as { text: string }).text);
+    const failure = stopping[calls.length - 1];
+    return failure ? new Promise((_done, fail) => signal.addEventListener("abort", () => fail(failure()))) : Promise.resolve(new Response("ok"));
+  };
+  const { ask, create, close, open } = await setup(t, { fetch: request as unknown as typeof fetch }), { id, store } = await create({ outbox: "allow" });
+  await ask({ action: "channel", bot: id, name: "Équipe", url: "https://exemple.test/a", enabled: true });
+  const outbox = new Outbox(store), first = outbox.send("Pas parti", "Équipe").id;
+  await until(() => calls.length === 1, "premier envoi");
+  await close();
+  assert.equal(outbox.row(first).status, "waiting");
+  const again = await open();
+  await until(() => calls.length === 2, "envoi repris");
+  await again.close();
+  // Celui-ci était parti : il ne repart pas.
+  assert.equal(outbox.row(first).status, "unknown");
+  await open();
+  const second = outbox.send("Suivant", "Équipe").id;
+  await until(() => outbox.row(second).status === "sent", "suivant");
+  assert.deepEqual(calls, ["Pas parti", "Pas parti", "Suivant"]);
+});
+
 test("un envoi coupé reste inconnu, un envoi refusé par la destination échoue, une redirection n'est pas suivie", limit, async t => {
   const answers = [() => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "EHOSTUNREACH", syscall: "read" } }); }, () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED", syscall: "connect" } }); },
     () => new Response(null, { status: 302, headers: { Location: "https://ailleurs.test" } }), () => new Response("non", { status: 404 })];

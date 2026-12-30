@@ -224,7 +224,7 @@ m = await outbox.send("Version 2 publiée", to="Équipe")
 
 Sans destination, le message arrive dans les notifications d'Octave. Avec un canal, Octave envoie un `POST` JSON à l'adresse réglée. Le texte y est deux fois, sous `text` et `content`, les noms attendus par les webhooks courants. `id` et `bot` l'accompagnent. Le bot connaît le nom du canal, pas son adresse.
 
-Par défaut, **chaque envoi vers l'extérieur attend un accord**. Un réglage permet de les laisser partir seuls. Un envoi coupé en route devient `unknown` : Octave ne sait pas s'il est arrivé et ne le renvoie pas. Le bot apprend le sort de ses messages au tour suivant.
+Par défaut, **chaque envoi vers l'extérieur attend un accord**. Un réglage permet de les laisser partir seuls. Un envoi coupé en route devient `unknown` : Octave ne sait pas s'il est arrivé et ne le renvoie pas. Un envoi que l'arrêt d'Octave coupe avant son départ repart au démarrage suivant. Le bot apprend le sort de ses messages au tour suivant.
 
 ## Objectifs
 

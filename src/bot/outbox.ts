@@ -143,7 +143,7 @@ export class Outbox {
       });
       if (!next) return;
       if (!next.url) continue;
-      let status: OutboundStatus = "sent", error: string | undefined;
+      let status: OutboundStatus = "sent", error: string | undefined, held = false;
       try {
         // `text` et `content` : les noms attendus par les webhooks courants. Une redirection n'est pas suivie : l'adresse est celle que la personne a choisie.
         const response = await request(next.url, { method: "POST", redirect: "manual", signal: AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(signal ? [signal] : [])]),
@@ -152,11 +152,13 @@ export class Outbox {
         if (!response.ok) [status, error] = ["failed", `The destination answered HTTP ${response.status}.`];
       } catch (failure) {
         const code = unreached(failure);
+        // Octave s'arrête, et rien n'était parti : il attend le prochain démarrage.
+        held = code !== undefined && !!signal?.aborted;
         // Sinon, la destination a pu recevoir le message.
         [status, error] = code ? ["failed", `Could not reach the destination (${code}).`]
           : ["unknown", "The connection was cut. Check the destination before sending it again."];
       }
-      this.late.set(next.id, () => this.finish(next.id, status, error));
+      this.late.set(next.id, () => { if (held) this.hold(next.id, 0); else this.finish(next.id, status, error); });
       this.settle();
     }
   }
