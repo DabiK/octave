@@ -136,7 +136,7 @@ export function reopenEnvironment(environment: NodeJS.ProcessEnv): Record<string
 }
 
 /** Vrai si cette session a une sauvegarde, ou au moins un message accepté avant sa première. */
-function resumable(directory: string): boolean {
+export function resumable(directory: string): boolean {
   try { return existsSync(join(directory, "resume", "current.json")) || latestReceipt(directory) !== undefined; }
   catch { return true; /* Reçu illisible : la reprise dira elle-même ce qui manque. */ }
 }

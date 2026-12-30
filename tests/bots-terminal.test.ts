@@ -109,6 +109,14 @@ test("un bot se crée, s'ouvre, s'arrête et se supprime au terminal, et l'app v
   assert.match((await octave()).text, /Mon bot +stopped/);
   assert.equal((await octave("start", bot!.id)).code, 0);
   assert.equal((await fromApp({ action: "list" })).bots[0]!.state, "idle");
+  // Relancé encore sans que personne lui ait parlé, il a toujours sa conversation.
+  await octave("stop", "Mon bot"); await octave("start", "Mon bot");
+  assert.equal((await fromApp({ action: "get", bot: bot!.id })).bot.unread, 0, "aucune conversation perdue à signaler");
+  client.press();
+  const back = commands(place, { chat: client.chat })("open", "Mon bot");
+  await client.see(/variable posée/);
+  client.type("/exit");
+  assert.equal((await back).code, 0);
 
   const kept = await octave("remove", "Mon bot");
   assert.deepEqual([kept.code, kept.text], [1, "Nothing was deleted."], "sans réponse, rien n'est supprimé");
