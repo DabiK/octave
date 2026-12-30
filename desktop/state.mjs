@@ -26,12 +26,13 @@ export function dependenciesReady(desktop) {
     && electronBinary(desktop) !== undefined;
 }
 
-/** L'app « Octave » empaquetée pour cette machine, sous macOS seulement : à jour, périmée ou absente. */
+/** L'app « Octave » empaquetée pour cette machine, sous macOS ou Windows : à jour, périmée ou absente. */
 export function packagedApp(desktop, platform = process.platform, arch = process.arch) {
-  if (platform !== "darwin") return { state: "unsupported" };
-  const out = join(desktop, "out", `Octave-darwin-${arch}`), binary = join(out, "Octave.app", "Contents", "MacOS", "Octave");
+  if (platform !== "darwin" && platform !== "win32") return { state: "unsupported" };
+  const out = join(desktop, "out", `Octave-${platform}-${arch}`);
+  const binary = platform === "win32" ? join(out, "Octave.exe") : join(out, "Octave.app", "Contents", "MacOS", "Octave");
   if (!existsSync(binary)) return { state: "absent" };
-  const copied = join(out, "Octave.app", "Contents", "Resources", "app");
+  const copied = platform === "win32" ? join(out, "resources/app") : join(out, "Octave.app", "Contents", "Resources", "app");
   const pinned = json(join(desktop, "package.json"))?.devDependencies?.electron;
   const same = APP_FILES.every(file => existsSync(join(copied, file)) && existsSync(join(desktop, file))
       && readFileSync(join(copied, file)).equals(readFileSync(join(desktop, file))))

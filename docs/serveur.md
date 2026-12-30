@@ -2,6 +2,8 @@
 
 Octave peut travailler sur un serveur Linux depuis la même app que vos sessions locales. Le moteur, Python et les outils tournent **sur la machine indiquée sous le chat**. Le Mac ne fait pas tourner le travail à distance : vous pouvez le déconnecter et retrouver le tour en cours ou son résultat. Une action qui attend votre réponse reste en attente.
 
+Sur **Windows natif**, utilisez le client OpenSSH de Windows. L’app peut piloter une session sur un serveur Linux sans la déplacer. Les transferts de projets et de sessions nécessitent pour l’instant un client macOS ou Linux : les protections des fichiers et la réconciliation reposent sur les règles POSIX. Octave refuse le déplacement côté Windows avant de fermer la session.
+
 ## Depuis l’app
 
 1. Dans **Settings → Servers**, indiquez un alias SSH ou `utilisateur@adresse`, puis **Check server**. Le contrôle ne lance pas d’installation. Il faut un accès SSH déjà utilisable sans question : identité du serveur connue, clé disponible, agent de clés déverrouillé si nécessaire. Préférez un compte dédié non root. N’entrez pas de clé SSH dans Octave.

@@ -62,6 +62,7 @@ export interface ServerState {
   aliases: string[];
   /** Le service sait ouvrir un terminal sur cet ordinateur. */
   terminal: boolean;
+  moveBlocked?: string;
   /** Déplacement en cours, ou fini et pas encore lu. */
   move?: MoveView;
 }

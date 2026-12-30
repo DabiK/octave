@@ -1,5 +1,7 @@
+import { ensurePrivateDirectory, privateEntry } from "./private-entry.ts";
+import { windowsStart } from "./windows-private.ts";
 import { publicValue } from "./public-value.ts";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createReadStream } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -64,6 +66,10 @@ const UTC = { LC_ALL: "C", TZ: "UTC0" };
 /** Départ de ce moteur, noté deux fois. `ps` suit la langue et le fuseau de l'appelant : seule la date UTC se compare d'un moteur à l'autre.
  * La date locale reste écrite pour les versions antérieures, qui ne lisent qu'elle. */
 export function ownStart() {
+  if (process.platform === "win32") {
+    const start = windowsStart(process.pid);
+    return { processStarted: start, processStartedUtc: start };
+  }
   return { processStarted: processStarted(process.pid), processStartedUtc: processStarted(process.pid, UTC) };
 }
 /** Le processus qui a noté ce départ vit-il encore sous ce PID ? `null` si rien ne le prouve ni ne l'exclut. */
@@ -71,17 +77,15 @@ export function sameProcess(pid: number, local: string | null, utc?: string | nu
   try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; }
   const recorded = utc ?? local;
   if (!recorded) return null;
+  if (process.platform === "win32") {
+    const start = windowsStart(pid);
+    return start === null ? null : start === recorded;
+  }
   const start = processStarted(pid, utc ? UTC : {});
   if (!start) return null;
   // Sans date UTC, comparer jour, heure et année : `ps` les écrit dans cet ordre en toute langue, seul le mois change.
   const digits = (date: string) => (date.match(/\d+/g) ?? []).slice(-5).map(Number).join(" ");
   return start === recorded || !utc && digits(start) === digits(recorded);
-}
-function privateDirectory(path: string): void {
-  mkdirSync(path, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(path);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || process.getuid && stat.uid !== process.getuid()
-    || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new Error("The log directory must be private (0700), owned by the user and free of symbolic links.");
 }
 function publicText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -153,10 +157,11 @@ export class SessionLog {
     this.addSecrets([...environmentSecrets(environment), ...(options.secrets ?? [])]);
     this.onFailure = options.onFailure;
     const root = resolve(options.root ?? sessionLogRoot(cwd, environment));
-    privateDirectory(root);
+    ensurePrivateDirectory(root);
     const sessionId = randomUUID();
     this.directory = join(root, sessionId);
     mkdirSync(this.directory, { mode: 0o700 });
+    if (process.platform === "win32") privateEntry(this.directory, true);
     this.path = join(this.directory, "events.jsonl");
     this.identity = { schemaVersion: 1, sessionId, pid: process.pid, ...ownStart(), cwd: this.clean(cwd),
       startedAt: new Date().toISOString(), mode: options.mode, model: this.clean(options.model), subagents: subagentPolicy(options.subagents),
@@ -547,6 +552,13 @@ function addUsage(worker: Record<string, unknown>, value: unknown, responses = 1
 /** Streams the journal; keeps only the requested tail while projecting all worker states. */
 export async function inspectSession(root: string, id: string, options: { worker?: string; tail?: number; now?: number; protectLiveProcess?: boolean } = {}): Promise<SessionInspection> {
   const directory = directoryFor(root, id);
+  if (process.platform === "win32") {
+    privateEntry(root, true);
+    privateEntry(directory, true);
+    privateEntry(join(directory, "session.json"), false);
+    privateEntry(join(directory, "events.jsonl"), false);
+    privateEntry(join(directory, "presence.json"), false, true);
+  }
   const identity: SessionIdentity = JSON.parse(readFileSync(join(directory, "session.json"), "utf8"));
   if (identity.schemaVersion !== 1 || identity.sessionId !== id) throw new Error("Invalid session identity.");
   const tail = options.tail ?? 30;

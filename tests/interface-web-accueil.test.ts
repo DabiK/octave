@@ -444,7 +444,7 @@ test("la fenêtre de choix de dossier rend un vrai dossier, ou rien quand on l'a
   assert.deepEqual(folderDialogs("linux", start).map(dialog => dialog.args.at(-1)), [`--filename=${start}/`, start]);
   await assert.rejects(createFolderPicker({ platform: "linux", environment: display, run: async () => ({ code: null, stdout: "", stderr: "", missing: true }) }).pick(), /No folder picker found/);
   await assert.rejects(createFolderPicker({ platform: "linux", environment: {}, run: async () => assert.fail("aucune fenêtre sans affichage") }).pick(), /requires a graphical display/);
-  await assert.rejects(createFolderPicker({ platform: "win32", run: async () => assert.fail("aucune fenêtre") }).pick(), /no folder picker/);
+  await assert.rejects(createFolderPicker({ platform: "freebsd", run: async () => assert.fail("aucune fenêtre") }).pick(), /no folder picker/);
 
   // Le script AppleScript se compile, sans ouvrir de fenêtre.
   if (process.platform === "darwin") {

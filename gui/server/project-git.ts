@@ -1,3 +1,4 @@
+import { gitExecutable } from "../../src/infra/platform.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -5,8 +6,8 @@ const run = promisify(execFile);
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   try {
-    const { stdout } = await run("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
-      cwd, timeout: 5_000, maxBuffer: 1024 * 1024,
+    const { stdout } = await run(gitExecutable(), ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
+      cwd, windowsHide: true, timeout: 5_000, maxBuffer: 1024 * 1024,
       env: {
         PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1",
@@ -42,7 +43,7 @@ export async function projectChanges(root: string) {
   // Le format porcelain v1 donne les chemins depuis la racine Git, même pour un sous-dossier.
   const prefix = await git(root, "rev-parse", "--show-prefix").catch(() => undefined);
   if (prefix === undefined) return { changes, git: false };
-  const base = prefix.replace(/\n$/, "");
+  const base = prefix.replace(/\r?\n$/, "");
   const output = await inspect(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
     "--ignore-submodules=all", "--", ".", ":(exclude,glob)**/.harness-state/**");
   for (const entry of output.split("\0")) {

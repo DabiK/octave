@@ -1,6 +1,8 @@
-import { sandboxProfile, type SandboxProfile } from "./child-sandbox.ts";
+import { parseEnv } from "node:util";
+import { requireSupportedSandbox, sandboxAtStartup, sandboxProfile, type SandboxProfile } from "./child-sandbox.ts";
+import { ensurePrivateDirectory } from "./private-entry.ts";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIN_COMPACT_AT } from "./compaction/service.ts";
 
@@ -43,14 +45,26 @@ export function readPreferences(directory: string): Preferences {
   try { return known(stored(directory)); } catch { return {}; }
 }
 
+/** Le service réutilise parfois un moteur sans lancer de CLI. Vérifier aussi le contexte de l’appelant. */
+export function checkConnectionSandbox(settings: string, environment: NodeJS.ProcessEnv, envFile?: string): void {
+  if (process.platform !== "win32") return;
+  let override = Object.entries(environment).find(([name]) => name.toUpperCase() === "OCTAVE_CHILD_SANDBOX")?.[1];
+  if (override === undefined && envFile && existsSync(envFile)) {
+    const file = parseEnv(readFileSync(envFile, "utf8"));
+    override = Object.entries(file).find(([name]) => name.toUpperCase() === "OCTAVE_CHILD_SANDBOX")?.[1];
+  }
+  requireSupportedSandbox(sandboxAtStartup(override, readPreferences(settings).childSandbox).session);
+}
+
 /**
  * Écriture atomique dans le dossier privé des réglages. Une valeur vide retire la préférence, le reste du fichier est gardé tel quel :
  * un moteur ancien n'efface pas les réglages d'un plus récent. Lève plutôt que de remplacer un fichier illisible, modifié à la main.
  */
 export function writePreferences(directory: string, change: Preferences): Preferences {
+  if (process.platform === "win32") ensurePrivateDirectory(directory);
   const next: Record<string, unknown> = { ...stored(directory), ...change };
   for (const [name, value] of Object.entries(change)) if (Array.isArray(value) ? !value.length : !value && !(name === "modelRetries" && value === 0)) delete next[name];
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temporary = join(directory, `preferences-${randomUUID()}.tmp`);
   try {
     writeFileSync(temporary, JSON.stringify(next), { flag: "wx", mode: 0o600 });

@@ -4,7 +4,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import { checkHost, sshEnvironment, unattendedSsh } from "../../src/move/ssh.ts";
+import { checkHost, sshEnvironment, sshProgram, unattendedSsh } from "../../src/move/ssh.ts";
 import { allowed, engineId, opens, PAYLOAD, QUEUE, receive, record, send, sessionId, upgradeKey } from "./remote-wire.ts";
 import type { Packet } from "./remote-wire.ts";
 
@@ -18,9 +18,9 @@ const LIMIT = 64;
 const wsOptions = { noServer: true, maxPayload: PAYLOAD, closeTimeout: 1000 };
 
 function connect(host: string, env: NodeJS.ProcessEnv, forget: () => void) {
-  const child = spawn("ssh", ["-T", ...unattendedSsh,
+  const child = spawn(sshProgram(), ["-T", ...unattendedSsh,
     "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", checkHost(host), COMMAND],
-    { env, stdio: ["pipe", "pipe", "ignore"] });
+    { env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   const calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>(), channels = new Map<number, WebSocket>();
   let sequence = 0, closed = false;
   function close(): void {

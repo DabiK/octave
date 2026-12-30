@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { delimiter, isAbsolute, join } from "node:path";
 import { AgentRunError } from "../agent-run.ts";
 import { discoveryEnabled } from "../discovery-config.ts";
+import { killWindowsTree } from "../infra/kill-windows-tree.ts";
+import { projectPython } from "../infra/platform.ts";
 import { localKernelRoot } from "../infra/local-kernel.ts";
 
 /** Only the installation's own setup script may download the fixed model.
@@ -12,21 +14,34 @@ export async function updateDiscovery(enabled: boolean, signal: AbortSignal, roo
   stop.throwIfAborted();
   const path = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute);
   // Finder launches may omit the usual directories for the Ollama CLI.
+  const windows = process.platform === "win32";
+  const defaults = windows
+    ? (process.env.LOCALAPPDATA ? [join(process.env.LOCALAPPDATA, "Programs", "Ollama")] : [])
+    : ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"];
   const env = {
     HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
-    PATH: [...path, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"].join(delimiter),
+    ...(windows ? {
+      SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE,
+      LOCALAPPDATA: process.env.LOCALAPPDATA, APPDATA: process.env.APPDATA,
+      TEMP: process.env.TEMP, TMP: process.env.TMP, NoDefaultCurrentDirectoryInExePath: "1",
+    } : {}),
+    PATH: [...path, ...defaults.filter(isAbsolute)].join(delimiter), PYTHONUTF8: "1",
     PYTHONNOUSERSITE: "1", OLLAMA_HOST: "127.0.0.1:11434",
   };
   const args = ["-B", join(root, "tools/discovery/setup.py")];
   if (!enabled) args.push("--disable");
   const ok = await new Promise<boolean>(resolve => {
-    const child = spawn(join(root, ".venv/bin/python"), args, { cwd: root, env, stdio: "ignore", detached: true });
+    const child = spawn(projectPython(root), args, { cwd: root, env, stdio: "ignore", detached: !windows, windowsHide: true });
     // On macOS and Linux the process group includes any active ollama pull.
     const killGroup = (signal: NodeJS.Signals) => {
       if (child.pid) try { process.kill(-child.pid, signal); } catch { /* Already exited. */ }
     };
     let grace: NodeJS.Timeout | undefined;
     const abort = () => {
+      if (windows) {
+        if (child.pid && child.exitCode === null && child.signalCode === null && !killWindowsTree(child.pid)) child.kill();
+        return;
+      }
       killGroup("SIGTERM");
       grace = setTimeout(() => killGroup("SIGKILL"), 1_000);
     };

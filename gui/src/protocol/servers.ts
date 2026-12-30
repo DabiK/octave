@@ -30,7 +30,7 @@ const move = either<MoveView, "phase">("phase", {
   failed: shape<Phase<"failed">>({ ...base, phase: only("failed"), ...ended, unsure: maybe(only(true)) }),
   cancelled: shape<Phase<"cancelled">>({ ...base, phase: only("cancelled"), ...ended }),
 });
-const state = shape<ServerState>({ servers: list(server), aliases: list(text), terminal: flag, move: maybe(move) }), moving = shape<{ move: MoveView }>({ move });
+const state = shape<ServerState>({ servers: list(server), aliases: list(text), terminal: flag, moveBlocked: maybe(text), move: maybe(move) }), moving = shape<{ move: MoveView }>({ move });
 
 const readers: { [A in Action]: Read<ServerReply<A>> } = {
   state, forget: state, autoconnect: state, setup: shape<{ check: ServerCheck }>({ check }), check: shape<{ check: ServerCheck }>({ check }), move: moving, progress: moving, confirm: moving, cancel: moving,

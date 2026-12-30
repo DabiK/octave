@@ -16,7 +16,7 @@ import type { Origin } from "./origin.ts";
 import { PREFIX, PROTOCOL } from "./receive.ts";
 import type { Aborted, Hello } from "./receive.ts";
 import { checkDestination, reconcile, returnFilter, RollbackFailed } from "./reconcile.ts";
-import { ConnectionLost, Remote } from "./ssh.ts";
+import { ConnectionLost, Remote, requireMoveSupport } from "./ssh.ts";
 import { pack } from "./tar.ts";
 
 /** Le serveur source garde la copie et publie une marque idempotente avant que la destination ne devienne exécutable. */
@@ -101,6 +101,7 @@ async function receiveHere(source: Remote, operation: ExportRequest, survey: Sur
 }
 
 export async function moveFrom(sourceHost: string, host: string, asked: string, steps: MoveSteps): Promise<MoveResult | undefined> {
+  requireMoveSupport();
   const { signal, cwd, service, environment, say } = steps;
   const source = new Remote(sourceHost, signal, steps.ssh), target = host ? new Remote(host, signal, steps.ssh) : undefined;
   const operation: ExportRequest = { cwd, asked, host, transfer: randomUUID(), include: [] };

@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
 import type { Parcel } from "./parcels.ts";
 import { PART } from "./parcels.ts";
@@ -50,10 +50,28 @@ export function connectionProblem(host: string, log: string): string {
 }
 
 /** Ne garde pas l'environnement du projet, notamment ses clés, pour les reconnexions. */
-export function sshEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function sshEnvironment(environment: NodeJS.ProcessEnv, platform = process.platform): NodeJS.ProcessEnv {
+  if (platform === "win32") {
+    const system = process.env.SystemRoot || "C:\\Windows";
+    const keep = new Set(["USERPROFILE", "USERNAME", "USERDOMAIN", "PROGRAMDATA", "HOMEDRIVE", "HOMEPATH", "TEMP", "TMP", "SSH_AUTH_SOCK"]);
+    const allowed = Object.entries(environment).filter(([name]) => keep.has(name.toUpperCase()));
+    return { ...Object.fromEntries(allowed), SystemRoot: system, WINDIR: system, PATH: win32.join(system, "System32") };
+  }
   const env: NodeJS.ProcessEnv = {};
   for (const key of ["HOME", "PATH", "SSH_AUTH_SOCK", "USER", "LOGNAME", "TMPDIR", "LANG"]) if (environment[key]) env[key] = environment[key];
   return env;
+}
+
+export const sshProgram = (platform = process.platform) => platform === "win32"
+  ? win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "OpenSSH", "ssh.exe") : "ssh";
+// OpenSSH Windows ne sait pas partager de socket de contrôle Unix. Les sondes sont sans interaction.
+export const controlOptions = (directory: string, platform = process.platform) => platform === "win32" ? [] : ["-S", join(directory, "s")];
+// La réconciliation emploie des chemins et protections POSIX. Refuser avant la fermeture du fil.
+export const moveRestriction = (platform = process.platform) => platform === "win32"
+  ? "Session transfers are not available on Windows. You can open and control remote sessions without moving them." : undefined;
+export function requireMoveSupport() {
+  const reason = moveRestriction();
+  if (reason) throw new AgentRunError(reason);
 }
 
 export const unattendedSsh = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no"];
@@ -68,14 +86,15 @@ export class Remote {
     this.host = checkHost(host); this.signal = signal; this.environment = unattended ? sshEnvironment(environment) : environment; this.unattended = unattended;
   }
 
-  private get options() { return ["-S", join(this.directory, "s"), ...(this.unattended ? unattendedSsh : ["-o", "ForwardAgent=no"]), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]; }
+  private get options() { return [...controlOptions(this.directory), ...(this.unattended ? unattendedSsh : ["-o", "ForwardAgent=no"]), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]; }
 
   /** Ouvre la connexion que toutes les étapes partagent : une seule phrase secrète, une seule validation. */
   async connect(): Promise<void> {
     // Un fichier et non un tuyau : la connexion passe en arrière-plan et garderait le tuyau ouvert.
     const path = join(this.directory, "log"), log = this.unattended ? openSync(path, "wx", 0o600) : undefined;
     const code = await new Promise<number | null>((done, fail) => {
-      const child = spawn("ssh", ["-M", "-N", "-f", ...this.options, this.host], { stdio: log === undefined ? ["inherit", "ignore", "inherit"] : ["ignore", "ignore", log], signal: this.signal, env: this.environment });
+      const args = process.platform === "win32" ? ["-T", ...this.options, this.host, "exit 0"] : ["-M", "-N", "-f", ...this.options, this.host];
+      const child = spawn(sshProgram(), args, { windowsHide: true, stdio: log === undefined ? ["inherit", "ignore", "inherit"] : ["ignore", "ignore", log], signal: this.signal, env: this.environment });
       child.once("error", fail);
       child.once("close", done);
     }).catch(error => { throw (error as NodeJS.ErrnoException).code === "ENOENT" ? new AgentRunError("ssh is not installed.") : error; })
@@ -86,7 +105,7 @@ export class Remote {
 
   /** Sortie d'un script sh lancé sur le serveur, sans rien lui envoyer. */
   async read(script: string): Promise<string> {
-    const child = spawn("ssh", ["-T", ...this.options, this.host, `exec sh -c ${quote(script)}`], { stdio: ["ignore", "pipe", "ignore"], signal: this.signal, env: this.environment });
+    const child = spawn(sshProgram(), ["-T", ...this.options, this.host, `exec sh -c ${quote(script)}`], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"], signal: this.signal, env: this.environment });
     let out = "";
     child.stdout.on("data", (chunk: Buffer) => { out = (out + chunk.toString("utf8")).slice(-65_536); });
     const code = await new Promise<number | null>((done, fail) => { child.once("error", fail); child.once("close", done); });
@@ -100,7 +119,7 @@ export class Remote {
     /** Garde l'entrée ouverte jusqu'à la réponse : sa fermeture dit au serveur que plus personne n'attend. */ hold?: boolean } = {}): Promise<T> {
     const script = PREPARE + (step === "hello" || step === "survey" ? PROBE : "") + RUN;
     const command = ["exec sh -c", quote(script), "octave-move", ...[step, ...(staging ? [staging] : [])].map(quote)].join(" ");
-    const child = spawn("ssh", ["-T", ...this.options, this.host, command], { stdio: ["pipe", "pipe", "pipe"], env: this.environment, ...(always ? { detached: true } : { signal: this.signal }) });
+    const child = spawn(sshProgram(), ["-T", ...this.options, this.host, command], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: this.environment, ...(always ? { detached: true } : { signal: this.signal }) });
     let out = "", problem = "";
     const consume = async () => {
       for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
@@ -133,7 +152,7 @@ export class Remote {
 
   async close(): Promise<void> {
     // Attendre la fin de la commande de contrôle avant de libérer son dossier et de rendre la main.
-    await new Promise<void>(done => {
+    if (process.platform !== "win32") await new Promise<void>(done => {
       spawn("ssh", ["-S", join(this.directory, "s"), "-O", "exit", this.host], { stdio: "ignore", env: this.environment, timeout: 5000 })
         .once("error", () => {}).once("close", () => done());
     });

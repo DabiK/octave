@@ -250,7 +250,7 @@ export function App(props: Props) {
             homeOpen={route.page === "home"} recent={home} launcher={launcher} refreshError={homeError} onChanged={readHome} onHome={launcher ? openHome : undefined}
             pastOpen={pastId} onPast={id => openThread(undefined, id)}
             bots={launcher && bots.state} shownBot={bot?.id} creatingBot={route.page === "new-bot"} onBot={id => openBot(id)} onNewBot={newBot}
-            onMove={launcher && servers.state ? servers.choose : undefined} onSelect={returnToSession} onSettings={openSettings} onIntroduction={openIntroduction} />
+            onMove={launcher && servers.state && !servers.state.moveBlocked ? servers.choose : undefined} onSelect={returnToSession} onSettings={openSettings} onIntroduction={openIntroduction} />
         </Boundary>
       </div>
       {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
@@ -384,7 +384,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   useEffect(() => { if (tip === 2 && page === "session" && view !== "variables") setTip(3); }, [tip, page, view]);
   const endTips = () => setTip(undefined);
   const place = servers.state && sessionId && live && !owner && <PlaceChip servers={servers} source={launcher?.host || undefined} folder={state.session?.cwd} session={sessionId} title={title} onNew={onHome}
-    blocked={fileDrafts.size ? "Save your file edits first" : state.session?.activity === "turn" ? "Stop the turn first" : state.lastUserMessageSeq === undefined && !state.session?.resumedFrom ? "Send a message first" : undefined} />;
+    blocked={servers.state.moveBlocked || (fileDrafts.size ? "Save your file edits first" : state.session?.activity === "turn" ? "Stop the turn first" : state.lastUserMessageSeq === undefined && !state.session?.resumedFrom ? "Send a message first" : undefined)} />;
   return (<>
     {introduction && (
       <Boundary name="Introduction">

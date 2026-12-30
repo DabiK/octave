@@ -2,7 +2,7 @@
 // Rien n'est écrit dans le dépôt de la personne : les objets créés restent dans un dépôt temporaire.
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32, posix } from "node:path";
 import { AgentRunError } from "../agent-run.ts";
 import { git, gitMaybe, names, startGit } from "./git.ts";
 
@@ -78,6 +78,12 @@ function physical(path: string): string {
   return join(realpathSync(parent), relative(parent, path));
 }
 
+/** Garder le séparateur initial sans la lettre du volume sous Windows. */
+export function logSuffix(log: string, path = process.platform === "win32" ? win32 : posix): string {
+  const full = path.resolve(path.sep, log);
+  return canonical(path.sep + full.slice(path.parse(full).root.length));
+}
+
 /** La machine locale décide des deux côtés du voyage. La base privée du départ reste valable
  * même si une autre fenêtre ou un autre profil récupère le projet. */
 export function exclusions(root: string, cwd: string, { environment, service, temporary }: Locations, prior: string[] = [], recordLogs = false) {
@@ -95,7 +101,7 @@ export function exclusions(root: string, cwd: string, { environment, service, te
   for (const log of logs) {
     // Ne pas inventer une racine dans une nouvelle destination à partir du cwd d’une autre fenêtre.
     if (isAbsolute(log)) { locations.push(log); continue; }
-    const suffix = canonical(resolve(sep, log));
+    const suffix = logSuffix(log);
     if (suffix !== sep && !reserved(slashes(suffix))) relativeLogs.add(suffix);
   }
   const paths = new Set(prior.map(canonical));

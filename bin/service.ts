@@ -1,8 +1,9 @@
 // `octave service` : voir, lancer et arrêter le service d'arrière-plan qui garde les sessions ouvertes, et l'inscrire à
 // l'ouverture de session de macOS ou au démarrage de Linux. bin/octave.ts lit les arguments et cède la place à ce fichier.
+import { checkConnectionSandbox } from "../src/preferences.ts";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, join, sep } from "node:path";
+import { basename, dirname, join, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentRelease, sameRelease } from "../gui/server/release.ts";
 import type { Release } from "../gui/server/release.ts";
@@ -19,7 +20,41 @@ export interface ServiceRuntime {
   /** Dossier du service, dans les réglages de la personne. */ directory: string;
   /** Absent hors de macOS. */ agents?: LoginAgents;
   /** Absent hors de Linux. */ units?: BootUnits;
+  /** Clef HKCU du compte, uniquement sous Windows. */ login?: WindowsLogin;
   release?: Release; entry?: string;
+}
+
+interface WindowsLogin { read(): string | undefined; write(command: string | undefined): void }
+
+/** Une valeur Run par personne. Jamais de chemin interpolé dans PowerShell ni de passage par cmd.exe à la connexion. */
+function windowsLogin(): WindowsLogin {
+  const key = String.raw`HKCU:\Software\Microsoft\Windows\CurrentVersion\Run`;
+  const run = (action: string, command = "") => {
+    const shell = join(process.env.SystemRoot || "C:/Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", `
+      $ErrorActionPreference = 'Stop'
+      [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+      $key = '${key}'
+      $name = 'DabiK.Octave'
+      ${action}`], { windowsHide: true, encoding: "utf8", timeout: 10_000, env: { ...process.env, OCTAVE_LOGIN_COMMAND: command } });
+    if (result.status !== 0) throw new Error("Could not access the Octave login item. Check Windows PowerShell and the current account's startup permissions.");
+    return result.stdout;
+  };
+  return {
+    read: () => run(`if (Test-Path -LiteralPath $key) { [Console]::Write([string]((Get-Item -LiteralPath $key).GetValue($name))) }`) || undefined,
+    write: command => run(command === undefined ? `Remove-ItemProperty -LiteralPath $key -Name $name` : `
+      if (!(Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+      New-ItemProperty -LiteralPath $key -Name $name -PropertyType String -Value $env:OCTAVE_LOGIN_COMMAND -Force | Out-Null`, command),
+  };
+}
+
+function loginCommand({ home, node, environment }: ServiceRuntime): string {
+  const settings = environment.HARNESS_AUTH_DIR?.trim();
+  const quote = (path: string) => {
+    if (!win32.isAbsolute(path) || /["\r\n\0]/.test(path)) throw new Error("Start at login requires absolute paths.");
+    return `"${path.replace(/\\+$/, value => value + value)}"`;
+  };
+  return `${quote(node)} ${quote(win32.join(home, "bin/service.ts"))} --windows-login${settings ? ` ${quote(settings)}` : ""}`;
 }
 
 const count = (value: number, name: string) => `${value} ${name}${value === 1 ? "" : "s"}`;
@@ -48,6 +83,12 @@ async function describe(runtime: ServiceRuntime, status: ServiceStatus | undefin
     if (status.stopping) lines.push("It is saving its sessions. If it never ends, octave service kill ends it without saving.");
     else if (sessions.length) lines.push("Stop one with octave service stop SESSION, or everything with octave service stop. Sessions are saved.");
   }
+  if (runtime.login) {
+    try {
+      const value = runtime.login.read();
+      lines.push(`Start at login: ${!value ? "off. Turn it on with octave service enable" : value === loginCommand(runtime) ? "on. Turn it off with octave service disable" : STALE}`);
+    } catch { lines.push("Start at login: unavailable. Check Windows PowerShell and startup permissions."); }
+  }
   if (runtime.agents) lines.push(`Start at login: ${{ on: "on. Turn it off with octave service disable", other: "on, for another copy of Octave. Run octave service enable to use this one",
     off: "off. Turn it on with octave service enable" }[agentState(runtime.agents, agentCommand(runtime))]}`);
   if (runtime.units) {
@@ -69,6 +110,8 @@ async function current(directory: string): Promise<{ info: ServiceInfo; status: 
 
 export async function runServiceCommand(args: readonly string[], runtime: ServiceRuntime): Promise<number> {
   const command = parseServiceArgs(args), { say, directory, environment, entry } = runtime;
+  if (command.action === "restart" || command.action === "enable")
+    checkConnectionSandbox(dirname(directory), environment, environment.OCTAVE_ENV_FILE?.trim() || join(runtime.home, ".env.local"));
   const start = () => ensureService({ directory, environment, entry, launch: unitLauncher(runtime.units, unitCommand(runtime)) });
   /** Un service tombé en panne laisse sa liste au suivant. L'arrêter, c'est aussi y renoncer. `false` s'il n'y en avait pas. */
   const forget = () => {
@@ -145,7 +188,23 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
     else if (!await heldByUnit(units, running.status.pid)) say(DETACHED);
     return 0;
   }
-  if (!runtime.agents) throw new Error("Starting the service automatically is only available on macOS and Linux. Elsewhere, it starts with octave.");
+  if (runtime.login) {
+    const previous = runtime.login.read();
+    if (previous && !/^"[^"]+\.exe" "[^"]+\\bin\\service\.ts" --windows-login(?: "[^"]+")?$/i.test(previous))
+      throw new Error("The DabiK.Octave login item is not managed by Octave. Nothing was changed.");
+    if (command.action === "disable") {
+      if (previous) runtime.login.write(undefined);
+      say(previous ? "Octave no longer starts at login. A running background service keeps running." : "Octave was not set to start at login.");
+    } else {
+      const next = loginCommand(runtime);
+      if (next.length > 260) throw new Error("The login command exceeds the Windows Run limit (260 characters). Use shorter paths.");
+      privateServiceDirectory(directory);
+      runtime.login.write(next);
+      say("Octave now starts in the background at login. Turn it off with octave service disable.");
+    }
+    return 0;
+  }
+  if (!runtime.agents) throw new Error("Starting the service automatically is only available on macOS, Windows and Linux. Elsewhere, it starts with octave.");
   if (command.action === "disable") {
     say(disableAgent(runtime.agents) ? "Octave no longer starts at login. A running background service keeps running." : "Octave was not set to start at login.");
     return 0;
@@ -164,16 +223,22 @@ export async function previousServiceNote({ home, directory, release }: Pick<Ser
   return `${PREVIOUS} It has ${count(sessions, "open session")}. Run octave service restart to save them and use the new one.`;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const say = (line: string) => { process.stdout.write(`${line}\n`); }, home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
+  const say = (line: string) => { process.stdout.write(`${line}\n`); }, home = dirname(import.meta.dirname);
   try {
-    const args = process.argv.slice(2), directory = serviceDirectory();
+    const args = process.argv.slice(2);
+    if (process.platform === "win32" && args[0] === "--windows-login") {
+      if (args[1]) process.env.HARNESS_AUTH_DIR = args[1];
+      args.splice(0, args.length, "start");
+    }
+    const directory = serviceDirectory();
     if (args[0] === "--after-update") {
       const note = await previousServiceNote({ home, directory });
       if (note) say(note);
     // Lancé par l'unité systemd : ce processus devient le service, avec l'environnement neutre qu'il a partout ailleurs.
-    } else if (args[0] === "--foreground") process.execve!(process.execPath, [process.execPath, SERVICE_ENTRY, "--reopen"], serviceEnvironment(process.env));
+    } else if (args[0] === "--foreground" && process.platform !== "win32") process.execve!(process.execPath, [process.execPath, SERVICE_ENTRY, "--reopen"], serviceEnvironment(process.env));
     else process.exitCode = await runServiceCommand(args, { home, node: process.execPath, environment: process.env, say, directory,
+      ...(process.platform === "win32" ? { login: windowsLogin() } : {}),
       ...(process.platform === "darwin" ? { agents: { directory: join(homedir(), "Library", "LaunchAgents"), uid: process.getuid!(),
         launchctl: (args: string[]) => { const { status, stderr } = spawnSync("/bin/launchctl", args, { encoding: "utf8" }); return { status, stderr: stderr ?? "" }; } } } : {}), units: userUnits() });
   } catch (error) {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -12,6 +12,9 @@ test("Deux navigateurs indépendants sur about:blank, même avec un HOME long", 
   const runtimes: PythonRuntime[] = [];
   const daemons: number[] = [];
   try {
+    if (process.platform === "win32") {
+      for (const dir of ["Local", "Roaming"]) mkdirSync(join(home, "AppData", dir), { recursive: true });
+    }
     process.env.HOME = home;
     for (const title of ["premier", "second"]) {
       const runtime = await PythonRuntime.start(undefined, undefined, cwd);
@@ -38,7 +41,13 @@ await cli("eval", 'document.title = "${title}"')`);
       assert.throws(() => process.kill(daemons[index]!, 0), { code: "ESRCH" });
     }
     assert.deepEqual(readdirSync(cwd), []);
-    assert.deepEqual(readdirSync(home), []);
+    assert.deepEqual(readdirSync(home).sort(), process.platform === "win32" ? [".octave", "AppData"] : [".octave"]);
+    if (process.platform === "win32") {
+      const entries = readdirSync(join(home, "AppData"), { recursive: true, withFileTypes: true });
+      assert.deepEqual(entries.filter(entry => !entry.isDirectory()).map(entry => entry.name), []);
+    }
+    assert.deepEqual(readdirSync(join(home, ".octave")), ["runtime"]);
+    assert.deepEqual(readdirSync(join(home, ".octave", "runtime")), []);
   } finally {
     if (previous === undefined) delete process.env.HOME;
     else process.env.HOME = previous;

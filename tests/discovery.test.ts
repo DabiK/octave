@@ -7,6 +7,7 @@ import { discoveryChoice, discoveryConfigPath, discoveryEnabled } from "../src/d
 import test from "node:test";
 import { withoutResumeNotice } from "../src/resume-notice.ts";
 import { AgentSession } from "../src/session.ts";
+import { projectPython } from "../src/infra/platform.ts";
 import { createModelAccess } from "../src/models.ts";
 
 test("only an explicit, valid installation opt-in enables discovery", t => {
@@ -76,7 +77,7 @@ assert discover.backend == "lexical"
   }
 });
 test("discovery offline invariants", () => {
-  const run = spawnSync(".venv/bin/python", ["-B", "tools/discovery/test_search.py"], { encoding: "utf8" });
+  const run = spawnSync(projectPython(process.cwd()), ["-X", "utf8", "-B", "tools/discovery/test_search.py"], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
 });
 

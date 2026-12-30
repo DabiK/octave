@@ -16,6 +16,11 @@ import uuid
 from rlm import BashResult, bash as _bash, emit as _emit
 
 
+if os.name == "nt" and os.environ.get("OCTAVE_PLAYWRIGHT_NODE"):
+    import harness_browser
+    harness_browser.start()
+
+
 async def bash(command: str, *, timeout: float | None = 600) -> BashResult:
     """Wait for a command in this kernel’s current directory and environment.
 
@@ -65,6 +70,14 @@ def environment() -> dict:
     shell = os.environ.get("PRIME_AGENT_BASH_SHELL")
     if not shell and os.name == "posix":
         shell = shutil.which("bash") or "/bin/sh"
+    commands = {name: shutil.which(name) for name in
+                ("python", "python3", "node", "npm", "git", "rg", "bash", "uv", "playwright-cli")}
+    if os.name == "nt":
+        # shutil.which uses PATHEXT; Git Bash can also run extensionless scripts.
+        commands["bash"] = shell
+        wrapper = os.path.join(os.path.dirname(__file__), "..", "scripts", "bin", "playwright-cli")
+        if os.path.isfile(wrapper):
+            commands["playwright-cli"] = os.path.abspath(wrapper)
     return {
         "kernel": {"python": sys.executable, "version": platform.python_version(),
                    "prefix": sys.prefix, "base_prefix": sys.base_prefix},
@@ -75,8 +88,7 @@ def environment() -> dict:
                   "data": os.environ.get("XDG_DATA_HOME"),
                   "state": os.environ.get("XDG_STATE_HOME")},
         "shell": {"executable": shell, "completion_notifications": False},
-        "commands": {name: shutil.which(name) for name in
-                     ("python", "python3", "node", "npm", "git", "rg", "bash", "uv", "playwright-cli")},
+        "commands": commands,
         "network": {"configured": os.environ.get("HARNESS_NETWORK_MODE", "unknown"),
                     "verified": False},
     }

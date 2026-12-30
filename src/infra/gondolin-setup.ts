@@ -95,7 +95,7 @@ export function runCommand(file: string, args: string[], { cwd, signal }: { cwd:
 
 export function createGondolinSetup(dependencies: Partial<SetupDependencies> = {}): GondolinSetup {
   const deps = { ...host, ...dependencies };
-  const paths = gondolinPaths(deps.arch);
+  const paths = gondolinPaths(deps.arch, deps.platform);
   const supported = ["linux", "darwin"].includes(deps.platform) && ["arm64", "x64"].includes(deps.arch);
   const krun = deps.platform === "darwin" && deps.arch === "arm64";
   const vmm = krun ? join(root, "node_modules", runner, "bin/gondolin-krun-runner") : `qemu-system-${paths.arch}`;
@@ -108,6 +108,8 @@ export function createGondolinSetup(dependencies: Partial<SetupDependencies> = {
     ];
   }
   async function diagnose() {
+    if (deps.platform === "win32") return [...prerequisites(),
+      { id: "uv", label: "uv for setup", ok: !!deps.executable("uv.exe"), detail: uvHelp }];
     const image = await deps.image(paths.arch).catch(() => undefined);
     const executable = deps.executable(vmm);
     const checks: SandboxCheck[] = [

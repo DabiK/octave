@@ -70,7 +70,7 @@ export function ensurePage(home: string, say: (line: string) => void, node = pro
 }
 
 // Chemins réels : Node résout les liens symboliques dans import.meta.url, pas dans argv.
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   const home = fileURLToPath(new URL("..", import.meta.url));
   const args = process.argv.slice(2), force = args.includes("--force");
   try {

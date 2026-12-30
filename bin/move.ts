@@ -24,7 +24,7 @@ import { PREFIX, PROTOCOL, receive } from "../src/move/receive.ts";
 import type { Aborted, AbortRequest, Hello, HelloRequest, Opened, OpenRequest, Settled } from "../src/move/receive.ts";
 import { readSaved } from "../src/move/saved.ts";
 import type { SavedSession } from "../src/move/saved.ts";
-import { REPLY, Remote } from "../src/move/ssh.ts";
+import { REPLY, Remote, requireMoveSupport } from "../src/move/ssh.ts";
 import type { RemoteOptions } from "../src/move/ssh.ts";
 import { pack } from "../src/move/tar.ts";
 import { sessionLogRoot } from "../src/session-log.ts";
@@ -175,6 +175,7 @@ export function openRequest(saved: SavedSession, project: Project, folder: strin
 
 /** Déplace une session. Rend `undefined` si la personne a refusé. */
 export async function moveSession(command: Target, steps: MoveSteps): Promise<MoveResult | undefined> {
+  requireMoveSupport();
   const { cwd, environment, say, review, signal } = steps, { host } = command, root = sessionLogRoot(cwd, environment);
   const remote = new Remote(host, signal, steps.ssh), temporary = mkdtempSync(join(tmpdir(), "octave-move-"));
   let store: ExecutionStore | undefined;
@@ -313,6 +314,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // Une seule ligne marquée : ce qu'un .bashrc imprime avant elle ne gêne pas.
     const reply = (value: object) => { process.stdout.write(`${REPLY}${JSON.stringify(value)}\n`); };
     try {
+      requireMoveSupport();
       const remoteSource = args.length === 2 && ["survey", "export", "depart", "revoke"].includes(args[1]!);
       reply({ ok: remoteSource ? await exportStep(args[1]!, process.stdin, process.stdout) : await receive(args.slice(1), process.stdin) });
     }

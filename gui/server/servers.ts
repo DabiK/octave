@@ -14,7 +14,7 @@ import type { MoveResult, MoveSteps, ReturnChoice } from "../../bin/move.ts";
 import type { Maintenance } from "../server-contract.ts";
 import { checkServer } from "../../src/move/check.ts";
 import { readMoved, resumeThere } from "../../src/move/mark.ts";
-import { checkHost } from "../../src/move/ssh.ts";
+import { checkHost, moveRestriction, requireMoveSupport } from "../../src/move/ssh.ts";
 import { sessionLogRoot } from "../../src/session-log.ts";
 import { shellQuote } from "../../bin/update.ts";
 import { savedId } from "../../src/move/export.ts";
@@ -178,7 +178,8 @@ export class Servers {
   }
 
   private state(): ServerState {
-    return { servers: this.saved(), aliases: sshAliases(this.options.home), terminal: this.terminal !== undefined, ...(this.job && !this.job.dismissed ? { move: this.job.view } : {}) };
+    const moveBlocked = moveRestriction();
+    return { ...(moveBlocked ? { moveBlocked } : {}), servers: this.saved(), aliases: sshAliases(this.options.home), terminal: this.terminal !== undefined, ...(this.job && !this.job.dismissed ? { move: this.job.view } : {}) };
   }
 
   private saved(): SavedServer[] {
@@ -230,6 +231,7 @@ export class Servers {
   }
 
   private async move(request: Extract<ServerRequest, { action: "move" }>, window?: string): Promise<MoveView> {
+    requireMoveSupport();
     const { session: asked, folder } = request;
     if (typeof asked !== "string" || !SESSION_ID.test(asked)) throw new Error("Invalid session.");
     const name = request.host === "" ? "" : host(request.host);

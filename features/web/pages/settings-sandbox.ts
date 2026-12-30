@@ -11,6 +11,8 @@ export class SandboxSettings extends SettingsPage {
   get override() { return this.page.getByText(/OCTAVE_CHILD_SANDBOX forces/); }
   get access() { return this.page.getByText("Full access to the project folder and the public web. No other access to this machine."); }
   get choice() { return this.page.getByRole("combobox", { name: "Default sandbox" }); }
+  get vmOption() { return this.choice.getByRole("option", { name: "Gondolin VM" }); }
+  get localAccess() { return this.page.getByText(/Local workers run with your account permissions, without isolation/); }
   get selected() { return this.choice.locator("option:checked"); }
   button(name: string) { return this.page.getByRole("button", { name, exact: true }); }
   get checks() { return this.page.getByRole("list", { name: "Prerequisites" }).getByRole("listitem"); }

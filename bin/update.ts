@@ -1,6 +1,7 @@
 // `octave update` : avance rapide de main sur sa branche amont, puis dépendances, et bin/prepare.ts (ce qui manque, puis bilan).
 // Les refus sont décidés par les codes de sortie de git, jamais par ses messages. Les fichiers non suivis, ignorés compris
 // (.env.local), ne sont jamais touchés : git refuse lui-même une avance rapide qui en écraserait un.
+import { createsUserOwnedFiles, gitExecutable } from "../src/infra/platform.ts";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -67,15 +68,20 @@ export function withNodeFallback(node: string, environment: NodeJS.ProcessEnv): 
 /** Premier exécutable de ce nom dans ce PATH, ou undefined. */
 export function findInPath(name: string, path: string | undefined): string | undefined {
   for (const folder of (path ?? "").split(delimiter).filter(Boolean)) {
-    try { accessSync(join(folder, name), constants.X_OK); return join(folder, name); } catch { /* Absent de ce dossier. */ }
+    const path = join(folder, process.platform === "win32" ? `${name}.exe` : name);
+    try { accessSync(path, constants.X_OK); return path; } catch { /* Absent de ce dossier. */ }
   }
   return undefined;
 }
 
 /** Le npm livré avec ce Node, sinon celui du PATH. */
-export function npmFor(node: string): string {
+export function npmFor(node: string, options: { cwd: string; env: NodeJS.ProcessEnv }) {
+  // npm.cmd exigerait cmd.exe (nouvelle interprétation des arguments). Utiliser directement le CLI de ce Node.
+  const cli = join(dirname(node), "node_modules/npm/bin/npm-cli.js");
   const beside = join(dirname(node), "npm");
-  return existsSync(beside) ? beside : "npm";
+  return (args: string[], failure: string) => process.platform === "win32"
+    ? run(node, [cli, ...args], options, failure)
+    : run(existsSync(beside) ? beside : "npm", args, options, failure);
 }
 
 export function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, failure: string): void {
@@ -84,10 +90,10 @@ export function run(command: string, args: string[], options: { cwd: string; env
 }
 
 export function defaultSteps(home: string, node: string, environment: NodeJS.ProcessEnv): UpdateSteps {
-  const env = withNode(node, environment), npm = npmFor(node);
+  const env = withNode(node, environment), npm = npmFor(node, { cwd: home, env });
   return {
     // --include=optional : un omit=optional d'un npmrc sauterait le moteur de VM de Gondolin.
-    dependencies: () => run(npm, ["ci", "--no-audit", "--no-fund", "--include=optional"], { cwd: home, env }, "npm ci failed"),
+    dependencies: () => npm(["ci", "--no-audit", "--no-fund", "--include=optional", ...(process.platform === "win32" ? ["--include=dev"] : [])], "npm ci failed"),
     // bin/prepare.ts est relu sur disque : c'est la version tout juste récupérée qui décide quoi préparer.
     prepare: skip => {
       const result = spawnSync(node, [join(home, "bin/prepare.ts"), ...skip], { cwd: home, env, stdio: "inherit" });
@@ -107,8 +113,13 @@ const STAMP = ".harness-state/octave-version.json";
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const packageVersion = (home: string) => JSON.parse(readFileSync(join(home, "package.json"), "utf8")).version as string;
 
+function requireUserOwnership(home: string) {
+  if (!createsUserOwnedFiles(home)) throw new UpdateRefusal("Update refused. Use a non-administrator PowerShell window that creates files owned by your account.");
+}
+
 /** Le lanceur réserve la copie avant de fermer la fenêtre. La CLI utilise le même verrou, sans dépendre de node_modules. */
 export function lockUpdate(home: string): () => void {
+  requireUserOwnership(home);
   const file = join(home, ".harness-state/octave-update.lock");
   mkdirSync(dirname(file), { recursive: true });
   try { writeFileSync(file, `${process.pid}\n`, { flag: "wx" }); }
@@ -121,7 +132,7 @@ export function lockUpdate(home: string): () => void {
 
 function revision(home: string): string | undefined {
   if (!existsSync(join(home, ".git"))) return undefined;
-  const head = spawnSync("git", ["-C", home, "rev-parse", "--verify", "HEAD"], { encoding: "utf8" }).stdout?.trim();
+  const head = spawnSync(gitExecutable(), ["-C", home, "rev-parse", "--verify", "HEAD"], { cwd: home, encoding: "utf8" }).stdout?.trim();
   return head && commitId.test(head) ? head : undefined;
 }
 
@@ -143,12 +154,13 @@ export function installationVersion(home: string) {
       version = stamp.version;
     }
   } catch { /* Installation antérieure au tampon ou copie de développement. */ }
-  const dirty = !!head && spawnSync("git", ["-C", home, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).stdout !== "";
+  const dirty = !!head && spawnSync(gitExecutable(), ["-C", home, "status", "--porcelain", "--untracked-files=no"], { cwd: home, encoding: "utf8" }).stdout !== "";
   return { version, installed, head, dirty };
 }
 
 /** Le bureau ne suit ni une branche de test ni le dépôt d'un autre projet. */
 export function checkDesktopUpdate(options: UpdateOptions): UpdatePlan {
+  requireUserOwnership(options.home);
   const { before, target } = inspectUpdate(options, true);
   return { before, target };
 }
@@ -157,7 +169,7 @@ function inspectUpdate(options: UpdateOptions, desktop: boolean) {
   const { home, say } = options, where = shellQuote(home);
   const environment = options.environment ?? process.env;
   const git = (...args: string[]): SpawnSyncReturns<string> =>
-    spawnSync("git", ["-C", home, ...args], { encoding: "utf8", env: environment, stdio: ["ignore", "pipe", "pipe"] });
+    spawnSync(gitExecutable(), ["-C", home, ...args], { cwd: home, encoding: "utf8", env: environment, stdio: ["ignore", "pipe", "pipe"] });
   const out = (...args: string[]) => {
     const result = git(...args);
     if (result.error || result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(result.stderr || result.error?.message || "").trim()}`);
@@ -203,6 +215,7 @@ function inspectUpdate(options: UpdateOptions, desktop: boolean) {
 
 export function updateOctave(options: UpdateOptions): void {
   // Le bureau tient déjà le verrou dans le processus qui attend le redémarrage.
+  if (options.plan) requireUserOwnership(options.home);
   const unlock = options.plan ? undefined : lockUpdate(options.home);
   try { applyUpdate(options); } finally { unlock?.(); }
 }

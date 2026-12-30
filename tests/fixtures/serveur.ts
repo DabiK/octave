@@ -53,7 +53,7 @@ export async function saved(cwd: string, code = "compteur = 41", text = "Le code
 
 export function server(t: TestContext) {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), "octave-serveur-"))), home = join(parent, "mac"), remote = join(parent, "vps"), bin = join(parent, "bin");
-  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  t.after(() => rmSync(parent, { recursive: true, force: true, maxRetries: 5 }));
   for (const folder of [home, remote, bin, join(remote, ".local/bin")]) mkdirSync(folder, { recursive: true });
   const project = join(home, "projet"), hub = join(parent, "github.git"), calls = join(parent, "appels.txt"), fault = join(parent, "panne"), orders = join(parent, "connexion.txt");
   const script = (path: string, text: string) => { writeFileSync(path, text); chmodSync(path, 0o755); };

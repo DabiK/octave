@@ -1,7 +1,7 @@
 // `octave bot` : voir, créer, démarrer, arrêter et supprimer les bots depuis un terminal, donc aussi par SSH sur un serveur.
 // Ils vivent dans le service d'arrière-plan, comme pour l'app. bin/octave.ts lit les arguments et cède la place à ce fichier.
 import { homedir } from "node:os";
-import { isAbsolute, resolve, sep } from "node:path";
+import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -44,7 +44,14 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     if (bots.some(bot => bot.waiting || bot.unread)) say("Type /bots in octave to read and answer them.");
     return 0;
   }
-  const { info } = await ensureService({ directory, environment, entry, launch: runtime.launch });
+  // Arrêter ou révoquer reste possible sous Windows, sans démarrer de moteur local.
+  async function activeService() {
+    const existing = readService(directory), status = await serviceStatus(existing);
+    if (!existing || !status || status.stopping) throw new Error("No active background service. No changes were applied.");
+    return existing;
+  }
+  const info = process.platform === "win32" && (command.action === "stop" || command.action === "disconnect")
+    ? await activeService() : (await ensureService({ directory, environment, entry, launch: runtime.launch })).info;
   /** L'état une fois le démarrage fini, ou celui du moment s'il dure. */
   const settled = async (bot: BotDetail): Promise<BotDetail> => {
     for (const end = Date.now() + (runtime.startMs ?? START_MS); bot.state === "starting" && Date.now() < end; await sleep(POLL_MS)) ({ bot } = await askBots(info, { action: "get", bot: bot.id }));
@@ -143,8 +150,8 @@ export function secretReader(input: NodeJS.ReadableStream, output: NodeJS.Writab
   };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const terminal = !!(process.stdin.isTTY && process.stdout.isTTY), home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""), secrets = secretReader(process.stdin, process.stderr, !!process.stdin.isTTY);
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
+  const terminal = !!(process.stdin.isTTY && process.stdout.isTTY), home = dirname(import.meta.dirname), secrets = secretReader(process.stdin, process.stderr, !!process.stdin.isTTY);
   try {
     const directory = serviceDirectory();
     process.exitCode = await runBotCommand(process.argv.slice(2), { home, cwd: process.cwd(), environment: process.env, directory, terminal, launch: unitLauncher(userUnits(), unitCommand({ home, node: process.execPath, environment: process.env, directory })),
