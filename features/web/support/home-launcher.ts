@@ -82,7 +82,7 @@ export class HomeLauncher implements Supervisor {
   private readonly tracked = new Set<string>();
   /** Sessions passées écrites par le scénario, par premier message. */
   private readonly byMessage = new Map<string, string>();
-  /** Journaux retenus par le scénario : leur lecture attend `release`, et la page reste « en lecture ». */
+  /** Journaux retenus par le scénario : leur lecture ou leur renommage attend `release`, et la page reste « en lecture ». */
   private readonly held = new Map<string, { answered: Promise<void>; answer(): void }>();
   /** Modèle et effort annoncés pour une nouvelle session lancée sans choix. */
   defaults?: { model: string; effort: string };
@@ -217,7 +217,10 @@ export class HomeLauncher implements Supervisor {
     this.held.delete(sessionId);
   }
 
-  async rename(id: string, name: string): Promise<void> { saveSessionName(this.settings, id, name); }
+  async rename(id: string, name: string): Promise<void> {
+    await this.held.get(id)?.answered;
+    saveSessionName(this.settings, id, name);
+  }
 
   async manageSessions(action: "archive" | "restore" | "delete", ids: string[]): Promise<void> {
     await manageSessions(this.settings, action, ids, this.environment);

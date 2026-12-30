@@ -106,12 +106,22 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
  * Sessions rangées par dossier, du plus récemment actif au plus ancien.
  * Un dossier ouvert sans session récente reste listé, pour en lancer une. `limit` vaut par dossier, en plus de la session de la page
  * et de `keep`, la session relue, qui reste visible au-delà. Avec `query`, seuls restent les dossiers qui ont une session trouvée
- * ou dont le nom contient chacun des mots.
+ * ou dont le nom contient chacun des mots. Sans regroupement, une liste unique conserve l’ordre global du lanceur.
+ * Le tri par titre précède la limite pour ne pas écarter les premiers titres de l’alphabet.
  */
-export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, collection = "sessions", hidden }: {
-  query?: string; limit?: number; keep?: string; collection?: SessionCollection; /** Sessions rangées ailleurs : les conversations des bots. */ hidden?: Record<string, unknown>;
+export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, editing, collection = "sessions", grouped = true, sort = "recent", hidden }: {
+  query?: string; limit?: number; keep?: string; editing?: string; collection?: SessionCollection; grouped?: boolean; sort?: "recent" | "title";
+  /** Sessions rangées ailleurs : les conversations des bots. */
+  hidden?: Record<string, unknown>;
 } = {}): FolderGroup[] {
   const words = searchWords(query);
+  const visible = (row: { id: string }) => !hidden || !Object.hasOwn(hidden, row.id);
+  const entries = sessionEntries(state, home, Infinity, query, collection).filter(visible);
+  if (sort === "title") {
+    const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+    entries.sort((a, b) => collator.compare(a.title, b.title));
+  }
+  if (!grouped) return entries.length ? [{ path: "", name: "", current: false, entries }] : [];
   const groups = new Map<string, FolderGroup & { at: string }>();
   const group = (path: string, at = "") => {
     let found = groups.get(path);
@@ -122,12 +132,11 @@ export function folderGroups(state: AppState, home: Home | undefined, { query = 
   if (collection === "sessions") {
     for (const folder of home?.folders ?? []) group(trimFolder(folder.path), folder.lastAt ?? folder.openedAt);
   }
-  for (const session of home?.[collection] ?? []) if (!hidden || !Object.hasOwn(hidden, session.id)) group(trimFolder(session.folder), session.lastActivityAt ?? session.startedAt);
-  for (const entry of sessionEntries(state, home, Infinity, query, collection)) {
-    if (hidden && Object.hasOwn(hidden, entry.id)) continue;
+  for (const session of home?.[collection] ?? []) if (visible(session)) group(trimFolder(session.folder), session.lastActivityAt ?? session.startedAt);
+  for (const entry of entries) {
     const target = group(entry.folder);
     if (entry.kind === "current") target.current = true;
-    if (entry.kind === "current" || entry.id === keep || target.entries.length < limit + Number(target.current)) target.entries.push(entry);
+    if (entry.kind === "current" || entry.id === keep || entry.id === editing || target.entries.length < limit + Number(target.current)) target.entries.push(entry);
   }
   // Le dossier de la page reste déplié par défaut même quand la recherche écarte sa session.
   const currentFolder = home?.choosing ? "" : trimFolder(state.session?.cwd || home?.current || "");

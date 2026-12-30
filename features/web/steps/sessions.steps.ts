@@ -195,6 +195,39 @@ When("je confirme la mise à la corbeille des sessions sélectionnées", async f
   await list(this).confirmDeletion.click();
 });
 
+Then("le nom de session en cours de saisie est {texte}", async function (this: OctaveWorld, name: string) {
+  await expect(list(this).nameInput).toHaveValue(name);
+});
+
+When("je valide le nom de la session de la page sans réponse immédiate du lanceur", async function (this: OctaveWorld) {
+  homeLauncher(this).hold(this.engine.log.identity.sessionId);
+  await list(this).nameInput.press("Enter");
+});
+
+Then("le champ du nom reste désactivé pendant l’enregistrement", async function (this: OctaveWorld) {
+  await expect(list(this).nameInput).toBeDisabled();
+});
+
+When("le lanceur confirme le renommage de la session de la page", function (this: OctaveWorld) {
+  homeLauncher(this).release(this.engine.log.identity.sessionId);
+});
+
+Then("le clavier revient au bouton de recherche des sessions", async function (this: OctaveWorld) {
+  await expect(list(this).searchButton).toBeFocused();
+});
+
+Then("les filtres des sessions ne prennent pas de place sous le titre", async function (this: OctaveWorld) {
+  await list(this).expectCompactHeader();
+});
+
+When("je choisis {texte} par clic droit sur le titre des sessions", async function (this: OctaveWorld, name: string) {
+  await list(this).chooseListOption(name, "right-click");
+});
+
+When("je choisis {texte} dans les options des sessions", async function (this: OctaveWorld, name: string) {
+  await list(this).chooseListOption(name);
+});
+
 When("j'affiche les sessions archivées dans la barre latérale", async function (this: OctaveWorld) {
   await list(this).showView("Archived");
 });
@@ -236,7 +269,7 @@ When("je consulte le worker archivé {texte}", async function (this: OctaveWorld
 });
 
 When("je cherche {texte} dans la liste des sessions", async function (this: OctaveWorld, query: string) {
-  await list(this).search.fill(query);
+  await list(this).searchFor(query);
 });
 
 When("je vide la recherche de la liste des sessions", async function (this: OctaveWorld) {

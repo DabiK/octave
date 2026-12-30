@@ -53,10 +53,30 @@ export class SessionList {
     for (const title of others) await checkbox(title).check();
   }
 
+  async expectCompactHeader(): Promise<void> {
+    await expect(this.root.getByRole("heading", { name: "Sessions", exact: true })).toBeVisible();
+    await expect(this.button("Archived")).toBeHidden();
+    await expect(this.button("Trash")).toBeHidden();
+    await expect(this.search).toBeHidden();
+    await expect(this.button("Session list options")).toHaveAttribute("aria-expanded", "false");
+  }
+
+  async searchFor(query: string): Promise<void> {
+    if (!await this.search.isVisible()) await this.searchButton.click();
+    await this.search.fill(query);
+  }
+
+  async chooseListOption(name: string, via: "right-click" | "button" = "button"): Promise<void> {
+    if (via === "right-click") await this.root.getByRole("heading", { level: 2, name: /^(Sessions|Archived|Trash)$/ }).click({ button: "right" });
+    else await this.button("Session list options").click();
+    const menu = this.root.getByRole("menu", { name: "Session list options" });
+    await menu.getByText(name, { exact: true }).click();
+    await expect(menu).toBeHidden();
+  }
+
   async showView(name: "Sessions" | "Archived" | "Trash"): Promise<void> {
-    const view = this.button(name);
-    await view.click();
-    await expect(view).toHaveAttribute("aria-pressed", "true");
+    await this.chooseListOption(name);
+    await expect(this.root.getByRole("heading", { name, exact: true, level: 2 })).toBeVisible();
   }
 
   /** Compare les lignes visibles sans dépendre de l'ordre de création des journaux. */
@@ -82,7 +102,7 @@ export class SessionList {
 
   /** Listes des sessions dépliées : celle d'un dossier, ou toutes. */
   private sessions(folder?: string): Locator {
-    return this.root.getByRole("list", { name: folder === undefined ? /^Sessions in / : `Sessions in ${folder}`, exact: true });
+    return this.root.getByRole("list", { name: folder === undefined ? /^(Sessions in |All sessions$)/ : `Sessions in ${folder}`, exact: true });
   }
 
   /** Titres des sessions affichées dans un dossier, ou dans toute la liste. */
@@ -99,15 +119,17 @@ export class SessionList {
   /** Bouton qui ouvre la session : son fil, sa relecture ou sa page. */
   sessionButton(title: string): Locator { return this.session(title).getByRole("button", { name: startsWith(title) }).first(); }
 
+  get nameInput(): Locator { return this.root.getByRole("textbox", { name: "Session name" }); }
+  get searchButton(): Locator { return this.button("Search sessions"); }
+
   async editName(title: string, name: string): Promise<void> {
     await this.chooseSessionOption(title, "Rename", "button");
-    const input = this.root.getByRole("textbox", { name: "Session name" });
-    await input.fill(name);
+    await this.nameInput.fill(name);
   }
 
   async rename(title: string, name: string): Promise<void> {
     await this.editName(title, name);
-    await this.root.getByRole("textbox", { name: "Session name" }).press("Enter");
+    await this.nameInput.press("Enter");
   }
 
   /** Rond de statut de la ligne de session. */

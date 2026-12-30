@@ -153,6 +153,11 @@ test("la barre latérale range les dossiers par activité indépendamment de la 
   assert.deepEqual(groups(), [["site", false, ["b", "c"]], ["notes", false, ["d"]], ["vide", false, []], ["octave", true, ["a", id]]],
     "du plus récemment actif au plus ancien ; un dossier sans session reste là pour en ouvrir une");
   assert.deepEqual(folderGroups(state, home).map(group => group.path), ["/p/site", "/p/notes", "/p/vide", "/p/octave"], "un chemin terminé par une barre rejoint son dossier");
+  for (const grouped of [true, false]) {
+    const visible = folderGroups(state, home, { grouped, hidden: { d: true, [id]: true } });
+    assert.deepEqual(visible.flatMap(group => group.entries.map(entry => entry.id)).sort(), ["a", "b", "c"],
+      "les conversations des bots restent hors des sessions, avec ou sans dossiers");
+  }
   assert.deepEqual(groups("", 1), [["site", false, ["b"]], ["notes", false, ["d"]], ["vide", false, []], ["octave", true, ["a", id]]], "la limite vaut par dossier");
   assert.deepEqual(groups("", 1, "c"), [["site", false, ["b", "c"]], ["notes", false, ["d"]], ["vide", false, []], ["octave", true, ["a", id]]],
     "la session relue reste dans son dossier au-delà de la limite");
