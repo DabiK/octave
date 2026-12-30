@@ -221,7 +221,7 @@ export function App(props: Props) {
       </WakeNames.Provider>
       {/* Au-dessus du moteur affiché : un bot qui redémarre garde son panneau ouvert. */}
       {bot && panel && launcher && !onboarding && <Boundary name="Bot panel" key={bot.id}>
-        <BotPanel bots={bots} summary={bot} panel={panel} launcher={launcher} store={store} client={client} defaults={home?.defaults} onGo={openPanel}
+        <BotPanel bots={bots} summary={bot} panel={panel} launcher={launcher} store={store} client={client} defaults={home?.defaults} onGo={openPanel} onSession={id => openThread(undefined, id)}
           onTalk={() => { if (innerWidth < 1080) openPanel(undefined); requestAnimationFrame(() => document.getElementById("message")?.focus()); }}
           onClose={() => openPanel(undefined)} onRemoved={() => leave(bot.id)} />
       </Boundary>}

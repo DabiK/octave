@@ -99,6 +99,7 @@ interface Engine { id: string; folder: string; process: ChildProcess; access?: E
   /** Arrêt demandé : il sauvegarde, puis sort. Aucune fenêtre ne doit plus le choisir. */ closing?: true;
   /** Rang de la dernière ouverture dans une page : une fenêtre rouverte retrouve la session la plus récente. */ opened: number;
   /** Fenêtre qui a demandé cette session, tant qu'aucune autre ne l'a montrée. */ creator?: string;
+  /** Session lancée par un bot, qu'aucune fenêtre n'a encore montrée : il la ferme quand elle a fini, et une fenêtre qui s'ouvre ne la choisit pas. */ errand?: true;
   /** Empreinte des clés et réglages reçus au lancement. */ settings: string;
   /** De quoi relancer ce moteur ailleurs que dans sa fenêtre, sans clé. */ context: Pick<OpenSession, "environment" | "envFile">;
   /** Session rouverte par `reopen`, tant que son moteur n'a pas dit la sienne. */ reopening?: OpenSession }
@@ -138,6 +139,9 @@ function resumable(directory: string): boolean {
 
 /** Ce que l'accueil reçoit : `live`, les sessions ouvertes ; `running`, celles qui ont un tour en cours ; `changes`, la marque du moment. */
 export interface LauncherHome extends Home { changes: string; choosing?: true; current?: string; currentSession?: string; live: string[]; running: string[]; defaults: SessionDefaults }
+
+/** Session d'un bot vue du service qui la suit. `leave` rend `true` si elle se ferme. */
+export interface BotSessionEngine { session: string; access: EngineAccess; leave(): boolean }
 
 /** Au-delà, une page doit d'abord faire fermer une session : chaque moteur garde son Python jusqu'à l'arrêt. */
 export const MAX_ENGINES = 8;
@@ -197,7 +201,7 @@ export class Engines implements Supervisor {
   /** La page d'une fenêtre vient d'ouvrir ce moteur. */
   opened(id: string, window?: string): void {
     const engine = this.engines.get(id), shown = window === undefined ? undefined : this.windows.get(window);
-    if (engine) engine.opened = ++this.openings;
+    if (engine) { engine.opened = ++this.openings; delete engine.errand; }
     if (engine && engine.creator !== window) delete engine.creator;
     if (shown) shown.engine = id;
   }
@@ -205,7 +209,7 @@ export class Engines implements Supervisor {
   access(id?: string): EngineAccess | undefined {
     if (id !== undefined) return this.engines.get(id)?.access;
     // Sans identifiant (réglages, accueil, introduction), une session ouverte passe avant le moteur d'attente.
-    const principal = this.engines.get("principal"), open = [...this.engines.values()].find(item => item.access && !item.waiting && !item.bot);
+    const principal = this.engines.get("principal"), open = [...this.engines.values()].find(item => item.access && !item.waiting && !item.bot && !item.errand);
     return (principal?.access && !principal.waiting ? principal : open ?? principal)?.access;
   }
 
@@ -347,7 +351,7 @@ export class Engines implements Supervisor {
     // Du choix à `opened`, aucune attente : deux fenêtres ouvertes ensemble ne choisissent pas le même moteur.
     if (this.stopping) throw new Error("The launcher is shutting down.");
     const shown = new Set([...this.windows].filter(([id]) => id !== window).map(([, item]) => item.engine));
-    const free = this.live.filter(item => !item.closing && !item.bot && !shown.has(item.id)).sort((a, b) => b.opened - a.opened);
+    const free = this.live.filter(item => !item.closing && !item.bot && !item.errand && !shown.has(item.id)).sort((a, b) => b.opened - a.opened);
     let engine: Engine | undefined;
     if (folder === undefined) engine = free.find(item => !item.waiting) ?? free.find(item => item.waiting);
     else if (wanted) engine = this.live.find(item => !item.closing && serves(item));
@@ -449,6 +453,20 @@ export class Engines implements Supervisor {
     return { id: engine.id, stop: async () => { this.close(engine); await engine.exited; } };
   }
 
+  /**
+   * Session ordinaire demandée par un bot, avec l'environnement neutre du service. Elle compte dans la limite, la personne la voit et peut
+   * l'ouvrir. `leave` la ferme, sauf si une fenêtre l'a montrée : elle est alors à la personne. `ended` : comme `startBot`.
+   */
+  async startFor(request: { folder: string; resume?: string; model?: string; effort?: string; name: string }, ended: (requested: boolean) => void): Promise<BotSessionEngine> {
+    const { name, ...wanted } = request, engine = this.engines.get(await this.start(wanted, undefined, true));
+    if (!engine?.access || !engine.sessionId || !engine.sessionsRoot) throw new Error("The engine stopped before it was ready.");
+    const { sessionId } = engine;
+    // Le nom que la personne lui a donné reste.
+    if (!conversationChain(engine.sessionsRoot, sessionId).some(id => sessionName(this.options.settings, id))) try { saveSessionName(this.options.settings, sessionId, name); } catch { /* Elle garde le début de sa mission pour titre. */ }
+    void engine.exited.then(() => ended(engine.closing === true));
+    return { session: sessionId, access: engine.access, leave: () => { if (engine.errand && !engine.closing) this.close(engine); return !!engine.closing; } };
+  }
+
   projectFolder(engine: string) { return this.engines.get(engine)?.folder; }
 
   async workflows(engine: string): Promise<unknown> {
@@ -496,7 +514,7 @@ export class Engines implements Supervisor {
 
   journal(sessionId: string, window?: string): Promise<unknown> { return readJournal(this.options.settings, sessionId, this.context(window).environment); }
 
-  async start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string): Promise<string> {
+  async start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string, errand = false): Promise<string> {
     const folder = await resolveFolder(request.folder), context = this.context(window);
     // Les nouvelles sessions d'une fenêtre reprennent ses options de délégation et de compaction, pas sa reprise.
     const flags = choiceFlags(withoutResume(context.flags), request);
@@ -516,7 +534,7 @@ export class Engines implements Supervisor {
     const max = this.options.max ?? MAX_ENGINES;
     if ([...this.engines.values()].filter(item => item.id !== "principal" && !item.bot).length >= max)
       throw new Error(`Octave already has ${max} sessions open. Close one from the session list, or run octave service stop SESSION.`);
-    const engine = Object.assign(this.launch(folder, flags, context), window === undefined ? {} : { creator: window });
+    const engine = Object.assign(this.launch(folder, flags, context, errand), window === undefined ? {} : { creator: window }, errand ? { errand: true as const } : {});
     const timeout = setTimeout(() => this.close(engine), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
     this.remember(folder);

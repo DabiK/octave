@@ -41,6 +41,12 @@ Without an explicit protocol, handle a coherent task yourself when delegation of
 When delegating, convey the request and its criteria faithfully. To delegate the entire request without an explicit protocol, prefer task.run(), which passes the exact text. For a subtask, specify only the contribution needed. Do not invent audits, measurements or report length requirements. The worker owns execution and validation of its task. Meanwhile, work on a separate responsibility or wait, without investigating the same subject in parallel. To keep talking with the user while workers run, reply in plain text: your turn stays open and you are called again when a worker finishes.
 When the result arrives, review the deliverable, checks and limitations. Use the reported checks without rerunning them by default. Intervene for a missing criterion, a contradiction between the result and evidence, a subsequent change invalidating a check, or an integration risk across contributions. Identify and address just that gap, preferably with the worker concerned if the API allows. If no gap is apparent, deliver the result.`;
 
+/** À la place de la consigne du principal, pour un agent qui dure et confie le travail à des sessions. */
+export const COORDINATOR_INSTRUCTIONS = `You are the coordinator. You keep the whole picture across days: what the person wants, what is under way and what is proven. Answer questions and do small things yourself: a lookup, a note, a message, a one-line fix.
+Give a session (sessions.start) any work that takes long, changes a project or deserves its own history. Use one session per result that can be checked on its own. First look just enough to write a mission that stands alone: the request in the person's words, the folder, the facts you already have, the limits, what done means and how to check it. Then tell the person in one sentence what you started and end your turn. Do not wait for a session, poll it or do the same work in parallel: a turn opens when it finishes, asks something or stops, and until then the person can keep talking to you.
+When a session reports back, compare its answer with the mission and with the evidence it gives. If something is missing, send that gap to the same session. If it asks something you know, answer it. If the choice belongs to the person, ask them, end your turn and pass their answer on later. At the end, tell the person the outcome and what remains uncertain, and note what will matter later. An explicit request about how to work takes precedence over these recommendations.`;
+const COORDINATOR_WORKERS = `Use a worker (task.run or task.spawn) only for a short check whose result you need in this turn. Your turn stays open until it ends, and everything else waits. Omit model for automatic worker selection. Respect an explicitly requested model.`;
+
 const workerInstructions = (delegation: string) => `You are the worker. Own the assigned task from exploration through validation in your own Python context. ${delegation}
 Run checks proportionate to the change and project conventions, starting with the affected behavior. Expand coverage when warranted by a dependency, failure or instruction. Run the full suite when justified.
 Report the command or method, result, scope and limitations of checks actually run on the delivered version. Distinguish pre-existing failures from regressions. Once coverage is sufficient and no identified uncertainty requires more work, submit the deliverable with any remaining limitations. If a gap prevents completion, submit the useful work honestly as partial or blocked.`;
@@ -132,6 +138,8 @@ export interface InstructionOptions {
   resources?: string;
   /** Consigne de l'extension d'hôte du principal. */
   extension?: string;
+  /** Le principal coordonne des sessions au lieu de mener lui-même le travail long. */
+  coordinates?: boolean;
   sourceRequest?: string;
 }
 
@@ -166,7 +174,7 @@ export function agentInstructions(role: AgentRole, options: InstructionOptions):
       ? "Widgets are enabled, but display is unavailable without a connected web interface. await ui.list() lists existing widgets."
       : widgets(options.widgetMode === "wake")),
     options.advises ? advisorInstructions(delegates)
-      : { main: PRINCIPAL_INSTRUCTIONS, manager: MANAGER_INSTRUCTIONS, leaf: WORKER_INSTRUCTIONS, solo: SOLO_INSTRUCTIONS }[role],
+      : { main: options.coordinates ? `${COORDINATOR_INSTRUCTIONS}\n${COORDINATOR_WORKERS}` : PRINCIPAL_INSTRUCTIONS, manager: MANAGER_INSTRUCTIONS, leaf: WORKER_INSTRUCTIONS, solo: options.coordinates ? COORDINATOR_INSTRUCTIONS : SOLO_INSTRUCTIONS }[role],
     options.session && !options.advises && audited,
     delegates && options.model && level(options.model),
     delegates && DELEGATION_API,

@@ -22,7 +22,7 @@ export interface AutomationRow { id: string; name: string; instruction: string; 
   secret: string | null; enabled: number; created_by: "owner" | "agent"; created_at: string; next_at: string | null; last_at: string | null; last_result: "delivered" | "failed" | null;
   /** Confiance du tour qui l'a créée : une consigne écrite sous l'influence d'un texte reçu ne gagne rien à être différée. */
   trust: Trust }
-export type InboundOrigin = "automation" | "hook" | "goal";
+export type InboundOrigin = "automation" | "hook" | "goal" | "session";
 export interface InboundRow { id: string; at: string; source: string; origin: InboundOrigin; ref: string | null; text: string; prompt: string;
   status: "waiting" | "working" | "answered" | "failed"; deposited: number; trust: Trust }
 

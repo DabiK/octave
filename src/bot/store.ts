@@ -9,8 +9,8 @@ import type { BotSettings, NotificationKind } from "../../gui/bot-contract.ts";
 import { AgentRunError } from "../agent-run.ts";
 import { privateEntry } from "../private-entry.ts";
 
-const SCHEMA_VERSION = 1;
-const SCHEMA = `
+/** Une étape par version. Une base ancienne reçoit celles qui lui manquent ; une étape publiée ne change plus. */
+const SCHEMAS = [`
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 CREATE TABLE facts (
   seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, text TEXT NOT NULL, subject TEXT NOT NULL, kind TEXT NOT NULL,
@@ -46,13 +46,19 @@ CREATE TABLE notifications (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT N
 CREATE TABLE passes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL,
   finished_at TEXT, summary TEXT NOT NULL DEFAULT '', operations TEXT NOT NULL DEFAULT '[]', rejected TEXT NOT NULL DEFAULT '[]', cost REAL,
   cursor INTEGER, outside INTEGER, undo TEXT) STRICT;
-`;
+`, `
+CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, changed_at TEXT NOT NULL, title TEXT NOT NULL, mission TEXT NOT NULL, folder TEXT NOT NULL,
+  model TEXT, effort TEXT, status TEXT NOT NULL, session TEXT, saved TEXT, questions TEXT NOT NULL DEFAULT '[]', reply TEXT, problem TEXT, trust TEXT NOT NULL,
+  wakes INTEGER NOT NULL DEFAULT 0, event TEXT) STRICT;
+CREATE TABLE session_orders (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, session TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+  at TEXT NOT NULL, kind TEXT NOT NULL, text TEXT, question TEXT) STRICT;
+`];
 
 export type Row = Record<string, SQLInputValue>;
 export const DEFAULT_SETTINGS: Omit<BotSettings, "name"> = {
   soul: "", folder: "", model: "", effort: "", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, recall: 5,
   consolidation: { model: "", time: "03:00", nightly: true, weekly: true, monthly: true },
-  notifications: { desktop: true, muted: [] }, outbox: "ask",
+  notifications: { desktop: true, muted: [] }, outbox: "ask", sessions: 3,
 };
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 /** Identifiant court : l'agent le recopie dans son code. */
@@ -82,9 +88,9 @@ export class BotStore {
     // secure_delete : un souvenir effacé ne reste pas lisible dans les pages libres du fichier.
     this.db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;");
     const version = () => Number((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
-    if (version() > SCHEMA_VERSION) refuse("This bot was created by a newer version of Octave.");
+    if (version() > SCHEMAS.length) refuse("This bot was created by a newer version of Octave.");
     // Une base à jour s'ouvre sans verrou d'écriture : l'autre processus peut être en train d'écrire.
-    if (version() < SCHEMA_VERSION) this.write(() => { if (version() === 0) { this.db.exec(SCHEMA); this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`); } });
+    if (version() < SCHEMAS.length) this.write(() => { for (const step of SCHEMAS.slice(version())) this.db.exec(step); this.db.exec(`PRAGMA user_version = ${SCHEMAS.length}`); });
     if (options.busyMs !== undefined) this.db.exec(`PRAGMA busy_timeout = ${options.busyMs}`);
   }
 

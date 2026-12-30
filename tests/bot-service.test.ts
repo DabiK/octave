@@ -34,7 +34,7 @@ async function setup(t: TestContext, options: Partial<BotsOptions> = {}) {
     return { id: `m${engines.length}`, stop: async () => { await row.end(true); } };
   };
   const open = async () => {
-    const bots = new Bots({ settings, launch, now: () => clock.now, tickMs: 10, retryMs: [0, 0], watchMs: 200, ask: async () => ({ text: '{"summary":"","operations":[]}' }),
+    const bots = new Bots({ settings, launch, session: async () => { throw new Error("Aucune session dans cet essai."); }, now: () => clock.now, tickMs: 10, retryMs: [0, 0], watchMs: 200, ask: async () => ({ text: '{"summary":"","operations":[]}' }),
       fetch: (async (url: string, init: { body: string }) => { sent.push({ url, body: JSON.parse(init.body) }); return new Response("ok"); }) as unknown as typeof fetch, ...options });
     await bots.start();
     opened.push(bots);

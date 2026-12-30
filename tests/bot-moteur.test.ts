@@ -9,12 +9,15 @@ import type { TestContext } from "node:test";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { SessionFollower } from "../gui/server/bot-sessions.ts";
+import { agentInstructions, COORDINATOR_INSTRUCTIONS, PRINCIPAL_INSTRUCTIONS } from "../src/agent-instructions.ts";
 import { Goals } from "../src/bot/goals.ts";
 import { Inbound } from "../src/bot/inbound.ts";
 import { Memory } from "../src/bot/memory.ts";
 import type { FactRow } from "../src/bot/memory.ts";
 import { Outbox } from "../src/bot/outbox.ts";
 import { BotRuntime } from "../src/bot/runtime.ts";
+import { BotSessions } from "../src/bot/sessions.ts";
 import { BotStore, DEFAULT_SETTINGS } from "../src/bot/store.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
@@ -592,6 +595,97 @@ test("les façades du bot n'existent pas ailleurs, et une variable de l'agent ga
   again.say("Relis-la");
   await again.turn(1);
   assert.match(JSON.stringify(again.inputs[1]!.at(-1)), /\['un', 'deux'\] Memory/);
+});
+
+test("seul le bot voit les sessions, dans sa consigne comme dans son aide", limit, async t => {
+  const { start, store } = setup(t), look = "print(sessions)\nhelp(sessions.start)\nprint([r.title for r in await sessions.list()])";
+  const bot = await start([{ code: look }, "ok"]);
+  bot.say("Que sais-tu faire ?");
+  await bot.turn(1);
+  assert.match(JSON.stringify(bot.inputs[1]!.at(-1)), /sessions: s = await sessions\.start\([^]*End your turn: you are woken[^]*the mission must stand alone[^]*\[\]/);
+  assert.ok(bot.prompts[0]!.includes(COORDINATOR_INSTRUCTIONS));
+  assert.match(bot.prompts[0]!, /await sessions\.start\('complete mission'/);
+  // Une session ordinaire n'a ni l'objet, ni l'aide, ni la consigne.
+  const plain = await start([{ code: "print('sessions' in dir())\nprint(task)\nprint(help(task))\ntry:\n    sessions\nexcept NameError as error:\n    print(error)" }, "ok"], { extension: undefined });
+  plain.say("Que sais-tu faire ?");
+  await plain.turn(1);
+  const seen = JSON.stringify(plain.inputs[1]!.at(-1));
+  assert.match(seen, /False[^]*name 'sessions' is not defined/);
+  assert.doesNotMatch(seen + plain.prompts[0]!, /sessions\.(start|send|get|stop)|coordinator/);
+  for (const role of ["main", "manager", "leaf", "solo"] as const)
+    assert.doesNotMatch(agentInstructions(role, { displayChars: 1000, completion: true, reminders: true, schedules: true }), /sessions\.start|coordinator/, role);
+  // Le principal garde le reste de sa consigne : seul son rôle change.
+  const role = agentInstructions("main", { displayChars: 1000, completion: true, reminders: true, coordinates: true });
+  assert.ok(role.includes(COORDINATOR_INSTRUCTIONS) && !role.includes(PRINCIPAL_INSTRUCTIONS) && role.includes("task.spawn"));
+  // La personne les a coupées : le bot travaille lui-même.
+  store.saveSettings({ ...store.settings, sessions: 0 });
+  const alone = await start([{ code: "try:\n    await sessions.start('x')\nexcept Exception as error:\n    print(error)" }, "ok"]);
+  alone.say("Lance une session");
+  await alone.turn(1);
+  assert.doesNotMatch(alone.prompts[0]!, /sessions\.start|coordinator/);
+  assert.match(JSON.stringify(alone.inputs[1]!.at(-1)), /The person turned off the sessions you start/);
+});
+
+test("le bot lance une session en Python, et son réveil arrive avec l'état du moment", limit, async t => {
+  const { start, store, root } = setup(t), service = new BotSessions(store), folder = join(root, "projet");
+  mkdirSync(folder);
+  const bot = await start([
+    { code: `s = await sessions.start('Corrige le test', folder=${JSON.stringify(folder)}, title='Test')\nprint(s.status)\nr = await sessions.get(s.id)\nassert r.mission == 'Corrige le test' and r.reply is None` },
+    "C'est lancé.", { code: "await sessions.send(s.id, 'SQLite')\nprint((await sessions.get(s.id)).status)" }, "Répondu.", "Vu."]);
+  bot.say("Corrige le test du projet");
+  assert.ok((await bot.turn(1)).ok);
+  const [row] = service.rows(), order = service.orders()[0]!;
+  assert.deepEqual([row!.status, row!.folder, row!.trust, order.kind, order.text], ["starting", folder, "agent", "send", "Corrige le test"]);
+  service.carried(order);
+  service.asked(row!.id, { id: "q1", text: "Quelle base ?", options: [] });
+  new Inbound(store).deposit(store.meta("inbox")!);
+  await bot.turn(2);
+  const woken = sent(bot.inputs[2]!);
+  assert.match(woken, new RegExp(`Sessions you started that are still open:\\n- ${row!.id} “Test” in ${folder} \\[asking\\]`));
+  assert.match(woken, new RegExp(`Session ${row!.id} “Test” asks \\(q1\\): Quelle base \\?`));
+  assert.doesNotMatch(woken, /moved on|external data/);
+  assert.deepEqual(service.orders().map(item => [item.kind, item.text, item.question]), [["answer", "SQLite", "q1"]]);
+  service.carried(service.orders()[0]!);
+  // La session pose une autre question, puis finit avant que le bot ne lise ce réveil.
+  service.asked(row!.id, { id: "q2", text: "Quel port ?", options: [] });
+  const late = store.get<{ id: string }>("SELECT id FROM inbound WHERE id = ?", `${row!.id}:2`)!;
+  service.finished(row!.id, "Fait.");
+  store.run("DELETE FROM inbound WHERE id = ?", `${row!.id}:3`);
+  assert.ok(late);
+  new Inbound(store).deposit(store.meta("inbox")!);
+  await bot.turn(3);
+  assert.match(sent(bot.inputs.at(-1)!), /This session has moved on since this event\. It is now done\./);
+  assert.match(sent(bot.inputs.at(-1)!), /No open sessions anymore\./);
+});
+
+test("le suivi d'une session parle le protocole du vrai moteur : mission, question, correction, fin et suite", limit, async t => {
+  const { start, store, root } = setup(t), sessions = new BotSessions(store);
+  const work = await start([{ code: "q = await user.ask('Quelle base ?', options=['SQLite', 'Postgres'])\nprint('réponse', await q.wait())" },
+    { code: "import asyncio\nawait asyncio.sleep(0.4)" }, "Corrigé avec SQLite.", "Délai ajouté."], { extension: undefined });
+  const follower = new SessionFollower({ sessions, name: () => "Nova", guard: (_step, run) => run(), changed: () => {},
+    open: async () => ({ session: work.id, access: { url: "ws://127.0.0.1:1/", token: "" }, leave: () => false }),
+    connect: (_info, options) => {
+      const peer = { send(json: string) { options.receive(JSON.parse(json) as EngineMessage); }, close() {}, buffered: () => 0 };
+      setImmediate(() => work.hub.attach(peer));
+      return { open: true, send: command => { work.hub.handle(peer, JSON.stringify(command)); return true; }, close() {} };
+    } });
+  const beat = setInterval(() => follower.beat(true), 5);
+  t.after(() => { clearInterval(beat); follower.close(); });
+  const { id } = sessions.start({ mission: "Corrige le test", folder: root, title: "Test" }, root, "agent"), prompts = () => store.all<{ prompt: string }>("SELECT prompt FROM inbound ORDER BY rowid").map(row => row.prompt);
+  await until(() => prompts().length === 1, "question");
+  assert.match(prompts()[0]!, /asks \(q1\): Quelle base \?\nOptions: SQLite \/ Postgres/);
+  sessions.send(id, "SQLite", undefined, "agent");
+  await until(() => work.inputs.length === 2, "réponse reçue");
+  assert.match(JSON.stringify(work.inputs[1]!.at(-1)), /réponse SQLite/);
+  sessions.send(id, "Garde l'ancien format", undefined, "agent");
+  await until(() => prompts().length === 2, "fin");
+  assert.match(prompts()[1]!, /finished its turn\. Its answer:\nCorrigé avec SQLite\./);
+  assert.ok(work.inputs.some(input => /\[From Nova\]\\nGarde l'ancien format/.test(JSON.stringify(input))), "la correction est arrivée dans le tour");
+  assert.equal(sessions.row(id).status, "done");
+  sessions.send(id, "Ajoute un délai", undefined, "agent");
+  await until(() => prompts().length === 3, "suite");
+  assert.match(prompts()[2]!, /Délai ajouté\./);
+  assert.match(sent(work.inputs.at(-1)!), /^\[From Nova\.\]\n\nAjoute un délai$/);
 });
 
 test("un envoi vers l'extérieur attend l'accord, et son issue arrive au tour suivant", limit, async t => {

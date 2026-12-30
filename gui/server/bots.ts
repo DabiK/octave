@@ -15,12 +15,15 @@ import { Inbound } from "../../src/bot/inbound.ts";
 import { factView, Memory } from "../../src/bot/memory.ts";
 import type { Origin } from "../../src/bot/memory.ts";
 import { Outbox } from "../../src/bot/outbox.ts";
+import { BotSessions } from "../../src/bot/sessions.ts";
 import { BotStore, DEFAULT_SETTINGS, oneLine } from "../../src/bot/store.ts";
 import type { Row } from "../../src/bot/store.ts";
 import { lineageRoot, publish } from "../../src/execution-store.ts";
 import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
 import { resolveFolder, sessionDefaults } from "./home.ts";
-import { choiceFlags } from "./launch.ts";
+import { SessionFollower } from "./bot-sessions.ts";
+import type { FollowerOptions } from "./bot-sessions.ts";
+import { choiceFlags, MAX_ENGINES } from "./launch.ts";
 
 export const MAX_BOTS = 8;
 const TICK_MS = 1000, WATCH_MS = 25_000, SOUL_CHARS = 8000, NOTIFICATIONS = 50, RECENT = 200;
@@ -44,6 +47,9 @@ export interface BotsOptions {
   envFile?: string;
   /** Lance un moteur. `ended` reçoit `true` si son arrêt a été demandé hors d'ici. */
   launch(folder: string, flags: readonly string[], ended: (requested: boolean) => void): Promise<BotEngine>;
+  /** Lance ou rouvre une session ordinaire, à qui un bot confie un travail. */
+  session: FollowerOptions["open"];
+  /** Remplacé dans les tests. */ connect?: FollowerOptions["connect"];
   /** Appel sans outil d'un modèle, pour la consolidation. */
   ask(model: string, ...call: Parameters<Ask>): ReturnType<Ask>;
   /** Étapes et identifiants, jamais un texte. */
@@ -51,7 +57,7 @@ export interface BotsOptions {
   now?: () => number; fetch?: typeof fetch; tickMs?: number; retryMs?: readonly number[]; watchMs?: number;
 }
 interface Bot {
-  id: string; directory: string; store: BotStore; memory: Memory; goals: Goals; inbound: Inbound; outbox: Outbox; consolidation: Consolidation;
+  id: string; directory: string; store: BotStore; memory: Memory; goals: Goals; inbound: Inbound; outbox: Outbox; sessions: BotSessions; follower: SessionFollower; consolidation: Consolidation;
   engine?: BotEngine; startedAt?: number; starting?: Promise<void>; stopping?: Promise<void>; problem?: string;
   failures: number; retryAt?: number; /** Réglages lus au lancement seulement, changés depuis. */ restart?: boolean;
   revision: string; seen: number; last?: BotSummary; flushing?: Promise<void>; removed?: true;
@@ -105,6 +111,7 @@ export function settingsChange(current: BotSettings, change: Partial<BotSettings
     next.notifications = { desktop: flag(wanted.desktop, known.desktop), muted: [...new Set(wanted.muted ?? known.muted)], ...(range ? { quiet: { from: clock(range.from), to: clock(range.to) } } : {}) };
   }
   if (change.outbox !== undefined) next.outbox = change.outbox === "ask" || change.outbox === "allow" ? change.outbox : refuse("Unknown outbox setting.");
+  if (change.sessions !== undefined) next.sessions = Number.isInteger(change.sessions) && change.sessions >= 0 && change.sessions <= MAX_ENGINES ? change.sessions : refuse(`A bot can keep 0 to ${MAX_ENGINES} sessions at work.`);
   return next;
 }
 
@@ -158,8 +165,9 @@ export class Bots {
   private each(step: string, work: (bot: Bot) => void): void { for (const bot of [...this.bots.values()]) this.guard(bot, step, () => work(bot)); }
 
   private load(id: string, create = false): Bot {
-    const directory = join(this.root, id), store = new BotStore(directory, { create, now: this.now, busyMs: BUSY_MS });
-    const bot: Bot = { id, directory, store, memory: new Memory(store), goals: new Goals(store), inbound: new Inbound(store), outbox: new Outbox(store),
+    const directory = join(this.root, id), store = new BotStore(directory, { create, now: this.now, busyMs: BUSY_MS }), sessions = new BotSessions(store);
+    const bot: Bot = { id, directory, store, memory: new Memory(store), goals: new Goals(store), inbound: new Inbound(store), outbox: new Outbox(store), sessions,
+      follower: new SessionFollower({ sessions, name: () => store.settings.name, open: this.options.session, guard: (step, work) => this.guard(bot, step, work), changed: () => this.changed(), ...(this.options.connect ? { connect: this.options.connect } : {}) }),
       consolidation: new Consolidation(store, (...call) => this.options.ask(this.passModel(bot), ...call)), failures: 0, revision: store.revision,
       seen: 0 };
     this.guard(bot, "load", () => { bot.seen = store.get<{ seq: number | null }>("SELECT max(seq) AS seq FROM notifications")!.seq ?? 0; });
@@ -169,7 +177,7 @@ export class Bots {
     return bot;
   }
 
-  private recover(bot: Bot): void { if (bot.recovered) return; bot.outbox.recover(); bot.consolidation.recover(); bot.recovered = true; }
+  private recover(bot: Bot): void { if (bot.recovered) return; bot.outbox.recover(); bot.sessions.recover(); bot.consolidation.recover(); bot.recovered = true; }
 
   private find(id: unknown): Bot {
     const bot = typeof id === "string" ? this.bots.get(id) : undefined;
@@ -310,6 +318,7 @@ export class Bots {
         if (kind) void [kind, ...later].reduce((done, next) => done.then(async () => { if (!this.stop.signal.aborted) await bot.consolidation.run(next, { signal: this.stop.signal }); }), Promise.resolve()).catch(() => this.trace(`${bot.id} memory pass failed`));
       }
     }
+    this.guard(bot, "sessions start", () => bot.follower.beat(running));
     if (bot.restart && idle && bot.engine && !bot.stopping) this.relaunch(bot);
     // Un accord donné part même si le bot est arrêté : la personne vient de le demander.
     bot.flushing ??= bot.outbox.flush(this.options.fetch, this.stop.signal).then(() => this.guard(bot, "outbox", () => {}), error => this.guard(bot, "outbox", () => { throw error; })).finally(() => { bot.flushing = undefined; });
@@ -430,16 +439,16 @@ export class Bots {
     const next = store.get<{ at: string | null }>(`SELECT min(at) AS at FROM (SELECT next_at AS at FROM automations WHERE enabled = 1 UNION ALL SELECT next_at FROM goals WHERE status IN ('active', 'waiting')
       UNION ALL SELECT next_review_at FROM goals WHERE status IN ('active', 'waiting')) WHERE at IS NOT NULL`)!.at;
     return { id: bot.id, name: settings.name, state, ...(problem && state === "error" ? { problem } : {}), model: this.model(bot), ...(sessionId ? { sessionId } : {}),
-      unread: count("notifications WHERE read = 0"), waiting: bot.outbox.waiting() + count("facts WHERE status = 'active' AND essential = 'proposed'") + count("goals WHERE status IN ('proposed', 'claimed') OR status = 'waiting' AND next_review_at IS NULL"),
+      started: bot.sessions.started(), unread: count("notifications WHERE read = 0"), waiting: bot.outbox.waiting() + count("facts WHERE status = 'active' AND essential = 'proposed'") + count("goals WHERE status IN ('proposed', 'claimed') OR status = 'waiting' AND next_review_at IS NULL"),
       ...(next && this.wanted(bot) ? { nextAt: next } : {}) };
   }
   /** Une base illisible laisse son bot dans la liste, en panne, au lieu de vider la liste. */
   private summaries(): BotSummary[] {
-    const unreadable = (id: string, last?: BotSummary): BotSummary => ({ id, name: "Bot", model: "", unread: 0, waiting: 0, ...last, state: "error", problem: UNREADABLE, unreadable: true });
+    const unreadable = (id: string, last?: BotSummary): BotSummary => ({ id, name: "Bot", model: "", unread: 0, waiting: 0, started: [], ...last, state: "error", problem: UNREADABLE, unreadable: true });
     return [...[...this.bots.values()].map(bot => { try { return bot.last = this.summary(bot); } catch { return unreadable(bot.id, bot.last); } }), ...[...this.broken].map(id => unreadable(id))];
   }
   private detail(bot: Bot): BotDetail {
-    return { ...this.summary(bot), settings: bot.store.settings, goals: bot.goals.list(), automations: bot.inbound.rows().map(row => bot.inbound.view(row, this.hookUrl)), channels: bot.outbox.channels(),
+    return { ...this.summary(bot), settings: bot.store.settings, goals: bot.goals.list(), sessions: bot.sessions.rows().map(row => bot.sessions.view(row)), automations: bot.inbound.rows().map(row => bot.inbound.view(row, this.hookUrl)), channels: bot.outbox.channels(),
       passes: bot.consolidation.list(), proposals: bot.memory.proposals().map(factView), outbox: bot.outbox.pending() };
   }
 
@@ -496,7 +505,7 @@ export class Bots {
         return { bot: this.detail(bot) };
       }
     }
-    const bot = this.find(request.bot), { store, memory, goals, inbound, outbox, consolidation } = bot;
+    const bot = this.find(request.bot), { store, memory, goals, inbound, outbox, consolidation, sessions } = bot;
     switch (request.action) {
       case "get": return { bot: this.detail(bot) };
       case "start":
@@ -558,6 +567,11 @@ export class Bots {
       case "undo": return { pass: consolidation.undo(request.pass) };
       case "goal": return { goal: goals.define(request.definition, request.id) };
       case "goal-status": return { goal: goals.act(request.id, request.do) };
+      case "session-stop": {
+        const row = sessions.dismiss(request.id);
+        this.tick();
+        return { session: sessions.view(row) };
+      }
       case "automation": {
         const { row, secret } = inbound.save(request.draft, "owner");
         await this.listen();
@@ -600,6 +614,7 @@ export class Bots {
         this.guard(bot, "stop", () => bot.store.setMeta("wanted", "stopped"));
         await this.halt(bot);
         await bot.flushing;
+        bot.follower.drop();
       } catch (error) { bot.removed = undefined; throw error; }
       this.bots.delete(bot.id);
       this.guard(bot, "close", () => bot.store.close());
@@ -642,6 +657,7 @@ export class Bots {
     for (const wake of this.watchers) wake();
     this.server?.close();
     this.server?.closeAllConnections();
+    for (const bot of this.bots.values()) bot.follower.close();
     await Promise.all([...this.bots.values()].map(bot => bot.flushing));
   }
   /** Une fois les moteurs sortis. */

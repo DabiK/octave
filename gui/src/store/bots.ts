@@ -16,6 +16,8 @@ export interface BotsState {
   change: number;
   /** Conversations connues, et leur bot. Un moteur relancé ouvre une nouvelle session : l'ancienne reste à lui. */
   sessions: Record<string, string>;
+  /** Sessions ordinaires lancées par un bot, et son nom. */
+  started: Record<string, string>;
 }
 
 /** Demandes qui ne changent rien : les autres font relire la fiche du bot. */
@@ -24,11 +26,11 @@ const RETRY_MS = 1000, MAX_RETRY_MS = 30_000;
 /** Entre deux lectures d'un onglet masqué, ou d'une page sans aucun bot. */
 const REST_MS = 5000;
 
-/** Nom de ce qui a réveillé un bot. L'identifiant d'un événement commence par celui de son automatisation ou de son objectif. */
+/** Nom de ce qui a réveillé un bot. L'identifiant d'un événement commence par celui de son automatisation, de son objectif ou de la session qu'il a lancée. */
 export function wakeNamesOf(bot: Bot | undefined): (event: string) => string | undefined {
   return event => {
     const id = event.slice(0, Math.max(0, event.indexOf(":")));
-    return bot?.automations.find(item => item.id === id)?.name ?? bot?.goals.find(item => item.id === id)?.title;
+    return bot?.automations.find(item => item.id === id)?.name ?? bot?.goals.find(item => item.id === id)?.title ?? bot?.sessions.find(item => item.id === id)?.title;
   };
 }
 
@@ -51,7 +53,7 @@ const reason = (cause: unknown) => cause instanceof TypeError ? "Octave is not a
 const statusOf = (cause: unknown) => (cause as { status?: unknown } | null)?.status;
 
 export function createBotsStore(onFresh: (items: FreshNotification[]) => void = () => {}, wait = (ms: number) => new Promise<void>(done => { setTimeout(done, ms); })): BotsStore {
-  const state: BotsState = { phase: "loading", bots: [], details: {}, failures: {}, change: 0, sessions: {} };
+  const state: BotsState = { phase: "loading", bots: [], details: {}, failures: {}, change: 0, sessions: {}, started: {} };
   const listeners = new Set<() => void>();
   const followed = new Map<string, number>();
   const requests = new Map<string, number>();
@@ -73,6 +75,7 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
 
   function listed(bots: BotSummary[]): void {
     state.bots = bots.map(seen);
+    state.started = Object.fromEntries(bots.flatMap(({ name, started }) => started.map(session => [session, name])));
     for (const { id, sessionId } of bots) if (sessionId && state.sessions[sessionId] !== id) state.sessions = { ...state.sessions, [sessionId]: id };
   }
 
@@ -88,7 +91,7 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
       const { [bot]: _solved, ...failures } = state.failures;
       state.failures = failures;
       // La fiche est plus fraîche que la liste : la barre latérale la suit sans attendre `watch`.
-      listed(state.bots.map(item => item.id === bot ? { id: found.id, name: found.name, state: found.state, model: found.model, unread: found.unread, waiting: found.waiting,
+      listed(state.bots.map(item => item.id === bot ? { id: found.id, name: found.name, state: found.state, model: found.model, unread: found.unread, waiting: found.waiting, started: found.started,
         ...(found.problem ? { problem: found.problem } : {}), ...(found.sessionId ? { sessionId: found.sessionId } : {}), ...(found.nextAt ? { nextAt: found.nextAt } : {}) } : item));
     } catch (cause) {
       if (requests.get(bot) !== request) return;

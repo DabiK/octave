@@ -13,6 +13,8 @@ export interface SessionExtension {
   handle(data: Record<string, unknown>, events: readonly string[]): unknown;
   /** Placée à la fin de la consigne. Elle ne change qu'avec `refresh`, pour garder le cache du fournisseur. */
   instructions(): string;
+  /** Vrai si le principal confie le travail long à d'autres sessions : sa consigne de rôle est alors celle d'un coordinateur. Fixé avec `instructions`. */
+  readonly coordinates: boolean;
   /** Le contexte vient d'être résumé : la consigne peut changer sans coût de plus. */
   refresh(): void;
   /** Note de l'hôte pour cette demande, ou rien. Elle reste dans le transcript, avant le texte de la demande. */

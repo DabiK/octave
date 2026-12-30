@@ -47,6 +47,8 @@ export function BotSettings({ desk, defaults, onRemoved }: { desk: Desk; default
       <Refusal act={act} name="model" />
       <Row name="Memories recalled" sub="Looked up when a turn starts. Zero turns this off."><NumberField label="Memories recalled" value={settings.recall} max={20} onSave={recall => void save("recall", { recall })} /></Row>
       <Refusal act={act} name="recall" />
+      <Row name="Sessions at once" sub={settings.sessions ? "It opens them for long work, and you see them in your list." : "Off. It does the work itself."}><NumberField label="Sessions at once" value={settings.sessions} max={8} onSave={sessions => void save("sessions", { sessions })} /></Row>
+      <Refusal act={act} name="sessions" />
       <Row name="Time zone" sub="Its schedules follow this clock."><select class="pick" aria-label="Time zone" value={settings.timezone} onChange={event => void save("zone", { timezone: event.currentTarget.value })}>
         {[...new Set([settings.timezone, ...timeZones()])].map(zone => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}</select></Row>
       <Refusal act={act} name="zone" />

@@ -302,7 +302,7 @@ export class AgentSession {
   private mainInstructions = (model: Model<Api>, shadowed = this.discoveryShadowed) => agentInstructions(this.profile.role, {
     ...this.profile, discovery: this.profile.discovery && !shadowed, displayChars: this.runtime.displayChars, completion: true,
     objective: this.compaction?.options.objective, resources: this.resources.prompt,
-    extension: this.options.extension?.instructions(), schedules: this.events?.connected, widgetMode: this.widgets?.mode, user: this.user.mode, images: model.input.includes("image"),
+    extension: this.options.extension?.instructions(), coordinates: this.options.extension?.coordinates, schedules: this.events?.connected, widgetMode: this.widgets?.mode, user: this.user.mode, images: model.input.includes("image"),
     ...this.modelCards(model, this.mainAdvisor()),
   });
 

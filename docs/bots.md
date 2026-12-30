@@ -1,8 +1,8 @@
 # Bots persistants
 
-Un bot est une session d'Octave qui ne s'arrête pas à la fin d'une tâche. Il garde une mémoire, suit des objectifs, se réveille seul et peut envoyer des messages. Le service d'arrière-plan le garde ouvert, même sans fenêtre.
+Un bot est une session d'Octave qui ne s'arrête pas à la fin d'une tâche. Il garde une mémoire, suit des objectifs, se réveille seul, confie le long travail à d'autres sessions et peut envoyer des messages. Le service d'arrière-plan le garde ouvert, même sans fenêtre.
 
-C'est le même agent que d'habitude : la même boucle, le même `python_repl`, la même compaction. Le bot ajoute une base de données et trois objets Python, `memory`, `goals` et `outbox`. Le raisonnement de départ est dans la [note du 29 décembre 2026](research/2026-12-29-agent-persistant.md).
+C'est le même agent que d'habitude : la même boucle, le même `python_repl`, la même compaction. Le bot ajoute une base de données et quatre objets Python, `memory`, `goals`, `sessions` et `outbox`. Eux seuls apparaissent dans son aide en plus ; une session ordinaire ou un worker ne les voit pas. Le raisonnement de départ est dans la [note du 29 décembre 2026](research/2026-12-29-agent-persistant.md).
 
 ```mermaid
 flowchart LR
@@ -10,7 +10,9 @@ flowchart LR
   H[Autre logiciel] -->|hook| S
   S -->|échéances, hooks| B[(bot.db)]
   S -->|"inbox/"| M[Moteur du bot]
-  M -->|memory, goals, outbox| B
+  M -->|memory, goals, sessions, outbox| B
+  S -->|lance, suit| O[Sessions du bot]
+  O -->|fin, question, panne| S
   S -->|consolidation| B
   S -->|messages acceptés| W[Webhook sortant]
 ```
@@ -23,6 +25,8 @@ flowchart LR
 | Entrées | Crons, dates, hooks | `src/bot/inbound.ts` |
 | Envois | Canaux et accords | `src/bot/outbox.ts` |
 | Objectifs | Étapes, revues, preuves | `src/bot/goals.ts` |
+| Sessions | Missions, messages, réveils | `src/bot/sessions.ts` |
+| Suivi des sessions | Moteurs lancés pour le bot, questions et réponses | `gui/server/bot-sessions.ts` |
 | Côté moteur | Consigne, rappel, façades Python | `src/bot/runtime.ts` |
 | Côté service | Démarrage, réveils, port des hooks, demandes de la page | `gui/server/bots.ts` |
 | Contrat | Types échangés avec la page | `gui/bot-contract.ts` |
@@ -48,7 +52,7 @@ await memory.replace(f.id, "Les déploiements se font le jeudi")
 
 | Moment | Contenu |
 | --- | --- |
-| Démarrage, reprise, compaction | Identité, essentiel, objectifs en cours, canaux |
+| Démarrage, reprise, compaction | Identité, essentiel, objectifs en cours, sessions ouvertes, canaux |
 | Début de chaque tour | Date, ce qui a changé depuis, sort de ses messages, quelques souvenirs proches de la demande |
 | Pendant le tour | Ce qu'il cherche avec `memory` |
 
@@ -139,19 +143,52 @@ Il ne peut modifier ni le but, ni le critère, ni les limites.
 
 Un objectif proposé ou annoncé fini, un souvenir proposé comme essentiel et un message à envoyer le disent quand le tour a lu un texte extérieur : dans la notification comme dans la page. L'accord de la personne les fait siens. La prochaine étape et le journal d'un objectif le disent aussi ; tant que la personne n'a pas modifié ou repris l'objectif, les étapes qui en découlent gardent cette origine.
 
+## Sessions
+
+Un bot coordonne. Il fait lui-même ce qui est court. Pour un travail long, ou qui change un projet, il ouvre une session d'Octave et termine son tour : la personne peut continuer à lui parler. Un worker, lui, garde le tour du bot ouvert jusqu'à sa fin. Le bot ne s'en sert que pour une vérification courte.
+
+```python
+s = await sessions.start("Mission complète", folder="~/projets/boutique", title="Corriger le test")
+await sessions.send(s.id, "SQLite")   # répond, corrige ou continue
+r = await sessions.get(s.id)          # r.status, r.questions, r.reply, r.problem
+await sessions.stop(s.id)
+```
+
+La session ne voit ni la conversation du bot, ni sa mémoire. Tout doit être dans la mission. C'est une session ordinaire du projet : elle apparaît dans la barre latérale avec « Started by » et le nom du bot. La personne peut l'ouvrir, y écrire et l'arrêter.
+
+| Ce qui arrive | Ce que fait le service |
+| --- | --- |
+| Elle finit son tour | Réveille le bot avec le début de la réponse. `sessions.get` donne la suite. |
+| Elle pose une question | Réveille le bot avec la question. Il y répond, ou la pose à la personne. |
+| Son moteur tombe, le modèle refuse, le tour est interrompu | Réveille le bot avec la raison. Rien ne repart seul. |
+| La personne l'arrête dans la page du bot | Réveille le bot, avec la consigne de ne pas la relancer sans demande. |
+| Le bot l'arrête | Aucun réveil : il le sait déjà. |
+
+`sessions.send` sur une session finie ou arrêtée rouvre sa conversation, même des jours plus tard.
+
+- **Nombre.** Trois sessions ouvertes à la fois par bot. La personne règle de 0 à 8. À 0, le bot n'a plus la fonction. Chaque moteur ouvert compte aussi dans la limite du service, partagée avec les sessions de la personne.
+- **Fermeture.** Le moteur se ferme à la fin du tour, pour rendre la mémoire. Si la personne a ouvert la session dans une fenêtre, il reste.
+- **Origine.** Une session demandée ou corrigée pendant un tour venu de l'extérieur le dit dans la page. Le bot reçoit alors sa réponse comme un texte extérieur.
+- **Modèle.** Celui des réglages d'Octave, sauf si le bot en choisit un.
+- **Secrets.** Un texte qui contient un secret connu d'Octave est refusé avant d'être enregistré.
+
+La consigne de coordinateur est dans `src/agent-instructions.ts` (`COORDINATOR_INSTRUCTIONS`). Elle remplace la consigne générale tant que le réglage n'est pas à 0.
+
 ## Où sont les données
 
 ```text
 <réglages d'Octave>/bots/
   gateway.json    port des hooks
-  <id>/bot.db     mémoire, objectifs, échanges, envois
+  <id>/bot.db     mémoire, objectifs, échanges, sessions lancées, envois
   <id>/sessions/  conversations du bot
   <id>/home/      dossier de travail, si aucun autre n'est choisi
 ```
 
 Les conversations d'un bot n'apparaissent pas dans les sessions du projet où il travaille. Un simple `octave --resume` reprend donc celle de la personne. `octave --resume ID` rejoint le bot.
 
-Supprimer un bot efface son dossier, conversations comprises. Le projet dans lequel il travaillait n'est pas touché. `bot.db` contient le début des échanges et les adresses des canaux : c'est un fichier privé.
+Les sessions qu'un bot lance ne sont pas ses conversations : elles sont rangées avec celles de la personne, dans leur projet.
+
+Supprimer un bot efface son dossier, conversations comprises. Le projet dans lequel il travaillait n'est pas touché, et les sessions qu'il a lancées restent. `bot.db` contient le début des échanges, les missions et les réponses des sessions, et les adresses des canaux : c'est un fichier privé.
 
 Si `bot.db` ne se lit plus, le bot reste dans la liste, sans gêner les autres. La page propose de réessayer, par exemple après une restauration, ou de le supprimer.
 
@@ -165,14 +202,14 @@ Une page parle au service par `POST /api/bots`, avec le même droit que pour ouv
 | --- | --- |
 | Le moteur ou son Python meurt | Le service relance le bot après 5 s, 30 s, puis 2 min, avec sa conversation. Ensuite, il demande à la personne. |
 | Un tour réveillé par un événement est coupé | L'événement est marqué en échec et signalé. Il ne repart pas seul : une partie du travail est peut-être faite. |
-| Le service meurt | Les bots reviennent à son prochain départ. Les textes de hook acceptés sont sur le disque. |
+| Le service meurt | Les bots reviennent à son prochain départ. Les textes de hook acceptés sont sur le disque. Une session lancée par un bot et coupée en plein tour ne repart pas seule : le bot l'apprend et décide. |
 | La conversation ne se relit plus | Une nouvelle commence. La mémoire, les objectifs et les échéances restent. |
 
 ## Modèle et clés
 
 Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il utilise les connexions faites dans Octave et le fichier `.env.local` d'Octave. La consolidation prend le modèle du bot, sauf si un autre est choisi. Un texte illisible coûte quelques appels de plus, le temps de l'isoler.
 
-**Chaque réveil et chaque passage est payant.** Un cron toutes les cinq minutes fait 288 tours par jour.
+**Chaque réveil, chaque passage et chaque session est payant.** Un cron toutes les cinq minutes fait 288 tours par jour.
 
 ## Limites
 

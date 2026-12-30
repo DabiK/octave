@@ -403,9 +403,11 @@ function generation(resume: string, id: string, subagents: unknown, wanted: Want
   const hint = !wanted && pythonVersions(resume).some(version => !seen.has(version)) ? ` ${older}` : "";
   if (text) return { ...text, warning: text.warning + hint };
   if (hint && error instanceof Error) throw new AgentRunError(error.message + hint, { cause: error });
-  throw error ?? new AgentRunError("No saved session found to resume.");
+  throw error ?? new AgentRunError(`${NOTHING_SAVED}.`);
 }
 
+/** Début du refus quand une session n'a jamais fini un tour. */
+export const NOTHING_SAVED = "No saved session found to resume";
 /** `here` poursuit dans `cwd` une session enregistrée dans un autre dossier, par exemple après un déplacement du projet. */
 export async function loadResume(root: string, cwd: string, prefix?: string, onSkipped?: (id: string, reason: string) => void, here = false): Promise<ResumeBase> {
   cwd = resolve(cwd);
@@ -520,9 +522,9 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
     if (invalid.length) throw invalid[0]!.error;
     if (elsewhere) {
       const short = elsewhere.id.slice(0, 8);
-      throw new AgentRunError(`No saved session found to resume in this folder. The latest one, ${short}, was saved in ${elsewhere.cwd}. If the project moved, use --resume ${short} --here.`);
+      throw new AgentRunError(`${NOTHING_SAVED} in this folder. The latest one, ${short}, was saved in ${elsewhere.cwd}. If the project moved, use --resume ${short} --here.`);
     }
-    throw new AgentRunError("No saved session found to resume.");
+    throw new AgentRunError(`${NOTHING_SAVED}.`);
   }
   const moved = movedWarning(join(root, selected.transcript.sessionId));
   if (moved) selected.warning = [moved, selected.warning].filter(Boolean).join(" ");

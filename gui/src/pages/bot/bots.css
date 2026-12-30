@@ -293,6 +293,14 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
 .notice-row .muted { white-space: pre-line; }
 .notice-row .link { align-self: start; margin-top: 2px; white-space: nowrap; }
 .notice-row .at { margin-top: 1px; text-align: right; font-variant-numeric: tabular-nums; }
+.session-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 14px; padding: 11px 0; background: var(--dots-bottom); font-size: 14px; overflow-wrap: anywhere; }
+.bot-say + .lines { margin-top: 26px; }
+.session-title { all: unset; cursor: pointer; }
+.session-row b, .session-title { font-size: 14px; font-weight: 600; } .session-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.session-title:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 3px; }
+.session-row > .link { align-self: start; line-height: 20px; } .session-row .sub { display: block; }
+.session-row .said { display: -webkit-box; margin-top: 3px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.session-row > :last-child { min-width: 92px; font-size: 12.5px; color: var(--muted); text-align: right; } .session-row time { display: block; }
 .flow { grid-template-columns: 18px minmax(0, 1fr) auto; white-space: pre-line; }
 .flow > :first-child { color: var(--faint); font-family: var(--mono); }
 .flow .sub { display: block; white-space: normal; }
