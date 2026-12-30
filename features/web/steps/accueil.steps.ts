@@ -127,8 +127,8 @@ When("j'ouvre l'adresse simple de la page dans un autre profil du navigateur", a
   await openInOtherProfile(this, plainAddress(this));
 });
 
-When("le lanceur redémarre sur le même port", async function (this: OctaveWorld) {
-  await restartLauncher(this);
+When("le lanceur redémarre sur le même port", function (this: OctaveWorld) {
+  restartLauncher(this);
 });
 
 When("un nouveau moteur remplace celui de la session", async function (this: OctaveWorld) {

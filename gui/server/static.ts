@@ -4,7 +4,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
 import { projectRequest } from "./project.ts";
@@ -56,6 +56,8 @@ export interface GuiServer {
   loadPage(fresh?: boolean): Promise<Buffer>;
   /** La fenêtre est fermée : ses pages perdent leurs droits sur le lanceur. */
   forgetWindow(window: string): void;
+  /** Relance le serveur applicatif sans céder le port TCP. Les connexions et tous les droits précédents tombent. */
+  restart(): void;
   close(): Promise<void>;
 }
 
@@ -103,8 +105,37 @@ async function pageFiles(root: string): Promise<Map<string, Buffer>> {
   })));
 }
 
+type GuiOptions = EngineDirectory & { root: string; port?: number; supervisor?: Supervisor; keepPage?: boolean };
+type GuiApplication = Pick<GuiServer, "loadPage" | "mintLink" | "forgetWindow"> & { handle: RequestListener };
+
 /** `keepPage` garde la page en mémoire dès `loadPage` : un service qui dure sert celle de sa version, même si `octave update` la reconstruit. */
-export async function startGuiServer(options: EngineDirectory & { root: string; port?: number; supervisor?: Supervisor; keepPage?: boolean }): Promise<GuiServer> {
+export async function startGuiServer(options: GuiOptions): Promise<GuiServer> {
+  const server = createServer();
+  const listening = once(server, "listening");
+  server.listen(options.port ?? 0, "127.0.0.1");
+  await listening;
+  const port = (server.address() as AddressInfo).port;
+  const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+  let app: GuiApplication;
+  try { app = createGuiApplication(options, port, origins); }
+  catch (error) { server.close(); throw error; }
+  server.on("request", (request, response) => app.handle(request, response));
+  return {
+    port, origins,
+    loadPage: fresh => app.loadPage(fresh),
+    mintLink: (engine, address, window) => app.mintLink(engine, address, window),
+    forgetWindow: window => app.forgetWindow(window),
+    restart() {
+      // Un close suivi d'un listen laisserait un autre serveur prendre le port entre les deux.
+      const next = createGuiApplication(options, port, origins);
+      server.closeAllConnections();
+      app = next;
+    },
+    close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }),
+  };
+}
+
+function createGuiApplication(options: GuiOptions, port: number, origins: string[]): GuiApplication {
   const root = resolve(options.root);
   let kept: Map<string, Buffer> | undefined;
   async function loadPage(fresh = false): Promise<Buffer> {
@@ -119,7 +150,6 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   const keys = new Map<string, { expires: number; engine: string; window?: string }>();
   /** Secret de chaque page ouverte, remis avec l'accès au moteur : il seul autorise l'accueil et le lancement de moteurs. */
   const pages = new Map<string, { engine: string; window?: string }>();
-  let port = 0, origins: string[] = [];
 
   function headers(extra: Record<string, string> = {}, url: string | null | undefined = options.engine()?.url): Record<string, string> {
     let engine = "";
@@ -352,7 +382,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     response.end(request.method === "HEAD" ? undefined : WIDGET_FRAME_HTML);
   }
 
-  const server = createServer((request, response) => {
+  const handle: RequestListener = (request, response) => {
     void (async () => {
       // Le contrôle de Host bloque le rebinding DNS : un autre nom qui pointe vers 127.0.0.1 n'obtient rien.
       if (request.headers.host !== `127.0.0.1:${port}` && request.headers.host !== `localhost:${port}`) { refuse(response, 403, "Host header not allowed."); return; }
@@ -378,16 +408,10 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       else if (pathname === "/widget-frame.html") widgetFrame(request, response);
       else await file(request, response, url);
     })().catch(() => { if (!response.headersSent) refuse(response, 500, "Local server error."); else response.destroy(); });
-  });
-  const listening = once(server, "listening");
-  server.listen(options.port ?? 0, "127.0.0.1");
-  await listening;
-  port = (server.address() as AddressInfo).port;
-  origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+  };
   return {
-    port, origins, loadPage,
+    handle, loadPage,
     mintLink: (engine, address, window) => mint(engine, undefined, address, window),
     forgetWindow: window => { for (const entries of [pages, keys]) for (const [secret, entry] of entries) if (entry.window === window) entries.delete(secret); },
-    close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }),
   };
 }
