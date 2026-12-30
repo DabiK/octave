@@ -106,3 +106,28 @@ Fonctionnalité: Continuer une session sur un serveur
     Et je demande à continuer la session passée « Trie les photos » sur un serveur
     Et je demande à voir ce qui part
     Alors la fenêtre montre ce qui part, et que « .env » reste ici
+
+  Scénario: le déplacement attend l’enregistrement d’un fichier en cours de saisie
+    Étant donné un projet avec du code et un guide Markdown
+    Et le serveur « vps » prêt
+    Et la session de la page « Analyse du parseur »
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'explorateur de fichiers
+    Et je sélectionne « guide.md » dans l'explorateur
+    Et je saisis « brouillon local » dans le fichier sans enregistrer
+    Alors le menu « Local » demande d’enregistrer les fichiers avant de continuer sur « vps »
+
+  Scénario: la barre latérale ne déplace pas une session dont un fichier reste en cours de saisie
+    Étant donné un projet avec du code et un guide Markdown
+    Et le serveur « vps » prêt
+    Et la session de la page « Analyse du parseur »
+    Et une autre session « Revue du parseur » servie par un second moteur du lanceur
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'explorateur de fichiers
+    Et je sélectionne « guide.md » dans l'explorateur
+    Et je saisis « brouillon local » dans le fichier sans enregistrer
+    Et j'ouvre la session « Revue du parseur » dans la liste des sessions
+    Alors l'onglet est en direct sur la session « Revue du parseur »
+    Quand je demande à continuer la session passée « Analyse du parseur » sur un serveur
+    Et je demande à voir ce qui part
+    Alors la fenêtre du déplacement dit « Save your file edits first. »

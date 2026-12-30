@@ -11,6 +11,8 @@ export interface GitState {
   branch?: string; head?: string;
   /** Commit temporaire dont l'arbre est l'index, avec ses changements déjà ajoutés. */
   index: string;
+  /** L’arbre reste stable quand le commit de transport est recréé. */
+  tree: string; tracked: string[]; sensitive: string[];
   format: string; origin?: Origin; upstream?: string; user?: { name: string; email: string };
   /** Commits que le serveur peut déjà avoir par son clone. */
   known: string[];
@@ -29,6 +31,12 @@ export interface Project {
   /** Dossier de la session sous cette racine. */
   inside: string;
   git?: GitState;
+  /** Exclusions absolues, également lors de toute inclusion depuis la revue. */
+  privatePath?: (path: string) => boolean;
+  /** Chemins locaux à protéger aussi après une déconnexion. Jamais envoyés au serveur. */
+  privatePaths?: string[];
+  /** Vue privée des fichiers au départ, pour l’archive et la base du retour. */
+  frozen?: { root: string; tracked: string[] };
   /** Fichiers envoyés tels quels, relatifs à la racine. */
   files: string[];
   bytes: number;
@@ -45,18 +53,66 @@ const REBUILT = new Set(["node_modules", ".venv", "venv", "__pycache__", ".DS_St
 /** Noms de secrets. Nouveaux pour Git, ou sans Git, personne n'a dit qu'ils étaient privés : ils ne partent que sur demande. */
 const SECRETS = /^(\.env(\.(?!(example|sample|template|dist)$).+)?|\.netrc|\.npmrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)|.+\.(pem|key|p12|pfx))$/i;
 export const secret = (path: string) => SECRETS.test(basename(path));
+// Contrairement à un .env, un compte n’est pas un fichier de projet que l’on peut cocher.
+const PRIVATE = /^(?:\.git|\.git-credentials|\.gitconfig|\.harness(?:-state)?|\.aws|\.ssh|\.gnupg|\.pi|\.codex|\.claude(?:\.json)?|\.config|\.docker|\.kube|\.azure|\.gcloud|\.local|\.mozilla|\.password-store|\.vault-token)$/i;
+const canonical = (name: string) => name.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase();
+export const reserved = (path: string) => path.split("/").some(name => PRIVATE.test(canonical(name)));
+export interface Locations { environment?: NodeJS.ProcessEnv; service?: string; temporary?: string }
+
+/** Conserver aussi le chemin réel du parent si le fichier ou le profil n’existe pas encore. */
+function physical(path: string): string {
+  let parent = path;
+  while (!existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent);
+  return join(realpathSync(parent), relative(parent, path));
+}
+
+/** La machine locale décide des deux côtés du voyage. La base privée du départ reste valable
+ * même si une autre fenêtre ou un autre profil récupère le projet. */
+export function exclusions(root: string, cwd: string, { environment, service, temporary }: Locations, prior: string[] = []) {
+  const locations = [service, temporary];
+  for (const env of [process.env, environment]) if (env) {
+    const keys = env.OCTAVE_ENV_FILE?.trim();
+    locations.push(env.HARNESS_AUTH_DIR?.trim(), resolve(cwd, env.HARNESS_SESSION_LOG_DIR || ".harness-state/sessions"),
+      keys && resolve(env === process.env ? process.cwd() : cwd, keys));
+  }
+  const paths = new Set(prior.map(canonical));
+  for (const location of locations) if (location) {
+    const path = resolve(cwd, location);
+    paths.add(canonical(path));
+    paths.add(canonical(physical(path)));
+  }
+  const privatePath = (path: string, leaf = false) => {
+    if (reserved(path)) return true;
+    const file = canonical(resolve(root, path));
+    for (const folder of paths) {
+      if (file === folder || file.startsWith(folder + sep) || folder === sep) return true;
+      // Un fichier ou lien à la place d’un parent détournerait les futures écritures du profil.
+      if (leaf && folder.startsWith(file + sep)) return true;
+    }
+    return false;
+  };
+  // Les worktrees créées par Claude vivent elles-mêmes sous .claude, sans inclure le profil.
+  const location = slashes(root).replace(/\/\.claude\/worktrees\/(?=[^/]+)/gi, "/");
+  if (reserved(location) || privatePath(slashes(relative(root, cwd)))) throw new AgentRunError("A private account or service folder cannot be moved as a project.");
+  // Ne pas garder les chemins personnels extérieurs au projet, ni ceux déjà protégés par leur nom.
+  const prefix = canonical(root + sep);
+  const privatePaths = [...paths].filter(path => path.startsWith(prefix) && !reserved(path.slice(prefix.length)));
+  return { privatePath, privatePaths };
+}
+
 const outsideState = [".", `:(exclude,glob)**/${STATE}/**`];
 const inProgress = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG"];
 const slashes = (path: string) => path.split(sep).join("/");
 
 /** Fichiers, liens et dossiers (finis par « / ») sous `path`. L'état d'Octave ne part jamais par ici, ni ce que tar ne sait pas copier. */
-function walk(root: string, path: string, skip: (path: string, entry: Stats) => boolean, found: string[] = []): string[] {
+function walk(root: string, path: string, privatePath: (path: string) => boolean, skip: (path: string, entry: Stats) => boolean, found: string[] = []): string[] {
+  if (path && privatePath(path)) return found;
   const entry = lstatSync(join(root, path));
   if (path && skip(path, entry)) return found;
   if (entry.isFile() || entry.isSymbolicLink()) found.push(path);
   if (!entry.isDirectory()) return found;
   if (path) found.push(`${path}/`);
-  for (const name of readdirSync(join(root, path)).sort()) if (name !== STATE) walk(root, path ? `${path}/${name}` : name, skip, found);
+  for (const name of readdirSync(join(root, path)).sort()) walk(root, path ? `${path}/${name}` : name, privatePath, skip, found);
   return found;
 }
 
@@ -75,7 +131,21 @@ function reader(root: string): (path: string) => Stats | undefined {
 const size = (root: string, files: readonly string[]) => files.reduce((total, path) => { const entry = lstatSync(join(root, path)); return total + (entry.isFile() ? entry.size : 0); }, 0);
 
 /** Dépôt imbriqué, avec ou sans fichiers extraits. Sa configuration peut contenir un accès. */
-const nested = (folder: string) => existsSync(join(folder, ".git")) || ["HEAD", "objects", "refs"].every(name => existsSync(join(folder, name)));
+const bareRepository = (folder: string) => ["HEAD", "objects", "refs"].every(name => existsSync(join(folder, name)));
+const nested = (folder: string) => existsSync(join(folder, ".git")) || bareRepository(folder);
+
+/** Git peut ignorer HEAD mais énumérer config : vérifier le dossier, pas seulement sa liste de fichiers. */
+function bareParent(root: string) {
+  const entry = reader(root), cache = new Map([[".", ""]]);
+  function find(folder: string): string {
+    const known = cache.get(folder);
+    if (known !== undefined) return known;
+    const found = find(dirname(folder)) || (entry(folder)?.isDirectory() && bareRepository(join(root, folder)) ? `${folder}/` : "");
+    cache.set(folder, found);
+    return found;
+  }
+  return (path: string) => find(dirname(path));
+}
 
 /** Retire tout mot de passe ou jeton de l'adresse : il ne part pas sur le serveur et ne s'affiche pas. */
 export function readOrigin(value: string): Origin {
@@ -90,7 +160,7 @@ export function readOrigin(value: string): Origin {
   return /[:@?]/.test(value) ? { url: "", shown: "its address", clonable: false } : { url: value, shown: value, clonable: false };
 }
 
-async function readGit(root: string, store: string): Promise<{ state: GitState; changed: string[] }> {
+async function readGit(root: string, store: string, privatePath: (path: string) => boolean): Promise<{ state: GitState; changed: string[] }> {
   const entry = reader(root);
   const busy = [];
   for (const name of inProgress) if (existsSync(resolve(root, (await git(root, ["rev-parse", "--git-path", name])).trim()))) busy.push(name);
@@ -115,14 +185,28 @@ async function readGit(root: string, store: string): Promise<{ state: GitState; 
   await git(store, ["update-ref", "refs/octave/index", commit]);
   // Git cache les modifications des fichiers marqués skip-worktree ou assume-unchanged : la copie de l'index perd ces marques.
   const env = { GIT_INDEX_FILE: copy, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.splitIndex", GIT_CONFIG_VALUE_0: "false" };
-  const flagged = names(await git(root, ["ls-files", "-v", "-z"])).filter(line => !line.startsWith("H")).map(line => ({ tag: line[0]!, path: line.slice(2) }));
+  // Vérifier l’index copié, pas celui que l’éditeur peut déjà avoir remplacé. Même une
+  // suppression ajoutée à l’index ne retire pas le fichier du commit de départ.
+  const entries = names(await git(root, ["ls-files", "-v", "-z"], { env }));
+  const tracked = entries.map(line => line.slice(2));
+  // Un clone qui échoue fait envoyer tout l’historique du commit de transport.
+  // --root inclut le premier arbre, -m les résolutions de fusion, sans masquer les renommages.
+  const bundled = new Set(tracked);
+  if (head) for (const path of names(await git(store, ["log", "--format=", "--root", "-m", "--no-renames", "--name-only", "-z", head, "--"]))) bundled.add(path);
+  const sensitive: string[] = [], inBare = bareParent(root);
+  for (const path of bundled) {
+    if (privatePath(path) || inBare(path))
+      throw new AgentRunError(`Git includes a private account, service or repository path (${path}). It cannot be moved.`);
+    if (secret(path)) sensitive.push(path);
+  }
+  const flagged = entries.filter(line => !line.startsWith("H")).map(line => ({ tag: line[0]!, path: line.slice(2) }));
   const skipped = flagged.filter(({ tag }) => tag.toUpperCase() === "S").map(({ path }) => path), assumed = flagged.filter(({ tag }) => tag !== tag.toUpperCase()).map(({ path }) => path);
   for (const [flag, paths] of [["--no-skip-worktree", skipped], ["--no-assume-unchanged", assumed]] as const)
     if (paths.length) await git(root, ["update-index", flag, "-z", "--stdin"], { env, input: paths.join("\0") + "\0" });
   // Extraction partielle : ces fichiers ne manquent pas, la personne ne les a pas demandés. Le serveur les a tous.
   const partial = await gitMaybe(root, ["config", "--type=bool", "core.sparseCheckout"]) === "true", absent = new Set(partial ? skipped.filter(path => !entry(path)) : []);
   const diff = async (...only: string[]) => names(await git(root, ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-relative", "--ignore-submodules=all", ...only, "--", ...outsideState], { env })).filter(path => !absent.has(path));
-  const staged = names(await git(root, ["diff", "--cached", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-relative", "--ignore-submodules=all", "--", ...outsideState]));
+  const staged = names(await git(root, ["diff", "--cached", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-relative", "--ignore-submodules=all", "--", ...outsideState], { env }));
   const changed = await diff(), added = (await diff("--diff-filter=A")).filter(path => entry(path));
   if (head) await git(store, ["update-ref", "refs/octave/head", head]);
   const address = await gitMaybe(root, ["config", "remote.origin.url"]), origin = address ? readOrigin(address) : undefined;
@@ -130,8 +214,8 @@ async function readGit(root: string, store: string): Promise<{ state: GitState; 
   const [name, email] = [await gitMaybe(root, ["config", "user.name"]), await gitMaybe(root, ["config", "user.email"])];
   const known = origin ? [...new Set((await git(root, ["for-each-ref", "--format=%(objectname)", "refs/remotes/origin"])).split("\n").filter(Boolean))] : [];
   const counts = await git(root, ["count-objects", "-v"]), packed = [/^size: (\d+)/m, /^size-pack: (\d+)/m].reduce((total, pattern) => total + 1024 * Number(pattern.exec(counts)?.[1] ?? 0), 0);
-  const tracked = names(await git(root, ["ls-files", "-z"])).reduce((total, path) => total + (entry(path)?.size ?? 0), 0);
-  return { changed, state: { index: commit, format, store, known, size: packed + tracked, shallow: existsSync(shallow!), staged, added, skipped: skipped.filter(path => !absent.has(path)), assumed: assumed.filter(path => !absent.has(path)), ...(head ? { head } : {}), ...(branch ? { branch } : {}), ...(origin ? { origin } : {}),
+  const trackedBytes = tracked.reduce((total, path) => total + (entry(path)?.size ?? 0), 0);
+  return { changed, state: { index: commit, tree, tracked, sensitive, format, store, known, size: packed + trackedBytes, shallow: existsSync(shallow!), staged, added, skipped: skipped.filter(path => !absent.has(path)), assumed: assumed.filter(path => !absent.has(path)), ...(head ? { head } : {}), ...(branch ? { branch } : {}), ...(origin ? { origin } : {}),
     ...(origin?.url && upstream ? { upstream } : {}), ...(name && email ? { user: { name, email } } : {}),
     unpushed: head && origin ? Number(await git(root, ["rev-list", "--count", "HEAD", "--not", "--remotes=origin"])) : 0,
     branches: (await git(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])).split("\n").filter(item => item && item !== branch).length,
@@ -151,30 +235,31 @@ async function repository(cwd: string): Promise<string | undefined> {
 }
 
 /** Inventaire du projet. `temporary` reçoit le dépôt temporaire et reste à l'appelant. */
-export async function readProject(folder: string, temporary: string): Promise<Project> {
-  const cwd = realpathSync(folder), top = await repository(cwd);
+export async function readProject(folder: string, temporary: string, locations: Locations = {}): Promise<Project> {
+  const cwd = realpathSync(folder), top = await repository(cwd), root = top ? realpathSync(top) : cwd;
+  const { privatePath, privatePaths } = exclusions(root, cwd, locations, [resolve(temporary), physical(resolve(temporary))]);
   if (!top) {
-    const left: string[] = [], files = walk(cwd, "", (path, entry) => {
+    const left: string[] = [], files = walk(cwd, "", privatePath, (path, entry) => {
       const name = basename(path), folder = entry.isDirectory();
       if (!REBUILT.has(name) && !(folder ? nested(join(cwd, path)) : secret(path))) return false;
       left.push(folder ? `${path}/` : path);
       return true;
     });
-    return { root: cwd, inside: "", files, bytes: size(cwd, files), replaced: [], left, notes: [] };
+    return { root: cwd, privatePath, privatePaths, inside: "", files, bytes: size(cwd, files), replaced: [], left, notes: [] };
   }
-  const root = realpathSync(top), { state, changed } = await readGit(root, join(temporary, "code.git")), entry = reader(root);
-  const untracked = names(await git(root, ["ls-files", "-z", "--others", "--exclude-standard", "--", ...outsideState]));
-  const ignored = names(await git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ...outsideState]));
+  const { state, changed } = await readGit(root, join(temporary, "code.git"), privatePath), entry = reader(root);
+  const untracked = names(await git(root, ["ls-files", "-z", "--others", "--exclude-standard", "--", ...outsideState])).filter(path => !privatePath(path));
+  const ignored = names(await git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ...outsideState])).filter(path => !privatePath(path));
   // Un fichier suivi devenu dossier : ce qu'il contient est dans les deux autres listes, fichiers ignorés à part.
   const present = changed.filter(path => entry(path)?.isDirectory() === false);
   // Un dépôt imbriqué est rendu comme un dossier : Git ne sait pas ce qu'il contient.
   // Un dépôt sans fichiers extraits a l'air d'un dossier ordinaire : Git énumère son contenu.
-  const bare = untracked.filter(path => basename(path) === "HEAD" && path.includes("/") && nested(join(root, dirname(path)))).map(path => `${dirname(path)}/`);
-  const stays = (path: string) => path.endsWith("/") || secret(path), loose = untracked.filter(path => !bare.some(folder => path.startsWith(folder)));
-  const files = [...present, ...loose.filter(path => !stays(path))].flatMap(path => walk(root, path, () => false));
-  const left = [...loose.filter(stays), ...bare, ...ignored].filter(path => basename(path) !== STATE).sort();
+  const inBare = bareParent(root), bare = new Set(untracked.map(inBare).filter(Boolean));
+  const stays = (path: string) => path.endsWith("/") || secret(path), loose = untracked.filter(path => !inBare(path));
+  const files = [...present, ...loose.filter(path => !stays(path))].flatMap(path => walk(root, path, privatePath, () => false));
+  const left = [...loose.filter(stays), ...bare, ...ignored.filter(path => !inBare(path))].sort();
   const attributes = await gitMaybe(root, ["grep", "-l", "-e", "filter=lfs", "--", "*.gitattributes", ".gitattributes"]);
-  return { root, inside: slashes(relative(root, cwd)), git: state, files, bytes: size(root, files), replaced: changed, left, notes: [
+  return { root, privatePath, privatePaths, inside: slashes(relative(root, cwd)), git: state, files, bytes: size(root, files), replaced: changed, left, notes: [
     ...(state.origin?.url === "" ? ["The address of origin. Octave cannot read it, and it may contain a password. Set it on the server with git remote add origin."] : []),
     ...(existsSync(join(root, ".gitmodules")) ? ["Git submodules are not moved. Run git submodule update --init on the server."] : []),
     ...(attributes ? ["Git LFS files are not moved. Run git lfs pull on the server."] : []),
@@ -185,10 +270,15 @@ export async function readProject(folder: string, temporary: string): Promise<Pr
 export function include(project: Project, cwd: string, path: string): Project {
   const target = resolve(cwd, path), inside = slashes(relative(project.root, target));
   if (!inside || inside.startsWith("../") || inside === ".." || isAbsolute(inside)) throw new AgentRunError(`${path} is not inside the project.`);
-  if (inside.split("/").some(part => part === ".git" || part === STATE)) throw new AgentRunError(`${path} cannot be added.`);
+  const privatePath = project.privatePath ?? reserved;
+  if (privatePath(inside)) throw new AgentRunError(`${path} cannot be added.`);
   if (!lstatSync(target, { throwIfNoEntry: false })) throw new AgentRunError(`${path} does not exist.`);
   if (!reader(project.root)(inside)) throw new AgentRunError(`${path} is behind a symbolic link. Add the link or the real file.`);
-  const sent = new Set(project.files), added = walk(project.root, inside, () => false).filter(item => !sent.has(item));
+  // Un dépôt nu n’a pas de sous-dossier .git : le dossier lui-même est privé.
+  for (let folder = target; folder !== project.root; folder = dirname(folder))
+    if (lstatSync(folder).isDirectory() && bareRepository(folder)) throw new AgentRunError(`${path} cannot be added.`);
+  const sent = new Set(project.files), added = walk(project.root, inside, privatePath, (name, entry) =>
+    entry.isDirectory() && bareRepository(join(project.root, name))).filter(item => !sent.has(item));
   return { ...project, files: [...project.files, ...added], bytes: project.bytes + size(project.root, added),
     left: project.left.filter(item => { const name = item.replace(/\/$/, ""); return name !== inside && !name.startsWith(`${inside}/`); }) };
 }

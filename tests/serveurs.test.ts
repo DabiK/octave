@@ -140,7 +140,9 @@ test("l'app montre le plan, envoie les fichiers choisis, puis ouvre la session l
     assert.deepEqual(again.plan.left.map(item => item.path), [".env", "secret.txt"]);
   }
   assert.deepEqual(box.received(), []);
-  await held.request({ action: "confirm", move: move.id, include: [".env"] });
+  // Une autre fenêtre répond encore à la première revue, sans avoir vu le contenu du dossier.
+  await assert.rejects(held.request({ action: "confirm", move: move.id, revision: review.revision, include: [] }), /review changed/);
+  await held.request({ action: "confirm", move: move.id, revision: again.revision, include: [".env"] });
   const done = await wait(move.id, "done");
   const there = join(box.remote, "projet");
   assert.deepEqual([".env", "config/prod.pem", "secret.txt"].map(name => existsSync(join(there, name))), [true, true, false]);
@@ -175,12 +177,22 @@ test("refuser, annuler ou perdre la liaison ne laisse rien sur le serveur et gar
   // Une seconde fenêtre qui le suivait encore lit sa fin, et non une fausse alerte.
   assert.equal((await held.request({ action: "progress", move: id })).move.phase, "failed");
 
+  // Pendant la copie privée, l’annulation ne tente pas d’effacer un staging qui n’existe pas encore.
+  id = await start();
+  await wait(id, "review");
+  await held.request({ action: "confirm", move: id, include: [] });
+  const early = (await held.request({ action: "cancel", move: id })).move;
+  assert.equal(early.phase, "cancelled");
+  assert.equal("reason" in early && early.reason, "Nothing was moved.");
+
   // Annulé pendant l'envoi, sans liaison pour nettoyer : ce qui peut rester là-bas est dit.
   id = await start();
   await wait(id, "review");
   await assert.rejects(held.request({ action: "dismiss", move: id }), /still running/);
-  box.fail("avant", "abort");
+  box.fail("attente", "open");
   await held.request({ action: "confirm", move: id, include: [] });
+  await until(() => !existsSync(join(box.parent, "panne")), "ouverture distante en attente");
+  box.fail("avant", "abort");
   const cancelled = (await held.request({ action: "cancel", move: id })).move;
   assert.equal(cancelled.phase, "cancelled");
   assert.match("reason" in cancelled ? cancelled.reason : "", /^Nothing was moved\. A temporary folder may remain on serveur: /);

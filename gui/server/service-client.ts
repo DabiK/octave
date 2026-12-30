@@ -25,7 +25,7 @@ export interface ServiceStatus { instance: string; pid: number; startedAt: strin
 export interface OpenedSession { id: string; folder: string; directory: string; name?: string }
 
 /** Ce qu'une fenêtre demande au service. Son environnement ne sert qu'aux sessions qu'elle lance elle-même. */
-export interface WindowRequest { /** Un terminal : il rejoint le moteur lui-même, sans la page. */ terminal?: true; /** Absent : la page demandera un dossier. */ folder?: string; flags: string[]; environment: NodeJS.ProcessEnv; envFile: string }
+export interface WindowRequest { /** Une fenêtre SSH : l’interface est servie sur l’autre machine. */ bridge?: true; /** Un terminal : il rejoint le moteur lui-même, sans la page. */ terminal?: true; /** Absent : la page demandera un dossier. */ folder?: string; flags: string[]; environment: NodeJS.ProcessEnv; envFile: string }
 /** Ce que le service répond à une fenêtre, une ligne JSON par événement, tant qu'elle reste ouverte. */
 export type WindowEvent = { type: "opened"; window: string } | { type: "log"; line: string } | { type: "link"; link: string } | { type: "session"; session: OpenedSession } | { type: "error"; message: string } | { type: "stopping" };
 

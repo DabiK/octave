@@ -284,6 +284,8 @@ Reprendre une session recharge l’état Python sauvegardé, ce qui exécute du 
 
 ### Déplacer une session sur un serveur
 
+Depuis l’app, utilisez le [menu sous le chat](serveur.md#changer-de-machine) pour changer de serveur ou revenir sur cet ordinateur. Au terminal :
+
 ```sh
 octave move mon-serveur
 ```

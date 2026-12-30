@@ -2,7 +2,7 @@
 // Un déplacement ferme le moteur de la page comme le service, puis avance quand le scénario le dit. Rien ne passe par SSH.
 import { join } from "node:path";
 import type { MovePlan, MoveView, SavedServer, ServerCheck, ServerRequest, ServerState, SetupStep } from "../../../gui/server-contract.ts";
-import { setupSteps } from "../../../src/move/check.ts";
+import { operations, setupSteps } from "../../../src/move/check.ts";
 import type { ServerFacts } from "../../../src/move/check.ts";
 import { markMoved, resumeThere } from "../../../src/move/mark.ts";
 import { PROTOCOL } from "../../../src/move/receive.ts";
@@ -11,7 +11,7 @@ import type { HomeLauncher } from "./home-launcher.ts";
 import type { OctaveWorld } from "./world.ts";
 
 const MODEL = "openai/gpt-essai", OCTAVE = "/home/octave/.local/bin/octave";
-export const READY: ServerFacts = { user: "octave", root: false, system: "Ubuntu 24.04 LTS", systemd: true, apt: true, octave: true, moves: true, linger: true, boot: true,
+export const READY: ServerFacts = { linux: true, service: true, update: true, user: "octave", root: false, system: "Ubuntu 24.04 LTS", systemd: true, apt: true, octave: true, moves: true, linger: true, boot: true,
   account: false, accountOctave: false, tools: { git: "git version 2.43.0", node: "v24.13.0", uv: "uv 0.9.0" }, hello: { protocol: PROTOCOL, model: true } };
 
 export class FakeServers {
@@ -43,6 +43,16 @@ export class FakeServers {
     switch (request.action) {
       case "state": return this.state();
       case "check": return { check: this.check(request.host) };
+      case "setup": {
+        if (request.confirmed !== true || request.operation !== "install") throw new Error("Expected installation confirmation.");
+        this.machines.set(request.host, READY);
+        return { check: this.check(request.host) };
+      }
+      case "autoconnect": {
+        if (request.enabled && request.confirmed !== true) throw new Error("Expected confirmation.");
+        this.saved.find(item => item.host === request.host)!.enabled = request.enabled;
+        return this.state();
+      }
       case "forget": this.saved.splice(this.saved.findIndex(item => item.host === request.host), 1); return this.state();
       case "move": {
         const { session, host } = request, base = { id: crypto.randomUUID(), session, host };
@@ -69,7 +79,7 @@ export class FakeServers {
   arrive(): void {
     const { session, host } = this.base(), moved = { host, folder: "/home/octave/projet", at: new Date().toISOString(), command: OCTAVE };
     markMoved(join(this.launcher.environment.HARNESS_SESSION_LOG_DIR, session), moved);
-    this.move = { ...this.base(), phase: "done", folder: "~/projet", command: resumeThere(moved, session), notes: [] };
+    this.move = { ...this.base(), phase: "done", resume: session, folder: "~/projet", command: resumeThere(moved, session), notes: [] };
   }
 
   /** La liaison est tombée à la dernière étape, sans fenêtre ouverte pour le dire. */
@@ -83,9 +93,10 @@ export class FakeServers {
     const steps: SetupStep[] = facts ? setupSteps(host, facts, MODEL) : [{ id: "connect", state: "todo", detail: `No server is called ${host}.`, command: `ssh ${host}`, local: true }];
     const ready = steps.some(step => step.id === "octave" && step.state === "done"), known = this.saved.findIndex(item => item.host === host);
     this.checks.set(host, steps);
+    const enabled = this.saved[known]?.enabled;
     if (known >= 0) this.saved.splice(known, 1);
-    if (facts) this.saved.unshift({ host, ready, checkedAt: new Date().toISOString() });
-    return { host, ready, steps };
+    if (facts) this.saved.unshift({ host, ready, enabled, checkedAt: new Date().toISOString() });
+    return { host, ready, steps, operations: facts ? operations(facts, steps) : [] };
   }
 
   private plan(session: string, host: string): MovePlan {

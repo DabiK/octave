@@ -16,8 +16,8 @@ export interface SavedSession {
   /** De la session à son premier ancêtre. */
   lineage: string[];
 }
-/** Propres au moteur qui tournait ici : ils désignent un processus de cette machine. */
-const localOnly = (path: string) => /^[^/]+\/(engine\.json|moved\.json|requests\/owner\.json|requests\.lock\/?)$/.test(path) || path.endsWith(".tmp");
+/** Propres à cette machine : processus, verrou et emplacement de la session. */
+const localOnly = (path: string) => /^[^/]+\/(engine\.json|moved\.json|attachment\.json|requests\/owner\.json|requests\.lock\/?)$/.test(path) || path.endsWith(".tmp");
 
 function list(root: string, path: string, keep: (path: string) => boolean): string[] {
   const entry = lstatSync(join(root, path));

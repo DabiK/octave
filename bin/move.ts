@@ -14,14 +14,17 @@ import { readService, serviceDirectory, serviceStatus, stopSession } from "../gu
 import { AgentRunError } from "../src/agent-run.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { exited } from "../src/move/git.ts";
-import { markMoved, resumeThere } from "../src/move/mark.ts";
+import { markMoved, readMoved, resumeThere } from "../src/move/mark.ts";
 import { include, packCode, readProject, secret } from "../src/move/project.ts";
 import type { Project } from "../src/move/project.ts";
+import { departure } from "../src/move/origin.ts";
+import { changed, freezeMove, reviewKey } from "../src/move/review.ts";
+import { exportStep } from "../src/move/export.ts";
 import { PREFIX, PROTOCOL, receive } from "../src/move/receive.ts";
 import type { Aborted, AbortRequest, Hello, HelloRequest, Opened, OpenRequest, Settled } from "../src/move/receive.ts";
 import { readSaved } from "../src/move/saved.ts";
 import type { SavedSession } from "../src/move/saved.ts";
-import { ConnectionLost, REPLY, Remote } from "../src/move/ssh.ts";
+import { REPLY, Remote } from "../src/move/ssh.ts";
 import type { RemoteOptions } from "../src/move/ssh.ts";
 import { pack } from "../src/move/tar.ts";
 import { sessionLogRoot } from "../src/session-log.ts";
@@ -41,14 +44,19 @@ export interface MoveRuntime extends MoveContext {
 
 /** Ce que l'interface décide pendant un déplacement. */
 export interface MoveSteps extends MoveContext {
+  /** Via la GUI, mémoriser le dossier de départ et interdire un second envoi. */
+  managed?: boolean;
+  /** Sauvegarde reçue d'un autre ordinateur, qui porte encore son dossier précédent. */
+  here?: boolean;
   /** Sans terminal, ssh ne peut rien demander : voir `Remote`. */ ssh?: RemoteOptions;
   /** Avancement d'un envoi. `total` absent : taille inconnue d'avance. */ sending?(label: string, sent: number, total?: number): void;
   /** Un envoi est fini. */ sent?(): void;
   /** Accord pour sauvegarder et fermer la session gardée ouverte par le service. */ close(session: string): Promise<boolean>;
   /** Accord pour déplacer. `include` ajoute des fichiers laissés ici et rend le nouveau plan, ou lève la raison. */
-  review(plan: MovePlan, include: (paths: readonly string[]) => MovePlan): Promise<boolean>;
+  review(plan: MovePlan, include: (paths: readonly string[]) => MovePlan, choice?: ReturnChoice): Promise<boolean>;
 }
-export interface MoveResult { host: string; /** Dossier là-bas, depuis le dossier personnel du serveur. */ shown: string; /** Commande locale qui ouvre la session là-bas. */ command: string }
+export interface ReturnChoice { worktree?: boolean; overwriteConflicts?: boolean; to?: string }
+export interface MoveResult { host: string; folder: string; resume: string; /** Dossier là-bas, depuis le dossier personnel du serveur. */ shown: string; /** Commande locale qui ouvre la session là-bas. */ command: string }
 
 const count = (value: number, name: string) => `${value} ${name}${value === 1 ? "" : "s"}`;
 export const size = (bytes: number) => bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
@@ -64,9 +72,9 @@ export function resumedFrom(root: string, id: string): unknown {
 }
 
 /** Sauvegarde à déplacer. Si le service garde la session ouverte, propose de la fermer, une fois sûr que le projet peut partir et que le serveur peut le recevoir. */
-async function closed(command: Target, root: string, reach: () => Promise<unknown>, { cwd, service, say, close }: MoveSteps): Promise<SavedSession | undefined> {
+export async function closed(command: Target, root: string, reach: () => Promise<unknown>, { cwd, service, say, close, here }: MoveSteps): Promise<SavedSession | undefined> {
   let saved: SavedSession | undefined, id: string;
-  try { saved = await readSaved(root, cwd, command.session); id = saved.id; }
+  try { saved = await readSaved(root, cwd, command.session, here); id = saved.id; }
   catch (error) { if (!(error instanceof SessionOpen)) throw error; id = error.id; }
   // Reprise et laissée sans nouveau message, une session n'a pas encore sa sauvegarde : celle de sa source part, mais elle en tient le verrou.
   const info = readService(service), status = await serviceStatus(info).catch(error => { if (!saved) throw error; });
@@ -84,10 +92,10 @@ async function closed(command: Target, root: string, reach: () => Promise<unknow
     return;
   }
   await stopSession(info, open.id, false);
-  return readSaved(root, cwd, saved ? command.session : id);
+  return readSaved(root, cwd, saved ? command.session : id, here);
 }
 
-function plan(host: string, saved: SavedSession, project: Project, target: Hello): MovePlan {
+export function plan(host: string, saved: SavedSession, project: Project, target: Hello): MovePlan {
   const { base } = saved, { git } = project, title = [...saved.lineage].reverse().map(id => sessionTitle(saved.root, id)).find(Boolean);
   const variables = base.snapshot ? (JSON.parse(readFileSync(join(base.snapshot, "manifest.json"), "utf8")) as { savedNames: unknown[] }).savedNames.length : 0;
   const files = project.files.filter(path => !path.endsWith("/")), sent = new Set(files), deleted = project.replaced.filter(path => !sent.has(path));
@@ -108,6 +116,7 @@ function plan(host: string, saved: SavedSession, project: Project, target: Hello
   const stays = [...(git && (git.branches || git.stashes || git.tags && !git.origin?.clonable) ? [[git.tags && !git.origin?.clonable ? count(git.tags, "tag") : "", git.branches ? count(git.branches, "other local branch").replace(/branchs$/, "branches") : "", git.stashes ? count(git.stashes, "stash").replace(/stashs$/, "stashes") : ""].filter(Boolean).join(", ")] : []),
     ...project.notes, "Installed packages, browser tabs and logins, model connections"];
   const notices = [...(target.model ? [] : [`${base.transcript.model} is not connected on ${host} yet. After the move, connect it there with /login.`]), ...(base.warning ? [base.warning] : [])];
+  if (git?.sensitive.length) notices.push(`Git includes potentially sensitive files in its history or index: ${git.sensitive.join(", ")}. They travel even when not listed as changes.`);
   const left = project.left.map(path => ({ path, secret: secret(path) }));
   return { session: saved.id, ...(title ? { title } : {}), host, folder: under(target.folder, target.home), platform: target.platform, free: target.free,
     goes, restarts, left: [...left.filter(item => item.secret), ...left.filter(item => !item.secret)], stays, notices, bytes: project.bytes };
@@ -122,7 +131,7 @@ function planLines({ session, title, host, folder, platform, free, goes, restart
 }
 
 /** Envoie ce qu'un programme local produit. Les deux bouts doivent réussir. */
-async function send(remote: Remote, step: string, label: string, child: ChildProcessByStdio<Writable, Readable, Readable>, staging: string, { sending, sent: over }: MoveSteps, total?: number): Promise<void> {
+export async function send(remote: Remote, step: string, label: string, child: ChildProcessByStdio<Writable, Readable, Readable>, staging: string, { sending, sent: over }: MoveSteps, total?: number): Promise<void> {
   let shown = 0;
   // Dix fois par seconde au plus. L'archive pèse un peu plus que ses fichiers : l'avancement ne dépasse pas le total annoncé.
   const show = (bytes: number) => {
@@ -139,10 +148,10 @@ async function send(remote: Remote, step: string, label: string, child: ChildPro
 }
 
 /** La dernière étape a pu réussir même si sa réponse s'est perdue, ou continuer seule : le serveur l'annule ou dit où elle en est. */
-async function settle(remote: Remote, staging: string, request: OpenRequest, abort: () => Promise<Aborted>): Promise<Settled> {
+export async function settle(remote: Remote, staging: string, request: OpenRequest, abort: () => Promise<Aborted>): Promise<Settled> {
   try { return await remote.run<Settled>("finish", {}, { staging, always: true }); }
   catch (error) {
-    if (!(error instanceof ConnectionLost)) throw error;
+    if (!(error instanceof Error)) throw error;
     for (let failures = 0, until = Date.now() + 120_000; failures < 3 && Date.now() < until;) {
       const reply = await abort().catch(() => { failures++; return undefined; });
       if (reply?.state === "moved") return { folder: join(request.folder, request.inside), ...(reply.remains ? { remains: true } : {}) };
@@ -157,6 +166,12 @@ export class Uncertain extends AgentRunError {}
 
 /** Ce qui part, et où. */
 type Target = Pick<MoveCommand, "host" | "session" | "to" | "with">;
+
+export function openRequest(saved: SavedSession, project: Project, folder: string): OpenRequest {
+  const { git } = project;
+  return { folder: folder, inside: project.inside, session: saved.id, version: basename(saved.base.versionDirectory), python: saved.base.snapshot !== null, replaced: project.replaced, ...(git ? { git: { index: git.index, format: git.format, known: git.known, added: git.added, skipped: git.skipped, assumed: git.assumed, clonable: git.origin?.clonable ?? false,
+      ...(git.origin?.url ? { url: git.origin.url } : {}), ...(git.head ? { head: git.head } : {}), ...(git.branch ? { branch: git.branch } : {}), ...(git.upstream ? { upstream: git.upstream } : {}), ...(git.user ? { user: git.user } : {}) } } : {}) };
+}
 
 /** Déplace une session. Rend `undefined` si la personne a refusé. */
 export async function moveSession(command: Target, steps: MoveSteps): Promise<MoveResult | undefined> {
@@ -173,7 +188,7 @@ export async function moveSession(command: Target, steps: MoveSteps): Promise<Mo
     let connected = false;
     const connect = async () => { if (connected) return; say(`Connecting to ${host}…`); await remote.connect(); connected = true; };
     const inventory = async () => {
-      let project = await readProject(cwd, mkdtempSync(join(temporary, "projet-")));
+      let project = await readProject(cwd, mkdtempSync(join(temporary, "projet-")), { environment, service: steps.service, temporary });
       for (const path of command.with) project = include(project, cwd, path);
       return project;
     };
@@ -181,23 +196,45 @@ export async function moveSession(command: Target, steps: MoveSteps): Promise<Mo
     if (!found) return undefined;
     // Verrou de la lignée : personne ne reprend la session ici pendant qu'elle part.
     store = await ExecutionStore.open(found.directory);
-    const saved = await readSaved(root, cwd, found.id);
-    let project = await inventory();
+    const prior = readMoved(found.directory, true);
+    if (prior && (steps.managed || prior.transfer)) throw new AgentRunError("This session already moved. Open it at its destination.");
+    const saved = await readSaved(root, cwd, found.id, steps.here);
+    let project = await inventory(), reviewed = reviewKey(project, saved);
+    const chosen: string[] = [];
     await connect();
     const target = await greet({ name: basename(project.root), model: saved.base.transcript.model });
     const add = (paths: readonly string[]) => {
+      if (reviewed !== reviewKey(project, saved)) throw changed();
       project = paths.reduce((current, path) => include(current, project.root, path), project);
+      chosen.push(...paths);
+      reviewed = reviewKey(project, saved);
       return plan(host, saved, project, target);
     };
     if (!await review(plan(host, saved, project, target), add)) return undefined;
     const need = saved.bytes + project.bytes + (project.git?.size ?? 0);
     if (need * 1.1 > target.free) throw new AgentRunError(`${host} has ${size(target.free)} free and the move needs about ${size(need)}. Free some space there, then try again.`);
+    // Relire aussi les listes : les seuls fichiers connus ne montrent pas une création, un
+    // changement d’index ou un fichier jusque-là propre devenu une modification à envoyer.
+    const verify = async () => {
+      signal?.throwIfAborted();
+      let current = await inventory();
+      for (const path of chosen) current = include(current, current.root, path);
+      const next = await readSaved(root, cwd, found.id, steps.here);
+      if (reviewed !== reviewKey(current, next)) throw changed();
+      signal?.throwIfAborted();
+    };
+    if (reviewed !== reviewKey(project, saved)) throw changed();
+    const frozen = await freezeMove(project, saved, temporary, steps.managed, signal);
+    if (reviewed !== frozen.key) throw changed();
     const { git } = project;
-    const request: OpenRequest = { folder: target.folder, inside: project.inside, session: saved.id, version: basename(saved.base.versionDirectory), python: saved.base.snapshot !== null, replaced: project.replaced, ...(git ? { git: { index: git.index, format: git.format, known: git.known, added: git.added, skipped: git.skipped, assumed: git.assumed, clonable: git.origin?.clonable ?? false,
-      ...(git.origin?.url ? { url: git.origin.url } : {}), ...(git.head ? { head: git.head } : {}), ...(git.branch ? { branch: git.branch } : {}), ...(git.upstream ? { upstream: git.upstream } : {}), ...(git.user ? { user: git.user } : {}) } } : {}) };
+    const request = openRequest(saved, project, target.folder);
+    if (steps.managed) request.managed = true;
     say(git?.origin?.clonable ? `Cloning ${git.origin.shown} on ${host}…` : `Preparing ${under(target.folder, target.home)} on ${host}…`);
     const staging = join(dirname(target.folder), PREFIX + randomUUID());
-    let settled: Settled, gone = false;
+    let settled: Settled, gone = false, reserved = false;
+    const at = new Date().toISOString(), folder = join(request.folder, request.inside);
+    if (steps.managed) await departure(steps.service, host, folder, at, { ...project, frozen }, saved);
+    await verify();
     const abort = async () => {
       const reply = await remote.run<Aborted>("abort", { folder: request.folder, inside: request.inside, session: request.session } satisfies AbortRequest, { staging, always: true });
       gone = reply.state === "gone";
@@ -213,20 +250,26 @@ export async function moveSession(command: Target, steps: MoveSteps): Promise<Mo
       }
       if (project.files.length) {
         say("Sending the files…");
-        await send(remote, "files", "Files", pack(project.root, project.files, signal), staging, steps, project.bytes);
+        await send(remote, "files", "Files", pack(frozen.root, project.files, signal), staging, steps, project.bytes);
       }
       say("Sending the session…");
-      await send(remote, "session", "Session", pack(saved.root, saved.files, signal), staging, steps, saved.bytes);
+      await send(remote, "session", "Session", pack(frozen.sessions, saved.files, signal), staging, steps, saved.bytes);
       say("Checking the session on the server…");
-      signal?.throwIfAborted();
+      await verify();
+      // Réserver le départ avant la dernière étape : une réponse perdue ne doit jamais réactiver le moteur d'origine.
+      if (steps.managed) {
+        markMoved(store.root, { host, folder, at, transfer: saved.id, command: target.command });
+        reserved = true;
+      }
       settled = await settle(remote, staging, request, abort);
     } catch (error) {
       if (!gone && !(error instanceof Uncertain)) await abort().catch(() => say(`A temporary folder may remain on ${host}: ${staging}`));
+      if (reserved && !(error instanceof Uncertain)) rmSync(join(store.root, "moved.json"), { force: true });
       throw error;
     }
     if (settled.remains) say(`A temporary folder remains on ${host}: ${staging}`);
-    markMoved(saved.directory, { host, folder: settled.folder, at: new Date().toISOString(), command: target.command });
-    return { host, shown: under(settled.folder, target.home), command: resumeThere({ host, folder: settled.folder, command: target.command }, saved.id) };
+    if (!reserved) markMoved(saved.directory, { host, folder: settled.folder, at, command: target.command });
+    return { host, folder: settled.folder, resume: saved.id, shown: under(settled.folder, target.home), command: resumeThere({ host, folder: settled.folder, command: target.command }, saved.id) };
   } finally {
     remote.close();
     await store?.close();
@@ -265,10 +308,14 @@ export async function runMove(command: MoveCommand, runtime: MoveRuntime): Promi
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  if (args[0] === "--receive") {
+  if (args[0] === "--receive" && args[1] === "bridge" && args.length === 2) await (await import("../gui/server/remote-bridge.ts")).bridge();
+  else if (args[0] === "--receive") {
     // Une seule ligne marquée : ce qu'un .bashrc imprime avant elle ne gêne pas.
     const reply = (value: object) => { process.stdout.write(`${REPLY}${JSON.stringify(value)}\n`); };
-    try { reply({ ok: await receive(args.slice(1), process.stdin) }); }
+    try {
+      const remoteSource = args.length === 2 && ["survey", "export", "depart", "revoke"].includes(args[1]!);
+      reply({ ok: remoteSource ? await exportStep(args[1]!, process.stdin, process.stdout) : await receive(args.slice(1), process.stdin) });
+    }
     catch (error) { reply({ error: error instanceof Error ? error.message : "The server could not receive the session." }); process.exitCode = 1; }
     process.stdin.destroy();
   } else {

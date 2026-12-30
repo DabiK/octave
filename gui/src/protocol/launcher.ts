@@ -91,6 +91,11 @@ export class Refusal extends Error {
 }
 
 export interface Launcher {
+  /** Une vue par machine. Changer de vue ne déplace et n'ouvre aucune session. */
+  host?: string;
+  at?(host: string): Launcher;
+  past?(session: string): Promise<void>;
+  attach?(restore?: boolean): Promise<void>;
   project: Project;
   /** Bots persistants, tenus par le même service. */
   bots: BotsClient;
@@ -111,105 +116,144 @@ export interface Launcher {
    * Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur.
    * `model` et `effort` ne valent que pour une nouvelle session : absents, le moteur prend ses réglages par défaut.
    */
-  open(folder: string | { live: string }, options?: { resume?: string; restoreView?: boolean; message?: string; attachments?: DraftAttachment[]; model?: string; effort?: string }): Promise<void>;
+  open(folder: string | { live: string }, options?: { resume?: string; here?: boolean; restoreView?: boolean; message?: string; attachments?: DraftAttachment[]; model?: string; effort?: string }): Promise<void>;
   /** Fenêtre de choix de dossier du système, ouverte par le lanceur. `undefined` : fenêtre annulée. `signal` abandonne la demande et ferme la fenêtre. */
   pickFolder(signal?: AbortSignal): Promise<string | undefined>;
 }
 
-export type OpenSession = (link: string, replace: boolean, engine: string, signal: AbortSignal, remember: () => void, bot?: string) => void | Promise<void>;
+export interface LaunchAccess { host: string; secret: string; url?: string; token?: string; waiting?: true; worker?: string }
+export type OpenSession = (link: string, replace: boolean, engine: string, signal: AbortSignal, remember: () => void, bot?: string, access?: LaunchAccess) => void | Promise<void>;
 
-export function createLauncher(secret: string, navigate: OpenSession, begin = () => new AbortController().signal): Launcher {
-  const post = async (path: string, body: object, signal?: AbortSignal) => {
+export function createLauncher(secret: string, navigate: OpenSession, begin = () => new AbortController().signal, active = "", session?: string): Launcher {
+  const local = async (path: string, body: object, signal?: AbortSignal) => {
     const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ launcher: secret, ...body }), cache: "no-store", ...(signal ? { signal } : {}) });
     if (!response.ok) throw new Refusal((await response.text().catch(() => "")) || "Launcher unavailable.", response.status);
     return response.json() as Promise<unknown>;
   };
-  const sessionLink = (link: unknown): link is string => text(link) && (link.startsWith(`${location.origin}/sessions/`) || link.startsWith(`${location.origin}/?moteur=`));
-  const bots = createBotsClient(post);
-  const project = <T>(op: string, params = {}) => post("/api/project", { op, ...params }) as Promise<T>;
-  return {
-    bots,
-    servers: createServersClient(post),
-    async openBot(bot) {
-      const signal = begin();
-      const reply = await bots.call({ action: "open", bot }, signal).catch(cause => { if (!signal.aborted) throw cause; });
-      if (signal.aborted || !reply) return;
-      if (!sessionLink(reply.link)) throw new Error("Invalid launcher response.");
-      await navigate(reply.link, true, reply.engine, signal, () => {}, bot);
-    },
-    project: {
-      list: path => project("list", { path }),
-      read: path => project("read", { path }),
-      save: (path, text, version) => project("save", { path, text, version }),
-      changes: () => project("changes"),
-      diff: (path, staged) => project("diff", { path, staged }),
-    },
-    async workflows() { return parseWorkflows(await post("/api/workflows", {})); },
-    async home() {
-      const home = parseHome(await post("/api/home", {}));
-      if (!home) throw new Error("Invalid launcher response.");
-      return home;
-    },
-    async rename(sessionId, name) { await post("/api/rename", { session: sessionId, name }); },
-    async manageSessions(operation, sessions) { await post("/api/manage-sessions", { operation, sessions }); },
-    async close(session) { await post("/api/close", { session }); },
-    async changes() {
-      const reply = await post("/api/changes", {});
-      if (!fields(reply) || !text(reply.changes)) throw new Error("Invalid launcher response.");
-      return reply.changes;
-    },
-    async journal(sessionId) {
-      const reply = await post("/api/journal", { session: sessionId });
-      const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
-      if (!fields(reply) || !session || session.id !== sessionId || !Array.isArray(reply.events)) throw new Error("Invalid launcher response.");
-      const { moved } = reply;
-      return { session, events: reply.events, truncated: reply.truncated === true,
-        ...(fields(moved) && text(moved.host) && text(moved.at) && text(moved.command) ? { moved: { host: moved.host, at: moved.at, command: moved.command } } : {}) };
-    },
-    async pickFolder(signal) {
-      const reply = await post("/api/pick-folder", {}, signal);
-      if (fields(reply) && reply.cancelled === true) return undefined;
-      if (!fields(reply) || !text(reply.folder)) throw new Error("Invalid launcher response.");
-      return reply.folder;
-    },
-    async open(folder, options = {}) {
-      const signal = begin();
-      const current = options.restoreView ? location.href : undefined;
-      const reply = await post("/api/start", typeof folder === "object" ? folder : { folder, ...(options.resume ? { resume: options.resume } : {}),
-        ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) }, signal)
-        .catch(cause => { if (!signal.aborted) throw cause; });
-      if (signal.aborted) return;
-      const link = fields(reply) ? reply.link : undefined;
-      if (!sessionLink(link)) throw new Error("Invalid launcher response.");
-      const target = new URL(link);
-      const engine = fields(reply) && text(reply.engine) ? reply.engine : target.searchParams.get("moteur");
-      if (!engine) throw new Error("Invalid launcher response.");
-      const remember = () => {
-        const session = target.pathname.split("/")[2];
-        const { message = "", attachments } = options;
-        // Ni les fichiers ni les apartés ne transitent par le lanceur ou le stockage du navigateur.
-        if (attachments?.length) {
-          if (!session) throw new Error("Open this session first, then attach files.");
-          inMemory.set(session, { engine, message: { text: message.trim(), attachments } });
-          return;
-        }
-        if (!message.trim()) return;
-        if (parseSlash(message)?.name === "btw") {
-          if (!session) throw new Error("Open this session first, then use /btw.");
-          inMemory.set(session, { engine, message });
-          return;
-        }
-        try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, session, text: options.message })); } catch { /* Sans stockage, le message reste à renvoyer. */ }
-      };
-      // Précédent ou Suivant : conserver la vue et remplacer l'entrée sans effacer le reste de l'historique.
-      if (current) {
-        if (location.href !== current) return;
-        if (target.pathname === `/sessions/${typeof folder === "string" ? options.resume : folder.live}`) {
-          target.pathname = location.pathname;
-          target.search = location.search;
-        }
-      }
-      await navigate(target.href, !!current, engine, signal, remember);
-    },
+  const servers = createServersClient(local);
+  const views = new Map<string, Launcher>();
+  const at = (host: string): Launcher => {
+    const known = views.get(host);
+    if (known) return known;
+    const scoped = view(host);
+    views.set(host, scoped);
+    return scoped;
   };
+  const view = (host: string): Launcher => {
+    const context = host && host === active ? session : undefined;
+    const post = (path: string, body: object, signal?: AbortSignal) => host
+      ? local("/api/remote", { host, path, body, session: context }, signal) : local(path, body, signal);
+    // Les adresses de navigation sont toujours formées ici, jamais par l'hôte distant.
+    const remote = (reply: unknown, waiting = false) => {
+      if (!fields(reply) || !text(reply.url) || !/^\/remote\/[a-f0-9]{32}$/.test(reply.url) || !text(reply.token) || !/^[a-f0-9]{64}$/.test(reply.token)
+        || !text(reply.engine) || !(waiting ? reply.session === "" : sessionId(reply.session))) throw new Error("Invalid remote launcher response.");
+      return { engine: `${host}:${reply.engine}`, link: `${location.origin}/sessions/${reply.session}`,
+        access: { host, secret, url: `ws://${location.host}${reply.url}`, token: reply.token, ...(waiting ? { waiting: true as const } : {}) } };
+    };
+    const attach = async (past?: string, restore = false) => {
+      const signal = begin();
+      const reply = host ? await local("/api/remote", { host, path: "/api/attach", body: {} }, signal) : await local("/api/anchor", {}, signal);
+      if (signal.aborted) return;
+      const target = host ? remote(reply, true) : fields(reply) && text(reply.engine) && text(reply.link) && reply.link.startsWith(`${location.origin}/`)
+        ? { engine: reply.engine, link: reply.link, access: { host, secret, waiting: true as const, worker: new URL(reply.link).pathname.split("/")[2] } } : undefined;
+      if (!target || past && !sessionId(past)) throw new Error("Invalid launcher response.");
+      const address = new URL(restore ? location.href : past ? `/sessions/${past}` : "/settings/providers", location.origin);
+      address.hash = new URL(target.link).hash;
+      await navigate(address.href, restore, target.engine, signal, () => {}, undefined, target.access);
+    };
+    const sessionLink = (link: unknown): link is string => text(link) && (link.startsWith(`${location.origin}/sessions/`) || link.startsWith(`${location.origin}/?moteur=`));
+    const bots = createBotsClient(post);
+    const project = <T>(op: string, params = {}) => post("/api/project", { op, ...params }) as Promise<T>;
+    return {
+      bots, host, at, servers, attach: restore => attach(undefined, restore), past: attach,
+      async openBot(bot) {
+        const signal = begin();
+        if (host) {
+          const target = remote(await post("/api/bots", { action: "open", bot }, signal));
+          if (!signal.aborted) await navigate(target.link, true, target.engine, signal, () => {}, bot, target.access);
+          return;
+        }
+        const reply = await bots.call({ action: "open", bot }, signal).catch(cause => { if (!signal.aborted) throw cause; });
+        if (signal.aborted || !reply) return;
+        if (!sessionLink(reply.link)) throw new Error("Invalid launcher response.");
+        await navigate(reply.link, true, reply.engine, signal, () => {}, bot);
+      },
+      project: {
+        list: path => project("list", { path }),
+        read: path => project("read", { path }),
+        save: (path, text, version) => project("save", { path, text, version }),
+        changes: () => project("changes"),
+        diff: (path, staged) => project("diff", { path, staged }),
+      },
+      async workflows() { return parseWorkflows(await post("/api/workflows", {})); },
+      async home() {
+        const home = parseHome(await post("/api/home", {}));
+        if (!home) throw new Error("Invalid launcher response.");
+        return home;
+      },
+      async rename(sessionId, name) { await post("/api/rename", { session: sessionId, name }); },
+      async manageSessions(operation, sessions) { await post("/api/manage-sessions", { operation, sessions }); },
+      async close(session) { await post("/api/close", { session }); },
+      async changes() {
+        const reply = await post("/api/changes", {});
+        if (!fields(reply) || !text(reply.changes)) throw new Error("Invalid launcher response.");
+        return reply.changes;
+      },
+      async journal(sessionId) {
+        const reply = await post("/api/journal", { session: sessionId });
+        const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
+        if (!fields(reply) || !session || session.id !== sessionId || !Array.isArray(reply.events)) throw new Error("Invalid launcher response.");
+        const { moved } = reply;
+        return { session, events: reply.events, truncated: reply.truncated === true,
+          ...(fields(moved) && text(moved.host) && text(moved.at) && text(moved.command) ? { moved: { host: moved.host, at: moved.at, command: moved.command } } : {}) };
+      },
+      async pickFolder(signal) {
+        const reply = await post("/api/pick-folder", {}, signal);
+        if (fields(reply) && reply.cancelled === true) return undefined;
+        if (!fields(reply) || !text(reply.folder)) throw new Error("Invalid launcher response.");
+        return reply.folder;
+      },
+      async open(folder, options = {}) {
+        const signal = begin();
+        const current = options.restoreView ? location.href : undefined;
+        const reply = await post("/api/start", typeof folder === "object" ? folder : { folder, ...(options.resume ? { resume: options.resume } : {}), ...(options.here ? { here: true } : {}),
+          ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) }, signal)
+          .catch(cause => { if (!signal.aborted) throw cause; });
+        if (signal.aborted) return;
+        const opened = host ? remote(reply) : undefined;
+        const link = opened?.link ?? (fields(reply) ? reply.link : undefined);
+        if (!sessionLink(link)) throw new Error("Invalid launcher response.");
+        const target = new URL(link);
+        const engine = opened?.engine ?? (fields(reply) && text(reply.engine) ? reply.engine : target.searchParams.get("moteur"));
+        if (!engine) throw new Error("Invalid launcher response.");
+        const remember = () => {
+          const session = target.pathname.split("/")[2];
+          const { message = "", attachments } = options;
+          // Ni les fichiers ni les apartés ne transitent par le lanceur ou le stockage du navigateur.
+          if (attachments?.length) {
+            if (!session) throw new Error("Open this session first, then attach files.");
+            inMemory.set(session, { engine, message: { text: message.trim(), attachments } });
+            return;
+          }
+          if (!message.trim()) return;
+          if (parseSlash(message)?.name === "btw") {
+            if (!session) throw new Error("Open this session first, then use /btw.");
+            inMemory.set(session, { engine, message });
+            return;
+          }
+          try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, session, text: options.message })); } catch { /* Sans stockage, le message reste à renvoyer. */ }
+        };
+        // Précédent ou Suivant : conserver la vue et remplacer l'entrée sans effacer le reste de l'historique.
+        if (current) {
+          if (location.href !== current) return;
+          if (target.pathname === `/sessions/${typeof folder === "string" ? options.resume : folder.live}`) {
+            target.pathname = location.pathname;
+            target.search = location.search;
+          }
+        }
+        await navigate(target.href, !!current, engine, signal, remember, undefined, opened?.access);
+      },
+    };
+  };
+  return at(active);
 }

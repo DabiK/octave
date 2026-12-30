@@ -50,7 +50,7 @@ export function useNow(active: boolean, intervalMs = 1000): number {
 }
 
 /** Ce qui est écrit avant de connaître la session reste dans l'onglet : une autre conversation ne doit pas en hériter. */
-const EARLY = "octave:brouillon:", drawer = (key: string) => key === EARLY ? sessionStorage : localStorage;
+const EARLY = "octave:brouillon:", drawer = (key: string) => key === EARLY || key.endsWith("/early") ? sessionStorage : localStorage;
 const read = (key: string): string => { try { return drawer(key).getItem(key) ?? ""; } catch { return ""; } };
 const write = (key: string, value: string): void => {
   // Une question latérale reste en mémoire, y compris pendant la saisie ou un refus.
@@ -65,8 +65,10 @@ const holds = (all: string, part: string) => !part || `\n${all}\n`.includes(`\n$
  * Brouillon gardé par session dans le navigateur : il survit à une coupure et à un rechargement. Celui de la conversation d'un bot est gardé
  * par bot : chaque relance de son moteur ouvre une nouvelle session.
  */
-export function useDraft(sessionId: string | undefined, bot?: string): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
-  const own = `octave:brouillon:${sessionId ?? ""}`, key = bot ? `octave:brouillon:bot:${bot}` : own;
+export function useDraft(sessionId: string | undefined, bot?: string, host?: string): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
+  const prefix = host ? `${EARLY}remote:${host}/` : EARLY;
+  const early = host ? `${prefix}early` : EARLY;
+  const own = sessionId ? `${prefix}${sessionId}` : early, key = bot ? `${prefix}bot:${bot}` : own;
   const [value, setValue] = useState(() => read(key));
   const typed = useRef(value);
   const deferred = useRef("");
@@ -83,7 +85,7 @@ export function useDraft(sessionId: string | undefined, bot?: string): { value: 
   // Un texte écrit avant de connaître la session (moteur injoignable au chargement) suit la session au lieu d'être effacé.
   useEffect(() => {
     // La page apprend parfois après coup la session, ou que c'est celle d'un bot : ce qui vient d'être écrit suit, et quitte son ancienne place.
-    const texts = [read(key), ...[...new Set([own, EARLY])].filter(from => from !== key).map(from => { const text = read(from); if (text) write(from, ""); return text; })];
+    const texts = [read(key), ...[...new Set([own, early])].filter(from => from !== key).map(from => { const text = read(from); if (text) write(from, ""); return text; })];
     const join = (all: string, text: string) => holds(all, text) ? all : holds(text, all) ? text : restoredDraft(all, text);
     // Un aparté en cours de saisie ne se mélange pas : le brouillon l'attend.
     if (parseSlash(typed.current)?.name === "btw") { deferred.current = texts.reduce(join, deferred.current); return; }

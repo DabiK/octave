@@ -4,6 +4,9 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type { Parcel } from "./parcels.ts";
+import { PART } from "./parcels.ts";
 import { Transform } from "node:stream";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -46,6 +49,15 @@ export function connectionProblem(host: string, log: string): string {
   return `Could not connect to ${host}${last ? `: ${last}` : "."}`;
 }
 
+/** Ne garde pas l'environnement du projet, notamment ses clés, pour les reconnexions. */
+export function sshEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ["HOME", "PATH", "SSH_AUTH_SOCK", "USER", "LOGNAME", "TMPDIR", "LANG"]) if (environment[key]) env[key] = environment[key];
+  return env;
+}
+
+export const unattendedSsh = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no"];
+
 export class Remote {
   readonly host: string;
   private readonly directory = mkdtempSync(join(tmpdir(), "oct-"));
@@ -53,10 +65,10 @@ export class Remote {
   private readonly environment: NodeJS.ProcessEnv;
   private readonly unattended: boolean;
   constructor(host: string, signal?: AbortSignal, { environment = process.env, unattended = false }: RemoteOptions = {}) {
-    this.host = checkHost(host); this.signal = signal; this.environment = environment; this.unattended = unattended;
+    this.host = checkHost(host); this.signal = signal; this.environment = unattended ? sshEnvironment(environment) : environment; this.unattended = unattended;
   }
 
-  private get options() { return ["-S", join(this.directory, "s"), ...(this.unattended ? ["-o", "BatchMode=yes"] : []), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]; }
+  private get options() { return ["-S", join(this.directory, "s"), ...(this.unattended ? unattendedSsh : ["-o", "ForwardAgent=no"]), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]; }
 
   /** Ouvre la connexion que toutes les étapes partagent : une seule phrase secrète, une seule validation. */
   async connect(): Promise<void> {
@@ -83,14 +95,19 @@ export class Remote {
   }
 
   /** Lance une étape de src/move/receive.ts et rend sa réponse. `input` est un objet JSON ou un flux brut. */
-  async run<T>(step: string, input: object | Readable = {}, { staging, progress, always = false, hold = false }: { staging?: string; progress?: (bytes: number) => void;
+  async run<T>(step: string, input: object | Readable = {}, { staging, progress, always = false, hold = false, part }: { part?: (value: Parcel) => Promise<void>; staging?: string; progress?: (bytes: number) => void;
     /** Même après une interruption, et hors d'atteinte du Ctrl+C que le terminal envoie à tous ses programmes. */ always?: boolean;
     /** Garde l'entrée ouverte jusqu'à la réponse : sa fermeture dit au serveur que plus personne n'attend. */ hold?: boolean } = {}): Promise<T> {
-    const script = PREPARE + (step === "hello" ? PROBE : "") + RUN;
+    const script = PREPARE + (step === "hello" || step === "survey" ? PROBE : "") + RUN;
     const command = ["exec sh -c", quote(script), "octave-move", ...[step, ...(staging ? [staging] : [])].map(quote)].join(" ");
     const child = spawn("ssh", ["-T", ...this.options, this.host, command], { stdio: ["pipe", "pipe", "pipe"], env: this.environment, ...(always ? { detached: true } : { signal: this.signal }) });
     let out = "", problem = "";
-    child.stdout.on("data", (chunk: Buffer) => { out = (out + chunk.toString("utf8")).slice(-4 * 1024 * 1024); });
+    const consume = async () => {
+      for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+        if (part && line.startsWith(PART)) await part(JSON.parse(line.slice(PART.length)) as Parcel);
+        else if (line.startsWith(REPLY)) out = line;
+      }
+    };
     child.stderr.on("data", (chunk: Buffer) => { problem = (problem + chunk.toString("utf8")).slice(-4096); });
     child.stdin.on("error", () => { /* La réponse ou le code de sortie dit ce qui s'est passé. */ });
     const closed = new Promise<number | null>((done, fail) => { child.once("error", fail); child.once("close", done); });
@@ -100,9 +117,12 @@ export class Remote {
       void pipeline(input, count, child.stdin).catch(() => { child.stdin.destroy(); });
     } else if (hold) child.stdin.write(`${JSON.stringify(input)}\n`);
     else child.stdin.end(JSON.stringify(input));
-    const code = await closed.finally(() => child.stdin.destroy());
+    const [code] = await Promise.all([closed, consume().catch(error => { child.kill(); throw error; })]).finally(() => child.stdin.destroy());
     const line = out.split("\n").findLast(text => text.startsWith(REPLY));
-    const reply = line === undefined ? undefined : JSON.parse(line.slice(REPLY.length)) as { ok?: T; error?: string };
+    // Une ligne tronquée pendant `finish` ne prouve pas un refus : seule la consultation du serveur tranche.
+    let reply: { ok?: T; error?: string } | undefined;
+    try { if (line !== undefined) reply = JSON.parse(line.slice(REPLY.length)); }
+    catch { throw new ConnectionLost(`The connection to ${this.host} was lost.`); }
     if (reply?.error !== undefined) throw new AgentRunError(reply.error);
     if (code === 0 && reply?.ok !== undefined) return reply.ok;
     if (code === 96) throw new AgentRunError(`Octave is not installed on ${this.host}, or not for this user. Install it there with scripts/install.sh, then try again.`);

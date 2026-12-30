@@ -25,6 +25,7 @@ const sections = [["setup", "Setup"], ["providers", "Providers"], ["model", "Mod
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. */
 export function Settings({ state, client, live, theme, discoveryRequest, section: chosenSection, servers, launcher, onIntroduction }: { servers: ServersControl; launcher?: Launcher; onIntroduction(): void; discoveryRequest: DiscoveryRequest; section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
+  const [switchError, setSwitchError] = useState<string>();
   const section = chosenSection ?? "setup";
   const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
   useEffect(() => theme?.subscribe(setChosen), [theme]);
@@ -58,6 +59,9 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
       </nav>
       <section class="settings-body">
         <h1 class="settings-title">Settings</h1>
+        {launcher?.host && <div class="access neutral"><span class="grow-wide">{section === "appearance" || section === "updates" || section === "servers" ? "This app · Local" : `Settings on ${launcher.host}`}</span>
+          <button class="btn" onClick={() => void launcher.at!("").attach!().catch(error => setSwitchError(error.message))}>Local settings</button></div>}
+        {switchError && <p role="alert" class="bad-text">{switchError}</p>}
         {section === "providers" ? <p class="sub">Keys and sign-ins are saved in {settings?.storage || "the Octave settings folder"}, for every project.</p>
           : section !== "setup" && section !== "updates" && section !== "servers" && <p class="sub">Each row shows where the setting is saved.</p>}
         {section === "updates" && <Updates />}

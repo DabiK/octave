@@ -10,6 +10,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "../../src/models.ts";
 import type { ModelAccess } from "../../src/models.ts";
+import { readAttachment } from "../../src/move/attachment.ts";
 import { readMoved, resumeThere } from "../../src/move/mark.ts";
 import { readPreferences } from "../../src/preferences.ts";
 import { inspectSession, sessionLogRoot, sourceFolder } from "../../src/session-log.ts";
@@ -19,9 +20,11 @@ const activitySession = Symbol("activitySession");
 const restoredAt = Symbol("restoredAt");
 /** Dossier où la session reprise a été lancée : un autre que celui-ci après `--resume id --here`. */
 const originFolder = Symbol("originFolder");
+const imported = Symbol("imported");
 /** `lastActivityAt` is the last user message, or inherited recency for a continuation without a message. */
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string;
-  lastActivityAt?: string; /** Sessions dont celle-ci continue la conversation, de la plus proche à la plus ancienne. */ lineage?: string[]; [activitySession]?: string; [restoredAt]?: string; [originFolder]?: string }
+  lastActivityAt?: string; /** Sessions dont celle-ci continue la conversation, de la plus proche à la plus ancienne. */ lineage?: string[]; [activitySession]?: string; [restoredAt]?: string; [originFolder]?: string;
+  [imported]?: { tip: string; original: string } }
 const sessionRecency = (session: RecentSession) => session.lastActivityAt ?? session.startedAt;
 const newestFirst = (a: RecentSession, b: RecentSession) => sessionRecency(b).localeCompare(sessionRecency(a))
   || (a[activitySession] ?? a.id).localeCompare(b[activitySession] ?? b.id);
@@ -118,14 +121,16 @@ export function sessionTitle(root: string, id: string): string | undefined {
 /** Sessions finies, par dossier de session : relire tout leur journal à chaque fin de tour donnerait la même ligne. Au-delà de la borne, les suivantes sont relues. */
 const finished = new Map<string, { stamp: string; session: RecentSession }>(), MAX_FINISHED = 5000;
 
-/** Une session lue dans son journal. Son dossier est celui où elle a été lancée. Lève si ce n'est pas une session. */
+/** Une session et son dossier actuel. Une importation peut remplacer le rattachement sans changer le journal. */
 async function readSession(root: string, id: string): Promise<RecentSession> {
   const directory = join(root, id), { size, mtimeMs } = statSync(join(directory, "events.jsonl"));
-  const stamp = `${size} ${mtimeMs} ${existsSync(join(directory, "failure.json"))}`, kept = finished.get(directory);
+  const attachment = readAttachment(directory);
+  const stamp = `${size} ${mtimeMs} ${existsSync(join(directory, "failure.json"))} ${JSON.stringify(attachment)}`, kept = finished.get(directory);
   if (kept?.stamp === stamp) return { ...kept.session };
   const { identity, status, lastUserMessageAt } = await inspectSession(root, id, { tail: 0 }), title = sessionTitle(root, id);
-  const session: RecentSession = { id, folder: resolve(identity.cwd), startedAt: identity.startedAt, status, model: identity.model,
+  const session: RecentSession = { id, folder: attachment?.folder ?? resolve(identity.cwd), startedAt: identity.startedAt, status, model: identity.model,
     ...(title ? { title } : {}), ...origin(identity), ...(lastUserMessageAt ? { lastActivityAt: lastUserMessageAt } : {}),
+    ...(attachment ? { [imported]: { tip: attachment.tip, original: resolve(identity.cwd) } } : {}),
     [originFolder]: resolve(String(sourceFolder(identity))) };
   if (["finished", "error", "cancelled"].includes(status) && (kept || finished.size < MAX_FINISHED)) finished.set(directory, { stamp, session: { ...session } });
   return session;
@@ -142,10 +147,10 @@ async function readSessions(root: string): Promise<RecentSession[]> {
 
 /** Session reprise par `row`, si elle vient bien du dossier que `row` a noté. Elle se range avec la conversation qui la continue. */
 function originOf(row: RecentSession, found: RecentSession | undefined): RecentSession | undefined {
-  return found && found.folder === row[originFolder] ? { ...found, folder: row.folder } : undefined;
+  return found && (found[imported]?.original ?? found.folder) === row[originFolder] ? { ...found, folder: row.folder } : undefined;
 }
 
-/** Sessions d'autres dossiers que celles-ci continuent, de proche en proche. */
+/** Ancêtres importés ou venus d'autres dossiers que ces sessions continuent, de proche en proche. */
 function relocatedOrigins(sessions: RecentSession[], listed: RecentSession[]): RecentSession[] {
   const byId = new Map(listed.map(row => [row.id, row])), own = new Set(sessions.map(row => row.id)), seen = new Set<string>();
   const origins: RecentSession[] = [];
@@ -160,14 +165,14 @@ function relocatedOrigins(sessions: RecentSession[], listed: RecentSession[]): R
 }
 
 /**
- * Sessions d'un dossier, lues dans son journal. Avec HARNESS_SESSION_LOG_DIR commun, seules celles lancées dans ce dossier.
- * `origins` : celles d'un autre dossier qu'elles continuent après un déplacement, pour le fil et le titre seulement.
+ * Sessions d'un dossier, lues dans son journal. Avec HARNESS_SESSION_LOG_DIR commun, seules celles qui lui sont rattachées.
+ * `origins` : les ancêtres importés ou venus d'un autre dossier, pour le fil et le titre seulement.
  * `roots` : les dossiers de journaux déjà lus, pour ne lire qu'une fois celui que plusieurs dossiers partagent.
  */
 export async function folderSessions(folder: string, environment: NodeJS.ProcessEnv = process.env, roots = new Map<string, RecentSession[]>()): Promise<{ root: string; sessions: RecentSession[]; origins: RecentSession[] }> {
   const root = sessionLogRoot(folder, environment), listed = roots.get(root) ?? await readSessions(root).catch(() => []);
   roots.set(root, listed);
-  const sessions = listed.filter(item => item.folder === folder);
+  const sessions = listed.filter(item => item.folder === folder && (!item[imported] || item[imported].tip === item.id));
   return { root, sessions, origins: relocatedOrigins(sessions, listed) };
 }
 
@@ -206,7 +211,7 @@ export async function knownSession(directory: string, id: unknown, environment: 
 const CONVERSATION_DEPTH = 32;
 
 const continues = (session: RecentSession) => session.resumedFrom !== undefined && session.resumedFrom !== session.id
-  && (session.lastActivityAt !== undefined || session.title !== undefined || session.status === "active");
+  && (session[imported] !== undefined || session.lastActivityAt !== undefined || session.title !== undefined || session.status === "active");
 
 function conversationEntry(session: RecentSession, byId: Map<string, RecentSession>, restorations?: ReadonlyMap<string, string>): RecentSession {
   let restored = restorations?.get(session.id);
@@ -422,8 +427,8 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
   const currentCollection = currentId ? collections.get(currentId)?.collection : undefined;
   const currentRows = currentCollection === "archived" ? archived : currentCollection === "trashed" ? trashed : sessions;
   const currentName = currentId && (currentRows.find(row => row.id === currentId)?.name ?? sessionName(directory, currentId));
-  // The ordinary recency window must not hide a restored conversation from sidebar search, nor an open one: it must stay closable.
-  const visible = sessions.filter((row, index) => index < MAX_SESSIONS || row[restoredAt] !== undefined || open?.has(row.id));
+  // Keep imported and restored threads searchable even when their last message predates the recency window.
+  const visible = sessions.filter((row, index) => index < MAX_SESSIONS || row[restoredAt] !== undefined || row[imported] !== undefined || open?.has(row.id));
   return { folders, sessions: visible, ...(archived.length ? { archived } : {}), ...(trashed.length ? { trashed } : {}),
     ...(currentCollection && currentCollection !== "sessions" ? { currentCollection } : {}), ...(currentName ? { currentName } : {}) };
 }

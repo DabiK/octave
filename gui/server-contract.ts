@@ -6,6 +6,8 @@
 /** Tout ce que la personne doit savoir avant d'accepter : ce qui part, ce qui s'arrête, ce qui reste. Le terminal et l'app l'affichent chacun à leur façon. */
 export interface MovePlan {
   session: string; title?: string; host: string; /** Depuis le dossier personnel du serveur. */ folder: string; platform: string; free: number;
+  /** Retour après préparation. Dossier vide : indiquer un dossier local à créer. */
+  returnTo?: { folder: string; changes: string[]; details?: { path: string; kind: "add" | "modify" | "delete" }[]; conflicts: string[]; worktree?: string };
   goes: { name: string; text: string }[]; restarts: string[];
   /** Fichiers laissés ici, que la personne peut ajouter. Les noms de secrets d'abord. */ left: { path: string; secret: boolean }[];
   stays: string[]; notices: string[];
@@ -29,19 +31,30 @@ export interface SetupStep {
   use?: string;
 }
 
-/** État d'un serveur, lu par SSH sans rien y changer. */
-export interface ServerCheck { host: string; /** Une session peut y être déplacée. */ ready: boolean; root?: true; steps: SetupStep[] }
-export interface SavedServer { host: string; ready: boolean; checkedAt: string; /** Cet accès se connecte en root. */ root?: true }
+export type Maintenance = "tools" | "install" | "enableBoot" | "disableBoot" | "update" | "restart";
+export interface ServerHealth {
+  service: "running" | "stopped" | "stopping" | "unknown";
+  version?: "current" | "previous" | "other";
+  cpus?: number; load?: number; availableMiB?: number; freeMiB?: number;
+  /** Noyaux Python locaux de ce compte, bots et sous-agents compris. */ kernels?: number;
+  total?: number; running?: number;
+  sessions: { id: string; state: "idle" | "running" | "closing" }[];
+  /** Derniers événements du service, sans texte libre. */ events: string[];
+}
 
-export type MoveView = { id: string; session: string; host: string } & (
+/** État d'un serveur, lu par SSH sans rien y changer. */
+export interface ServerCheck { host: string; /** Une session peut y être déplacée. */ ready: boolean; root?: true; steps: SetupStep[]; operations?: Maintenance[]; health?: ServerHealth }
+export interface SavedServer { host: string; ready: boolean; checkedAt: string; /** Connexion automatique : absente tant que la personne n’a pas choisi. */ enabled?: boolean; /** Cet accès se connecte en root. */ root?: true }
+
+export type MoveView = { id: string; session: string; host: string; source?: string } & (
   /** `sent` et `total` en octets, pendant un envoi. */
   | { phase: "working"; step: string; sent?: number; total?: number }
   /** Attend l'accord de la personne. Un dossier ajouté la repose, avec le nouveau plan. `problem` : le dernier ajout refusé. */
-  | { phase: "review"; plan: MovePlan; problem?: string }
-  | { phase: "done"; folder: string; command: string; notes: string[] }
+  | { phase: "review"; revision?: string; plan: MovePlan; problem?: string }
+  | { phase: "done"; folder: string; resume: string; command: string; notes: string[] }
   /** `closed` : la session, ouverte au départ, a été fermée ici. `unsure` : elle est peut-être arrivée. */
-  | { phase: "failed"; reason: string; closed: boolean; unsure?: true }
-  | { phase: "cancelled"; reason: string; closed: boolean });
+  | { phase: "failed"; reason: string; closed: boolean; reopen?: { session: string; folder: string }; unsure?: true }
+  | { phase: "cancelled"; reason: string; closed: boolean; reopen?: { session: string; folder: string } });
 
 export interface ServerState {
   servers: SavedServer[];
@@ -56,12 +69,14 @@ export interface ServerState {
 export type ServerRequest =
   | { action: "state" }
   | { action: "check"; host: string }
+  | { action: "setup"; host: string; operation: Maintenance; confirmed: true }
+  | { action: "autoconnect"; host: string; enabled: boolean; confirmed?: true }
   | { action: "forget"; host: string }
   /** Ferme la session si elle est ouverte ici, puis prépare le plan. */
-  | { action: "move"; session: string; host: string }
+  | { action: "move"; session: string; host: string; source?: string; folder?: string }
   | { action: "progress"; move: string }
   /** `include` : fichiers laissés ici à envoyer aussi. */
-  | { action: "confirm"; move: string; include: string[] }
+  | { action: "confirm"; move: string; revision?: string; include: string[]; worktree?: boolean; overwriteConflicts?: boolean; to?: string }
   | { action: "cancel"; move: string }
   /** La personne a lu le résultat : aucune page ne le montrera plus. */
   | { action: "dismiss"; move: string }
@@ -70,7 +85,7 @@ export type ServerRequest =
   | { action: "terminal"; session: string };
 
 export type ServerReply<A extends ServerRequest["action"]> =
-  A extends "state" | "forget" ? ServerState
-  : A extends "check" ? { check: ServerCheck }
+  A extends "state" | "forget" | "autoconnect" ? ServerState
+  : A extends "check" | "setup" ? { check: ServerCheck }
   : A extends "terminal" | "dismiss" ? Record<string, never>
   : { move: MoveView };

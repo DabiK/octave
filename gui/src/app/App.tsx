@@ -117,7 +117,7 @@ export function App(props: Props) {
   // courants appartiennent au moteur et ne doivent jamais venir du précédent.
   const home = useMemo((): HomeData | undefined => {
     // Avant toute réponse du lanceur, la page sait par son accès qu'elle n'a pas de projet : sa session d'attente ne se montre jamais.
-    if (!listing) return withoutProject ? { folders: [], sessions: [], live: [], choosing: true } : undefined;
+    if (!listing || listing.source.host !== launcher?.host) return withoutProject ? { folders: [], sessions: [], live: [], choosing: true } : undefined;
     if (listing.source === launcher) return listing.data;
     const collection = sessionCollection(listing.data, sessionId);
     const row = listing.data[collection]?.find(item => item.id === sessionId);
@@ -127,12 +127,32 @@ export function App(props: Props) {
   }, [listing, launcher, sessionId, state.session?.cwd, withoutProject, owner]);
   // Ne retenir que les brouillons de fichiers non enregistrés, en mémoire dans cet onglet.
   const drafts = useRef(new Map<string, Map<string, FileDraft>>());
-  const fileDrafts = useMemo(() => (sessionId && drafts.current.get(sessionId)) || new Map<string, FileDraft>(), [sessionId]);
+  const [, editsChanged] = useState(0);
+  const draftKey = sessionId && `${launcher?.host || ""}/${sessionId}`;
+  const fileDrafts = useMemo(() => (draftKey && drafts.current.get(draftKey)) || new class extends Map<string, FileDraft> {
+    override set(path: string, value: FileDraft) {
+      if (!this.size) editsChanged(n => n + 1);
+      return super.set(path, value);
+    }
+    override delete(path: string) {
+      const removed = super.delete(path);
+      if (removed && !this.size) editsChanged(n => n + 1);
+      return removed;
+    }
+  }(), [draftKey]);
+  useLayoutEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (!fileDrafts.size && ![...drafts.current.values()].some(files => files.size)) return;
+      event.preventDefault(); event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [fileDrafts]);
   useLayoutEffect(() => () => {
-    if (!sessionId) return;
-    if (fileDrafts.size) drafts.current.set(sessionId, fileDrafts);
-    else drafts.current.delete(sessionId);
-  }, [sessionId]);
+    if (!draftKey) return;
+    if (fileDrafts.size) drafts.current.set(draftKey, fileDrafts);
+    else drafts.current.delete(draftKey);
+  }, [draftKey]);
   const [homeError, setHomeError] = useState<string>();
   const homeRequest = useRef(0);
   const currentLauncher = useRef(launcher);
@@ -156,14 +176,18 @@ export function App(props: Props) {
   useEffect(() => { readHome(); }, [launcher, turn, lastUserMessageSeq]);
   useElsewhere(launcher, listing?.source === launcher ? listing?.data.changes : undefined, readHome);
   const openHome = () => { navigate({ page: "home" }); readHome(); };
-  const servers = useServers(launcher, readHome);
+  const servers = useServers(launcher, readHome, (host, id) => {
+    const key = `${host}/${id}`;
+    return !!(key === draftKey ? fileDrafts : drafts.current.get(key))?.size;
+  });
   // Déplacée ou fermée par un déplacement, la session de la page n'a plus de moteur : la page relit son journal.
   const [gone, setGone] = useState<string>();
   const left = gone !== undefined && gone === sessionId && connection.phase !== "live";
-  const reopen = async (id: string) => {
+  const reopen = async (id: string, host?: string, savedFolder?: string) => {
+    if (host && savedFolder && launcher?.at) return launcher.at(host).open(savedFolder, { resume: id, here: true });
     const folder = home?.sessions.find(row => row.id === id)?.folder ?? state.session?.cwd;
     if (!folder || !launcher) throw new Error("Open this session again from the list.");
-    await launcher.open(folder, { resume: id });
+    await (launcher.at?.("") ?? launcher).open(folder, { resume: id });
   };
   // Sans projet, la page n'a pas de session à montrer : toute adresse qui y mène demande un dossier.
   const waiting = home?.choosing && (route.page === "root" || (route.page === "session" && route.sessionId === sessionId));
@@ -222,7 +246,7 @@ export function App(props: Props) {
         <button class="icon-btn sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
           aria-controls="conversations-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}><PanelLeft /></button>
         <Boundary name="Agents">
-          <Sidebar state={state} connection={connection} selected={selected} settingsOpen={route.page === "settings"} collapsed={sidebarCollapsed}
+          <Sidebar servers={servers.state?.servers} state={state} connection={connection} selected={selected} settingsOpen={route.page === "settings"} collapsed={sidebarCollapsed}
             homeOpen={route.page === "home"} recent={home} launcher={launcher} refreshError={homeError} onChanged={readHome} onHome={launcher ? openHome : undefined}
             pastOpen={pastId} onPast={id => openThread(undefined, id)}
             bots={launcher && bots.state} shownBot={bot?.id} creatingBot={route.page === "new-bot"} onBot={id => openBot(id)} onNewBot={newBot}
@@ -246,7 +270,8 @@ export function App(props: Props) {
       </Boundary>}
       </div>
       {launcher && !onboarding && <Boundary name="Move">
-        <MoveDialog servers={servers} onReopen={reopen} onTerminal={session => launcher.servers({ action: "terminal", session })}
+        <MoveDialog servers={servers} onReopen={reopen}
+          onContinue={move => launcher.at!(move.host).open(move.folder, { resume: move.resume, here: true })} onTerminal={session => launcher.servers({ action: "terminal", session })}
           onDone={({ session }) => { if (connection.phase === "stopped" && sessionId) { setGone(sessionId); openThread(undefined, session); } }} />
       </Boundary>}
   </div>;
@@ -322,7 +347,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const live = connection.phase === "live";
   // Premier lancement : sans aucun fournisseur connecté, la page propose la connexion une fois.
   const unconnected = needsConnection(state);
-  useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setOnboarding("welcome"); } }, [unconnected]);
+  useEffect(() => { if (unconnected && !launcher?.host && !offered.current) { offered.current = true; setOnboarding("welcome"); } }, [unconnected]);
   const pageTitle = page === "past" ? pastName || past?.journal?.session.title || pastState?.title
     : page === "settings" ? "Settings" : page === "introduction" ? "How Octave works" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : page === "new-bot" ? "New bot" : bot ? bot.name : title;
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
@@ -358,14 +383,14 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   // Quitter les variables pendant le deuxième repère vaut « Next » : il ne parle que d'elles.
   useEffect(() => { if (tip === 2 && page === "session" && view !== "variables") setTip(3); }, [tip, page, view]);
   const endTips = () => setTip(undefined);
-  const place = servers.state && sessionId && live && !owner && <PlaceChip servers={servers} session={sessionId} title={title} onNew={onHome}
-    blocked={state.session?.activity === "turn" ? "Stop the turn first" : state.lastUserMessageSeq === undefined && !state.session?.resumedFrom ? "Send a message first" : undefined} />;
+  const place = servers.state && sessionId && live && !owner && <PlaceChip servers={servers} source={launcher?.host || undefined} folder={state.session?.cwd} session={sessionId} title={title} onNew={onHome}
+    blocked={fileDrafts.size ? "Save your file edits first" : state.session?.activity === "turn" ? "Stop the turn first" : state.lastUserMessageSeq === undefined && !state.session?.resumedFrom ? "Send a message first" : undefined} />;
   return (<>
     {introduction && (
       <Boundary name="Introduction">
         <Introduction key={String(route.agents)} agents={!!route.agents} connected={!unconnected} onClose={onCloseIntroduction}
           onAgents={() => navigate({ page: "introduction", agents: true })} onSession={() => navigate({ page: "introduction" })}
-          onSetUp={() => { setOnboarding("connect"); onCloseIntroduction(); }} />
+          onSetUp={() => { if (launcher?.host) navigate({ page: "settings", section: "providers" }); else { setOnboarding("connect"); onCloseIntroduction(); } }} />
       </Boundary>
     )}
     {onboarding && !introduction && (
@@ -396,7 +421,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
         <main class="main">
           {botMenu && <div class="home-bots">{botMenu}</div>}
           <Boundary name="Home">
-            <Home launcher={launcher} client={client} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp} />
+            <Home servers={servers.state?.servers} launcher={launcher} client={client} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp} />
           </Boundary>
         </main>
       )}
@@ -450,7 +475,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                     : <span class="grow-wide">{replaceModel.error ?? state.settings.reason ?? "No model access."}</span>}
                   {fallback && <button class="btn" disabled={!live || replaceModel.busy || state.session?.activity === "turn"} title="For this session only"
                     onClick={() => replaceModel.run({ type: "configure", model: fallback.id })}>Use {fallback.name || fallback.id}</button>}
-                  <button class="btn" onClick={() => unconnected ? setOnboarding("connect") : navigate({ page: "settings", section: "providers" })}>{unconnected ? "Connect a provider" : "Open settings"}</button>
+                  <button class="btn" onClick={() => unconnected && !launcher?.host ? setOnboarding("connect") : navigate({ page: "settings", section: "providers" })}>{unconnected ? "Connect a provider" : "Open settings"}</button>
                 </div>
               )}
               <Boundary name="Questions">
@@ -472,8 +497,8 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                   {tip === 1 && state.cellCount > 0 && <Tip number={1} onEnd={endTips} onNext={() => { setTip(2); openView("variables", "main"); }} />}
                   {tip === 3 && <Tip number={3} onEnd={endTips} onNext={endTips} />}
                   <AgentCapsule key={sessionId} state={state} onOpen={() => openAgents()} />
-                  <Composer key={sessionId} sessionId={sessionId} onBtw={() => openView("btw")} engine={engine} bot={owner} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
-                    takeDrafts={() => store.takeDrafts()} place={place} moving={moving && servers.move?.host} />
+                  <Composer key={sessionId} host={launcher?.host} sessionId={sessionId} onBtw={() => openView("btw")} engine={engine} bot={owner} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+                    takeDrafts={() => store.takeDrafts()} place={place} moving={moving && servers.move && (servers.move.host || "Local")} />
                 </Boundary>
               )}
             </div>

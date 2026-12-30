@@ -19,10 +19,10 @@ import { completeCommand, findCommand, parseSlash, suggestCommands } from "../..
 import type { SlashCommand } from "../../lib/commands.ts";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, arrête le tour et exécute les commandes « / ». */
-export function Composer({ engine, sessionId, bot, state, connection, client, onBtw, onSteered, takeReturnedSteers, takeDrafts, place, moving }: { /** Serveur vers lequel la session part. */ moving?: string | false; /** Où tourne la session, et de quoi la déplacer. */ place?: ComponentChildren; engine: string; /** Connue par l'adresse avant la réponse du moteur. */ sessionId?: string; /** Bot dont c'est la conversation. */ bot?: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
+export function Composer({ engine, host, sessionId, bot, state, connection, client, onBtw, onSteered, takeReturnedSteers, takeDrafts, place, moving }: { /** Serveur vers lequel la session part. */ moving?: string | false; /** Où tourne la session, et de quoi la déplacer. */ place?: ComponentChildren; host?: string; engine: string; /** Connue par l'adresse avant la réponse du moteur. */ sessionId?: string; /** Bot dont c'est la conversation. */ bot?: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
   onBtw(): void; onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
   const session = state.session;
-  const draft = useDraft(session?.id ?? sessionId, bot);
+  const draft = useDraft(session?.id ?? sessionId, bot, host);
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued" | "command">();
   // `raw` : texte d'une commande inconnue, que l'avis offre d'envoyer tel quel (« /tmp est plein » est un message),
   // tant que la saisie n'a pas changé.
@@ -32,7 +32,8 @@ export function Composer({ engine, sessionId, bot, state, connection, client, on
   const [panel, setPanel] = useState<"context" | "provider">();
   const live = connection.phase === "live", turn = session?.activity === "turn", closed = session?.activity === "closed";
   const stopped = connection.phase === "stopped";
-  const attachments = useAttachments(!!waiting || closed || stopped, bot ?? session?.id);
+  const owner = bot ?? session?.id;
+  const attachments = useAttachments(!!waiting || closed || stopped, host && owner ? `${host}/${owner}` : owner);
   const settings = state.settings, changing = useRequest(client);
   const text = draft.value;
   const input = useRef<HTMLTextAreaElement>(null), sendButton = useRef<HTMLButtonElement>(null);

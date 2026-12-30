@@ -1,6 +1,6 @@
 // Côté serveur de `octave move` : `octave move --receive ÉTAPE`, lancé par SSH. Tout s'assemble dans un dossier provisoire à côté de
 // la destination ; la dernière étape vérifie la session puis le renomme. Une coupure avant ne laisse rien à la place définitive.
-import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, rmdirSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, rmdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Readable } from "node:stream";
@@ -8,19 +8,25 @@ import { pipeline } from "node:stream/promises";
 import { AgentRunError } from "../agent-run.ts";
 import { createModelAuth, hasModelAuth, modelAuthDirectory } from "../model-auth.ts";
 import { createModelAccess } from "../models.ts";
+import { privateEntry } from "../private-entry.ts";
 import { PLATFORM } from "../resume-notice.ts";
 import { SESSION_ID_PATTERN, sessionLogRoot } from "../session-log.ts";
 import { loadResume } from "../session-resume.ts";
+import { attachSessions } from "./attachment.ts";
 import { git, gitMaybe, output } from "./git.ts";
 import type { GitState } from "./project.ts";
+import { copyPrivate, safePath } from "./parcels.ts";
+import { checkDirectory, checkLogs, checkProjectPath, checkTree, placeFiles } from "./staging.ts";
 import { unpack } from "./tar.ts";
 
 /** Change dès qu'une étape ou un champ change de sens : deux versions différentes refusent de se parler. */
 /** 2 : `octave --resume ID --here`, la commande affichée à la fin, ouvre l'écran partagé. Avant, elle demandait `--chat`. */
-export const PROTOCOL = 2;
+/** 3 : le destinataire peut aussi ouvrir la session dans la GUI et la rendre par SSH. */
+export const PROTOCOL = 3;
 export interface HelloRequest { name: string; to?: string; model: string }
 export interface Hello { protocol: number; platform: string; free: number; folder: string; home: string; command: string; /** Le modèle de la session est connecté ici. */ model: boolean }
 export interface OpenRequest {
+  managed?: true;
   folder: string; inside: string; session: string;
   /** Sauvegarde qui doit se relire à l'arrivée, avec ses variables Python si elle en a. */
   version: string; python: boolean;
@@ -44,6 +50,7 @@ const present = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !==
 function destination({ name, to }: Pick<HelloRequest, "name" | "to">, home: string): string {
   if (to !== undefined) {
     const folder = resolve(home, to.replace(/^~(?=\/|$)/, "."));
+    checkDirectory(dirname(folder));
     if (present(folder) && !(lstatSync(folder).isDirectory() && !readdirSync(folder).length)) throw new AgentRunError(`${folder} already exists on the server. Choose another folder with --to.`);
     return folder;
   }
@@ -75,30 +82,38 @@ async function hello({ name, to, model }: HelloRequest): Promise<Hello> {
   return { protocol: PROTOCOL, platform: PLATFORM, free: disk.bavail * disk.bsize, folder, home, command: process.env.OCTAVE_COMMAND || "octave", model: await modelReady(model) };
 }
 
-interface Stage<Request = OpenRequest> { directory: string; project: string; cwd: string; sessions: string; /** Dossier des journaux, s'il est réglé hors du projet. */ outside?: string; request: Request }
+interface Stage<Request = OpenRequest> { directory: string; project: string; cwd: string; sessions: string; /** Emplacement des journaux à l’installation, dans le projet ou hors de celui-ci. */ target: string; request: Request }
 
 function checked(directory: string | undefined, { folder, session, inside }: AbortRequest): string {
-  if (!isAbsolute(folder) || !SESSION_ID_PATTERN.test(session) || isAbsolute(inside) || inside.split("/").includes("..")
+  if (!isAbsolute(folder) || resolve(folder) !== folder || !SESSION_ID_PATTERN.test(session) || typeof inside !== "string"
     || !directory || !basename(directory).startsWith(PREFIX) || resolve(directory) !== directory || dirname(directory) !== dirname(folder)) throw new AgentRunError("Invalid move.");
+  if (inside) checkProjectPath(inside);
+  checkDirectory(directory);
   return directory;
 }
 
 function stage(directory: string | undefined): Stage {
-  if (!directory || !isAbsolute(directory) || !basename(directory).startsWith(PREFIX) || !present(join(directory, MANIFEST))) throw new AgentRunError("Unknown move.");
-  return layout(directory, JSON.parse(readFileSync(join(directory, MANIFEST), "utf8")) as OpenRequest);
+  if (!directory || !isAbsolute(directory) || !basename(directory).startsWith(PREFIX)) throw new AgentRunError("Unknown move.");
+  checkDirectory(directory);
+  const manifest = join(directory, MANIFEST);
+  if (!lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) throw new AgentRunError("Unknown move.");
+  const request = JSON.parse(readFileSync(manifest, "utf8")) as OpenRequest;
+  const current = layout(checked(directory, request), request);
+  if (!lstatSync(current.project, { throwIfNoEntry: false })?.isDirectory()) throw new AgentRunError("Unsafe project folder.");
+  return current;
 }
 
 function layout<Request extends AbortRequest>(directory: string, request: Request): Stage<Request> {
   const project = join(directory, "project");
   const final = sessionLogRoot(join(request.folder, request.inside)), path = relative(request.folder, final), within = !outward(path);
-  return { directory, project, cwd: join(project, request.inside), sessions: within ? join(project, path) : join(final, basename(directory)), ...(within ? {} : { outside: final }), request };
+  return { directory, project, cwd: join(project, request.inside), sessions: join(directory, "sessions"), target: within ? join(project, path) : final, request };
 }
 
 /** `signal` : plus personne n'attend la réponse. */
 async function open(directory: string | undefined, request: OpenRequest, signal: AbortSignal): Promise<Opened> {
   const { folder } = request, staging = checked(directory, request), project = join(staging, "project");
   destination({ name: "", to: folder }, "/");
-  mkdirSync(dirname(folder), { recursive: true });
+  checkDirectory(dirname(folder), true);
   mkdirSync(staging, { mode: 0o700 });
   try {
     writeFileSync(join(staging, MANIFEST), JSON.stringify(request), { mode: 0o600, flag: "wx" });
@@ -124,10 +139,20 @@ const remove = (path: string) => rmSync(path, { recursive: true, force: true, ma
 
 /** Reçoit le paquet Git, puis remet la branche, le commit et l'index comme ils étaient. Les fichiers modifiés arrivent ensuite. */
 async function code({ directory, project, request }: Stage, input: Readable): Promise<void> {
-  const state = request.git!, bundle = join(directory, "code.bundle");
+  const bundle = join(directory, "code.bundle");
   await pipeline(input, createWriteStream(bundle, { mode: 0o600, flags: "wx" }));
-  await git(project, ["bundle", "unbundle", bundle]);
+  await restoreCode(project, request, bundle);
   rmSync(bundle);
+}
+
+export async function restoreCode(project: string, request: OpenRequest, bundle: string): Promise<void> {
+  const state = request.git!;
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(state.index)) throw new AgentRunError("Invalid Git index.");
+  checkDirectory(project);
+  if (request.inside) checkProjectPath(request.inside);
+  await git(project, ["bundle", "unbundle", bundle]);
+  const tree = `${state.index}^{tree}`;
+  checkTree(await git(project, ["ls-tree", "-rtz", "--full-tree", tree]), request.inside);
   if (state.branch) await git(project, ["symbolic-ref", "HEAD", `refs/heads/${state.branch}`]);
   // Un clone a pu créer la branche, à un autre commit et avec un autre suivi.
   if (state.branch) {
@@ -135,10 +160,9 @@ async function code({ directory, project, request }: Stage, input: Readable): Pr
     if (!state.head) await git(project, ["update-ref", "-d", `refs/heads/${state.branch}`]);
   }
   if (state.head) await git(project, ["update-ref", ...(state.branch ? [`refs/heads/${state.branch}`] : ["--no-deref", "HEAD"]), state.head]);
-  await git(project, ["read-tree", "--reset", "-u", `${state.index}^{tree}`]);
+  await git(project, ["read-tree", "--reset", "-u", tree]);
   for (const path of request.replaced) {
-    const target = resolve(project, path);
-    if (outward(relative(project, target))) throw new AgentRunError("Invalid move.");
+    const target = safePath(project, path);
     rmSync(target, { recursive: true, force: true });
     // Un dossier vidé peut être devenu un fichier ou un lien.
     for (let folder = dirname(target); folder !== project && present(folder) && !readdirSync(folder).length; folder = dirname(folder)) rmdirSync(folder);
@@ -153,9 +177,25 @@ async function extract(root: string, input: Readable): Promise<void> {
   await Promise.all([done, pipeline(input, child.stdin).catch(() => { /* tar dit pourquoi il s'est arrêté. */ })]);
 }
 
-async function session({ sessions }: Stage, input: Readable): Promise<void> {
-  mkdirSync(sessions, { recursive: true, mode: 0o700 });
+async function files({ project, directory }: Stage, input: Readable): Promise<void> {
+  const source = join(directory, "files");
+  mkdirSync(source, { mode: 0o700 });
+  await extract(source, input);
+  placeFiles(source, project);
+}
+
+function checkTarget(target: string, create = false): void {
+  if (target.split("/").some(part => /^\.git$/i.test(part))) throw new AgentRunError("Unsafe session folder.");
+  checkDirectory(target, create);
+  privateEntry(target, true, !create);
+}
+
+async function session({ sessions, cwd, target }: Stage, input: Readable): Promise<void> {
+  checkDirectory(cwd);
+  checkTarget(target);
+  mkdirSync(sessions, { mode: 0o700 });
   await extract(sessions, input);
+  checkLogs(sessions);
 }
 
 /** Prend le déplacement pour lui seul, puis le termine. Un refus le rend : `abort` peut alors tout effacer. */
@@ -165,36 +205,71 @@ async function finish(current: Stage): Promise<Settled> {
   try { return await settle(current); } catch (error) { renameSync(taken, free); throw error; }
 }
 
+export async function indexFlags(project: string, state: OpenRequest["git"]) {
+  if (state) for (const [paths, args] of [[state.added, ["add", "-N", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"]], [state.skipped, ["update-index", "--skip-worktree", "-z", "--stdin"]], [state.assumed, ["update-index", "--assume-unchanged", "-z", "--stdin"]]] as const)
+    if (paths.length) {
+      for (const path of paths) safePath(project, path);
+      await git(project, args, { input: paths.join("\0") + "\0", env: { GIT_LITERAL_PATHSPECS: "1" } });
+    }
+}
+
 /** Remet les marques de l'index, vérifie la session là où elle est, puis donne à l'ensemble sa place définitive. */
 async function settle(current: Stage): Promise<Settled> {
-  const { project, cwd, sessions, outside, request } = current, state = request.git;
-  if (state) for (const [paths, args] of [[state.added, ["add", "-N", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"]], [state.skipped, ["update-index", "--skip-worktree", "-z", "--stdin"]], [state.assumed, ["update-index", "--assume-unchanged", "-z", "--stdin"]]] as const)
-    if (paths.length) await git(project, args, { input: paths.join("\0") + "\0", env: { GIT_LITERAL_PATHSPECS: "1" } });
-  mkdirSync(cwd, { recursive: true });
+  const { project, cwd, sessions, target, request } = current;
+  await indexFlags(project, request.git);
+  checkTarget(target);
+  checkDirectory(cwd, true);
+  checkLogs(sessions);
+  const ids = readdirSync(sessions);
+  if (ids.some(id => !SESSION_ID_PATTERN.test(id) || !lstatSync(join(sessions, id)).isDirectory())) throw new AgentRunError("Unsafe session folder.");
   const base = await loadResume(sessions, cwd, request.session, undefined, true);
   // Une reprise ordinaire se contente d'une sauvegarde plus ancienne ou de la conversation seule. Ici, l'original existe encore.
   if (basename(base.versionDirectory) !== request.version || (base.snapshot !== null) !== request.python) throw new AgentRunError("The session arrived incomplete on the server. Try again.");
+  attachSessions(sessions, ids, request.session, join(request.folder, request.inside));
   destination({ name: "", to: request.folder }, "/");
-  const ids = outside ? readdirSync(sessions) : [], placed: string[] = [];
-  if (outside) {
-    const known = ids.find(id => present(join(outside, id)));
-    if (known) throw new AgentRunError(`Session ${known.slice(0, 8)} is already in ${outside} on the server.`);
-  }
+  checkDirectory(cwd);
+  checkTarget(target, true);
+  const known = ids.find(id => present(join(target, id)));
+  if (known) throw new AgentRunError(`Session ${known.slice(0, 8)} is already in ${target} on the server.`);
+  // Un répertoire de journaux externe peut être sur un autre volume. La copie y reste privée jusqu’au renommage.
+  const source = lstatSync(sessions).dev === lstatSync(target).dev ? sessions : mkdtempSync(join(target, PREFIX));
+  const external = outward(relative(project, target));
+  const placed: string[] = [];
   try {
-    for (const id of ids) { renameSync(join(sessions, id), join(outside!, id)); placed.push(id); }
+    if (source !== sessions) for (const id of ids) copyPrivate(join(sessions, id), join(source, id));
+    // Avec des journaux hors du projet, aucune opération de renommage ne publie tout
+    // d’un coup. Réserver chaque UUID avant le premier renommage, y compris les ancêtres.
+    if (external) {
+      writeFileSync(join(current.directory, "publishing.json"), JSON.stringify({ target, ids }), { flag: "wx", mode: 0o600, flush: true });
+      for (const id of ids) writeFileSync(join(source, id, "pending-move"), basename(current.directory), { flag: "wx", mode: 0o600, flush: true });
+    }
+    for (const id of ids) {
+      if (present(join(target, id))) throw new AgentRunError("Another session arrived during the move.");
+      renameSync(join(source, id), join(target, id));
+      placed.push(id);
+    }
     renameSync(project, request.folder);
   } catch (error) {
-    for (const id of placed) renameSync(join(outside!, id), join(sessions, id));
+    for (const id of placed) renameSync(join(target, id), join(source, id));
+    if (source !== sessions) remove(source);
     throw error;
   }
   // La session a pris sa place : un reste ne change rien à cette réponse.
   const folder = join(request.folder, request.inside);
-  try { discard(current); return { folder }; } catch { return { folder, remains: true }; }
-}
-
-function discard({ directory, sessions, outside }: Stage<unknown>): void {
-  if (outside) remove(sessions);
-  remove(directory);
+  if (external) try {
+    for (const id of ids) rmSync(join(target, id, "pending-move"));
+  } catch { return { folder, remains: true }; }
+  // La connexion peut tomber entre la publication et l’ouverture du chat. Même sans moteur,
+  // le projet doit figurer dans la liste du lanceur. Ne pas transformer une réussite en échec.
+  if (request.managed) try {
+    const { rememberFolder } = await import("../../gui/server/home.ts");
+    rememberFolder(modelAuthDirectory(), folder);
+  } catch { /* Une prochaine ouverture réessaiera. */ }
+  try {
+    if (source !== sessions) remove(source);
+    remove(current.directory);
+    return { folder };
+  } catch { return { folder, remains: true }; }
 }
 
 function alive(pid: number): boolean {
@@ -212,9 +287,21 @@ function abort(directory: string | undefined, request: AbortRequest): Aborted {
     try { entries = readdirSync(current.directory); } catch { /* Déjà effacé. */ }
     const owner = entries.find(name => name.startsWith(FINISHING));
     if (owner && alive(Number(owner.slice(FINISHING.length)))) return { state: "running" };
-    if (!present(project) && present(join(folder, inside)) && present(join(sessionLogRoot(join(folder, inside)), id))) state = "moved";
+    if (!present(project)) {
+      const cwd = join(folder, inside), logs = join(sessionLogRoot(cwd), id);
+      checkDirectory(cwd);
+      checkDirectory(logs);
+      if (present(cwd) && present(logs)) state = "moved";
+    }
   }
-  try { discard(current); return { state }; }
+  if (state === "gone" && privateEntry(join(current.directory, "publishing.json"), false, true)) {
+    // Un processus mort peut déjà avoir publié certains UUID. Ne pas déverrouiller
+    // la source, ni effacer les preuves ou un dossier qui pourrait avoir été remplacé.
+    const { target, ids } = JSON.parse(readFileSync(join(current.directory, "publishing.json"), "utf8"));
+    if (target !== current.target || !Array.isArray(ids) || ids.some(id => typeof id !== "string" || !SESSION_ID_PATTERN.test(id) || present(join(target, id))))
+      throw new AgentRunError("Interrupted session publication. Check the external session folder before continuing.");
+  }
+  try { remove(current.directory); return { state }; }
   catch (error) { if (state === "gone") throw error; return { state, remains: true }; }
 }
 
@@ -235,7 +322,7 @@ export async function receive([step, directory, ...extra]: readonly string[], in
     case "hello": return hello(await json() as HelloRequest);
     case "open": { const { text, signal } = await held(input); return open(directory, JSON.parse(text) as OpenRequest, signal); }
     case "code": await code(stage(directory), input); return {};
-    case "files": await extract(stage(directory).project, input); return {};
+    case "files": await files(stage(directory), input); return {};
     case "session": await session(stage(directory), input); return {};
     case "finish": return finish(stage(directory));
     case "abort": return abort(directory, await json() as AbortRequest);

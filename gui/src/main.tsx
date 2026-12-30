@@ -34,9 +34,10 @@ const sidebar = createSidebarWidth(document.documentElement, storage, () => inne
 const detailWidth = createDetailWidth(document.documentElement, storage);
 const widgetScale = createWidgetScale(storage);
 const botPanel = createBotPanel(storage, () => innerWidth);
-const bots = createBotsStore(items => showFresh(items, ({ bot, target }) => navigate(doorRoute(bot, target && target.view !== "conversation"
+const makeBots = () => createBotsStore(items => showFresh(items, ({ bot, target }) => navigate(doorRoute(bot, target && target.view !== "conversation"
   ? { view: target.view, ...(target.id ? { item: target.id } : {}) } : undefined))));
 
+let bots = makeBots();
 particles.start(document.body);
 
 const root = document.getElementById("app")!;
@@ -76,9 +77,22 @@ const authorize = (id: string, openingKey?: string, signal?: AbortSignal) => pag
   return reply;
 });
 
-let current: EngineClient | undefined;
+let current: EngineClient | undefined, environment = "";
+// La clé du moteur d’attente local reste locale, même si le dernier moteur du projet est fermé.
+async function anchor(secret: string, signal: AbortSignal) {
+  const reply = await fetch("/api/anchor", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ launcher: secret }), cache: "no-store", signal });
+  if (!reply.ok) throw new Error("Could not prepare the local launcher.");
+  const { engine, link } = await reply.json();
+  const url = new URL(link), access = await authorize(engine, url.hash.slice(5), signal);
+  if (!access?.waiting || !access.launcher) throw new Error("Could not access the local launcher.");
+  remember("moteur", engine);
+  remember("session", url.pathname.split("/")[2] ?? "");
+  return access.launcher;
+}
+
 let generation = 0;
-function prepare(id: string, granted: Access, session?: string) {
+function prepare(id: string, granted: Access, session?: string, host = "") {
   // La relecture hors écran peut valider la bascule dès la fin du lot reçu.
   const store = createStore(flush => {
     if (current === client) requestAnimationFrame(flush);
@@ -86,18 +100,24 @@ function prepare(id: string, granted: Access, session?: string) {
   });
   const client = createEngineClient({
     url: granted.url, token: granted.token,
-    createSocket: session ? url => workerSocket(session, url) : undefined,
+    createSocket: session && !host ? url => workerSocket(session, url) : undefined,
     onFrame: frame => store.receive(frame), onStatus: status => store.setConnection(status), onReset: () => store.reset(),
   });
-  const launcher = granted.launcher ? createLauncher(granted.launcher, switchSession, beginOpening) : undefined;
+  const launcher = granted.launcher ? createLauncher(granted.launcher, switchSession, beginOpening, host, granted.waiting ? undefined : session) : undefined;
   return { engine: id, store, client, launcher, waiting: granted.waiting };
 }
 
 function show(next: ReturnType<typeof prepare>, initialSession?: string, matched = true) {
   const previous = current;
   current = next.client;
+  const host = next.launcher?.host ?? "";
+  if (host !== environment) {
+    bots.use(undefined);
+    bots = makeBots();
+    environment = host;
+  }
   bots.use(next.launcher?.bots);
-  if (initialSession) { remember("moteur", next.engine); remember("session", initialSession); }
+  if (!host && initialSession) { remember("moteur", next.engine); remember("session", initialSession); }
   render(<Boundary name="Octave">
     <App {...next} generation={++generation} initialSession={initialSession} matched={matched}
       theme={theme} sidebar={sidebar} detailWidth={detailWidth} widgetScale={widgetScale} bots={bots} botPanel={botPanel} />
@@ -107,21 +127,25 @@ function show(next: ReturnType<typeof prepare>, initialSession?: string, matched
 
 // Préparer le prochain fil hors écran. Aucun événement n'atteint l'ancien store.
 // Une navigation concurrente ou une connexion en échec laisse la page utilisable.
-const switchSession: OpenSession = async (link, replace, id, signal, remember, bot) => {
+const switchSession: OpenSession = async (link, replace, id, signal, remember, bot, access) => {
   const target = new URL(link);
   const route = parseRoute(target.pathname, target.search);
   const openingKey = /^#cle=([0-9a-f]{64})$/.exec(target.hash)?.[1];
-  if (!openingKey) throw new Error("Invalid session link.");
-  if (route.page !== "session") {
+  const host = access?.host ?? "";
+  if (!openingKey && !host) throw new Error("Invalid session link.");
+  if (route.page !== "session" && !access?.waiting) {
     // Compatibilité avec un moteur ancien dont le lanceur ignore encore le journal.
     remember();
     if (replace) location.replace(link); else location.assign(link);
     return;
   }
-  const granted = await authorize(id, openingKey, signal);
+  const sessionId = route.page === "session" && !access?.waiting ? route.sessionId : undefined;
+  const granted = host && access?.url && access.token
+    ? { token: access.token, url: access.url, launcher: environment ? access.secret : await anchor(access.secret, signal), waiting: access.waiting }
+    : await authorize(id, openingKey, signal);
   if (signal.aborted) return;
   if (!granted?.launcher) throw new Error("Could not access the session.");
-  const next = prepare(id, granted, route.sessionId);
+  const next = prepare(id, granted, sessionId ?? access?.worker, host);
   try {
     await new Promise<void>(resolve => {
       const done = () => {
@@ -139,29 +163,34 @@ const switchSession: OpenSession = async (link, replace, id, signal, remember, b
       next.client.start();
     });
     if (signal.aborted) return;
-    if (next.client.status.phase !== "live" || next.store.state.session?.id !== route.sessionId) {
+    if (next.client.status.phase !== "live" || sessionId && next.store.state.session?.id !== sessionId) {
       throw new Error("Could not connect to the requested session. Try again.");
     }
     // La conversation d'un bot s'ouvre derrière son panneau : garder la vue que la personne y lit à cet instant.
     const here = replace ? parseRoute(location.pathname, location.search) : undefined;
-    if (bot) bots.opened(bot, route.sessionId);
+    if (bot && sessionId) bots.opened(bot, sessionId);
     // La personne a choisi un autre bot entre-temps : sa page reste.
     if (bot && here?.page === "bot" && here.bot !== bot) return;
-    const address = here?.page === "bot" ? formatRoute(talkRoute(route.sessionId, here.panel)) : target.pathname + target.search;
-    if (replace) history.replaceState(history.state, "", address);
-    else history.pushState(null, "", address);
+    const address = here?.page === "bot" && sessionId ? formatRoute(talkRoute(sessionId, here.panel)) : target.pathname + target.search;
+    if (replace) history.replaceState({ ...history.state, host }, "", address);
+    else history.pushState({ host }, "", address);
     remember();
-    show(next, route.sessionId);
+    show(next, sessionId ?? access?.worker);
   } finally {
     if (current !== next.client) next.client.close();
   }
 };
 
+// Deux copies peuvent porter le même UUID : l’entrée d’historique fait foi, jamais un paramètre d’URL fourni par un tiers.
+const recordedHost = () => typeof history.state?.host === "string" ? history.state.host : "";
+addEventListener("popstate", event => {
+  if (recordedHost() !== environment) { event.stopImmediatePropagation(); location.reload(); }
+});
 let engine = asked, session = meta("session") || undefined, granted: Access | undefined, other = false;
 const matched = meta("correspondance") === "vivante", last = remembered("moteur"), lastSession = remembered("session");
 // Réglages et accueil ne nomment ni session ni moteur (ou un moteur d'attente disparu) : le serveur en propose un que cette fenêtre
 // n'a peut-être jamais ouvert, mais dont une autre a pu laisser le droit de réouverture. La dernière session montrée ici passe avant.
-if (!key && !matched && asked !== named && last && last !== asked && lastSession) {
+if (!key && (recordedHost() || !matched && asked !== named) && last && last !== asked && lastSession) {
   granted = await authorize(last);
   if (granted) [engine, session, other] = [last, lastSession, true];
 }
@@ -169,7 +198,26 @@ granted ??= await authorize(asked, key);
 if (!granted) render(<Gate />, root);
 else {
   // La politique de la page ne permet que le moteur proposé : un autre se joint par son worker, comme en changeant de session.
-  const initial = prepare(engine, granted, other ? session : undefined);
-  show(initial, session, matched);
-  initial.client.start();
+  const host = !key && recordedHost();
+  if (host && granted.launcher) {
+    // Ne jamais réinterpréter l’adresse distante comme un dossier local, y compris hors ligne.
+    const launcher = createLauncher(granted.launcher, switchSession, beginOpening);
+    const restore = async () => {
+      try {
+        const view = launcher.at!(host), route = parseRoute(location.pathname, location.search);
+        if (route.page === "session" && (await view.home()).live.includes(route.sessionId)) {
+          await view.open({ live: route.sessionId }, { restoreView: true });
+        } else await view.attach!(true);
+      } catch {
+        render(<main class="gate"><p role="alert">Could not reconnect to {host}. No command was repeated.</p>
+          <button class="btn" onClick={() => void restore()}>Retry</button>
+          <button class="btn" onClick={() => { history.replaceState(null, "", "/settings/servers"); location.reload(); }}>Local settings</button></main>, root);
+      }
+    };
+    await restore();
+  } else {
+    const initial = prepare(engine, granted, other ? session : undefined);
+    show(initial, session, matched);
+    initial.client.start();
+  }
 }
