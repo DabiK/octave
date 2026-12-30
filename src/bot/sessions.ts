@@ -154,13 +154,13 @@ export class BotSessions {
   orders(): SessionOrder[] { return this.store.all<SessionOrder>("SELECT * FROM session_orders WHERE seq IN (SELECT min(seq) FROM session_orders GROUP BY session) ORDER BY seq"); }
   /** Son moteur la sert sous cet identifiant : écrit avant l'envoi, une coupure reprend la bonne conversation. */
   opened(id: string, session: string, owed: string | null): void { this.store.write(() => this.patch(id, { session, owed })); }
-  /** `over` : elle l'a reçu dans un tour déjà fini. */
-  carried(order: SessionOrder, over = false): void {
+  /** `turn` : il ouvre un tour, et ce qui précède est dans la conversation. `more` : il s'ajoute à ce qu'elle vient de recevoir. `over` : elle l'a reçu dans un tour déjà fini. */
+  carried(order: SessionOrder, as: "turn" | "more" | "over" = "more"): void {
     this.store.write(() => {
       this.store.run("DELETE FROM session_orders WHERE seq = ?", order.seq);
-      if (over) this.store.run("UPDATE sessions SET status = ? WHERE id = ? AND status = 'starting'", this.next(order.session), order.session);
-      if (over || order.kind !== "send") return;
-      this.store.run("UPDATE sessions SET owed = CASE WHEN owed IS NULL OR owed = ?2 THEN ?2 ELSE owed || char(10, 10) || ?2 END WHERE id = ?1", order.session, order.text);
+      if (as === "over") this.store.run("UPDATE sessions SET status = ? WHERE id = ? AND status = 'starting'", this.next(order.session), order.session);
+      if (as === "over" || order.kind !== "send") return;
+      this.store.run("UPDATE sessions SET owed = CASE WHEN ?3 OR owed IS NULL OR owed = ?2 THEN ?2 ELSE owed || char(10, 10) || ?2 END WHERE id = ?1", order.session, order.text, as === "turn" ? 1 : 0);
       this.store.run("UPDATE sessions SET status = 'working' WHERE id = ? AND status = 'starting'", order.session);
     });
   }

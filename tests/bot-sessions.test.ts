@@ -62,7 +62,7 @@ class FakeSession {
 async function setup(t: TestContext) {
   const settings = realpathSync(mkdtempSync(join(tmpdir(), "octave-bot-sessions-"))), project = join(settings, "projet"), clock = { now: START };
   mkdirSync(project);
-  const engines: FakeSession[] = [], opened: Bots[] = [], stores: BotStore[] = [], state: { refusal?: string; unsaved?: string[]; /** Retient le démarrage d'un moteur. */ gate?: Promise<void> } = {};
+  const engines: FakeSession[] = [], opened: Bots[] = [], stores: BotStore[] = [], state: { refusal?: string; unsaved?: string[]; /** La conversation est là, sans la dernière demande. */ kept?: "before"; /** Retient le démarrage d'un moteur. */ gate?: Promise<void> } = {};
   const open = async () => {
     const bots = new Bots({ settings, now: () => clock.now, tickMs: 5, retryMs: [], watchMs: 200, ask: async () => ({ text: '{"summary":"","operations":[]}' }),
       launch: async (_folder, _flags, ended) => ({ id: "b1", stop: async () => ended(true) }),
@@ -72,7 +72,7 @@ async function setup(t: TestContext) {
         let from = request.resume;
         while (from && state.unsaved?.includes(from)) from = engines.find(item => item.session === from)?.request.resume;
         if (request.resume && !from) throw new Error("No saved session found to resume.");
-        const kept = !from ? "nothing" : from === request.resume ? "all" : "before";
+        const kept = state.kept ?? (!from ? "nothing" : from === request.resume ? "all" : "before");
         request = { ...request, ...(from ? { resume: from } : {}) };
         // Comme le lanceur : une session déjà ouverte est servie par son moteur.
         let engine = engines.find(item => item.alive && !item.closing && from && (item.session === from || item.request.resume === from));
@@ -357,6 +357,29 @@ test("un tour manqué garde sa conversation : aucune mission ni aucun message n'
   assert.equal(fifth.request.resume, third.session);
   await until(() => fifth.texts().length === 1, "dernier message");
   assert.equal(fifth.texts()[0], "[From Nova.]\n\nEt maintenant ?\n\n[From Nova.]\n\nRéessaie", "seul le message perdu est redit");
+});
+
+test("dans une session que la personne garde ouverte, seul le dernier message peut être redit", limit, async t => {
+  const { start, engine, wakes, agent, state } = await setup(t);
+  const { id } = start("Publie la version 2"), first = await engine();
+  first.shown = true;
+  await until(() => agent.row(id).status === "working", "mission partie");
+  first.fail("Request failed.");
+  await until(() => wakes().length === 1, "échec");
+  agent.send(id, "Continue", undefined, "agent");
+  await until(() => first.received.length === 2 && agent.row(id).status === "working", "suite");
+  agent.send(id, "Sans changer le format", undefined, "agent");
+  await until(() => first.received.length === 3 && !agent.orders().length, "correction");
+  // La mission est dans la conversation : ne reste à redire que ce tour, si le moteur l'a refusé avant tout travail.
+  assert.equal(agent.row(id).owed, "Continue\n\nSans changer le format");
+  first.fail("Access removed.");
+  await until(() => wakes().length === 2, "refus");
+  state.kept = "before";
+  first.exit();
+  agent.send(id, "Réessaie", undefined, "agent");
+  const second = await engine(2);
+  await until(() => second.texts().length === 1, "reprise");
+  assert.equal(second.texts()[0], "[From Nova.]\n\nContinue\n\nSans changer le format\n\n[From Nova.]\n\nRéessaie");
 });
 
 test("une réponse que le moteur refuserait n'est pas écrite, et une réponse arrivée trop tard part comme un message", limit, async t => {

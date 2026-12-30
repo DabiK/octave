@@ -134,7 +134,8 @@ export class SessionFollower {
           run.refused = 0;
           // Une correction ou une réponse reçue avant la coupure, dans un tour qui a fini depuis : rien d'autre à attendre.
           const over = command.type !== "send" && !run.ours;
-          this.write(() => sessions.carried(order, over));
+          const as = over ? "over" : command.type === "send" && run.owed === undefined ? "turn" : "more";
+          this.write(() => sessions.carried(order, as));
           if (over) this.rest(id, run);
           if (command.type !== "send") break;
           run.turn = run.ours = true;
