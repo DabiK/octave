@@ -101,9 +101,9 @@ test("Telegram : un message porte ses boutons, son fil et sa mise en forme, ou r
   await telegram.send(line, { conversation: "42" }, { text: "**Oui**" });
   assert.deepEqual([calls[2]!.body.text, "parse_mode" in calls[2]!.body], ["**Oui**", false]);
   await telegram.settle!(line, "q1");
-  await telegram.typing!(line, { conversation: "42" });
+  for (const step of [0, 1, 2, 3]) await telegram.typing!(line, { conversation: "42", thread: "3" }, { bubble: 77, step });
   await telegram.publish!(line, [{ name: "help", description: "Aide" }]);
-  assert.deepEqual(calls.slice(3).map(call => [call.method, call.body]), [["answerCallbackQuery", { callback_query_id: "q1" }], ["sendChatAction", { chat_id: 42, action: "typing" }], ["setMyCommands", { commands: [{ command: "help", description: "Aide" }] }]]);
+  assert.deepEqual(calls.slice(3).map(call => [call.method, call.body]), [["answerCallbackQuery", { callback_query_id: "q1" }], ...[".", "..", "...", "."].flatMap(dots => [["sendChatAction", { chat_id: 42, message_thread_id: 3, action: "typing" }], ["sendMessageDraft", { chat_id: 42, message_thread_id: 3, draft_id: 77, text: `💭 Thinking${dots}` }]]), ["setMyCommands", { commands: [{ command: "help", description: "Aide" }] }]]);
   assert.equal(telegram.invite!(account, "ABCDE23456"), "https://t.me/nova_bot?start=ABCDE23456");
 });
 

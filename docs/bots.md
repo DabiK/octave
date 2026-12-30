@@ -89,6 +89,7 @@ Une commande agit sur Octave. Elle n'ouvre pas de tour et n'appelle pas le modè
 - **Vos messages valent ceux de la page.** Le code le sait par la base du bot, pas par le modèle : un hook ou un texte lu ne peut pas se faire passer pour vous. Un message que vous transférez reste le texte de quelqu'un d'autre : le bot le lit et répond, sans vos droits.
 - **La réponse part sans accord**, puisque vous l'avez demandée. Les notifications du bot et le résultat des sessions arrivent aussi, sans son pendant les heures calmes. Un envoi vers une autre destination attend toujours votre accord : la demande arrive avec le message entier et ses deux boutons.
 - **Un travail confié à une session répond aussi là-bas.** Quand la session demandée depuis Telegram finit ou pose une question, la réponse du bot vous y est envoyée par le code, sans dépendre du modèle. Si vous en demandez la suite dans Octave, elle y reste. Un hook ou un réveil qui relance une session finie ne vous écrit pas là-bas.
+- **Une bulle « 💭 Thinking… » montre que le bot réfléchit**, tant qu'il prépare sa réponse. Elle n'est pas un message : elle disparaît quand la réponse arrive, ou seule après une trentaine de secondes. Son texte ne dit rien du raisonnement. Telegram pour Mac 12.6 la montre aussi en haut, comme un message épinglé, le temps qu'elle dure.
 - **Vos messages se suivent.** Ceux que vous écrivez pendant une réponse attendent sa fin, puis n'ouvrent qu'un tour. Un long texte, que Telegram coupe en plusieurs messages, aussi, jusqu'à 32 768 caractères. Modifier un message déjà envoyé n'a pas d'effet.
 - **Texte seulement.** Une photo ou un message vocal est signalé, pas lu. Une question avec un formulaire ou un widget ne s'affiche pas là-bas : le bot écrit sa question. De même quand un réveil ou un hook l'a fait travailler et que vous êtes relié : `user.ask` est refusé, car il retiendrait vos messages sans que vous sachiez pourquoi.
 - **Un bot arrêté garde vos messages** et le dit, avec un bouton pour le démarrer. Quand Octave ne tourne pas, Telegram garde les messages 24 heures.
@@ -117,7 +118,7 @@ Un connecteur est un fichier dans `src/connectors/`, inscrit dans `src/connector
 | `check` | Vérifier les identifiants et rendre le compte, sans rien changer |
 | `listen` | Recevoir. `receive` écrit les messages et le curseur ensemble ; confirmer à la messagerie seulement après. `forwarded` marque un texte écrit par quelqu'un d'autre. |
 | `send`, `split` | Envoyer un morceau, couper un texte |
-| `invite`, `settle`, `typing`, `publish` | Facultatifs : lien d'association, bouton traité, « écrit… », liste des commandes |
+| `invite`, `settle`, `typing`, `publish` | Facultatifs : lien d'association, bouton traité, signe que le bot réfléchit, liste des commandes |
 
 Une panne se dit avec `ConnectorError` : `credentials`, `conflict`, `refused`, `retry` ou `unknown`. Le commun décide de la suite. `unreached` dit si la demande n'est pas partie : c'est le seul cas de réseau où renvoyer ne risque pas de doubler un message. Le code de l'erreur n'y suffit pas, car une connexion coupée avant l'envoi et une autre coupée après donnent le même. `line.fetch` le sait, parce que Node annonce le moment où il écrit la demande.
 

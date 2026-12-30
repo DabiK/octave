@@ -8,7 +8,7 @@ export const CLE = "cle-secrete-de-la-messagerie";
 
 export interface Sent extends Outgoing { to: Address }
 export function messagerie({ type = "essai", max = 4000 }: { type?: string; max?: number } = {}) {
-  const waiting: { cursor: number; arrival: Incoming }[] = [], sent: Sent[] = [], settled: string[] = [], published: string[] = [], calls = { listen: 0, typing: 0 }, /** Comptes écoutés en ce moment. */ listening: string[] = [], /** Temps que met une écoute à se fermer. */ closing = { ms: 0 };
+  const waiting: { cursor: number; arrival: Incoming }[] = [], sent: Sent[] = [], settled: string[] = [], published: string[] = [], calls = { listen: 0 }, /** Signes « je réfléchis » reçus, puis de quoi en retenir un en route. */ waits: { to: Address; bubble: number; step: number }[] = [], slow: { typing?: Promise<void> } = {}, /** Comptes écoutés en ce moment. */ listening: string[] = [], /** Temps que met une écoute à se fermer. */ closing = { ms: 0 };
   /** Pannes à venir, dans l'ordre. `after` : l'envoi est arrivé, puis la réponse s'est perdue. */
   const failures: { listen: ConnectorError[]; send: { error: ConnectorError; after?: true }[] } = { listen: [], send: [] };
   let cursor = 0, message = 0;
@@ -43,11 +43,11 @@ export function messagerie({ type = "essai", max = 4000 }: { type?: string; max?
     },
     split: text => splitText(text, max),
     async settle(_line, arrival) { settled.push(arrival); },
-    async typing() { calls.typing++; },
+    async typing(_line, to, waiting) { waits.push({ to, ...waiting }); await slow.typing; },
     async publish(_line, commands) { published.push(...commands.map(({ name }) => name)); },
   };
   const arrive = (arrival: Incoming) => { waiting.push({ cursor: ++cursor, arrival }); };
-  return { connector, sent, settled, published, calls, failures, waiting, listening, closing,
+  return { connector, sent, settled, published, calls, waits, slow, failures, waiting, listening, closing,
     texts: () => sent.map(item => item.text),
     /** Écrit au bot, dans sa conversation privée sauf mention contraire. */
     write(text: string, { from = CAMILLE, ...more }: { from?: Person } & Partial<Extract<Incoming, { type: "message" }>> = {}) {

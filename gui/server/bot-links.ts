@@ -15,7 +15,9 @@ import type { BotInvite, BotLink } from "../bot-contract.ts";
 /** Attente après une écoute coupée. Elle double jusqu'au plafond, et repart de zéro dès que la messagerie répond. */
 const RETRY_MS = 1000, RETRY_MAX_MS = 60_000, CONFLICT_MS = 30_000, CHECK_MS = 30_000;
 /** Une messagerie efface vite « écrit… » : il se redit avant. */
-const TYPING_MS = 4500;
+const TYPING_MS = 3000;
+/** Un signe encore en route quand la réponse est prête s'afficherait après elle. Elle l'attend, sans dépendre de lui. */
+const SHOWN_MS = 2000;
 /** Un envoi qui n'est pas parti recommence vite une fois, puis au rythme d'une vraie panne. */
 const SLIP_MS = 500;
 const refuse = (message: string): never => { throw new AgentRunError(message); };
@@ -32,7 +34,8 @@ export interface LinkHost {
   /** Vrai s'il ne répondra pas tant que la personne ne fait rien. */ idle(bot: LinkedBot): string | undefined;
   /** Un message attend un tour, ou un état vient de changer. */ moved(): void;
 }
-interface Live { connector: Connector; line: Line; abort: AbortController; done: Promise<void>; state: BotLink["state"]; problem?: string; sending?: Promise<void>; /** Pas d'envoi avant cette date. */ until: number; /** Envois de suite qui ne sont pas partis. */ slips: number; typed: number }
+interface Live { connector: Connector; line: Line; abort: AbortController; done: Promise<void>; state: BotLink["state"]; problem?: string; sending?: Promise<void>; /** Pas d'envoi avant cette date. */ until: number; /** Envois de suite qui ne sont pas partis. */ slips: number;
+  typed: number; showing?: Promise<void>; /** Attente montrée à la personne : le message auquel le bot répond. */ waiting?: { event: string; bubble: number; step: number } }
 
 export class BotLinks {
   private readonly host: LinkHost;
@@ -40,6 +43,8 @@ export class BotLinks {
   /** Bots dont le journal d'écriture montre peut-être encore des identifiants effacés. */
   private readonly stained = new Set<string>();
   private readonly closing = new AbortController();
+  /** Dernier numéro donné à une attente. Il part de l'heure : un redémarrage n'en reprend pas un ancien. */
+  private bubbles = 0;
   constructor(host: LinkHost) { this.host = host; }
 
   private connector(type: string): Connector { return this.host.connectors.find(item => item.type === type) ?? refuse("Octave does not know this messaging app."); }
@@ -227,7 +232,10 @@ export class BotLinks {
         // La nuit, seul ce que la personne vient de demander sonne : le résultat d'une session arrive quand il veut.
         const awaited = row.purpose === "command" || row.purpose === "reply" && bot.inbound.inbound(row.event!)?.origin === "channel";
         const choices = last && row.choices ? bot.links.offer(id, JSON.parse(row.choices) as NonNullable<Reply["choices"]>) : undefined;
+        if (live.showing) await Promise.race([live.showing, pause(SHOWN_MS, undefined, { ref: false })]);
         await connector.send(line, to, { text: part, ...(choices ? { choices } : {}), ...(!awaited && this.host.quiet(bot) ? { quiet: true } : {}) });
+        // Ce message a pris la place du signe : si le bot travaille encore, un autre le suit aussitôt.
+        live.typed = 0; delete live.waiting;
       } }, line.signal).then(result => {
       const slipped = result?.failure.kind === "retry";
       if (result?.retryMs !== undefined) live.until = this.host.now() + (slipped && !live.slips && result.failure.retryMs === undefined ? SLIP_MS : result.retryMs);
@@ -237,10 +245,12 @@ export class BotLinks {
   }
 
   private show(bot: LinkedBot, link: Link, live: Live): void {
-    if (!live.connector.typing || live.line.signal.aborted || live.state !== "online" || this.host.now() - live.typed < TYPING_MS) return;
-    const row = bot.store.get<{ address: string | null }>("SELECT address FROM inbound WHERE ref = ? AND origin = 'channel' AND status = 'working' LIMIT 1", link.id), to = row?.address ? JSON.parse(row.address) as Address : undefined;
-    if (!to) return;
+    if (!live.connector.typing || live.line.signal.aborted || live.state !== "online" || live.showing || this.host.now() - live.typed < TYPING_MS) return;
+    const row = bot.store.get<{ id: string; address: string | null }>("SELECT id, address FROM inbound WHERE ref = ? AND origin = 'channel' AND status = 'working' ORDER BY rowid LIMIT 1", link.id), to = row?.address ? JSON.parse(row.address) as Address : undefined;
+    if (!row || !to) return;
     live.typed = this.host.now();
-    void live.connector.typing(live.line, to).catch(() => { /* Un signe, pas un message. */ });
+    const { event, bubble, step } = live.waiting ?? { event: "", bubble: 0, step: 0 };
+    live.waiting = event === row.id ? { event, bubble, step: step + 1 } : { event: row.id, bubble: this.bubbles = Math.max(this.bubbles + 1, Math.floor(live.typed / 1000)), step: 0 };
+    live.showing = live.connector.typing(live.line, to, live.waiting).catch(() => { /* Un signe, pas un message. */ }).finally(() => { live.showing = undefined; });
   }
 }

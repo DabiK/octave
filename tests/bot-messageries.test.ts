@@ -202,6 +202,49 @@ test("une réponse qui n'est pas partie repart aussitôt, puis au rythme d'une v
   assert.ok(seen.includes("offline"));
 });
 
+test("une bulle montre que le bot réfléchit, et la réponse ne la croise jamais", limit, async t => {
+  const { wire, linked, says, clock, ask } = await setup(t), bot = await linked();
+  const receive = async (id: string) => { const n = bot.rows().length; wire.write("Question", { id }); await until(() => bot.rows().length === n + 1, id); return bot.rows().at(-1)!.id; };
+  const first = await receive("b1");
+  await pause(40);
+  assert.equal(wire.waits.length, 0, "pas lu, le bot ne réfléchit pas encore");
+  bot.inbound.settle(first, "working");
+  for (const n of [1, 2, 3]) { await until(() => wire.waits.length === n, `signe ${n}`); await pause(30); assert.equal(wire.waits.length, n, "pas plus d'un toutes les trois secondes"); clock.ahead += 3000; }
+  await until(() => wire.waits.length === 4, "signe 4");
+  const { bubble } = wire.waits[0]!;
+  assert.ok(Number.isSafeInteger(bubble) && bubble > 0 && bubble < 2 ** 31);
+  assert.deepEqual(wire.waits.map(item => [item.to.conversation, item.bubble === bubble, item.step]), [["c-7001", true, 0], ["c-7001", true, 1], ["c-7001", true, 2], ["c-7001", true, 3]]);
+  // Un message en cours de route la remplace : une autre s'ouvre aussitôt.
+  bot.outbox.send("J'avance", "essai");
+  await says(/^J'avance$/);
+  await until(() => wire.waits.length === 5, "nouvelle bulle");
+  assert.deepEqual([wire.waits[4]!.bubble > bubble, wire.waits[4]!.step], [true, 0]);
+  // Un signe encore en route quand la réponse est prête : elle l'attend, sinon il s'afficherait après elle.
+  let arrive = () => {};
+  wire.slow.typing = new Promise(done => { arrive = done; });
+  clock.ahead += 3000;
+  await until(() => wire.waits.length === 6, "signe en route");
+  bot.inbound.settle(first, "answered", "Voilà");
+  await until(() => bot.out().at(-1)!.status === "sending", "réponse prête");
+  await pause(60);
+  assert.equal(wire.texts().includes("Voilà"), false);
+  arrive();
+  await says(/^Voilà$/);
+  clock.ahead += 3000;
+  await pause(60);
+  assert.equal(wire.waits.length, 6, "plus rien après la réponse");
+  // Un signe qui n'aboutit pas ne retient pas la réponse.
+  wire.slow.typing = new Promise(() => {});
+  const second = await receive("b2");
+  bot.inbound.settle(second, "working");
+  await until(() => wire.waits.length === 7, "signe perdu");
+  assert.ok(wire.waits[6]!.bubble > wire.waits[5]!.bubble);
+  bot.inbound.settle(second, "answered", "Quand même");
+  await says(/^Quand même$/);
+  delete wire.slow.typing;
+  await ask({ action: "stop", bot: bot.id });
+});
+
 test("les commandes agissent sur Octave sans ouvrir de tour, et leurs choix se confirment", limit, async t => {
   const { wire, linked, says, commands, refusals } = await setup(t), bot = await linked();
   const send = async (text: string, answer: RegExp) => { wire.sent.length = 0; wire.write(text); await says(answer); };
