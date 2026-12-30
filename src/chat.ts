@@ -47,14 +47,14 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
   }
   const note = (text: string) => options.ui ? options.ui.note(text) : options.output.write(`${terminalText(text)}\n`);
   const view = (title: string, text: string) => options.ui ? options.ui.showView(title, text) : note(`${title}\n${text}`);
-  /** Raison du dernier accès manquant, relue avant l'envoi suivant : Ollama a pu démarrer entre-temps. */
+  /** Raison pour laquelle Ollama ne peut pas répondre, relue avant l'envoi suivant : il a pu démarrer entre-temps. */
   let missing: string | undefined;
   const checkAccess = async (sending = false) => {
     if (!options.ui || !options.verifyAccess) return;
     options.ui.setReadyStatus("Checking access…");
     const check = await options.verifyAccess(session.agent.state.model, options.signal);
     options.ui.setReadyStatus({ verified: "Ready", unverified: "Ready (access unverified)", denied: "Access denied", missing: "Access not configured" }[check.state]);
-    missing = check.state === "missing" ? check.note ?? "Model access unavailable." : undefined;
+    missing = check.state === "missing" && session.agent.state.model.provider === "ollama" ? check.note : undefined;
     // À l'envoi, la raison accompagne le message rendu.
     if (check.note && !(sending && missing)) note(check.note);
   };

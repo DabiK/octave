@@ -403,16 +403,15 @@ test("le modèle préféré vaut pour les sessions suivantes", { timeout: 60000 
   mkdirSync(directory, { recursive: true }); chmodSync(directory, 0o700);
 });
 
-test("un modèle demandé et inconnu reste refusé, même si le modèle de repli répond", timeout, async t => {
+test("un accès manquant au lancement ne revient que par un réglage de ce moteur", timeout, async t => {
+  // La clé enregistrée depuis une autre session : ce moteur la verrait, mais ses tours la refuseraient encore. De même pour un modèle demandé et inconnu.
   const { root } = journal(t), access = { ...createModelAccess({ OPENCODE_GO_API_KEY: "test-only" }), async verifyAccess() { return { state: "verified" as const }; } };
   const model = access.resolve("opencode-go/deepseek-v4.1-flash"), session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model), async waitForResumeSave() {}, configure() {} };
-  const read = (extra: object) => createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), signal: new AbortController().signal, ...extra });
-  const invalid = read({ invalidModel: "Unknown model: ollama/disparu." });
-  for (let i = 0; i < 2; i++) assert.deepEqual([(await invalid.settings()).available, (await invalid.settings()).reason], [false, "Unknown model: ollama/disparu."]);
-  await invalid.configure({ model: "opencode-go/deepseek-v4.1-flash" });
-  assert.equal((await invalid.settings()).available, true, "un choix de la personne lève le refus");
-  // Un accès qui manquait au lancement se relit.
-  assert.equal((await read({ check: { state: "missing", note: "Ollama does not answer." } }).settings()).available, true);
+  const control = createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), signal: new AbortController().signal,
+    check: { state: "missing", note: "Unknown model: ollama/disparu." } });
+  for (let i = 0; i < 2; i++) assert.deepEqual([(await control.settings()).available, (await control.settings()).reason], [false, "Unknown model: ollama/disparu."]);
+  await control.configure({ model: "opencode-go/deepseek-v4.1-flash" });
+  assert.equal((await control.settings()).available, true, "un choix de la personne lève le refus");
 });
 
 test("l'interface propose la connexion quand aucun fournisseur n'est connecté", () => {

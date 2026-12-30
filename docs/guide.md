@@ -97,10 +97,10 @@ npm run chat
 
 - **Modèles proposés** : ceux qu’Ollama déclare capables d’appeler des outils. Octave passe tout par `python_repl` : sans cette capacité, un modèle ne peut rien faire. Les autres restent cachés, et les choisir en donne la raison. Un modèle installé pendant une session apparaît à la prochaine lecture des réglages.
 - **Fenêtre de contexte** : Octave demande 65 536 jetons à Ollama, ou la limite du modèle si elle est plus basse. `OCTAVE_OLLAMA_CONTEXT` la change, à partir de 8 192. Une fenêtre plus grande occupe plus de mémoire. Si le modèle déborde de la carte graphique, `ollama ps` l’indique et les réponses ralentissent beaucoup : baissez cette valeur.
-- **Dépassement** : Ollama refuse une conversation trop longue au lieu d’en retirer le début, et Octave la compacte. C’est la raison du passage par son API native : son API compatible OpenAI ignore la fenêtre demandée et coupe sans prévenir.
+- **Dépassement** : Ollama refuse une conversation trop longue au lieu d’en retirer le début, et Octave la compacte. Une réponse qui atteint la fin de la fenêtre s’arrête là, sans oublier ce qui précède. C’est la raison du passage par son API native : son API compatible OpenAI ignore la fenêtre demandée et coupe sans prévenir.
 - **Raisonnement** : `/effort` propose les niveaux que le modèle déclare. Le défaut `max` prend le plus élevé, souvent lent sur une machine personnelle.
 - **Adresse** : `OLLAMA_HOST` désigne un autre port ou une autre machine, et connecte Ollama sans `/login`. Une valeur d’écoute comme `0.0.0.0` désigne cette machine. Octave n’envoie aucune clé.
-- **Ollama éteint** : le modèle choisi reste choisi, et les messages sont refusés avec la raison. Octave ne passe jamais à un autre fournisseur. Démarrez Ollama, puis renvoyez le message.
+- **Ollama éteint** : le modèle choisi reste choisi, et les messages sont refusés avec la raison. Octave ne passe jamais à un autre fournisseur. Démarrez Ollama, puis renvoyez le message. Un [bot](bots.md) lancé avant Ollama doit être redémarré.
 - **Workers** : ils héritent du modèle local. Ollama traite leurs appels en parallèle ou les met en file selon ses propres réglages. Le choix automatique du modèle d’un worker compare des prix : il ne propose pas un modèle local, qui n’en a pas. Nommez-le avec `model='ollama/…'` si le principal utilise un autre fournisseur.
 - **Modèles « cloud »** : Ollama peut servir un modèle qui s’exécute sur ses serveurs. Son nom porte alors « runs on ollama.com », et la conversation quitte la machine.
 

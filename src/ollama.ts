@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { request as http } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { request as https } from "node:https";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { contentText, createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools, resolveTranscript } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, AssistantMessageEventStream, ImageContent, Message, Model, Provider, SimpleStreamOptions, TextContent, ThinkingLevelMap, ToolCall,
@@ -20,6 +21,8 @@ const API = "ollama-chat";
 export const OLLAMA_CONTEXT = 65_536;
 const MIN_CONTEXT = 8192;
 const CATALOG_MS = 3000;
+/** Attente d'une lecture dont un autre fournisseur peut se passer. */
+const SOON_MS = 1000;
 const LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 export interface OllamaEnvironment { OLLAMA_HOST?: string; OCTAVE_OLLAMA_CONTEXT?: string }
@@ -82,6 +85,8 @@ export interface Ollama {
   readonly provider: Provider;
   /** Relit les modèles installés. Rend ce qui l'en empêche, ou rien ; la dernière liste lue est gardée. */
   refresh(signal?: AbortSignal): Promise<string | undefined>;
+  /** Comme `refresh`, sans retenir les autres fournisseurs : une adresse muette est attendue une seconde, puis relue sans attendre tant qu'elle se tait. */
+  refreshSoon(signal?: AbortSignal): Promise<void>;
   /** Raison pour laquelle aucun modèle ne peut conduire un agent, d'après la dernière lecture. */
   empty(): string | undefined;
   /** Raison pour laquelle ce modèle ne peut pas servir, d'après la dernière lecture. Rien tant qu'Ollama n'a pas répondu. */
@@ -91,13 +96,16 @@ export interface Ollama {
 }
 
 export function createOllama(environment: OllamaEnvironment): Ollama {
-  const window = contextWindow(environment.OCTAVE_OLLAMA_CONTEXT), host = environment.OLLAMA_HOST?.trim();
-  let address = "", invalid: string | undefined;
-  try { address = ollamaUrl(host); } catch (error) { invalid = (error as Error).message; }
+  const host = environment.OLLAMA_HOST?.trim();
+  let address = "", window = OLLAMA_CONTEXT, invalid: string | undefined;
+  // Un réglage illisible n'empêche que d'utiliser Ollama.
+  try { address = ollamaUrl(host); window = contextWindow(environment.OCTAVE_OLLAMA_CONTEXT); } catch (error) { invalid = (error as Error).message; }
   /** Dernière lecture : les modèles utilisables, et les autres. */
   let known: { models: Model<Api>[]; unfit: Set<string> } | undefined;
   /** Fiches déjà lues, valables tant que l'empreinte du modèle ne change pas. */
   let cards = new Map<string, Card>();
+  /** La dernière lecture n'a rien reçu dans le délai : machine en veille ou réseau filtré. Un Ollama éteint refuse aussitôt. */
+  let silent = false;
 
   const describe = ({ name, remote_host: remote }: Installed, card: Card = {}): Model<Api> => {
     const limit = Object.entries(card.model_info ?? {}).find(([key]) => key.endsWith(".context_length"))?.[1];
@@ -134,10 +142,21 @@ export function createOllama(environment: OllamaEnvironment): Ollama {
         // Les modèles de cette machine d'abord : une interface propose le premier, qui ne doit pas envoyer la conversation ailleurs.
         const usable = installed.filter(fit).sort((a, b) => Number(!!a.remote_host) - Number(!!b.remote_host));
         known = { models: usable.map(item => current(describe(item, read.get(`${item.name} ${item.digest}`)))), unfit: new Set(installed.filter(item => !fit(item)).map(({ name }) => name)) };
+        silent = false;
       } catch {
         signal?.throwIfAborted();
+        silent = limit.aborted;
         return `Ollama does not answer at ${address}. Start it, then try again.`;
       }
+    },
+    async refreshSoon(signal) {
+      let done = false;
+      const reading = this.refresh(signal).catch(() => {}).finally(() => { done = true; });
+      if (!silent) {
+        await Promise.race([reading, sleep(SOON_MS, undefined, { ref: false })]);
+        if (!done) silent = true;
+      }
+      signal?.throwIfAborted();
     },
     empty: () => known?.models.length ? undefined : "Ollama has no installed model that can call tools, which Octave needs. Install one from https://ollama.com/search?c=tools, then try again.",
     refusal(id) {
@@ -198,7 +217,14 @@ async function* parts(response: IncomingMessage): AsyncGenerator<Part> {
     rest = lines.pop()!;
     for (const line of lines) if (line.trim()) yield JSON.parse(line);
   }
-  if (rest.trim()) yield JSON.parse(rest);
+  // Une dernière ligne incomplète est une coupure : l'appelant la reconnaît à la réponse sans fin.
+  try { if (rest.trim()) yield JSON.parse(rest); } catch { /* Voir ci-dessus. */ }
+}
+
+/** Échec dit par Ollama. Le dépassement prend les mots que Pi reconnaît : ceux d'Ollama changent selon sa version et le moteur du modèle. */
+function failure(reason: string, status?: number): Error {
+  const overflow = /(exceeds|longer than) .*context (length|size)/i.test(reason) ? "prompt too long; exceeded context length: " : "";
+  return new Error(`Ollama error${status ? ` (${status})` : ""}: ${overflow}${reason.slice(0, 1000)}`);
 }
 
 function streamOllama(model: Model<Api>, context: TranscriptContext, options: SimpleStreamOptions = {}): AssistantMessageEventStream {
@@ -226,11 +252,12 @@ function streamOllama(model: Model<Api>, context: TranscriptContext, options: Si
   void (async () => {
     const { messages } = resolveTranscript(context, false), tools = getCurrentTools(messages), system = getCurrentSystemPrompt(messages);
     let payload: unknown = {
-      model: model.id, stream: true, truncate: false,
+      // Sans `shift: false`, certains modèles oublient le début de la conversation quand la fenêtre se remplit pendant leur réponse.
+      model: model.id, stream: true, truncate: false, shift: false,
       messages: [...(system ? [{ role: "system", content: system }] : []), ...toOllamaMessages(transformMessages(messages.filter(message => message.role !== "system"), model))],
       ...(tools.length ? { tools: tools.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } })) } : {}),
       think: think(model, options.reasoning),
-      // Au-delà de la fenêtre, Ollama oublierait le début de la conversation pendant sa réponse : la sortie est bornée à la place restante.
+      // La sortie est bornée à la place restante, estimée par Pi.
       options: { ...options.samplingParams, num_ctx: model.contextWindow, num_predict: clampMaxTokensToContext(model, context, options.maxTokens ?? model.maxTokens),
         ...(options.temperature === undefined ? {} : { temperature: options.temperature }) },
     };
@@ -242,13 +269,13 @@ function streamOllama(model: Model<Api>, context: TranscriptContext, options: Si
       const body = await text(response);
       let reason = body;
       try { reason = String(JSON.parse(body).error ?? body); } catch { /* Corps qui n'est pas du JSON : cité tel quel. */ }
-      throw new Error(`Ollama error (${status}): ${reason.slice(0, 1000)}`);
+      throw failure(reason, status);
     }
     events.push({ type: "start", partial: output });
     let finished: string | undefined;
     for await (const part of parts(response)) {
       await options.onProviderStreamEvent?.(part, model);
-      if (part.error) throw new Error(`Ollama error: ${part.error.slice(0, 1000)}`);
+      if (part.error) throw failure(part.error);
       if (part.message?.thinking) append("thinking", part.message.thinking);
       if (part.message?.content) append("text", part.message.content);
       for (const { id, function: { name, arguments: input = {} } } of part.message?.tool_calls ?? []) {
@@ -272,7 +299,9 @@ function streamOllama(model: Model<Api>, context: TranscriptContext, options: Si
   })().catch((error: unknown) => {
     const reason = options.signal?.aborted ? "aborted" : "error";
     output.stopReason = reason;
-    output.errorMessage = error instanceof Error ? error.message : String(error);
+    // Une panne du réseau porte un code, et parfois un message vide ou « aborted », que Pi ne sait pas classer.
+    const { code, message } = error as NodeJS.ErrnoException;
+    output.errorMessage = typeof code === "string" ? `Ollama connection lost (${code})` : message;
     events.push({ type: "error", reason, error: output });
   }).finally(() => events.end());
   return events;

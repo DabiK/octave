@@ -53,6 +53,8 @@ export interface AuthInteraction { signal: AbortSignal; notify(notice: AuthNotic
 /** Capacités de réglage que le moteur expose à ses clients. Chacune refuse avec `AgentRunError` et un message affichable. */
 export interface EngineControl {
   settings(): Promise<EngineSettings>;
+  /** Vrai si l'accès qui manque peut revenir sans réglage, parce qu'Ollama démarre : `settings` le relit alors à chaque appel. */
+  mayRecover?(): boolean;
   setup?: Pick<GondolinSetup, "prepare" | "test">;
   configure(change: { model?: string; effort?: string; compactAt?: number; advisor?: string }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
@@ -76,15 +78,13 @@ export function createEngineControl(options: {
   signal: AbortSignal;
   /** Vérification déjà faite au démarrage : elle évite un second appel réseau à la première lecture. */
   check?: ModelAccessCheck;
-  /** Refus du modèle demandé au lancement. Il tient jusqu'à un choix de la personne : le modèle de repli ne sert jamais sans elle. */
-  invalidModel?: string;
 }): EngineControl {
   const { access, signal } = options;
   const setup = options.setup ?? createGondolinSetup();
   const sandbox = options.sandbox ?? { session: "local" };
-  // Un accès manquant se relit à chaque fois : Ollama peut démarrer sans qu'aucun réglage ne change ici, et les autres cas ne coûtent aucune requête.
-  const settled = (verified?: ModelAccessCheck) => verified?.state === "missing" ? undefined : verified;
-  let check: ModelAccessCheck | undefined = options.invalidModel ? { state: "missing", note: options.invalidModel } : settled(options.check);
+  let check = options.check;
+  // Les autres accès manquants ne reviennent que par un réglage de ce moteur : une clé enregistrée ailleurs ne sert pas encore à ses tours.
+  const mayRecover = () => check?.state === "missing" && options.session()?.agent.state.model.provider === "ollama";
   // Chaque changement d'accès ou de sandbox périme les lectures en cours : une réponse lente ne doit pas réécrire l'état d'après.
   let generation = 0;
   const stale = () => { generation++; check = undefined; };
@@ -108,14 +108,15 @@ export function createEngineControl(options: {
     } catch { return undefined; }
   };
   return {
+    mayRecover,
     setup: { prepare: (stop, onProgress) => setup.prepare(stop, onProgress).finally(() => { generation++; }), test: (profile, stop) => setup.test(profile, stop) },
     async settings() {
       const started = generation;
       const current = session(), model = current.agent.state.model, policy = current.thinking, thresholds = current.compaction?.thresholds;
-      let verified = check;
+      let verified = mayRecover() ? undefined : check;
       if (!verified) {
         verified = await access.verifyAccess(model, signal);
-        if (started === generation) check = settled(verified);
+        if (started === generation) check = verified;
       }
       const [providers, checks] = await Promise.all([access.providers(signal), setup.status()]);
       const workers = access.availableWorkers ? await access.availableWorkers(undefined, signal) : access.list({ configuredOnly: true });

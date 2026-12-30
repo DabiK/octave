@@ -202,7 +202,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   models.setProvider(xaiProvider());
   models.setProvider(mistralProvider());
   models.setProvider(githubCopilotProvider());
-  const ollama = createOllama(environment);
+  const ollama = createOllama(options.oauthOnly ? {} : environment);
   models.setProvider(ollama.provider);
   // Lu à chaque appel : la ligne de commande fixe ce réglage après la création de l'accès.
   const retry = (): ProviderRetry => ({ ...DEFAULT_PROVIDER_RETRY, ...options.retry });
@@ -255,7 +255,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
         if (await models.checkAuth(provider.id, { signal })) configured.add(provider.id);
         else configured.delete(provider.id);
       }
-      if (configured.has("ollama")) await ollama.refresh(signal);
+      if (configured.has("ollama")) await ollama.refreshSoon(signal);
     },
     async verifyAccess(model, signal) {
       const { provider } = model;
@@ -343,7 +343,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     },
     async providers(signal) {
       // Un modèle installé depuis la dernière lecture apparaît sans relancer Octave.
-      if (configured.has("ollama")) await ollama.refresh(signal);
+      if (configured.has("ollama")) await ollama.refreshSoon(signal);
       return Promise.all(PROVIDERS.map(async provider => {
         const stored = await options.credentials?.read(provider.id, { signal });
         const connection = stored?.type === "oauth" ? "oauth" : stored?.type === "api_key" ? (provider.method === "local" ? "local" : "key") : configured.has(provider.id) ? "environment" : "none";

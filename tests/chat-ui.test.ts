@@ -266,9 +266,10 @@ test("TUI : un message écrit pendant qu'Ollama est éteint revient, puis part u
   const ui = new ChatUI({ output, terminal: true, terminalAdapter: terminal, onInterrupt: () => controller.abort() });
   let off = true, calls = 0;
   const verifyAccess = async () => off ? { state: "missing" as const, note: "Ollama does not answer." } : { state: "verified" as const };
-  const session = await AgentSession.start({ ...access, stream: model => { calls++; return reply(model, [{ type: "text", text: "réponse" }], "stop"); } }, selector, undefined, { onTrace: ui.trace, onAgent(agent, id, runtime) { ui.attach(agent, id, runtime); } });
+  const local = createModelAccess({ OLLAMA_HOST: "127.0.0.1:9" });
+  const session = await AgentSession.start({ ...local, stream: model => { calls++; return reply(model, [{ type: "text", text: "réponse" }], "stop"); } }, "ollama/qwen-essai:27b", undefined, { onTrace: ui.trace, onAgent(agent, id, runtime) { ui.attach(agent, id, runtime); } });
   t.after(async () => { controller.abort(); input.end(); ui.close(); await session.close(); });
-  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui, modelAccess: access, verifyAccess });
+  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui, modelAccess: local, verifyAccess });
   chat.catch(() => {});
   const see = seen(ui);
   await see(/Ollama does not answer/);

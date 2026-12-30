@@ -307,7 +307,7 @@ async function main(): Promise<void> {
       hub!.bindProviderUsage(() => access.readProviderUsage());
       hub!.bindBranches(coordinated);
       hub!.bindControl(createEngineControl({ access, sandbox, routingHome: homedir(), session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
-        check, invalidModel }));
+        check }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;
         throw new AgentRunError(`Could not start the engine${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);

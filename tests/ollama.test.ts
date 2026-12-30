@@ -18,6 +18,7 @@ import { launchSettings, reopenEnvironment } from "../gui/server/launch.ts";
 import { createEngineControl } from "../src/engine/control.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import { createModelAuth } from "../src/model-auth.ts";
+import { failureCategory } from "../src/model-retry.ts";
 import { createModelAccess, thinkingPolicy } from "../src/models.ts";
 import { ollamaUrl } from "../src/ollama.ts";
 import { SessionLog } from "../src/session-log.ts";
@@ -131,7 +132,10 @@ test("connecter Ollama propose les modèles installés qui savent appeler un out
   await access.forget("ollama");
   assert.equal((await access.providers()).find(item => item.id === "ollama")?.connection, "environment");
   // Le mode réservé à ChatGPT ne l'ouvre pas, même avec une adresse.
-  assert.throws(() => createModelAccess(environment, { oauthOnly: true }).resolve("ollama/qwen-essai:27b"), /ChatGPT mode/);
+  const count = server.calls.length, chatGPT = createModelAccess(environment, { oauthOnly: true });
+  await chatGPT.initialize();
+  assert.throws(() => chatGPT.resolve("ollama/qwen-essai:27b"), /ChatGPT mode/);
+  assert.equal(server.calls.length, count);
 });
 
 test("une connexion enregistrée suffit au lancement suivant, sans OLLAMA_HOST, et se retire", timeout, async t => {
@@ -249,6 +253,15 @@ test("un dépassement, une panne, une coupure et un arrêt restent des erreurs d
   const overflow = await run(access, selector, say("long"), { onResponse });
   assert.equal(overflow.message.stopReason, "error");
   assert.ok(isContextOverflow(overflow.message, 65_536), "Octave compacte puis réessaie");
+  // Les mots changent selon la version d'Ollama et le moteur du modèle.
+  for (const error of ["input length (90000 tokens) exceeds the model's maximum context length (65536 tokens)", "the input length exceeds the context length",
+    "the prompt is longer than the context length currently available to the model; shorten the prompt, adjust the context length in settings, or use a model with a longer context length"]) {
+    refuse(400, error);
+    assert.ok(isContextOverflow((await run(access, selector, say("long"))).message, 65_536), error);
+  }
+  refuse(400, "json: cannot unmarshal the context length option");
+  assert.ok(!isContextOverflow((await run(access, selector, say("refus"))).message, 65_536), "un autre refus n'est pas un dépassement");
+  statuses.length = 1;
   refuse(500, "model runner has unexpectedly stopped");
   assert.match((await run(access, selector, say("panne"), { onResponse })).message.errorMessage!, /Ollama error \(500\): model runner/);
   assert.deepEqual(statuses, [400, 500]);
@@ -257,6 +270,11 @@ test("un dépassement, une panne, une coupure et un arrêt restent des erreurs d
   server.chat = response => lines(response, { message: { role: "assistant", content: "déb" } });
   const cut = await run(access, selector, say("coupure"));
   assert.deepEqual([cut.message.stopReason, cut.events.at(-1)], ["error", "error"], "un flux sans fin n'est pas une réponse complète");
+  // Ollama arrêté pendant sa réponse, au milieu d'une ligne ou non : une coupure, donc un nouvel essai.
+  for (const end of [(response: ServerResponse) => response.destroy(), (response: ServerResponse) => response.end('{"message":{"role":"assis')]) {
+    server.chat = response => { response.writeHead(200).write(`${JSON.stringify({ message: { role: "assistant", content: "déb" } })}\n`); setTimeout(() => end(response), 20); };
+    assert.equal(failureCategory((await run(access, selector, say("arrêt d'Ollama"))).message), "network");
+  }
   server.chat = response => lines(response, { message: { role: "assistant", content: "long" } }, { ...DONE, done_reason: "length" });
   assert.equal((await run(access, selector, say("longueur"))).message.stopReason, "length");
   let closed!: () => void;
@@ -278,6 +296,9 @@ test("Ollama éteint au lancement garde le modèle local choisi, puis répond d�
   assert.equal(down.state, "missing");
   assert.match(down.note!, /Ollama does not answer at/);
   assert.equal((await run(access, selector, say("a"))).message.stopReason, "error");
+  // `localhost` peut désigner deux adresses : l'erreur de Node n'a alors pas de message.
+  const named = await connected(t, server, { OLLAMA_HOST: `localhost:${server.port}` });
+  assert.equal(failureCategory((await run(named, selector, say("a"))).message), "network");
   await server.start();
   assert.deepEqual(await access.verifyAccess(model, signal()), { state: "verified" });
   assert.equal((await run(access, selector, say("a"))).message.stopReason, "stop");
@@ -291,7 +312,12 @@ test("Ollama éteint au lancement garde le modèle local choisi, puis répond d�
 test("OCTAVE_OLLAMA_CONTEXT règle la fenêtre demandée, sans dépasser celle du modèle", timeout, async t => {
   const server = await ollama(t), access = await connected(t, server, { OCTAVE_OLLAMA_CONTEXT: "131072" });
   assert.deepEqual(access.list({ configuredOnly: true }).map(model => model.contextWindow), [131_072, 40_960, 131_072]);
-  for (const value of ["beaucoup", "0", "4096", "65536.5"]) assert.throws(() => createModelAccess({ OCTAVE_OLLAMA_CONTEXT: value }), /OCTAVE_OLLAMA_CONTEXT expects an integer from 8192/);
+  // Une valeur refusée ne concerne qu'Ollama : Octave démarre avec un autre fournisseur.
+  for (const value of ["beaucoup", "0", "4096", "65536.5"]) {
+    const refused = await connected(t, server, { ...KEYS, OCTAVE_OLLAMA_CONTEXT: value });
+    assert.equal(refused.resolve("openai/gpt-6.2-sol").provider, "openai");
+    assert.match((await refused.verifyAccess(refused.resolve("ollama/simple-essai:8b", { requireAuth: false }), signal())).note!, /OCTAVE_OLLAMA_CONTEXT expects an integer from 8192/);
+  }
 });
 
 test("OLLAMA_HOST se lit comme Ollama le lit, adresse d'écoute comprise", () => {
@@ -302,6 +328,27 @@ test("OLLAMA_HOST se lit comme Ollama le lit, adresse d'écoute comprise", () =>
   // Une adresse illisible n'empêche pas Octave de démarrer avec un autre fournisseur.
   const access = createModelAccess({ ...KEYS, OLLAMA_HOST: "ftp://serveur.local" });
   assert.equal(access.resolve("openai/gpt-6.2-sol").provider, "openai");
+});
+
+test("une adresse d'Ollama qui ne répond pas ne ralentit pas les autres fournisseurs", timeout, async t => {
+  const server = await ollama(t), waiting: (() => void)[] = [];
+  let asleep = true;
+  const answer = http.Server.prototype.emit;
+  // Une machine en veille : la connexion aboutit, la réponse ne vient pas.
+  t.mock.method(http.Server.prototype, "emit", function (this: http.Server, name: string, ...rest: unknown[]) {
+    if (name === "request" && asleep) { waiting.push(() => {}); return true; }
+    return Reflect.apply(answer, this, [name, ...rest]);
+  });
+  const access = createModelAccess({ ...KEYS, OLLAMA_HOST: server.url });
+  const took = async (work: () => Promise<unknown>) => { const start = performance.now(); await work(); return performance.now() - start; };
+  assert.ok(await took(() => access.initialize()) < 2000, "au lancement, une courte attente");
+  assert.ok(await took(() => access.providers(signal())) < 500, "ensuite, plus aucune");
+  for (let i = 0; i < 400 && waiting.length < 2; i++) await delay(5);
+  assert.equal(waiting.length, 2, "Ollama reste interrogé");
+  asleep = false;
+  await access.providers(signal());
+  for (let i = 0; i < 400 && access.list({ configuredOnly: true }).every(model => model.provider !== "ollama"); i++) await delay(5);
+  assert.equal(access.resolve("ollama/qwen-essai:27b").reasoning, true, "réveillée, elle est relue");
 });
 
 test("un changement d'adresse d'Ollama se voit, et une session rouverte sans fenêtre la garde", t => {
@@ -358,26 +405,36 @@ test("un message refusé parce qu'Ollama est éteint passe une fois Ollama déma
   const access = createModelAccess({ OLLAMA_HOST: server.url }, await createModelAuth(directory));
   await access.initialize();
   const model = access.resolve("ollama/qwen-essai:27b"), asked: string[] = [];
-  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model), interrupt() {}, async runTurn(text: string) { asked.push(text); return "ok"; } };
+  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model), interrupt() {}, async runTurn(text: string) { asked.push(text); return "ok"; },
+    openBtw: () => ({ async ask() { return ""; }, async close() {} }) };
   const log = new SessionLog({ root, mode: "chat", model: "ollama/qwen-essai:27b", environment: {} });
   const hub = new EngineHub(session, log, { unavailableReason: "Ollama does not answer." });
   t.after(() => { hub.close("Fin de l'essai."); try { log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
   hub.bindControl(createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory: directory, signal: signal() }));
-  const frames: { type: string; ok?: boolean; id?: string; settings?: { available: boolean } }[] = [];
+  const frames: { type: string; ok?: boolean; id?: string; reason?: string; settings?: { available: boolean } }[] = [];
   const peer = { buffered: () => 0, send(json: string) { frames.push(JSON.parse(json)); }, close() {} };
   hub.attach(peer);
-  const settings = () => frames.filter(frame => frame.type === "settings"), until = async (ready: () => boolean) => {
+  const until = async (ready: () => boolean) => {
     for (let i = 0; i < 400 && !ready(); i++) await delay(5);
     assert.ok(ready(), JSON.stringify(frames.at(-1)));
   };
-  await until(() => settings().length === 1);
+  const send = async (id: string, command: object) => {
+    hub.handle(peer, JSON.stringify({ id, ...command }));
+    const ack = () => frames.find(frame => frame.type === "ack" && frame.id === id);
+    await until(() => ack() !== undefined);
+    return [ack()!.ok, ack()!.reason];
+  };
+  await until(() => frames.some(frame => frame.type === "settings"));
+  assert.match(String(await send("eteint", { type: "send", text: "bonjour" })), /^false,Ollama does not answer at .*Start it/);
+  // Il démarre sans ce modèle : la raison suit, au lieu de répéter la première.
+  delete server.installed["qwen-essai:27b"];
   await server.start();
-  hub.handle(peer, JSON.stringify({ type: "send", id: "avant", text: "bonjour" }));
-  assert.equal(frames.find(frame => frame.type === "ack" && frame.id === "avant")?.ok, false);
-  await until(() => settings().at(-1)?.settings?.available === true);
-  hub.handle(peer, JSON.stringify({ type: "send", id: "apres", text: "bonjour" }));
+  assert.match(String(await send("absent", { type: "send", text: "bonjour" })), /^false,qwen-essai:27b is not installed/);
+  server.installed = { ...INSTALLED };
+  assert.deepEqual(await send("aparte", { type: "btw_open", chat: "aparte-1" }), [true, undefined]);
+  assert.deepEqual(await send("pret", { type: "send", text: "bonjour" }), [true, undefined]);
   await until(() => asked.length === 1);
-  assert.equal(frames.find(frame => frame.type === "ack" && frame.id === "apres")?.ok, true);
+  assert.deepEqual(asked, ["bonjour"]);
 });
 
 test("un vrai moteur lancé avant Ollama le retrouve dès qu'il démarre", { timeout: 60_000 }, async t => {
@@ -405,11 +462,9 @@ test("un vrai moteur lancé avant Ollama le retrouve dès qu'il démarre", { tim
   assert.equal(ack("avant").ok, false);
   assert.match(ack("avant").reason, /Ollama does not answer.*Start it/);
   await server.start();
-  // Ce que fait la page quand on y revient.
-  socket.send(JSON.stringify({ type: "settings", id: "retour" }));
-  await until(() => settings().available === true);
   socket.send(JSON.stringify({ type: "send", id: "apres", text: "bonjour" }));
   await until(() => frames.some(frame => frame.type === "result"));
+  assert.equal(settings().available, true);
   assert.equal(ack("apres").ok, true);
   assert.deepEqual([server.requests("/api/chat")[0]!.body.options.num_ctx, server.requests("/api/chat")[0]!.body.think], [65_536, "xhigh"]);
 });

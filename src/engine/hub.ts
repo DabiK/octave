@@ -220,8 +220,8 @@ export class EngineHub {
     const control = this.control;
     if (!control) return;
     const settings = await control.settings();
-    // Le refus déjà annoncé (avec sa marche à suivre) reste tant que l'accès manque ; il tombe dès qu'il revient.
-    this.unavailableReason = settings.available ? undefined : this.unavailableReason ?? settings.reason;
+    // Le refus déjà annoncé (avec sa marche à suivre) reste tant que l'accès manque ; il tombe dès qu'il revient. Celui d'Ollama suit son état : éteint, puis sans ce modèle.
+    this.unavailableReason = settings.available ? undefined : control.mayRecover?.() ? settings.reason : this.unavailableReason ?? settings.reason;
     const message = wireCopy({ type: "settings", settings }, text => this.log.mask(text)) as EngineMessage;
     if (!peer) this.broadcast(message);
     else if (this.peers.has(peer)) this.send(peer, message);
@@ -562,10 +562,15 @@ export class EngineHub {
 
   detach(peer: EnginePeer): void { this.peers.delete(peer); this.watchers.delete(peer); }
 
-  handle(peer: EnginePeer, text: string): void {
+  handle(peer: EnginePeer, text: string, rechecked = false): void {
     if (!this.peers.has(peer)) return;
     const command = parseCommand(text);
     if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
+    // Ollama a pu démarrer depuis : l'accès se relit avant de refuser, puis la commande reprend, une seule fois.
+    if (!rechecked && this.unavailableReason && ["send", "send_files", "btw_open", "btw_send", "btw_forward"].includes(command.type) && this.control?.mayRecover?.()) {
+      void this.publishSettings().catch(() => {}).then(() => this.handle(peer, text, true));
+      return;
+    }
     if (command.type === "background") {
       const ok = this.pending && this.session?.background?.(command.agentId, command.cellId);
       this.send(peer, ok ? { type: "ack", id: command.id, ok: true }
@@ -655,8 +660,6 @@ export class EngineHub {
     }
     if (this.unavailableReason) {
       this.send(peer, { type: "ack", id, ok: false, reason: this.unavailableReason });
-      // L'accès a pu revenir hors d'ici, par exemple si Ollama vient de démarrer : le prochain envoi passera.
-      void this.publishSettings().catch(() => {});
       return;
     }
     if (saved) this.log.markAttachments({ prompt: saved.prompt, display: saved.display });
