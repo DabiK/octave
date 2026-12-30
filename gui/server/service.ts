@@ -18,6 +18,7 @@ import { currentRelease, pageRelease, sameRelease } from "./release.ts";
 import type { Release } from "./release.ts";
 import { logPath, openSessionsPath, privateServiceDirectory, publishService, readOpenSessions, readService, serviceDirectory, serviceStatus, withdrawService, writeOpenSessions } from "./service-client.ts";
 import type { OpenedSession, ServiceStatus, WindowEvent, WindowRequest } from "./service-client.ts";
+import type { BotRequest } from "../bot-contract.ts";
 import type { Bots } from "./bots.ts";
 import { startGuiServer } from "./static.ts";
 
@@ -136,6 +137,15 @@ async function serve(options: { settings: string; directory: string; page: strin
     return value as Record<string, unknown>;
   }
 
+  /** Les bots, pour un terminal : les demandes d'une page. Ouvrir rend la session à rejoindre, sans lien ni fenêtre. */
+  async function botRequest({ window, ...request }: BotRequest & { window?: unknown }): Promise<unknown> {
+    const answer = await (await openBots()).request(request as BotRequest);
+    if (!("engine" in answer)) return answer;
+    // La fenêtre quitte la session qu'elle montrait : une autre peut la reprendre.
+    if (typeof window === "string" && windows.has(window)) engines!.opened(answer.engine, window);
+    return engines!.openedSession(answer.engine);
+  }
+
   /** La réponse reste ouverte autant que la fenêtre. Sa fermeture oublie la fenêtre et son environnement, pas ses moteurs. */
   async function openWindow(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const { folder, flags, environment, envFile, terminal } = windowRequest(await read(request)), id = randomUUID();
@@ -202,6 +212,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (request.method === "GET" && request.url === "/status") return reply(response, 200, status());
     if (request.method === "POST" && request.url === "/window") return openWindow(request, response);
     if (request.method === "POST" && ["/sessions", "/open", "/leave", "/rename", "/manage"].includes(request.url!)) return sessions(request, response);
+    if (request.method === "POST" && request.url === "/bots") return reply(response, 200, await botRequest(await read(request) as unknown as BotRequest));
     if (request.method === "POST" && request.url === "/stop") {
       const { session, force, interrupt, unused, kill, reopen } = await read(request);
       if (kill === true) {

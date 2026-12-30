@@ -7,6 +7,7 @@ C'est le même agent que d'habitude : la même boucle, le même `python_repl`, l
 ```mermaid
 flowchart LR
   P[Page d'Octave] -->|/api/bots| S[Service]
+  T[Terminal] -->|/bots| S
   H[Autre logiciel] -->|hook| S
   S -->|échéances, hooks| B[(bot.db)]
   S -->|"inbox/"| M[Moteur du bot]
@@ -29,7 +30,30 @@ flowchart LR
 | Suivi des sessions | Moteurs lancés pour le bot, questions et réponses | `gui/server/bot-sessions.ts` |
 | Côté moteur | Consigne, rappel, façades Python | `src/bot/runtime.ts` |
 | Côté service | Démarrage, réveils, port des hooks, demandes de la page | `gui/server/bots.ts` |
-| Contrat | Types échangés avec la page | `gui/bot-contract.ts` |
+| Terminal | `octave bot` et l'écran `/bots` | `bin/bot.ts`, `src/chat-bots.ts` |
+| Contrat | Types échangés avec la page et le terminal | `gui/bot-contract.ts` |
+
+## Depuis le terminal
+
+Un serveur n'a ni fenêtre ni page. Tout ce qui fait vivre un bot se fait donc aussi par SSH :
+
+```bash
+octave bot create Nova --folder ~/projets/site
+```
+
+| Commande | Effet |
+| --- | --- |
+| `octave bot` | Liste les bots, leur état, ce qui vous attend et le prochain réveil. Ne lance rien. |
+| `octave bot create NOM` | Crée le bot et le démarre. `--folder`, `--model` et `--effort` sont facultatifs. |
+| `octave bot open NOM` | Ouvre sa conversation dans ce terminal |
+| `octave bot start NOM` · `stop NOM` | Le démarre ou l'arrête. Arrêté, il garde sa mémoire et ne se réveille plus. |
+| `octave bot remove NOM` | Le supprime, après une question. `--yes` répond d'avance. |
+
+Dans `octave`, `/bots` montre la même liste. **Entrée** ouvre la conversation, **Tab** gère le bot. **Waiting for you** réunit ce qui attend une décision : messages à envoyer, souvenirs à garder, objectifs à lancer ou à confirmer. Chaque demande se lit avant de répondre, avec ce qu'un objectif peut coûter entre deux revues.
+
+Sauf la liste, ces commandes lancent le service s'il est arrêté : les bots qui tournaient se réveillent aussi.
+
+Ce sont les bots de l'app : un changement fait d'un côté se voit de l'autre. L'identité, l'heure de consolidation, les hooks et les destinations se règlent encore dans l'app.
 
 ## Mémoire
 
@@ -198,7 +222,7 @@ Si `bot.db` ne se lit plus, le bot reste dans la liste, sans gêner les autres. 
 
 Effacer un souvenir retire aussi les souvenirs qu'il réunissait, les échanges dont ils viennent et leur trace dans les passages.
 
-Une page parle au service par `POST /api/bots`, avec le même droit que pour ouvrir une session. Elle n'ouvre jamais la base.
+Une page parle au service par `POST /api/bots`, avec le même droit que pour ouvrir une session. Un terminal envoie les mêmes demandes à `POST /bots`, avec le jeton du service. Aucun des deux n'ouvre la base.
 
 ## Pannes
 

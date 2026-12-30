@@ -8,7 +8,7 @@ import { currentRelease, sameRelease } from "../gui/server/release.ts";
 import type { Release } from "../gui/server/release.ts";
 import type { LauncherHome } from "../gui/server/launch.ts";
 import { unitCommand, unitLauncher, userUnits } from "../gui/server/boot-unit.ts";
-import { ServiceBusy, askSessions, ensureService, openWindow, serviceDirectory, stopService, stopSession } from "../gui/server/service-client.ts";
+import { ServiceBusy, askBots, askSessions, ensureService, openWindow, serviceDirectory, stopService, stopSession } from "../gui/server/service-client.ts";
 import type { Joined, OpenedSession, ServiceInfo, ServiceLauncher } from "../gui/server/service-client.ts";
 import { AgentRunError } from "../src/agent-run.ts";
 import { findEngine } from "../src/engine/discovery.ts";
@@ -43,6 +43,7 @@ export function serviceSessions(info: ServiceInfo, window: string): Sessions & {
       catch (error) { throw error instanceof ServiceBusy ? new AgentRunError("This session is running a turn. Open it and press Ctrl+C first.") : error; }
     },
     async file(session, action) { await askSessions(info, window, "/manage", { action, sessions: [session] }); },
+    bots: { ask: request => askBots(info, request as never) as Promise<never>, async open(bot) { return attached(await askBots(info, { action: "open", bot }, window)); } },
     listen(next) { listener = next; },
     tell(line) { listener?.(line); },
   };

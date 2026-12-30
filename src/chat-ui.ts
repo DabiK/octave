@@ -466,12 +466,13 @@ export class ChatUI {
   }
   endInput(): void { this.inputEnded = true; this.cancelLogin?.(); this.cancelOverlay?.(); this.pendingInput?.(undefined); this.pendingInput = undefined; }
   /** Liste au-dessus du fil. `filter` ajoute une recherche ; `current` est repérée et présélectionnée, sauf si `selected` en désigne une autre. */
-  /** `tab` : une seconde action sur la ligne choisie, sous la touche Tab. La liste se ferme alors sans choix. */
-  choose({ title, items, current, selected, filter = false, enter = "confirm", tab }: { title: string; items: readonly Choice[]; current?: string; selected?: string; filter?: boolean;
+  /** `tab` : une seconde action sur la ligne choisie, sous la touche Tab. La liste se ferme alors sans choix.
+   * `about` : un texte à lire avant de choisir, entier ; s'il dépasse l'écran, Page haut et Page bas le font défiler. */
+  choose({ title, items, about, current, selected, filter = false, enter = "confirm", tab }: { title: string; items: readonly Choice[]; about?: string; current?: string; selected?: string; filter?: boolean;
     enter?: string; tab?: { label: string; pick(value: string): void } }): Promise<string | undefined> {
     const tui = this.tui, terminal = this.terminal;
     if (!tui || !terminal || this.inputEnded) return Promise.resolve(undefined);
-    const rowsOf = items.map(({ value, label, description }) => ({ value, label: label ?? value, description: [...(value === current ? ["Current"] : []), ...(description ? [description] : [])].join(" · ") }));
+    const rowsOf = items.map(({ value, label, description }) => ({ value, label: clean(label ?? value), description: [...(value === current ? ["Current"] : []), ...(description ? [clean(description)] : [])].join(" · ") }));
     const search = new Input({ prompt: "Filter: " });
     return new Promise(resolve => {
       let overlay: OverlayHandle;
@@ -496,11 +497,24 @@ export class ChatUI {
       refresh(selected ?? current);
       // Étroit, les flèches se devinent : les autres touches restent entières.
       const keys = (width: number) => {
-        const all = [`${symbols.up}${symbols.down} choose`, `Enter ${enter}`, ...(tab ? [`Tab ${tab.label}`] : []), "Esc close"], line = all.join(` ${symbols.dot} `);
+        const all = [`${symbols.up}${symbols.down} choose`, ...(hidden ? ["PgUp PgDn read"] : []), `Enter ${enter}`, ...(tab ? [`Tab ${tab.label}`] : []), "Esc close"], line = all.join(` ${symbols.dot} `);
         return visibleWidth(line) > width ? all.slice(1).join(` ${symbols.dot} `) : line;
       };
       const frame = (width: number, label: string, body: readonly string[]) => this.dialog(width, label, body, keys(width - 4));
-      const head = filter ? 2 : 1;
+      let top = 0, hidden = 0, room = 0, head = 1;
+      const read = (inner: number): string[] => {
+        // Un titre long prend plusieurs lignes : les choix descendent d'autant, et un clic doit tomber sur le bon.
+        const titled = new Text(clean(title), 0, 0).render(Math.max(1, inner - 2)).length;
+        head = titled + (filter ? 1 : 0);
+        if (!about) return [];
+        const lines = new Text(clean(about), 0, 0).render(inner);
+        room = Math.max(3, terminal.rows - rowsOf.length - titled - 9);
+        hidden = Math.max(0, lines.length - room);
+        top = Math.min(top, hidden);
+        const shown = [...lines.slice(top, top + room), ...(hidden ? [theme.muted(`Lines ${top + 1} to ${Math.min(lines.length, top + room)} of ${lines.length}`)] : []), ""];
+        head += shown.length;
+        return shown;
+      };
       const picker: Component & Focusable = {
         capturesViewportInput: true,
         get focused() { return search.focused; },
@@ -509,10 +523,11 @@ export class ChatUI {
         render(width: number) {
           if (terminal.rows !== rows) refresh(list.getSelectedItem()?.value);
           const inner = Math.max(1, width - 4);
-          return frame(width, title, [...(filter ? search.render(inner) : []), ...list.render(inner).map(line => line.includes("→ ") ? theme.raise(line.replace("→ ", `${symbols.mark} `), inner) : line)]);
+          return frame(width, title, [...read(inner), ...(filter ? search.render(inner) : []), ...list.render(inner).map(line => line.includes("→ ") ? theme.raise(line.replace("→ ", `${symbols.mark} `), inner) : line)]);
         },
         handleInput: data => {
-          if ((["up", "down", "pageUp", "pageDown", "enter", "escape"] as const).some(key => matchesKey(data, key))) {
+          if (hidden && (matchesKey(data, "pageUp") || matchesKey(data, "pageDown"))) top = Math.max(0, top + (matchesKey(data, "pageDown") ? 1 : -1) * Math.max(1, room - 1));
+          else if ((["up", "down", "pageUp", "pageDown", "enter", "escape"] as const).some(key => matchesKey(data, key))) {
             list.handleInput(data);
           } else if (tab && matchesKey(data, "tab")) {
             const item = list.getSelectedItem();
@@ -524,7 +539,9 @@ export class ChatUI {
           }
           this.render();
         },
-        handleMouse(event: TuiMouseEvent) {
+        handleMouse: (event: TuiMouseEvent) => {
+          // Devant un texte à lire, la molette le fait défiler : elle ne choisit pas de réponse.
+          if (event.type === "wheel" && about) { top = Math.max(0, top + ((event.wheelDelta ?? 1) < 0 ? -1 : 1) * 3); this.render(); return { handled: true }; }
           if (event.type === "wheel") return list.handleMouse(event);
           if (event.y >= head) return list.handleMouse({ ...event, y: event.y - head });
           return { handled: true };
@@ -554,7 +571,7 @@ export class ChatUI {
   /** Saisie d'une ligne, avec sa valeur du moment à corriger. */
   promptText({ title, value }: { title: string; value: string }): Promise<string | undefined> {
     const input = new Input({ prompt: "" });
-    input.setValue(value);
+    input.setValue(clean(value));
     return this.prompt(title, input, inner => [...input.render(inner), ""]);
   }
   private prompt(title: string, input: Input, body: (inner: number, input: Input) => readonly string[], signal?: AbortSignal): Promise<string | undefined> {

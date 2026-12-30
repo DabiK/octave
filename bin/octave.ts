@@ -11,7 +11,7 @@ import { SKIP_LIST, SKIP_OPTIONS, internalOption, rememberedSkip } from "./prepa
 import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFallback } from "./update.ts";
 import type { UpdateOptions } from "./update.ts";
 
-export const usage = `Usage: octave [--gui [options] | move | service | update | doctor | --help | engine options]
+export const usage = `Usage: octave [--gui [options] | bot | move | service | update | doctor | --help | engine options]
   octave [options]          Open the terminal chat in the current directory. Its sessions are shared with the desktop
                             app and keep running after you leave. /sessions lists, opens and manages them
       --resume [id] [--here], --compaction on|off, --subagents on|off, --max-depth 1|2,
@@ -22,6 +22,11 @@ export const usage = `Usage: octave [--gui [options] | move | service | update |
       --port N, --resume [id] [--here], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level (same options as npm run gui)
                             Closing the window keeps its sessions open in the background
+  octave bot                List your bots, their state and what waits for you
+      create NAME           Create a bot and start it. Options: --folder PATH, --model provider/model, --effort level
+      open NAME             Talk to it in this terminal. /bots does the same from any session
+      start, stop NAME      A stopped bot keeps its memory and wakes up for nothing
+      remove NAME [--yes]   Delete it with its conversation, memory and goals
   octave move HOST [SESSION]   Move the latest saved session of this folder, or SESSION, to a server
                             HOST is an alias from ~/.ssh/config. Octave must be installed there.
       --to FOLDER           Folder on the server (default: the project name, in the home folder)
@@ -48,6 +53,7 @@ export type OctaveCommand =
   | { kind: "doctor"; skip: string[] }
   | { kind: "move"; args: string[] }
   | { kind: "service"; args: string[]; action: ServiceCommand["action"] }
+  | { kind: "bot"; args: string[] }
   | { kind: "gui"; args: string[] }
   | { kind: "chat"; args: string[] }
   | { kind: "cli"; args: string[] };
@@ -66,6 +72,28 @@ export function parseServiceArgs(args: readonly string[]): ServiceCommand {
   if (extra.length || session !== undefined && (action !== "stop" || !/^[0-9a-f][0-9a-f-]{3,35}$/.test(session)))
     throw new UsageError(action === "stop" ? "octave service stop accepts one session ID, at least its first 4 characters." : `octave service ${action} takes no argument.`);
   return { action, force, ...(session === undefined ? {} : { session }) };
+}
+
+export interface BotCommand { action: "list" | "create" | "open" | "start" | "stop" | "remove"; /** Nom ou identifiant. */ name?: string; folder?: string; model?: string; effort?: string; yes: boolean }
+
+/** Lit les arguments de `octave bot`. Un nom en plusieurs mots se passe de guillemets. Rien d'inconnu ne part au moteur. */
+export function parseBotArgs(args: readonly string[]): BotCommand {
+  const [action = "list", ...rest] = args, words: string[] = [], command: BotCommand = { action: "list", yes: false };
+  if (action !== "list" && action !== "create" && action !== "open" && action !== "start" && action !== "stop" && action !== "remove") throw new UsageError(`Unknown command "octave bot ${action}".`);
+  command.action = action;
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index]!;
+    if (action === "create" && (arg === "--folder" || arg === "--model" || arg === "--effort")) {
+      const value = rest[++index], name = arg.slice(2) as "folder" | "model" | "effort";
+      if (!value || value.startsWith("--") || command[name] !== undefined) throw new UsageError(`${arg} expects one value.`);
+      command[name] = value;
+    } else if (action === "remove" && arg === "--yes") command.yes = true;
+    else if (arg.startsWith("-")) throw new UsageError(`octave bot ${action} does not accept ${arg}.`);
+    else words.push(arg);
+  }
+  const name = words.join(" ").trim();
+  if (action === "list" ? name : !name) throw new UsageError(action === "list" ? "octave bot list takes no argument." : `octave bot ${action} expects the name of a bot.`);
+  return { ...command, ...(name ? { name } : {}) };
 }
 
 /** Options d'une session, chacune avec sa valeur. Le moteur les vérifie. */
@@ -113,6 +141,8 @@ export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
     return { kind, skip };
   }
   if (args[0] === "service") return { kind: "service", args: args.slice(1), action: parseServiceArgs(args.slice(1)).action };
+  // Au pluriel aussi : le mot partirait sinon au modèle comme une demande.
+  if (args[0] === "bot" || args[0] === "bots") { parseBotArgs(args.slice(1)); return { kind: "bot", args: args.slice(1) }; }
   if (args[0] === "move") {
     // `--receive` est la moitié qui tourne sur le serveur : src/move/receive.ts la lit.
     if (args[1] !== "--receive") parseMoveArgs(args.slice(1));
@@ -191,6 +221,12 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
   if (command.kind === "service") {
     if ((command.action === "start" || command.action === "restart") && runtime.window(home) === "ready") runtime.ensurePage(home, say, node);
     runtime.handOver({ file: node, args: [join(home, "bin/service.ts"), ...command.args], env: environment });
+    return 0;
+  }
+  if (command.kind === "bot") {
+    // Le même environnement que l'écran : `octave bot open` le devient.
+    const { env } = launchFor({ kind: "chat", args: [] }, home, node, environment);
+    runtime.handOver({ file: node, args: [join(home, "bin/bot.ts"), ...command.args], env });
     return 0;
   }
   if (command.kind === "gui") {

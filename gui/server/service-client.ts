@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { publish } from "../../src/execution-store.ts";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
+import type { BotReply, BotRequest } from "../bot-contract.ts";
 import { SESSION_ID } from "../session-id.ts";
 import type { Release } from "./release.ts";
 
@@ -259,6 +260,17 @@ export async function stopSession(info: ServiceInfo, session: string, force: boo
 export async function askSessions<T>(info: ServiceInfo, window: string, path: "/sessions" | "/open" | "/leave" | "/rename" | "/manage", body: object = {}): Promise<T> {
   // Un moteur qui démarre ou finit sa sauvegarde peut prendre plus que le délai d'une simple lecture.
   return json<T>(info, "POST", path, { window, ...body }, path === "/open" ? START_MS + PREVIOUS_MS : PROBE_MS * 3);
+}
+
+type BotAction = Exclude<BotRequest["action"], "watch">;
+/** Demande d'un terminal sur les bots, la même que celle d'une page. `open` rend la session à rejoindre au lieu d'un lien. */
+export async function askBots<A extends BotAction>(info: ServiceInfo, request: BotRequest & { action: A }, window?: string): Promise<A extends "open" ? OpenedSession : BotReply<A>> {
+  // Un moteur qui démarre, ou qui finit sa sauvegarde, prend plus que le délai d'une lecture.
+  const wait = ({ open: START_MS + PREVIOUS_MS, start: START_MS + PREVIOUS_MS, stop: STOP_MS, update: STOP_MS, remove: STOP_MS } as Partial<Record<BotAction, number>>)[request.action] ?? PROBE_MS * 3;
+  try { return await json(info, "POST", "/bots", window === undefined ? request : { ...request, window }, wait); }
+  catch (error) {
+    throw error instanceof Refused && error.status === 404 ? new Error("The background service still runs a version of Octave that keeps bots in the app only. Run octave service restart.") : error;
+  }
 }
 
 /** Ouvre une fenêtre et suit ses événements. Fermer `signal` ferme la fenêtre, jamais ses sessions. */

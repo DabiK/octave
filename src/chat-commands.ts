@@ -29,6 +29,7 @@ export const CHAT_COMMANDS = [
 export const SESSION_COMMANDS = [
   { name: "sessions", description: "Open, rename, close or archive sessions" },
   { name: "new", description: "Start another session here, or in /new folder" },
+  { name: "bots", description: "Talk to your bots, create them and answer what they ask" },
 ];
 const KEYS = [
   ["Enter", "send, or steer the turn in progress"],
