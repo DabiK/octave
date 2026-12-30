@@ -48,3 +48,6 @@ export const Flag = () => <Icon><path d="M5 21V4m0 1c4-2.5 8 2.5 14 0v9c-6 2.5-1
 export const Clock = () => <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></Icon>;
 export const Plug = () => <Icon><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" /></Icon>;
 export const Bell = () => <Icon><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4" /></Icon>;
+export const Laptop = () => <Icon><rect x="4" y="5" width="16" height="11" rx="2" /><path d="M2 20h20" /></Icon>;
+export const Cloud = () => <Icon><path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.02A4 4 0 0 1 17.5 18.5z" /></Icon>;
+export const Terminal = () => <Icon><path d="m5 7 5 5-5 5M12 18h7" /></Icon>;

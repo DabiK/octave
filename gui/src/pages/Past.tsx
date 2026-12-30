@@ -6,12 +6,14 @@ import { useState } from "preact/hooks";
 import { LogoBerth, Passage } from "../particles/Particles.tsx";
 import { folderName } from "../lib/format.ts";
 import { useLineage } from "../hooks/index.ts";
+import { Command } from "../components/servers/Command.tsx";
 import type { Journal, Launcher } from "../protocol/launcher.ts";
 import type { AppState } from "../store/state.ts";
 import { Thread } from "./session/Thread.tsx";
 
 /** Session passée, lue dans son journal sans lancer de moteur. « Reprendre » la relance comme `--resume`. */
-export function Past({ name, collection, journal, state, launcher, agentId, agentsOpen, onAgents, onCloseAgents, onClose }: {
+export function Past({ name, collection, journal, state, launcher, agentId, agentsOpen, terminal, onAgents, onCloseAgents, onClose }: {
+  /** Le service sait ouvrir un terminal ici. */ terminal: boolean;
   name?: string; collection: SessionCollection; journal: Journal; state: AppState; launcher: Launcher; agentId?: string; agentsOpen: boolean;
   onAgents(id?: string): void; onCloseAgents(): void; onClose(): void;
 }) {
@@ -39,6 +41,10 @@ export function Past({ name, collection, journal, state, launcher, agentId, agen
         </header>
         <div class="view">
           <Thread state={state} live={false} waiting="No messages in this log" onOpenAgent={onAgents} history={lineage.history} historyNote={lineage.note} />
+          {journal.moved && <div class="access neutral moved-note">
+            <span class="grow-wide"><b>Moved to {journal.moved.host} on {journal.moved.at.slice(0, 10)}.</b> It may have continued there without this copy.</span>
+            <Command command={journal.moved.command} onOpen={terminal ? () => launcher.servers({ action: "terminal", session: journal.session.id }) : undefined} />
+          </div>}
           <div class="access neutral">
             <span class="grow-wide">Past session loaded from the log. Messages are excerpts and Python output is unavailable.{journal.truncated ? " Only the end of a long log is loaded." : ""}</span>
             {error && <span class="bad-text" role="alert">{error}</span>}

@@ -59,6 +59,9 @@ export function sizeOf(type: string, preview: string): string {
 export const OPAQUE_TYPE = "custom object/module/function";
 export const isOpaqueType = (type: string) => type === OPAQUE_TYPE || type === "objet personnalisé/module/fonction";
 
+/** Même écriture qu'au terminal (`size` de bin/move.ts), pour des tailles qui se comparent. */
+export const byteSize = (bytes: number) => bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
+
 /** Échéance d'un rappel, dite avec les seules données du moteur. */
 export function reminderDue(reminder: Reminder): string {
   if (reminder.kind === "finish") return "before handoff";

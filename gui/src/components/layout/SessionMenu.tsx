@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 
 export interface SessionMenuItem {
   label: string;
+  /** Pourquoi le geste est impossible pour l'instant, écrit sous son nom. */ blocked?: string;
   icon?: ComponentChildren;
   role?: "menuitemradio" | "menuitemcheckbox";
   checked?: boolean;
@@ -12,16 +13,16 @@ export interface SessionMenuItem {
   run(): void;
 }
 
-export function MenuItem({ label, icon, danger, separated, role, checked, run }: SessionMenuItem) {
+export function MenuItem({ label, icon, danger, separated, role, checked, blocked, run }: SessionMenuItem) {
   return <div role="none" class={separated ? "nav-menu-section" : undefined}>
-    <button class={`nav-menu-item${danger ? " danger" : ""}`} type="button" role={role ?? "menuitem"} aria-checked={checked} tabIndex={-1} onClick={run}>
-      {icon}{label}{checked && <Check size={15} />}
+    <button class={`nav-menu-item${danger ? " danger" : ""}`} type="button" role={role ?? "menuitem"} aria-checked={checked} aria-disabled={blocked ? true : undefined} tabIndex={-1} onClick={blocked ? undefined : run}>
+      {icon}{blocked ? <span>{label}<span class="nav-menu-why">{blocked}</span></span> : label}{checked && <Check size={15} />}
     </button>
   </div>;
 }
 
-export function SessionMenu({ id, title, anchor, x, y, children, onClose }: {
-  id: string; title: string; anchor: HTMLElement; x: number; y: number; children: ComponentChildren; onClose(returnFocus?: boolean): void;
+export function SessionMenu({ id, title, anchor, x, y, above = false, children, onClose }: {
+  id: string; title: string; anchor: HTMLElement; x: number; y: number; /** `y` est le bas du menu. */ above?: boolean; children: ComponentChildren; onClose(returnFocus?: boolean): void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -30,12 +31,12 @@ export function SessionMenu({ id, title, anchor, x, y, children, onClose }: {
     const element = menu.current!;
     const bounds = element.getBoundingClientRect();
     element.style.left = `${Math.max(8, Math.min(x, innerWidth - bounds.width - 8))}px`;
-    element.style.top = `${Math.max(8, Math.min(y, innerHeight - bounds.height - 8))}px`;
+    element.style.top = `${Math.max(8, Math.min(above ? y - bounds.height : y, innerHeight - bounds.height - 8))}px`;
     element.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
 
     const outside = (event: Event) => {
       if (!(event.target instanceof Node) || element.contains(event.target)) return;
-      if (event.type === "pointerdown" && anchor.classList.contains("nav-menu-trigger") && anchor.contains(event.target)) return;
+      if (event.type === "pointerdown" && anchor.hasAttribute("aria-haspopup") && anchor.contains(event.target)) return;
       close.current();
     };
     const resize = () => close.current();
@@ -47,7 +48,7 @@ export function SessionMenu({ id, title, anchor, x, y, children, onClose }: {
       window.removeEventListener("scroll", outside, true);
       window.removeEventListener("resize", resize);
     };
-  }, [anchor, x, y]);
+  }, [anchor, x, y, above]);
 
   return <div ref={menu} id={id} role="menu" aria-label={title} class="nav-session-menu" onContextMenu={event => event.preventDefault()} onKeyDown={event => {
     const { key } = event;

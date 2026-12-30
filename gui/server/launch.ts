@@ -481,6 +481,21 @@ export class Engines implements Supervisor {
     return { session: sessionId, access: engine.access, kept, leave: () => { if (engine.errand && !engine.closing) this.close(engine); return !!engine.closing; } };
   }
 
+  /** Session à déplacer ou déplacée : son dossier, et l'environnement de la fenêtre avec les réglages du moteur qui la sert. */
+  async locate(sessionId: string, window?: string): Promise<{ id: string; folder: string; environment: NodeJS.ProcessEnv }> {
+    const { environment } = this.context(window), engine = this.live.find(item => item.sessionId === sessionId);
+    if (engine?.bot || engine?.waiting) throw new Error("This session cannot be moved.");
+    if (engine) return { id: sessionId, folder: engine.folder, environment: { ...environment, ...engine.context.environment } };
+    const { id, folder } = await knownSession(this.options.settings, sessionId, environment);
+    return { id, folder, environment };
+  }
+
+  environment(window?: string): NodeJS.ProcessEnv { return this.context(window).environment; }
+  defaultModel(window?: string): string {
+    const { environment, envFile, flags } = this.context(window);
+    return sessionDefaults({ flags: [...flags], environment, envFile, settings: this.options.settings }).model;
+  }
+
   projectFolder(engine: string) { return this.engines.get(engine)?.folder; }
 
   async workflows(engine: string): Promise<unknown> {
