@@ -441,7 +441,7 @@ function cell(model: Model<Api>, code: string) {
   return stream;
 }
 
-test("session Pi hors ligne : le Python de la session et son shell portent OCTAVE_SESSION_ID", posix, async () => {
+test("session Pi hors ligne : le Python de la session et son shell portent OCTAVE_SESSION_ID", { timeout: 15_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "harness-session-id-"));
   const log = new SessionLog({ root: directory, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
   const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
@@ -466,7 +466,7 @@ assert r.exit_code == 0 and r.output == ${JSON.stringify(sessionId)}
   }
 });
 
-test("un worker de la session voit OCTAVE_SESSION_ID du parent et le transmet à son shell", posix, async () => {
+test("un worker de la session voit OCTAVE_SESSION_ID du parent et le transmet à son shell", { timeout: 15_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "harness-worker-session-id-"));
   const log = new SessionLog({ root: directory, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
   const sessionId = log.identity.sessionId;
@@ -509,7 +509,7 @@ print("WORKER_OK")`;
   }
 });
 
-test("session Pi hors ligne : bash/environment préchargés parent et enfant, outil unique et traces", posix, async () => {
+test("session Pi hors ligne : bash/environment préchargés parent et enfant, outil unique et traces", { timeout: 15_000 }, async () => {
   const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
   let mainId = "";
   const traces: Record<string, unknown>[] = [];

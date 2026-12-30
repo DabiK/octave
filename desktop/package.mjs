@@ -13,7 +13,7 @@ const [path] = await packager({
   // Sans archive asar : start.mjs compare le code copié à celui du dépôt pour savoir si l'app est à jour.
   asar: false,
   appBundleId: "local.octave.desktop",
-  icon: join(desktop, "icon", "octave.icns"),
+  ...(process.platform === "darwin" ? { icon: join(desktop, "icon", "octave.icns") } : {}),
   // Sommes de contrôle du paquet electron installé : avec son zip en cache, l'empaquetage ne touche pas le réseau.
   download: { checksums: createRequire(import.meta.url)("electron/checksums.json") },
   // L'app n'emporte que son code et l'icône de ses fenêtres : ni outils, ni tests, ni sortie.

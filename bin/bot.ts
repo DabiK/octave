@@ -1,7 +1,7 @@
 // `octave bot` : voir, créer, démarrer, arrêter et supprimer les bots depuis un terminal, donc aussi par SSH sur un serveur.
 // Ils vivent dans le service d'arrière-plan, comme pour l'app. bin/octave.ts lit les arguments et cède la place à ce fichier.
 import { homedir } from "node:os";
-import { isAbsolute, resolve, sep } from "node:path";
+import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -143,8 +143,8 @@ export function secretReader(input: NodeJS.ReadableStream, output: NodeJS.Writab
   };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const terminal = !!(process.stdin.isTTY && process.stdout.isTTY), home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""), secrets = secretReader(process.stdin, process.stderr, !!process.stdin.isTTY);
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
+  const terminal = !!(process.stdin.isTTY && process.stdout.isTTY), home = dirname(import.meta.dirname), secrets = secretReader(process.stdin, process.stderr, !!process.stdin.isTTY);
   try {
     const directory = serviceDirectory();
     process.exitCode = await runBotCommand(process.argv.slice(2), { home, cwd: process.cwd(), environment: process.env, directory, terminal, launch: unitLauncher(userUnits(), unitCommand({ home, node: process.execPath, environment: process.env, directory })),

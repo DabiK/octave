@@ -141,7 +141,7 @@ async function main(): Promise<void> {
     }, { oauthOnly: chatGPT }) });
   } catch (error) {
     if (!(error instanceof ModelAuthDirectoryError)) throw error;
-    authStorageNotice = `${error.message} /login and /logout require HARNESS_AUTH_DIR to point to a private directory (0700).`;
+    authStorageNotice = `${error.message} /login and /logout require HARNESS_AUTH_DIR to point to a private directory (${process.platform === "win32" ? "user-owned ACL, no reparse points" : "0700"}).`;
     if (!chat) process.stderr.write(`${authStorageNotice}\n`);
   }
   await access.initialize();
@@ -217,9 +217,11 @@ async function main(): Promise<void> {
   // Le shell transmet SIGHUP après la fermeture du terminal : une lecture ou une écriture refusée (EIO) l'annonce souvent avant lui.
   for (const stream of [process.stdin, process.stdout, process.stderr]) if (stream.isTTY) stream.on("error", hangup);
   // Le propriétaire du moteur a disparu : même arrêt que SIGTERM. Ses sorties sont coupées aussi, elles ne doivent pas interrompre la sauvegarde.
+  const ownerGone = () => { if (!controller.signal.aborted) terminate(); };
   if (serve?.stopWithStdin) {
     for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
-    process.stdin.once("error", terminate).once("close", terminate).resume();
+    // Un tube nommé de Windows peut signaler la fin de lecture avant de fermer sa moitié écriture.
+    process.stdin.once("end", ownerGone).once("error", ownerGone).once("close", ownerGone).resume();
   }
   const diagnostic = (text: string) => { if (ui) ui.note(`[debug] ${text}`); else process.stderr.write(`${text}\n`); };
   let hub: EngineHub | undefined;
@@ -237,7 +239,7 @@ async function main(): Promise<void> {
       log = new SessionLog({ root: sessionRoot, mode: chat || serve ? "chat" : "one-shot", model: selector, subagents, secrets,
         resumedFrom: previous?.transcript.sessionId, savedIn: previous?.savedIn,
         onFailure: () => diagnostic("[log] Write failed. Some events may be missing.") });
-    } catch { throw new AgentRunError("Could not create the private session log. Check the HARNESS_SESSION_LOG_DIR directory (0700)."); }
+    } catch { throw new AgentRunError(`Could not create the private session log. Check the HARNESS_SESSION_LOG_DIR directory (${process.platform === "win32" ? "user-owned ACL, no reparse points" : "0700"}).`); }
     const currentLog = log;
     if (serve) {
       const { EngineHub } = await import("./engine/hub.ts");
@@ -354,7 +356,7 @@ async function main(): Promise<void> {
           ui?.close();
           process.off("SIGINT", interrupt);
           process.off("SIGTERM", terminate);
-          if (serve?.stopWithStdin) process.stdin.off("close", terminate).destroy();
+          if (serve?.stopWithStdin) process.stdin.off("end", ownerGone).off("close", ownerGone).destroy();
           if (signalExitCode) process.exitCode = signalExitCode;
         }
       }

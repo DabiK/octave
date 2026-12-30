@@ -10,6 +10,8 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { privateEntry } from "../../src/private-entry.ts";
+import { killWindowsTree } from "../../src/infra/kill-windows-tree.ts";
 import { engineCommand } from "../../src/engine/command.ts";
 import type { EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
@@ -66,6 +68,7 @@ export function withoutResume(flags: readonly string[]): string[] {
 
 /** Lit l'adresse et le jeton publiés par le moteur. Le fichier est privé (0600) et n'est lu que par le même utilisateur. */
 export function readEngineAccess(path: string): EngineAccess {
+  if (process.platform === "win32") { privateEntry(dirname(path), true); privateEntry(path, false); }
   const info = JSON.parse(readFileSync(path, "utf8")) as Partial<EngineAccess> | null;
   if (typeof info?.url !== "string" || !/^ws:\/\/127\.0\.0\.1:\d{1,5}\/$/.test(info.url) || typeof info.token !== "string" || !/^[0-9a-f]{64}$/.test(info.token))
     throw new Error("Invalid engine.json file.");
@@ -108,6 +111,15 @@ interface Engine { id: string; folder: string; process: ChildProcess; access?: E
   /** De quoi relancer ce moteur ailleurs que dans sa fenêtre, sans clé. */ context: Pick<OpenSession, "environment" | "envFile">;
   /** Session rouverte par `reopen`, tant que son moteur n'a pas dit la sienne. */ reopening?: OpenSession }
 
+/** Sous Windows SIGTERM tue sans préavis. Fermer le tube privé déclenche le même arrêt propre que la perte du service. */
+function stopEngine(child: ChildProcess, signal: NodeJS.Signals = "SIGTERM"): void {
+  if (process.platform === "win32") {
+    if (signal !== "SIGKILL") { child.stdin!.destroy(); return; }
+    if (child.pid && child.exitCode === null && child.signalCode === null && killWindowsTree(child.pid)) return;
+  }
+  child.kill(signal);
+}
+
 /**
  * Ce qui vient de la fenêtre qui lance un moteur : son environnement, son fichier de clés et ses options ne servent qu'aux
  * sessions qu'elle demande. `say` reçoit les lignes de ses moteurs, pour le terminal qui l'a ouverte ; `notice`, ce que le
@@ -130,8 +142,10 @@ export function launchSettings({ environment, envFile }: LaunchContext): string 
  * Ce qu'une session garde de sa fenêtre pour être rouverte sans elle : où sont ses programmes et Ollama, sa langue et les réglages d'Octave.
  * Ni clé, ni variable d'un projet, ni `PI_MODEL` : une session rouverte garde son modèle.
  */
-export function reopenEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
-  return Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined
+export function reopenEnvironment(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  // Dans Windows la casse du PATH varie ; ne pas perdre celui de la fenêtre en rouvrant sa session.
+  const entries = Object.entries(environment).map(([name, value]) => [platform === "win32" && name.toUpperCase() === "PATH" ? "PATH" : name, value] as [string, string | undefined]);
+  return Object.fromEntries(entries.filter((entry): entry is [string, string] => entry[1] !== undefined
     && /^(PATH|LANG|LANGUAGE|TZ|LC_[A-Z]+|OLLAMA_HOST|(OCTAVE|HARNESS)_[A-Z_]+)$/.test(entry[0]) && !/KEY|TOKEN|SECRET|PASS|CREDENTIAL/.test(entry[0])));
 }
 
@@ -240,7 +254,7 @@ export class Engines implements Supervisor {
     const id = bot ? `b${++this.botSequence}` : this.sequence ? `m${this.sequence}` : "principal";
     if (!bot) this.sequence++;
     const child = spawn(process.execPath, engineArgs(context.envFile, this.cli, this.options.origins, flags),
-    { cwd: folder, stdio: ["pipe", "pipe", "pipe"], env: context.environment });
+      { cwd: folder, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: context.environment });
     child.stdin!.on("error", () => { /* Moteur déjà sorti. */ });
     // Les erreurs du moteur vont au terminal ; la dernière explique à la page un démarrage refusé.
     // Seule cette fonction est retenue : l'environnement de la fenêtre ne survit pas au lancement.
@@ -294,7 +308,7 @@ export class Engines implements Supervisor {
         this.changed();
         resolveReady(engine.access);
       }
-      catch { rejectReady(new Error("Could not read the engine connection file.")); child.kill("SIGTERM"); }
+      catch { rejectReady(new Error("Could not read the engine connection file.")); stopEngine(child); }
     });
     return engine;
   }
@@ -427,7 +441,7 @@ export class Engines implements Supervisor {
     await this.stopSession(sessionId);
   }
 
-  private close(engine: Engine): void { engine.closing = true; engine.process.kill("SIGTERM"); this.changed(); }
+  private close(engine: Engine): void { engine.closing = true; stopEngine(engine.process); this.changed(); }
 
   /** Arrête le moteur d'une session, qui la sauvegarde. `false` si aucun ne la sert. */
   async stopSession(sessionId: string): Promise<boolean> {
@@ -575,7 +589,7 @@ export class Engines implements Supervisor {
     this.stopping = true;
     this.picker.close();
     const running = [...this.engines.values()].filter(engine => engine.process.exitCode === null && engine.process.signalCode === null);
-    for (const engine of running) engine.process.kill(signal);
+    for (const engine of running) stopEngine(engine.process, signal);
     await Promise.all(running.map(engine => engine.exited));
   }
 
@@ -583,12 +597,12 @@ export class Engines implements Supervisor {
   kill(): number {
     this.stopping = true;
     const left = this.live;
-    for (const engine of left) engine.process.kill("SIGKILL");
+    for (const engine of left) stopEngine(engine.process, "SIGKILL");
     return left.length;
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     if (!process.send || !process.connected) throw new Error("This launcher is internal to Electron. Use npm run gui or octave --gui.");
     const { runWindow } = await import("./window.ts");

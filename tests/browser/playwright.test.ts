@@ -38,7 +38,9 @@ await cli("eval", 'document.title = "${title}"')`);
       assert.throws(() => process.kill(daemons[index]!, 0), { code: "ESRCH" });
     }
     assert.deepEqual(readdirSync(cwd), []);
-    assert.deepEqual(readdirSync(home), []);
+    assert.deepEqual(readdirSync(home), [".octave"]);
+    assert.deepEqual(readdirSync(join(home, ".octave")), ["runtime"]);
+    assert.deepEqual(readdirSync(join(home, ".octave", "runtime")), []);
   } finally {
     if (previous === undefined) delete process.env.HOME;
     else process.env.HOME = previous;

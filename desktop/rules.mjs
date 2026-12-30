@@ -1,6 +1,6 @@
 // Règles pures de la fenêtre d'Octave : lien du lanceur, navigation, permissions, options, emplacements et textes du service.
 // Sans Electron ni code du dépôt : main.mjs les applique, tests/app-bureau.test.ts les vérifie sous Node.
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 
 /** Seule la fenêtre reçoit le lien du lanceur, par le canal privé entre les deux processus. */
 export function launcherLink(value) {
@@ -160,6 +160,24 @@ export function findHome(env, start, exists, installed) {
 }
 
 /** Le Node qui lance le lanceur et ses moteurs : OCTAVE_NODE, sinon `node` du PATH. Jamais le binaire d'Electron. */
-export function nodeCommand(env) {
-  return env.OCTAVE_NODE?.trim() || "node";
+export function nodeCommand(env, exists, platform = process.platform) {
+  const node = env.OCTAVE_NODE?.trim() || "node";
+  if (platform !== "win32" || !exists || win32.isAbsolute(node)) return node;
+  // CreateProcess peut chercher dans le projet avant le PATH. Ne lancer qu'un chemin absolu.
+  const binary = /\.exe$/i.test(node) ? node : `${node}.exe`;
+  if (!/[\\/]/.test(binary)) for (const entry of (env.PATH ?? env.Path ?? "").split(";")) {
+    const folder = entry.replace(/^"(.*)"$/, "$1");
+    if (!/^(?:[A-Z]:[\\/]|\\\\)/i.test(folder)) continue;
+    const path = win32.join(folder, binary);
+    if (exists(path)) return path;
+  }
+  throw new Error("Node.js was not found. Set OCTAVE_NODE to the full path of node.exe.");
+}
+
+/** Windows conserve le PID du parent après sa sortie : il faut vérifier le processus lui-même. */
+export function parentRunning(pid, platform = process.platform) {
+  if (process.ppid !== pid) return false;
+  if (platform !== "win32") return true;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error.code !== "ESRCH"; }
 }

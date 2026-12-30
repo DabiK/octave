@@ -21,6 +21,11 @@
   <a href="#documentation">Documentation</a>
 </p>
 
+**Install from a checkout** · [Prerequisites and first launch](#quickstart)
+
+- **Windows x64 (PowerShell)**: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1` (no WSL or microVM).
+- **macOS and Linux**: `./scripts/install.sh` (add `--skip-gondolin` to skip the microVM).
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/app-dark.webp">
@@ -200,16 +205,31 @@ More in the [examples](docs/examples.md): a software factory from ticket to merg
 
 ## Quickstart
 
+### Windows x64 (PowerShell)
+
+Run this from your checkout. No Git yet? Save [install.ps1](scripts/install.ps1) on its own, review it, then use `.\install.ps1` instead in your download folder. The script uses WinGet for missing tools: Git with Bash, Node.js 24+ with npm, and uv.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+Open **Octave** from Start or reopen your terminal and run `octave doctor`, then `octave --gui`. Local subagents are enabled **without isolation**, with your Windows permissions. [Installer options and limitations](docs/installation.md#windows-natif).
+
+### macOS and Linux
+
 You need macOS or Linux with Git, Node.js 24 or later, npm, [uv](https://docs.astral.sh/uv/) and Bash. Except on Apple Silicon Macs, also install QEMU for the micro-VM, or run the installer with `--skip-gondolin`.
 
 ```sh
 git clone https://github.com/DabiK/octave.git
 cd octave
 scripts/install.sh
+octave doctor
 octave
 ```
 
-If the shell does not find `octave`, the installer has printed the line to add to your PATH. The first time, type `/login openai` to use your ChatGPT account and press **Ctrl+O** to open the link, or pick [another provider](#models). Then run `octave` from any project.
+### First session (all platforms)
+
+On macOS or Linux, if the shell does not find `octave`, the installer has printed the line to add to your PATH. The first time, type `/login openai` to use your ChatGPT account and press **Ctrl+O** to open the link, or pick [another provider](#models). Then run `octave` from any project.
 
 | Command | Effect |
 | --- | --- |

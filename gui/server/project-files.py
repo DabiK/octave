@@ -6,7 +6,13 @@ import os
 import stat
 import sys
 
-DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# -I ne place ni le dossier de lancement ni celui du script dans sys.path.
+sys.path.append(os.path.dirname(__file__))
+if os.name == "nt":
+    import project_windows as io
+else:
+    import project_posix as io
+
 LIMIT = 1024 * 1024
 IMAGES = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".gif": "gif", ".webp": "webp"}
 
@@ -17,13 +23,12 @@ def allowed(name):
 
 def listing(folder):
     entries = []
-    with os.scandir(folder) as items:
-        for item in items:
-            if not allowed(item.name) or not (item.is_file(follow_symlinks=False) or item.is_dir(follow_symlinks=False)):
-                continue
-            entries.append(dict(name=item.name, directory=item.is_dir(follow_symlinks=False)))
-            if len(entries) > 10000:
-                return dict(error="Too many entries in this folder.")
+    for name, directory in io.entries(folder):
+        if not allowed(name):
+            continue
+        entries.append(dict(name=name, directory=directory))
+        if len(entries) > 10000:
+            return dict(error="Too many entries in this folder.")
     return dict(entries=sorted(entries, key=lambda e: (not e["directory"], e["name"].casefold())))
 
 
@@ -33,23 +38,21 @@ def project(root, request):
     if not all(map(allowed, parts)):
         raise ValueError()
     # Ouvrir chaque répertoire par son parent, sans jamais suivre de lien, même pendant un renommage.
-    folder = os.open(root, DIRECTORY)
-    for part in parts if op == "list" else parts[:-1]:
-        child = os.open(part, DIRECTORY, dir_fd=folder)
-        os.close(folder)
-        folder = child
-    if op == "list":
-        return listing(folder)
+    with io.folder(root, parts if op == "list" else parts[:-1]) as folder:
+        if op == "list":
+            return listing(folder)
+        with io.source(folder, parts[-1], op == "save") as source:
+            return edit(folder, parts[-1], source, request)
 
-    name = parts[-1]
+
+def edit(folder, name, source, request):
+    op = request["op"]
     image = IMAGES.get(os.path.splitext(name)[1].lower())
     limit = 4 * LIMIT if image else LIMIT
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
-    info = os.fstat(fd)
+    info = os.fstat(source.fileno())
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError()
-    with os.fdopen(fd, "rb") as source:
-        data = source.read(limit + 1)
+    data = source.read(limit + 1)
     if len(data) > limit:
         return dict(error="File too large to preview.")
     if image and op == "read":
@@ -68,25 +71,10 @@ def project(root, request):
     content = request["text"].encode("utf-8")
     if len(content) > LIMIT or b"\0" in content:
         return dict(error="Expected a text file up to 1 MiB.")
-    if not os.access(name, os.W_OK, dir_fd=folder, follow_symlinks=False):
+    if os.name != "nt" and not os.access(name, os.W_OK, dir_fd=folder, follow_symlinks=False):
         return dict(error="This file is read-only.")
-    # Écrire à côté de l'original. Une écriture incomplète ne doit pas abîmer le fichier.
-    temp = ".octave-" + os.urandom(16).hex()
-    output = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=folder)
-    try:
-        with os.fdopen(output, "wb") as target:
-            target.write(content)
-            target.flush()
-            os.fchmod(output, info.st_mode & 0o777)
-        current = os.stat(name, dir_fd=folder, follow_symlinks=False)
-        if not os.path.samestat(current, info) or current.st_ctime_ns != info.st_ctime_ns:
-            return dict(error="File changed on disk. Copy your edits and reopen the file.")
-        os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
-    finally:
-        try:
-            os.unlink(temp, dir_fd=folder)
-        except FileNotFoundError:
-            pass
+    if not io.replace(folder, name, source, info, content):
+        return dict(error="File changed on disk. Copy your edits and reopen the file.")
     return dict(version=hashlib.sha256(content).hexdigest())
 
 

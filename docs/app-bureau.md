@@ -4,7 +4,7 @@ Octave affiche son [interface](interface-web.md) dans une fenêtre Electron. Les
 
 ## Installer
 
-`scripts/install.sh` installe la fenêtre avec le reste ([Démarrage](../README.fr.md#démarrage)), et `octave update` la refait quand `desktop/` change. Ensuite, depuis le dossier de travail :
+Sous Windows, [le script PowerShell](installation.md#windows-natif) installe `desktop/out/Octave-win32-x64/Octave.exe` et crée un raccourci dans le menu Démarrer. Sous macOS et Linux, `scripts/install.sh` installe la fenêtre avec le reste ([Démarrage](../README.fr.md#démarrage)), et `octave update` la refait quand `desktop/` change. Ensuite, depuis le dossier de travail :
 
 ```bash
 octave --gui

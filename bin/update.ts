@@ -67,15 +67,20 @@ export function withNodeFallback(node: string, environment: NodeJS.ProcessEnv): 
 /** Premier exécutable de ce nom dans ce PATH, ou undefined. */
 export function findInPath(name: string, path: string | undefined): string | undefined {
   for (const folder of (path ?? "").split(delimiter).filter(Boolean)) {
-    try { accessSync(join(folder, name), constants.X_OK); return join(folder, name); } catch { /* Absent de ce dossier. */ }
+    const path = join(folder, process.platform === "win32" ? `${name}.exe` : name);
+    try { accessSync(path, constants.X_OK); return path; } catch { /* Absent de ce dossier. */ }
   }
   return undefined;
 }
 
 /** Le npm livré avec ce Node, sinon celui du PATH. */
-export function npmFor(node: string): string {
+export function npmFor(node: string, options: { cwd: string; env: NodeJS.ProcessEnv }) {
+  // npm.cmd exigerait cmd.exe (nouvelle interprétation des arguments). Utiliser directement le CLI de ce Node.
+  const cli = join(dirname(node), "node_modules/npm/bin/npm-cli.js");
   const beside = join(dirname(node), "npm");
-  return existsSync(beside) ? beside : "npm";
+  return (args: string[], failure: string) => process.platform === "win32"
+    ? run(node, [cli, ...args], options, failure)
+    : run(existsSync(beside) ? beside : "npm", args, options, failure);
 }
 
 export function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, failure: string): void {
@@ -84,10 +89,10 @@ export function run(command: string, args: string[], options: { cwd: string; env
 }
 
 export function defaultSteps(home: string, node: string, environment: NodeJS.ProcessEnv): UpdateSteps {
-  const env = withNode(node, environment), npm = npmFor(node);
+  const env = withNode(node, environment), npm = npmFor(node, { cwd: home, env });
   return {
     // --include=optional : un omit=optional d'un npmrc sauterait le moteur de VM de Gondolin.
-    dependencies: () => run(npm, ["ci", "--no-audit", "--no-fund", "--include=optional"], { cwd: home, env }, "npm ci failed"),
+    dependencies: () => npm(["ci", "--no-audit", "--no-fund", "--include=optional", ...(process.platform === "win32" ? ["--include=dev"] : [])], "npm ci failed"),
     // bin/prepare.ts est relu sur disque : c'est la version tout juste récupérée qui décide quoi préparer.
     prepare: skip => {
       const result = spawnSync(node, [join(home, "bin/prepare.ts"), ...skip], { cwd: home, env, stdio: "inherit" });

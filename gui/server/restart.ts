@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import lockfile from "proper-lockfile";
+import { parentRunning } from "../../desktop/rules.mjs";
 import { lockUpdate, type UpdatePlan } from "../../bin/update.ts";
 import { HOME } from "./release.ts";
 import { readService, serviceStatus, stopService } from "./service-client.ts";
@@ -31,15 +32,15 @@ export async function installAndRestart(options: Restart): Promise<void> {
     if (readService(directory)?.instance !== info.instance || !await stopService(directory, info, { unused: window }))
       throw new Error("The background service did not stop. No update was installed.");
     options.quit();
-    for (let i = 0; process.ppid === parent && i < 200; i++) await sleep(50);
-    if (process.ppid === parent || readService(directory)) throw new Error("Octave is still running.");
+    for (let i = 0; parentRunning(parent) && i < 200; i++) await sleep(50);
+    if (parentRunning(parent) || readService(directory)) throw new Error("Octave is still running.");
     const child = spawn(process.execPath, [join(HOME, "bin/desktop-update.ts"), "apply", plan.before, plan.target],
-      { cwd: HOME, env: { ...environment, GIT_TERMINAL_PROMPT: "0" }, stdio: "ignore" });
+      { cwd: HOME, windowsHide: true, env: { ...environment, GIT_TERMINAL_PROMPT: "0" }, stdio: "ignore" });
     const [code] = await once(child, "exit");
     if (code !== 0) throw new Error("The installation did not complete.");
   }
   const app = spawn(process.execPath, [join(HOME, "desktop/start.mjs"), ...args], {
-    cwd, detached: true, stdio: "ignore", env: { ...environment, OCTAVE_HOME: HOME, OCTAVE_NODE: process.execPath },
+    cwd, detached: true, windowsHide: true, stdio: "ignore", env: { ...environment, OCTAVE_HOME: HOME, OCTAVE_NODE: process.execPath },
   });
   await once(app, "spawn");
   app.unref();
@@ -57,5 +58,8 @@ export function reportUpdateFailure(): void {
   const message = "Octave could not finish updating and restarting. Run octave update in a terminal, then reopen Octave.";
   if (process.env.OCTAVE_DESKTOP_HIDDEN === "1") return;
   if (process.platform === "darwin") spawnSync("/usr/bin/osascript", ["-e", `display alert "Octave" message "${message}"`]);
+  else if (process.platform === "win32") spawnSync(join(process.env.SystemRoot || "C:/Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show('${message}', 'Octave')`],
+    { windowsHide: true, stdio: "ignore" });
   else if (spawnSync("zenity", ["--error", "--text", message]).error) spawnSync("notify-send", ["Octave", message]);
 }

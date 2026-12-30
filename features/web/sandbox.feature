@@ -78,3 +78,11 @@ Fonctionnalité: Régler et essayer la sandbox des sous-agents
     Quand j'ouvre les réglages de la sandbox
     Et la connexion au moteur tombe
     Alors le choix et les actions de la sandbox sont désactivés
+
+  Scénario: voir les droits des sous-agents en l’absence de micro-VM
+    Étant donné une session sans sandbox imposée, en local
+    Et une machine sans prise en charge de la VM
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages de la sandbox
+    Alors la sandbox par défaut est « None (local) »
+    Et le choix de la VM est indisponible et les droits locaux sont annoncés

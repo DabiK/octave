@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AgentRunError } from "./agent-run.ts";
 import { publish, requestReceipt, syncDirectory } from "./execution-store.ts";
-import { privateEntry } from "./private-entry.ts";
+import { privateEntry, publishPrivate } from "./private-entry.ts";
 
 /** Texte d'un événement, en unités UTF-16. */
 export const EVENT_TEXT_CHARS = 8192;
@@ -76,7 +76,7 @@ export function depositEvent(root: string, event: InboxEvent): boolean {
   try {
     writeFileSync(temp, JSON.stringify(row), { mode: 0o600, flag: "wx", flush: true });
     // Contrairement à un renommage, un lien refuse d'écraser : le premier dépôt gagne, et le fichier naît complet.
-    linkSync(temp, join(inbox, name));
+    publishPrivate(temp, join(inbox, name), false);
     syncDirectory(inbox);
     return true;
   } catch (error) {
@@ -170,7 +170,7 @@ export class EventInbox {
     this.guard();
     const target = join(this.path, state);
     openDirectory(target);
-    renameSync(join(this.path, name), join(target, name));
+    publishPrivate(join(this.path, name), join(target, name), true);
     syncDirectory(target);
     syncDirectory(this.path);
   }

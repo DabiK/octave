@@ -3,12 +3,13 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { ensurePrivateDirectory, privateEntry, publishPrivate } from "../../src/private-entry.ts";
 import { publish } from "../../src/execution-store.ts";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
 import type { BotReply, BotRequest } from "../bot-contract.ts";
@@ -41,19 +42,18 @@ export function serviceDirectory(settings = modelAuthDirectory()): string {
 
 /** Dossier 0700 de cette personne : le fichier de connexion y porte un jeton. */
 export function privateServiceDirectory(directory: string): string {
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(directory);
-  if (!stat.isDirectory() || process.getuid && stat.uid !== process.getuid() || process.platform !== "win32" && (stat.mode & 0o077) !== 0)
-    throw new Error(`The background service directory must be private (0700): ${directory}`);
+  ensurePrivateDirectory(directory);
+  if (process.platform === "win32") privateEntry(logPath(directory), false, true);
   return directory;
 }
 
 /** Écrit le fichier de connexion en une fois. `link` échoue si un autre service a publié le sien entre-temps. */
 export function publishService(directory: string, info: ServiceInfo): void {
+  if (process.platform === "win32") privateEntry(directory, true);
   const path = join(directory, INFO_FILE), temporary = `${path}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, `${JSON.stringify(info)}\n`, { flag: "wx", mode: 0o600 });
-    linkSync(temporary, path);
+    publishPrivate(temporary, path, false);
   } finally { rmSync(temporary, { force: true }); }
 }
 
@@ -62,6 +62,7 @@ export function publishService(directory: string, info: ServiceInfo): void {
  * lit donc aussi le fichier des autres : ces champs, `/status`, `/window` et `/stop` doivent rester compris d'une mise à jour à l'autre.
  */
 export function readService(directory: string): ServiceInfo | undefined {
+  if (process.platform === "win32" && (!privateEntry(directory, true, true) || !privateEntry(join(directory, INFO_FILE), false, true))) return;
   try {
     const info = JSON.parse(readFileSync(join(directory, INFO_FILE), "utf8")) as Partial<ServiceInfo> | null;
     if (info?.version === 1 && typeof info.instance === "string" && typeof info.pid === "number" && Number.isSafeInteger(info.pid) && info.pid > 0
@@ -86,6 +87,7 @@ export const openSessionsPath = (directory: string) => join(directory, OPEN_FILE
 
 /** Remplace la liste des sessions à rouvrir, de la moins à la plus récemment montrée. Vide, elle disparaît. */
 export function writeOpenSessions(directory: string, sessions: readonly OpenSession[]): void {
+  if (process.platform === "win32") privateEntry(directory, true);
   const path = openSessionsPath(directory);
   // Écrite jusqu'au disque : une coupure de courant peut suivre aussitôt.
   if (sessions.length) publish(path, { version: 1, sessions }); else rmSync(path, { force: true });
@@ -93,6 +95,7 @@ export function writeOpenSessions(directory: string, sessions: readonly OpenSess
 
 /** Une liste illisible vaut vide : ses sessions restent à reprendre à la main. */
 export function readOpenSessions(directory: string): OpenSession[] {
+  if (process.platform === "win32" && (!privateEntry(directory, true, true) || !privateEntry(openSessionsPath(directory), false, true))) return [];
   const texts = (...values: unknown[]) => values.every(value => typeof value === "string" && !value.includes("\0"));
   try {
     const file = JSON.parse(readFileSync(openSessionsPath(directory), "utf8")) as { version?: unknown; sessions?: unknown } | null;
@@ -109,7 +112,18 @@ export const logPath = (directory: string) => join(directory, LOG_FILE);
  * Environnement du service, le même d'où qu'il soit lancé (terminal, Finder, ouverture de session). Il sert tous les projets :
  * ni clé, ni variable de session, ni PATH d'un projet n'y entre. Les moteurs reçoivent celui de leur fenêtre.
  */
-export function serviceEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function serviceEnvironment(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  if (platform === "win32") {
+    // Aucune commande du projet dans ce PATH. Les moteurs de fenêtre, eux, reçoivent son propre environnement.
+    const names = new Set(["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA",
+      "USERPROFILE", "USERNAME", "USERDOMAIN", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "TEMP", "TMP", "LANG", "TZ", "HARNESS_AUTH_DIR"]);
+    const env = Object.fromEntries(Object.entries(environment).filter(([name, value]) => value !== undefined && names.has(name.toUpperCase())));
+    const root = env.SystemRoot || env.SYSTEMROOT || "C:\\Windows";
+    const programs = env.ProgramFiles || env.PROGRAMFILES || "C:\\Program Files";
+    const system = win32.join(root, "System32");
+    return { ...env, PATH: [dirname(process.execPath), system, root, win32.join(system, "WindowsPowerShell", "v1.0"), win32.join(system, "OpenSSH"),
+      win32.join(programs, "Git", "cmd")].join(";") };
+  }
   const kept = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LANGUAGE", "TZ", "__CF_USER_TEXT_ENCODING", "HARNESS_AUTH_DIR", ...DISPLAY_VARIABLES];
   return { ...Object.fromEntries(Object.entries(environment).filter(([name, value]) => value !== undefined && (kept.includes(name) || name.startsWith("LC_")))),
     PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" };
@@ -159,7 +173,8 @@ export async function serviceStatus(info: ServiceInfo | undefined): Promise<Serv
     return status.instance === info.instance ? status : undefined;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ETIMEDOUT" && alive(info.pid))
-      throw new Error(`The background service (pid ${info.pid}) is not responding. Stop it with kill ${info.pid}, then try again.`);
+      throw new Error(process.platform === "win32" ? `The background service (pid ${info.pid}) is not responding. Check it in Task Manager, then try again.`
+        : `The background service (pid ${info.pid}) is not responding. Stop it with kill ${info.pid}, then try again.`);
     return undefined;
   }
 }
@@ -175,7 +190,7 @@ function launchService({ directory, environment, port, entry = SERVICE_ENTRY }: 
   const log = openSync(logPath(privateServiceDirectory(directory)), "a", 0o600);
   try {
     const child = spawn(process.execPath, [entry, ...(port === undefined ? [] : ["--port", String(port)])],
-      { cwd: directory, detached: true, env: serviceEnvironment(environment), stdio: ["ignore", "ignore", log, "ipc"] });
+      { cwd: directory, detached: true, windowsHide: true, env: serviceEnvironment(environment), stdio: ["ignore", "ignore", log, "ipc"] });
     const ended = new Promise<string | undefined>(done => {
       let reason: string | undefined;
       child.once("message", message => {

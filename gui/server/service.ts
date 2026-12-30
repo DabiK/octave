@@ -339,7 +339,7 @@ export async function runService(options: ServiceOptions = {}): Promise<number> 
   } finally { if (process.connected) process.disconnect(); }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  process.exitCode = await runService({ ...parseGuiArgs(args.filter(arg => arg !== "--reopen")), reopen: args.includes("--reopen") });
+  process.exitCode = await runService({ ...parseGuiArgs(args.filter(arg => arg !== "--reopen")), reopen: process.platform === "win32" || args.includes("--reopen") });
 }

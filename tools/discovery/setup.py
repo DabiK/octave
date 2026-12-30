@@ -1,7 +1,6 @@
 """Install, disable, rebuild or verify Octave's local discovery index."""
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -98,8 +97,26 @@ def _install_index(build):
 
 @contextmanager
 def _exclusive(folder):
-    # The directory inode stays stable across atomic index and marker replacements.
     folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        # Win32 cannot lock the directory itself. Lock a stable byte across
+        # publications. O_TEMPORARY removes the file at last close, even on crash.
+        import msvcrt
+
+        fd = os.open(folder / ".setup.lock", os.O_RDWR | os.O_CREAT | os.O_TEMPORARY)
+        try:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            except PermissionError as error:
+                raise BlockingIOError from error
+            yield
+        finally:
+            os.close(fd)
+        return
+
+    import fcntl
+
+    # The directory inode stays stable across atomic index and marker replacements.
     fd = os.open(folder, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

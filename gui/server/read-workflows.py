@@ -1,6 +1,5 @@
 """Lecture seule, depuis le lanceur. Aucune importation Python du dossier observé."""
 import difflib
-import fcntl
 import json
 import heapq
 import math
@@ -9,7 +8,16 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
-from contextlib import closing
+from contextlib import closing, contextmanager
+
+if os.name == "nt":
+    import errno
+    import io
+    import msvcrt
+    sys.path.append(os.path.dirname(__file__))
+    import project_windows
+else:
+    import fcntl
 
 STATE = Path(sys.argv[1]).resolve() / ".harness-state"
 SESSION_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
@@ -25,6 +33,20 @@ SESSIONS_LIMIT = 64_000
 
 
 def busy(handle):
+    if os.name == "nt":
+        fd = handle.fileno()
+        # Même octet réservé que dans harness_observe, hors du journal lisible.
+        os.lseek(fd, 1 << 30, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            return False
+        except OSError as error:
+            if error.errno == errno.EACCES:
+                return True
+            raise
+        finally:
+            os.lseek(fd, 0, os.SEEK_SET)
     try:
         fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -39,7 +61,7 @@ def safe(path, limit):
 
 
 def safe_directory(path):
-    return path.resolve() == path and not path.is_symlink() and path.is_dir()
+    return path.resolve() == path and not path.is_symlink() and not path.is_junction() and path.is_dir()
 
 
 def sessions_of(folder):
@@ -58,11 +80,27 @@ def sessions_of(folder):
     return found
 
 
+@contextmanager
+def trace(path):
+    if os.name == "nt":
+        parts = path.relative_to(STATE.parent).parts
+        with project_windows.folder(str(STATE.parent), parts[:-1]) as folder, \
+                project_windows.source(folder, parts[-1], False) as data:
+            info = os.fstat(data.fileno())
+            if info.st_nlink != 1 or info.st_size > 512_000:
+                raise ValueError()
+            with io.TextIOWrapper(data, encoding="utf-8") as stream:
+                yield stream
+    else:
+        safe(path, 512_000)
+        with path.open(encoding="utf-8") as stream:
+            yield stream
+
+
 def observed(path):
-    safe(path, 512_000)
     spans = {}
     truncated = False
-    with path.open() as stream:
+    with trace(path) as stream:
         active = busy(stream)
         for line in stream:
             if not line.endswith("\n"):
@@ -170,7 +208,7 @@ def read():
             for entry in entries:
                 path = Path(entry.path)
                 if entry.name in CONVERSATION:
-                    if not entry.is_dir(follow_symlinks=False) or path.resolve() != path:
+                    if not entry.is_dir(follow_symlinks=False) or not safe_directory(path):
                         continue
                     try:
                         with os.scandir(path) as files:
@@ -218,7 +256,7 @@ def read():
                 if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", entry.name) or entry.is_symlink():
                     continue
                 try:
-                    if not entry.is_dir(follow_symlinks=False):
+                    if not entry.is_dir(follow_symlinks=False) or not safe_directory(Path(entry.path)):
                         continue
                 except OSError:
                     ignored += 1

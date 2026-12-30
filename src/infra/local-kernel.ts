@@ -4,6 +4,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { kernelEnvironment } from "../kernel-environment.ts";
+import { killWindowsTree } from "./kill-windows-tree.ts";
+import { projectPython } from "./platform.ts";
 import type { KernelLauncher } from "../ports/kernel.ts";
 
 export const localKernelRoot = fileURLToPath(new URL(
@@ -17,8 +19,8 @@ export const localKernel: KernelLauncher = {
     const environment = kernelEnvironment(join(localKernelRoot, "python"), binDir, process.env, sessionId);
     let child;
     try {
-      child = spawn(join(localKernelRoot, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
-        ["-P", "-s", "-m", "rlm.repl"], { cwd, env: environment.env, stdio: ["pipe", "pipe", "pipe"] });
+      child = spawn(projectPython(localKernelRoot),
+        ["-P", "-s", "-m", "rlm.repl"], { cwd, env: environment.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     } catch (error) {
       await environment.dispose();
       throw error;
@@ -36,7 +38,8 @@ export const localKernel: KernelLauncher = {
     const closed = new Promise<void>(resolve => child.once("close", () => resolve())).then(async () => {
       try {
         // Le daemon de la CLI est détaché de Bash. Fermer uniquement la session de ce Python.
-        if (existsSync(environment.env.OCTAVE_PLAYWRIGHT_HOME!)) {
+        // Sous Windows le Job Object du navigateur se ferme avec le kernel.
+        if (process.platform !== "win32" && existsSync(environment.env.OCTAVE_PLAYWRIGHT_HOME!)) {
           await new Promise<void>(done => execFile(join(binDir, "playwright-cli"), ["close"],
             { cwd, env: environment.env, timeout: 3000 }, () => done()));
         }
@@ -47,6 +50,11 @@ export const localKernel: KernelLauncher = {
     });
     try { await once(child, "spawn"); }
     catch (error) { await closed; throw error; }
-    return Object.assign(child, { closed });
+    if (process.platform !== "win32") return Object.assign(child, { closed });
+    const kill = child.kill.bind(child);
+    return Object.assign(child, { closed, kill(signal: NodeJS.Signals) {
+      if (child.exitCode !== null || child.signalCode !== null) return false;
+      return (child.pid && killWindowsTree(child.pid)) || kill(signal);
+    } });
   },
 };

@@ -1,0 +1,90 @@
+// Comportements Windows vérifiables hors ligne, sans toucher au registre de la personne ni ouvrir de dialogue.
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { runServiceCommand, type ServiceRuntime } from "../bin/service.ts";
+import { nodeCommand, parentRunning } from "../desktop/rules.mjs";
+import { Engines, reopenEnvironment } from "../gui/server/launch.ts";
+import { createFolderPicker } from "../gui/server/pick-folder.ts";
+import { serviceEnvironment } from "../gui/server/service-client.ts";
+
+test("Windows : Node du PATH, jamais le node.exe du projet ; le service ne garde ni PATH du projet ni clés", () => {
+  const node = String.raw`C:\Program Files\nodejs\node.exe`;
+  const env = { Path: String.raw`.;bin;"C:\Program Files\nodejs"`, SystemRoot: String.raw`D:\Windows`,
+    USERPROFILE: String.raw`D:\Users\éloïse`, NODE_OPTIONS: "--import=projet", OPENAI_API_KEY: "secret" };
+  assert.equal(nodeCommand(env, path => path === node, "win32"), node);
+  assert.throws(() => nodeCommand({ PATH: ".;bin" }, () => true, "win32"), /Node.js was not found/);
+  const service = serviceEnvironment(env, "win32");
+  assert.equal(service.USERPROFILE, env.USERPROFILE);
+  assert.equal(service.SystemRoot, env.SystemRoot);
+  assert.ok(service.PATH?.split(";").includes(String.raw`D:\Windows\System32`));
+  for (const name of ["NODE_OPTIONS", "OPENAI_API_KEY", "Path"]) assert.equal(service[name], undefined);
+  assert.deepEqual(reopenEnvironment(env, "win32"), { PATH: env.Path });
+});
+
+test("Windows : la mise à jour détecte la sortie d’Electron même si le PID du parent n’a pas changé", t => {
+  const pid = process.ppid;
+  t.mock.method(process, "kill", (target: number, signal: number) => {
+    assert.equal(target, pid);
+    assert.equal(signal, 0);
+    throw Object.assign(new Error("Gone"), { code: "ESRCH" });
+  });
+  assert.equal(parentRunning(pid, "win32"), false);
+});
+
+test("Windows : le choix du dossier ne met jamais le chemin dans PowerShell et distingue annulation et erreur", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "dossier d'été $; ")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let code = 0;
+  const picker = createFolderPicker({ platform: "win32", run: async (command, args, _signal, env) => {
+    assert.match(command, /\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+    assert.ok(args.includes("-STA") && args.includes("-NoProfile"));
+    assert.ok(!args.join(" ").includes(root));
+    assert.equal(env?.OCTAVE_PICKER_START, root);
+    return { code, stdout: `${root}\r\n`, stderr: "" };
+  } });
+  assert.equal(await picker.pick(root), root);
+  code = 2;
+  assert.equal(await picker.pick(root), undefined);
+  code = 1;
+  await assert.rejects(picker.pick(root), /folder picker failed/);
+});
+
+test("Windows : seule une demande explicite modifie le démarrage à la connexion, sans écraser une autre commande", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave login ")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let value: string | undefined;
+  const runtime: ServiceRuntime = { node: String.raw`C:\Program Files\nodejs\node.exe`, home: String.raw`D:\mon dépôt`,
+    directory: join(root, "service"), environment: { HARNESS_AUTH_DIR: String.raw`D:\mes réglages` }, say() {},
+    login: { read: () => value, write: command => { value = command; } } };
+  const run = (action: string) => runServiceCommand([action], runtime);
+  assert.equal(await run("status"), 0);
+  assert.equal(value, undefined);
+  assert.equal(await run("enable"), 0);
+  assert.equal(await run("enable"), 0);
+  assert.equal(value, String.raw`"C:\Program Files\nodejs\node.exe" "D:\mon dépôt\bin\service.ts" --windows-login "D:\mes réglages"`);
+  assert.equal(await run("disable"), 0);
+  assert.equal(value, undefined);
+  value = "autre programme";
+  await assert.rejects(run("disable"), /not managed/);
+  await assert.rejects(run("enable"), /not managed/);
+  assert.equal(value, "autre programme");
+});
+
+test("arrêter une session laisse au moteur le temps de clore son journal et de retirer son accès", { timeout: 60_000 }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave service "))), settings = join(root, "auth");
+  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings, envFile: join(root, "absent.env"),
+    environment: { ...process.env, HARNESS_AUTH_DIR: settings, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "openai/gpt-4.1-mini", OPENAI_API_KEY: "" } });
+  t.after(async () => { await engines.stop("SIGKILL"); rmSync(root, { recursive: true, force: true }); });
+  const engine = engines.launch(root);
+  await engine.ready;
+  assert.ok(engine.sessionId && engine.sessionsRoot);
+  const session = join(engine.sessionsRoot, engine.sessionId);
+  assert.ok(existsSync(join(session, "engine.json")));
+  assert.ok(await engines.stopSession(engine.sessionId));
+  assert.equal(await engine.exited, 143);
+  assert.equal(existsSync(join(session, "engine.json")), false);
+  assert.equal(JSON.parse(readFileSync(join(session, "presence.json"), "utf8")).status, "cancelled");
+});

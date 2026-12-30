@@ -23,6 +23,8 @@ export function sandboxAtStartup(override?: string, preferred?: SandboxProfile):
 /** Composition de la CLI et du diagnostic : le moteur ne connaît ni le SDK ni ses profils. */
 export async function childSandbox(profile: string | undefined): Promise<KernelLauncher | undefined> {
   if (sandboxAtStartup(profile).session === "local") return undefined;
+  if (process.platform === "win32") throw new AgentRunError(
+    "Gondolin is unavailable on Windows. No local fallback. To explicitly use unisolated workers, set OCTAVE_CHILD_SANDBOX=local and restart Octave.");
   const { gondolinKernel } = await import("./infra/gondolin-kernel.ts");
   // Accès complet au dossier de l’enfant et au réseau : seul le filtre `authorize=` du principal restreint.
   return { ...gondolinKernel({ authorize: () => true }), delegation: "same-workspace" };

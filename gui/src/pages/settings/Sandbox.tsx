@@ -12,6 +12,8 @@ export const SANDBOX_LABEL: Record<SandboxProfile, string> = {
 export const VM_REACH = "Full access to the project folder and the public web. No other access to this machine.";
 
 type Checks = NonNullable<Settings["sandbox"]>["checks"];
+export const vmUnavailable = (checks: Checks) => checks.some(check => check.id === "platform" && !check.ok);
+export const LOCAL_ACCESS = "Gondolin is unavailable on this platform. Local workers run with your account permissions, without isolation.";
 /** Ce qui empêche la VM de démarrer. `uv` ne sert qu'à la préparer : quand lui seul manque, elle est prête. */
 export function missingForVm(checks: Checks): Checks {
   const missing = checks.filter(check => !check.ok);
@@ -22,6 +24,7 @@ export function missingForVm(checks: Checks): Checks {
 export function SandboxSetup({ state, client, live }: { state: AppState; client: EngineClient; live: boolean }) {
   const request = useRequest(client), prepare = useRequest(client);
   const checks = state.settings?.sandbox?.checks ?? [];
+  if (vmUnavailable(checks)) return <p class="sub">{LOCAL_ACCESS}</p>;
   const missing = checks.some(c => !c.ok && (c.id === "guest" || c.id === "image"));
   const progress = state.preparation, error = request.error ?? prepare.error;
   return <>
@@ -83,7 +86,7 @@ export function Sandbox({ state, client, live }: { state: AppState; client: Engi
         <span class="pill plain">Global · {state.settings?.storage}</span>
         <select id="sandbox-default" class="chip select" value={preferred} disabled={!live || request.busy || testing}
           onChange={event => request.run({ type: "set_default", childSandbox: event.currentTarget.value as SandboxProfile })}>
-          {Object.entries(SANDBOX_LABEL).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {Object.entries(SANDBOX_LABEL).map(([id, label]) => <option key={id} value={id} disabled={id === "gondolin" && vmUnavailable(sandbox.checks)}>{label}</option>)}
         </select>
       </div>
       {sandbox.override && <div class="sub">OCTAVE_CHILD_SANDBOX forces “{SANDBOX_LABEL[sandbox.override]}” while this variable is set.</div>}

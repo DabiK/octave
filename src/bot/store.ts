@@ -1,13 +1,13 @@
 // Base d'un bot : un seul fichier SQLite, ouvert par son moteur et par le service de l'interface. Les règles vivent dans les
 // modules voisins ; ici, le schéma, les transactions et la lecture des réglages.
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import type { BotSettings, NotificationKind } from "../../gui/bot-contract.ts";
 import { AgentRunError } from "../agent-run.ts";
-import { privateEntry } from "../private-entry.ts";
+import { ensurePrivateDirectory, privateEntry } from "../private-entry.ts";
 
 /** Une étape par version. Une base ancienne reçoit celles qui lui manquent ; une étape publiée ne change plus. */
 const SCHEMAS = [`
@@ -98,11 +98,14 @@ export class BotStore {
     this.directory = directory;
     this.now = options.now ?? Date.now;
     const path = join(directory, "bot.db");
-    if (options.create) mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (options.create) ensurePrivateDirectory(directory);
     if (!existsSync(path) && !options.create) refuse("This bot does not exist.");
-    privateEntry(directory, true);
+    if (!options.create) privateEntry(directory, true);
+    if (process.platform === "win32") {
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) privateEntry(path + suffix, false, true);
+    }
     this.db = new DatabaseSync(path);
-    chmodSync(path, 0o600);
+    if (process.platform !== "win32") chmodSync(path, 0o600);
     // secure_delete : un souvenir effacé ne reste pas lisible dans les pages libres du fichier.
     this.db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;");
     const version = () => Number((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);

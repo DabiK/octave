@@ -9,6 +9,12 @@ const sandbox = (world: OctaveWorld) => new SandboxSettings(world.app.page);
 Given("une session dont la variable d'environnement impose la VM", function (this: OctaveWorld) {
   bindControl(this, "openai/gpt-essai", { openai: "oauth" }).sandboxProfile = "gondolin";
 });
+Given("une machine sans prise en charge de la VM", function (this: OctaveWorld) { controlOf(this).vmSupported = false; });
+Then("le choix de la VM est indisponible et les droits locaux sont annoncés", async function (this: OctaveWorld) {
+  await expect(sandbox(this).localAccess).toBeVisible();
+  await expect(sandbox(this).vmOption).toBeDisabled();
+  await expect(sandbox(this).button("Prepare")).toHaveCount(0);
+});
 Given("l'image Alpine manque", function (this: OctaveWorld) { controlOf(this).imageReady = false; });
 Given("une session sans sandbox imposée, en local", function (this: OctaveWorld) {
   Object.assign(bindControl(this, "openai/gpt-essai", { openai: "oauth" }), { sandboxProfile: "local", sandboxImposed: false });

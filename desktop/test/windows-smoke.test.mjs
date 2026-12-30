@@ -1,0 +1,72 @@
+// Vraie fenêtre, vrai service et vrai moteur. OCTAVE_TEST_APP sélectionne l'exécutable empaqueté
+// (également depuis une installation avec espaces) ; sans lui, même scénario sur l'app de développement.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { _electron } from "playwright";
+import { readService, serviceDirectory, serviceStatus, stopService } from "../../gui/server/service-client.ts";
+
+const desktop = dirname(import.meta.dirname);
+const packaged = process.env.OCTAVE_TEST_APP;
+const executablePath = packaged || String(createRequire(import.meta.url)("electron"));
+
+test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retrouver le même moteur", { timeout: 180_000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave desktop "));
+  const project = join(root, "projet été"), auth = join(root, "auth"), directory = serviceDirectory(auth);
+  mkdirSync(project);
+  // Pas d'environnement du fournisseur, de clés locales ni de profil Chromium préexistant.
+  const env = { HOME: root, USERPROFILE: root, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions"),
+    OCTAVE_ENV_FILE: join(root, "absent.env"), OCTAVE_DESKTOP_HIDDEN: "1" };
+  if (process.platform === "win32") {
+    env.APPDATA = join(root, "Roaming");
+    env.LOCALAPPDATA = join(root, "Local");
+    mkdirSync(env.APPDATA);
+    mkdirSync(env.LOCALAPPDATA);
+  }
+  for (const key of ["PATH", "PATHEXT", "SystemRoot", "ComSpec", "ProgramFiles", "TEMP", "TMP", "TMPDIR", "LANG", "OCTAVE_GIT_BASH",
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  const args = [`--user-data-dir=${join(root, "profil Chromium")}`, ...(packaged ? [] : [desktop]), "--cwd", project];
+  let app;
+  async function close() {
+    if (!app) return;
+    const child = app.process();
+    const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
+    try { await app.close(); } finally { clearTimeout(timer); app = undefined; }
+    assert.equal(child.exitCode, 0);
+  }
+  t.after(async () => {
+    try { await close(); }
+    finally {
+      const info = readService(directory);
+      if (info) assert.equal(await stopService(directory, info, { force: true, timeoutMs: 30_000 }), true);
+      rmSync(root, { recursive: true, force: true, maxRetries: 8 });
+    }
+  });
+  async function launch() {
+    app = await _electron.launch({ executablePath, env, args, timeout: 60_000 });
+    assert.equal(await app.evaluate(({ app }) => app.isPackaged), Boolean(packaged));
+    const page = await app.firstWindow();
+    await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
+    await page.getByRole("region", { name: "Composer", exact: true }).waitFor();
+    return page;
+  }
+  const page = await launch();
+  const address = page.url(), id = new URL(address).pathname.split("/").at(-1);
+  for (const name of ["Set up Octave", "Later"]) await page.getByRole("button", { name, exact: true }).click();
+  const draft = page.getByRole("textbox", { name: "Message", exact: true });
+  await draft.fill("Brouillon sans envoi");
+  assert.equal(await draft.inputValue(), "Brouillon sans envoi");
+  const active = async () => (await serviceStatus(readService(directory)))?.sessions.find(session => session.id === id);
+  const engine = await active();
+  assert.ok(engine && !engine.running);
+  await close();
+  assert.equal((await active())?.pid, engine.pid, "fermer la fenêtre garde la session ouverte");
+  const reopened = await launch();
+  assert.equal(reopened.url(), address);
+  assert.equal((await active())?.pid, engine.pid);
+});

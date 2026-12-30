@@ -54,8 +54,8 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     }
     else if (type === "unreachable") { abandoned = true; close(); }
   });
-  /** Le service suivant rouvrira ces sessions : systemd le lance, et celui-ci sait lui laisser la liste. */
-  const reopens = (status: ServiceStatus) => options.launch !== undefined && options.port === undefined && status.reopens === true;
+  /** Le service suivant (Windows ou systemd) sait rouvrir la liste que celui-ci lui laisse. */
+  const reopens = (status: ServiceStatus) => (process.platform === "win32" || options.launch !== undefined && options.port === undefined) && status.reopens === true;
   const tell = (message: unknown) => { if (process.connected) process.send!(message, () => { /* Fenêtre déjà partie. */ }); };
 
   /** `confirm` : la fenêtre doit redemander l'accord, un tour a commencé depuis sa question. */

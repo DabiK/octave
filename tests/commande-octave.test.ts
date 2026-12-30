@@ -1157,7 +1157,7 @@ test("bin/prepare.ts refuse une option inconnue et dit de relancer l'installatio
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /unknown option "--vite"/);
   const root = temporary(t);
-  for (const file of ["bin/prepare.ts", "bin/page.ts", "bin/update.ts", "desktop/state.mjs", "src/discovery-config.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
+  for (const file of ["bin/prepare.ts", "bin/page.ts", "bin/update.ts", "desktop/state.mjs", "src/discovery-config.ts", "src/infra/platform.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
   const bare = spawnSync(process.execPath, [join(root, "bin/prepare.ts"), "--bilan"], { encoding: "utf8" });
   assert.equal(bare.status, 1);
   assert.equal(bare.stderr.trim(), `Missing dependencies (${join(root, "node_modules")}). Rerun ${root}/scripts/install.sh.`);

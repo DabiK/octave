@@ -1,4 +1,5 @@
 import { sandboxProfile, type SandboxProfile } from "./child-sandbox.ts";
+import { ensurePrivateDirectory } from "./private-entry.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -48,9 +49,10 @@ export function readPreferences(directory: string): Preferences {
  * un moteur ancien n'efface pas les réglages d'un plus récent. Lève plutôt que de remplacer un fichier illisible, modifié à la main.
  */
 export function writePreferences(directory: string, change: Preferences): Preferences {
+  if (process.platform === "win32") ensurePrivateDirectory(directory);
   const next: Record<string, unknown> = { ...stored(directory), ...change };
   for (const [name, value] of Object.entries(change)) if (Array.isArray(value) ? !value.length : !value && !(name === "modelRetries" && value === 0)) delete next[name];
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temporary = join(directory, `preferences-${randomUUID()}.tmp`);
   try {
     writeFileSync(temporary, JSON.stringify(next), { flag: "wx", mode: 0o600 });
