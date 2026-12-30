@@ -319,7 +319,7 @@ def _admit_concurrent(req: dict[str, Any], queue: asyncio.Queue[dict[str, Any]],
             _send({"event": "done", "id": rid, "status": "error"})
             return
         time.sleep(0.02)
-    _loop.call_soon_threadsafe(queue.put_nowait, req)
+    _post_to_loop(queue.put_nowait, req)
 
 
 async def host_request(data: dict[str, Any]) -> dict[str, Any]:
@@ -397,6 +397,18 @@ def teardown_started() -> bool:
     return _host_closed
 
 
+def _post_to_loop(callback: Callable[..., Any], *args: Any) -> None:
+    """Hand work from another thread to the loop. main() closes the loop as its
+    last step, while the reader thread may still see a late frame or the host's
+    EOF: nothing is left to run it, and nothing to report."""
+    assert _loop is not None
+    try:
+        _loop.call_soon_threadsafe(callback, *args)
+    except RuntimeError:
+        if not _loop.is_closed():
+            raise
+
+
 def _resolve_host_reply(rid: str, data: dict[str, Any]) -> None:
     """Reader-thread half of the host bridge; late/unknown replies are dropped."""
     assert _loop is not None
@@ -411,7 +423,7 @@ def _resolve_host_reply(rid: str, data: dict[str, Any]) -> None:
         if future is not None and not future.done():
             future.set_result(data)
 
-    _loop.call_soon_threadsafe(deliver)
+    _post_to_loop(deliver)
 
 
 class _Pump:
@@ -672,7 +684,7 @@ def _request_interrupt(target: str | None) -> None:
         _thread.interrupt_main()
     if _loop is not None:
         # Wake the selector so a cancel scheduled by the handler runs promptly.
-        _loop.call_soon_threadsafe(lambda: None)
+        _post_to_loop(lambda: None)
 
 
 def _consume_pending_interrupt(rid: str) -> bool:
@@ -1615,8 +1627,8 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]], ns: d
         # No host reply follows a shutdown; a cell awaiting host_request
         # must fail now or it would block _serve from ever consuming this.
         _fail_pending_sync_host_requests()
-        _loop.call_soon_threadsafe(_fail_pending_host_requests)
-    _loop.call_soon_threadsafe(queue.put_nowait, req)
+        _post_to_loop(_fail_pending_host_requests)
+    _post_to_loop(queue.put_nowait, req)
 
 
 def _read_requests(stdin_fd: int, queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> None:
@@ -1635,8 +1647,8 @@ def _read_requests(stdin_fd: int, queue: asyncio.Queue[dict[str, Any]], ns: dict
                 _protocol_error(f"{type(err).__name__}: {_safe_str(err)}")
     # Host closed stdin: shut the runtime down.
     _fail_pending_sync_host_requests()
-    _loop.call_soon_threadsafe(_fail_pending_host_requests)
-    _loop.call_soon_threadsafe(queue.put_nowait, {"type": "shutdown"})
+    _post_to_loop(_fail_pending_host_requests)
+    _post_to_loop(queue.put_nowait, {"type": "shutdown"})
 
 
 def _resolve_owner_pid() -> int:

@@ -405,7 +405,7 @@ test("octave propose de changer de version en rouvrant les sessions, et retrouve
   const box = sandbox(t), { units, command, octave } = machine(box), launch = unitLauncher.bind(undefined, units, command);
   await octave("enable");
   const first = terminal(t, box, { launch: launch() });
-  await first.see(/\/sessions to open another session/);
+  await first.welcome();
   first.type("retiens");
   await first.see(/variable posée/);
   first.type("/exit");
@@ -440,7 +440,7 @@ test("la commande inscrite dans l'unité est le vrai service : même processus, 
     return child;
   };
   const service = await start(), client = terminal(t, box, { home: octaveHome, release: undefined, entry: undefined });
-  await client.see(/\/sessions to open another session/);
+  await client.welcome();
   client.type("retiens");
   await client.see(/variable posée/);
   const { id } = (await sessions(box))[0]!;
