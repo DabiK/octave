@@ -144,7 +144,7 @@ Promise<{ credentials: CredentialStore; account(provider: string): string | unde
         return Array.isArray(ids) ? ids.map(String) : undefined;
       } catch { return []; }
     };
-    return { credentials, account, copilotModels, oauthOnly, login: { agentName: "Harness", getDeviceId() {
+    return { credentials, account, copilotModels, oauthOnly, login: { agentName: "Octave", getDeviceId() {
       const path = join(root, "device-id");
       try {
         createPrivateFile(path, randomUUID());

@@ -32,7 +32,7 @@ test("vrai login Pi : URL, retour manuel, stockage privé Harness et connexion a
     notify(event) { if (event.type === "auth_url") url = new URL(event.url); },
     async prompt(prompt) {
       assert.equal(prompt.type, "manual_code");
-      assert.equal(url?.searchParams.get("agent_name_hint"), "Harness");
+      assert.equal(url?.searchParams.get("agent_name_hint"), "Octave");
       assert.equal(url?.searchParams.get("ext_agent_host_id"), `urn:uuid:${id}`);
       return `http://127.0.0.1:1455/auth/callback?code=fixture-code&state=${url!.searchParams.get("state")}&client_id=fixture-issued-client`;
     },
