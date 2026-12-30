@@ -410,6 +410,8 @@ test("octave propose de changer de version en rouvrant les sessions, et retrouve
   await first.see(/variable posée/);
   first.type("/exit");
   await first.done;
+  // La réponse s'affiche avant la fin du tour : la question parlerait encore d'un travail à interrompre.
+  await until(async () => !await running(box), "tour fini");
   writeFileSync(join(box.root, "version.json"), JSON.stringify(release(box, "v2")));
   const questions: string[] = [];
   const next = terminal(t, box, { launch: launch(), release: release(box, "v2"), async ask(question) { questions.push(question); return true; } });
