@@ -546,7 +546,7 @@ Le moteur doit tourner à l’heure prévue. Sinon, les occurrences manquées ar
 
 Un bot est une session que le service d’arrière-plan garde ouverte. Il a une mémoire durable, des objectifs, des réveils, des hooks et des envois soumis à votre accord. Il confie le long travail à d’autres sessions, que vous voyez dans la barre latérale. Une consolidation relit ses échanges chaque nuit. [Fonctionnement, réglages et limites](bots.md).
 
-Sur un serveur, `octave bot create NOM` puis `octave bot open NOM` suffisent, [sans l’app](bots.md#depuis-le-terminal).
+Sur un serveur, `octave bot create NOM` puis `octave bot open NOM` suffisent, [sans l’app](bots.md#depuis-le-terminal). On peut aussi [lui écrire depuis Telegram](bots.md#écrire-au-bot-depuis-telegram).
 
 ## Cellules en arrière-plan
 
