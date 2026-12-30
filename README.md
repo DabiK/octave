@@ -227,12 +227,12 @@ If the shell does not find `octave`, the installer has printed the line to add t
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/providers-dark.webp">
-    <img src="assets/readme/providers-light.webp" alt="The providers in the settings of the app: ChatGPT connected, then GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral and Ollama to add." width="620">
+    <img src="assets/readme/providers-light.webp" alt="The providers in the settings of the app: ChatGPT connected, then GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral and Ollama to add, and a button to show twelve more." width="620">
   </picture>
 </p>
 
 - **By subscription:** ChatGPT with `/login openai`, GitHub Copilot with `/login github-copilot` ([what to know first](docs/interface-web.md#premier-lancement-et-fournisseurs)).
-- **By API key:** Claude, Gemini, Grok, Mistral, OpenRouter or OpenCode Go, in **Settings → Providers**. Or copy [`.env.example`](.env.example) as `.env.local` in the Octave folder, add your key (OpenAI too) and set `PI_MODEL`. A Claude, Gemini or Grok subscription does not give access.
+- **By API key:** Claude, Gemini, Grok, Mistral, OpenRouter, OpenCode Go and [twelve more](docs/guide.md#modèles-et-accès), from DeepSeek and Groq to Hugging Face and Vercel AI Gateway, in **Settings → Providers**. Or copy [`.env.example`](.env.example) as `.env.local` in the Octave folder, add your key (OpenAI too) and set `PI_MODEL`. A Claude, Gemini or Grok subscription does not give access.
 - **On your machine:** start [Ollama](https://ollama.com), then `/login ollama`. No key, no billing. The model must support tool calls.
 
 Choose a model with `/model`. The default is `opencode-go/deepseek-v4.1-flash`. [Providers and credential precedence](docs/guide.md#modèles-et-accès)

@@ -237,7 +237,7 @@ test("une clé enregistrée débloque les envois sans entrer dans le journal", t
 
   hub.handle(peer, JSON.stringify({ type: "set_key", id: "k0", provider: "openai", key }));
   await until(() => peer.ack("k0") !== undefined);
-  assert.deepEqual(peer.ack("k0"), { type: "ack", id: "k0", ok: false, reason: "Only anthropic, opencode-go, openrouter, google, xai, and mistral accept a saved key." });
+  assert.deepEqual(peer.ack("k0"), { type: "ack", id: "k0", ok: false, reason: "Only anthropic, opencode-go, openrouter, google, xai, mistral, deepseek, groq, cerebras, fireworks, huggingface, vercel-ai-gateway, moonshotai, kimi-coding, minimax, zai, xiaomi, and opencode accept a saved key." });
   hub.handle(peer, JSON.stringify({ type: "set_key", id: "k1", provider: "opencode-go", key: "trop court" }));
   await until(() => peer.ack("k1") !== undefined);
   assert.equal(peer.ack("k1")?.ok, false);
@@ -500,8 +500,9 @@ test("ChatGPT se connecte par une seule entrée", timeout, async t => {
   const settings = await control.settings();
   assert.deepEqual(settings.providers.map(provider => [provider.id, provider.name, provider.method]), [["openai", "ChatGPT", "oauth"], ["anthropic", "Claude", "key"], ["opencode-go", "OpenCode Go", "key"],
     ["openrouter", "OpenRouter", "key"], ["google", "Gemini", "key"], ["xai", "Grok", "key"], ["mistral", "Mistral", "key"],
-    ["github-copilot", "GitHub Copilot", "oauth"], ["ollama", "Ollama", "local"]]);
-  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["anthropic", "github-copilot", "google", "mistral", "openai", "opencode-go", "openrouter", "xai"]);
+    ["github-copilot", "GitHub Copilot", "oauth"], ["ollama", "Ollama", "local"],
+    ["deepseek", "DeepSeek", "key"], ["groq", "Groq", "key"], ["cerebras", "Cerebras", "key"], ["fireworks", "Fireworks", "key"], ["huggingface", "Hugging Face", "key"], ["vercel-ai-gateway", "Vercel AI Gateway", "key"], ["moonshotai", "Moonshot AI", "key"], ["kimi-coding", "Kimi For Coding", "key"], ["minimax", "MiniMax", "key"], ["zai", "Z.AI", "key"], ["xiaomi", "Xiaomi MiMo", "key"], ["opencode", "OpenCode Zen", "key"]]);
+  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["anthropic", "cerebras", "deepseek", "fireworks", "github-copilot", "google", "groq", "huggingface", "kimi-coding", "minimax", "mistral", "moonshotai", "openai", "opencode", "opencode-go", "openrouter", "vercel-ai-gateway", "xai", "xiaomi", "zai"]);
   // Une session reprise sur un modèle openai-codex reste résolue par le moteur.
   assert.equal(real.resolve("openai-codex/gpt-5.6-sol", { requireAuth: false }).provider, "openai-codex");
 });
@@ -515,8 +516,7 @@ test("le moteur propose un modèle par fournisseur et dit si les décisions typ�
     session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), signal: new AbortController().signal }).settings();
   const bare = await read({});
   // Un seul modèle proposé par fournisseur, celui que la ligne de commande prend déjà sans choix ou avec --chatgpt.
-  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-6", "github-copilot/gpt-6.2-sol", "google/gemini-4-argon", "mistral/mistral-large-4", "openai/gpt-6.2-sol",
-    "opencode-go/deepseek-v4.1-flash", "openrouter/deepseek/deepseek-v4.1-flash", "xai/grok-4.7"]);
+  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-6", "cerebras/gpt-oss-120b", "deepseek/deepseek-v4-pro", "fireworks/accounts/fireworks/models/kimi-k3", "github-copilot/gpt-6.2-sol", "google/gemini-4-argon", "groq/openai/gpt-oss-120b", "huggingface/moonshotai/Kimi-K2.7-Code", "kimi-coding/kimi-for-coding", "minimax/MiniMax-M3", "mistral/mistral-large-4", "moonshotai/kimi-k2.7-code", "openai/gpt-6.2-sol", "opencode-go/deepseek-v4.1-flash", "opencode/kimi-k3.1-pro", "openrouter/deepseek/deepseek-v4.1-flash", "vercel-ai-gateway/zai/glm-5.3", "xai/grok-4.7", "xiaomi/mimo-v2.6-pro", "zai/glm-5.3"]);
   assert.deepEqual(bare.decisions, { model: "opencode-go/jev-1.14", name: bare.decisions?.name, available: false });
   assert.ok(bare.decisions?.name);
   assert.equal((await read({ OPENCODE_GO_API_KEY: "test-only" })).decisions?.available, true);
@@ -528,6 +528,33 @@ test("un modèle refusé n'est jamais remplacé par un modèle du même fourniss
   const settings = { model: "anthropic/refuse", available: false, models } as unknown as Parameters<typeof fallbackModel>[0];
   assert.equal(fallbackModel(settings)?.id, "openai/essai");
   assert.equal(fallbackModel({ ...settings, models: models.slice(0, 2) }), undefined, "sa connexion est à réparer");
+});
+
+test("HF_TOKEN trouvé dans le shell n'est pas un choix de fournisseur : l'accueil s'ouvre et un autre accès passe avant", () => {
+  // Cette variable sert souvent à télécharger des modèles. Les autres clés de l'environnement gardent leur rang.
+  const models = [["huggingface", "kimi", true], ["anthropic", "claude", true], ["ollama", "local", false]].map(([provider, name, suggested]) =>
+    ({ id: `${String(provider)}/${String(name)}`, name: String(name), provider: String(provider), contextWindow: 1, ...(suggested ? { suggested: true } : {}) }));
+  const settings = (connections: Record<string, string>, model = "opencode-go/absent") => ({ ...settingsOf({ model, available: false }),
+    models: models.map(item => ({ ...item, connected: item.provider in connections })),
+    providers: models.map(item => ({ id: item.provider, name: item.provider, method: "key", connection: connections[item.provider] ?? "none" })) }) as unknown as Parameters<typeof fallbackModel>[0];
+  const offered = (connections: Record<string, string>) => fallbackModel(settings(connections))?.id;
+  assert.equal(offered({ huggingface: "environment", ollama: "local" }), "ollama/local");
+  assert.equal(offered({ huggingface: "environment", anthropic: "environment" }), "anthropic/claude");
+  assert.equal(offered({ huggingface: "environment" }), "huggingface/kimi", "à défaut, elle convient");
+  assert.equal(offered({ huggingface: "key", ollama: "local" }), "huggingface/kimi", "une clé collée dans Octave est un choix");
+  assert.equal(offered({ anthropic: "environment", ollama: "local" }), "anthropic/claude");
+
+  const welcome = (connections: Record<string, string>, model?: string, defaults = {}) => {
+    const state = initialState();
+    reduce(state, parseFrame(JSON.stringify({ type: "settings", settings: { ...settings(connections, model), defaults } }))!);
+    return needsConnection(state);
+  };
+  assert.equal(welcome({}), true);
+  assert.equal(welcome({ huggingface: "environment" }), true);
+  assert.equal(welcome({ huggingface: "environment" }, "huggingface/kimi"), false, "son modèle est choisi : rien à proposer, même s'il refuse la clé");
+  assert.equal(welcome({ huggingface: "environment" }, undefined, { model: "huggingface/kimi" }), false, "une session reprise garde son modèle, mais le défaut enregistré est un choix");
+  const given: Record<string, string>[] = [{ huggingface: "key" }, { anthropic: "environment" }, { huggingface: "environment", ollama: "local" }];
+  for (const connections of given) assert.equal(welcome(connections), false, JSON.stringify(connections));
 });
 
 test("les modèles se présentent par fournisseur, le modèle proposé puis par version décroissante", () => {

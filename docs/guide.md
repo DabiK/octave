@@ -63,6 +63,18 @@ Avec `npm run chat` et `npm run serve`, `--model fournisseur/modèle` et `--effo
 | `google/<modèle>` | Clé enregistrée depuis la page, sinon `GEMINI_API_KEY` |
 | `xai/<modèle>` | Clé enregistrée depuis la page, sinon `XAI_API_KEY` |
 | `mistral/<modèle>` | Clé enregistrée depuis la page, sinon `MISTRAL_API_KEY` |
+| `deepseek/<modèle>` | Clé enregistrée depuis la page, sinon `DEEPSEEK_API_KEY` |
+| `groq/<modèle>` | Clé enregistrée depuis la page, sinon `GROQ_API_KEY` |
+| `cerebras/<modèle>` | Clé enregistrée depuis la page, sinon `CEREBRAS_API_KEY` |
+| `fireworks/<modèle>` | Clé enregistrée depuis la page, sinon `FIREWORKS_API_KEY` |
+| `huggingface/<marque>/<modèle>` | Clé enregistrée depuis la page, sinon `HF_TOKEN` |
+| `vercel-ai-gateway/<marque>/<modèle>` | Clé enregistrée depuis la page, sinon `AI_GATEWAY_API_KEY` |
+| `moonshotai/<modèle>` | Clé enregistrée depuis la page, sinon `MOONSHOT_API_KEY` |
+| `kimi-coding/<modèle>` | Clé enregistrée depuis la page, sinon `KIMI_API_KEY` |
+| `minimax/<modèle>` | Clé enregistrée depuis la page, sinon `MINIMAX_API_KEY` |
+| `zai/<modèle>` | Clé enregistrée depuis la page, sinon `ZAI_API_KEY` |
+| `xiaomi/<modèle>` | Clé enregistrée depuis la page, sinon `XIAOMI_API_KEY` |
+| `opencode/<modèle>` | Clé enregistrée depuis la page, sinon `OPENCODE_ZEN_API_KEY` |
 | `openai/<modèle>` | Connexion `/login openai`, sinon `OPENAI_API_KEY` |
 | `openai-codex/<modèle>` | Connexion `/login openai-codex` |
 | `github-copilot/<modèle>` | Connexion `/login github-copilot`, ou depuis la page |
@@ -76,6 +88,7 @@ npm --silent start -- --models
 PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelques lignes."
 ```
 
+- `opencode/…` désigne OpenCode Zen, payé à l’usage. Pi lit `OPENCODE_API_KEY` pour Zen comme pour Go. Octave réserve ce nom à Go : une clé posée pour Go n’ouvre donc pas Zen.
 - Ces trois commandes chargent `.env.local`. Une variable déjà exportée garde priorité pour le même nom ; la clé Go spécifique reste prioritaire sur son alias.
 - Les connexions sont conservées dans `~/.harness/` par défaut. Pour changer le dossier, donnez un chemin absolu dans `HARNESS_AUTH_DIR`. Le dossier doit être privé (`0700`) et les fichiers en `0600`. Une connexion enregistrée prime sur la clé d'environnement du même fournisseur.
 - Si le dossier de connexion est trop permissif, le lancement général peut utiliser les clés de l’environnement. Le mode `npm run chatgpt` les ignore toujours. `/login` et `/logout` restent indisponibles pendant ce lancement.
@@ -83,7 +96,7 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage. Un spawn peut demander un autre niveau, par exemple `thinking='low'`, que Pi adapte de la même façon au modèle du worker.
 
-Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné, ou la description de la clé chez OpenRouter, dont le catalogue est public. Avec une connexion ChatGPT ou GitHub Copilot, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « ready ». En cas de refus, l’état « access denied » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « ready (access unverified) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
+Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné, ou la description de la clé chez OpenRouter et du compte chez Hugging Face, dont les catalogues sont publics. Avec une connexion ChatGPT ou GitHub Copilot, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « ready ». En cas de refus, l’état « access denied » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « ready (access unverified) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
 
 ### Modèles locaux avec Ollama
 

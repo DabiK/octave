@@ -43,6 +43,17 @@ Fonctionnalité: Premier lancement d'Octave
     Et le modèle « openai/gpt-essai » est réglé pour cette session et les suivantes
     Et le premier lancement permet de continuer
 
+  Scénario: un HF_TOKEN trouvé dans l'environnement n'empêche pas l'accueil, et reste utilisable
+    # Cette variable sert souvent à télécharger des modèles : la trouver n'est pas un choix de fournisseur.
+    Étant donné un moteur réglé sur le modèle « opencode-go/deepseek-v4.1-flash », avec seulement HF_TOKEN dans l'environnement
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je commence la configuration
+    Alors le premier lancement montre Hugging Face « Key from environment »
+    Et le premier lancement permet de continuer
+    Quand je continue vers le choix du modèle par défaut
+    Alors le premier lancement dit avoir choisi « Essai 1 » chez Hugging Face, trouvé dans l'environnement
+    Et le modèle « huggingface/gpt-essai-1 » est réglé pour cette session et les suivantes
+
   Scénario: ajouter une clé OpenCode Go garde le modèle déjà réglé et ouvre les décisions typées
     Étant donné un moteur réglé sur le modèle « opencode-go/deepseek-v4.1-flash », sans aucun fournisseur connecté
     Quand j'ouvre l'interface pour un premier lancement
@@ -87,14 +98,27 @@ Fonctionnalité: Premier lancement d'Octave
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Quand j'ouvre l'interface pour un premier lancement
     Et je commence la configuration
+    Et je déplie les 12 autres fournisseurs depuis le premier lancement
     Alors le premier lancement demande sa clé à chaque fournisseur :
-      | fournisseur | clé                 |
-      | Claude      | ANTHROPIC_API_KEY   |
-      | OpenCode Go | OPENCODE_GO_API_KEY |
-      | OpenRouter  | OPENROUTER_API_KEY  |
-      | Gemini      | GEMINI_API_KEY      |
-      | Grok        | XAI_API_KEY         |
-      | Mistral     | MISTRAL_API_KEY     |
+      | fournisseur       | clé                  |
+      | Claude            | ANTHROPIC_API_KEY    |
+      | OpenCode Go       | OPENCODE_GO_API_KEY  |
+      | OpenRouter        | OPENROUTER_API_KEY   |
+      | Gemini            | GEMINI_API_KEY       |
+      | Grok              | XAI_API_KEY          |
+      | Mistral           | MISTRAL_API_KEY      |
+      | DeepSeek          | DEEPSEEK_API_KEY     |
+      | Groq              | GROQ_API_KEY         |
+      | Cerebras          | CEREBRAS_API_KEY     |
+      | Fireworks         | FIREWORKS_API_KEY    |
+      | Hugging Face      | HF_TOKEN             |
+      | Vercel AI Gateway | AI_GATEWAY_API_KEY   |
+      | Moonshot AI       | MOONSHOT_API_KEY     |
+      | Kimi For Coding   | KIMI_API_KEY         |
+      | MiniMax           | MINIMAX_API_KEY      |
+      | Z.AI              | ZAI_API_KEY          |
+      | Xiaomi MiMo       | XIAOMI_API_KEY       |
+      | OpenCode Zen      | OPENCODE_ZEN_API_KEY |
 
   Scénario: une clé OpenRouter ouvre un modèle dont l'identifiant garde la marque
     Étant donné un moteur réglé sur le modèle « opencode-go/deepseek-v4.1-flash », sans aucun fournisseur connecté
@@ -107,6 +131,16 @@ Fonctionnalité: Premier lancement d'Octave
     Et le premier lancement dit avoir choisi « Anthropic: Claude Essai » chez OpenRouter
     Et le modèle « openrouter/anthropic/claude-essai » est réglé pour cette session et les suivantes
 
+  Scénario: un fournisseur moins courant ajouté puis retiré au premier lancement reste visible, avec le clavier
+    Étant donné un moteur dont aucun fournisseur n'est connecté
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je commence la configuration
+    Et je déplie les 12 autres fournisseurs depuis le premier lancement
+    Et j'ajoute une clé Groq depuis le premier lancement
+    Et je replie les autres fournisseurs depuis le premier lancement
+    Et je retire la clé de Groq depuis le premier lancement
+    Alors le bouton « Add a key » de Groq a le focus depuis le premier lancement
+
   Scénario: chaque fournisseur montre son logo, les abonnements, puis les clés, puis les modèles locaux
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Quand j'ouvre l'interface pour un premier lancement
@@ -115,6 +149,11 @@ Fonctionnalité: Premier lancement d'Octave
       | Sign in with a subscription you have | ChatGPT, GitHub Copilot                                |
       | Or use an API key                    | Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral |
       | Or run models on your computer       | Ollama                                                 |
+    Quand je déplie les 12 autres fournisseurs depuis le premier lancement
+    Alors le premier lancement range les fournisseurs, chacun avec son logo :
+      | Sign in with a subscription you have | ChatGPT, GitHub Copilot                                                                                                                                                                              |
+      | Or use an API key                    | Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral, DeepSeek, Groq, Cerebras, Fireworks, Hugging Face, Vercel AI Gateway, Moonshot AI, Kimi For Coding, MiniMax, Z.AI, Xiaomi MiMo, OpenCode Zen |
+      | Or run models on your computer       | Ollama                                                                                                                                                                                               |
     Quand j'ouvre le champ de clé de Claude depuis le premier lancement
     Alors le premier lancement propose de créer une clé Claude sur « https://platform.claude.com/settings/keys »
     # Toute la tuile s'ouvre, pas seulement son bouton.

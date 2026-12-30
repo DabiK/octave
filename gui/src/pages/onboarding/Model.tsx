@@ -71,6 +71,7 @@ export function Model({ settings, choice, ready, onBack, onContinue }: {
   // Le modèle de départ n'a pas d'accès : en choisir un chez le fournisseur connecté, une fois, et le dire.
   const [picked, setPicked] = useState<ModelChoice>();
   const offered = useRef(false);
+  const fromEnvironment = settings.providers.find(provider => provider.id === picked?.provider)?.connection === "environment";
   const missing = !current && ready;
   useEffect(() => {
     const next = fallbackModel(settings);
@@ -85,7 +86,7 @@ export function Model({ settings, choice, ready, onBack, onContinue }: {
   const effortName = effortLabel[effort] ?? effort;
   return (
     <WizardStep step={2} title="Choose the default model"
-      lead={<>You can change it at any time in the composer. <span role="status">{picked && picked.id === selected && `Octave picked ${picked.name} from ${providerName(settings, picked.provider)}, which you just connected.`}</span></>}
+      lead={<>You can change it at any time in the composer. <span role="status">{picked && picked.id === selected && `Octave picked ${picked.name} from ${providerName(settings, picked.provider)}, ${fromEnvironment ? "found in your environment" : "which you just connected"}.`}</span></>}
       actions={<>
         <button class="btn" onClick={onBack}>Back</button>
         <button class="btn primary" disabled={!settings.available || saving} onClick={onContinue}>Continue</button>

@@ -10,9 +10,11 @@ import { useEffect, useState } from "preact/hooks";
 import { THEMES, THEME_LABEL } from "../../preferences/theme.ts";
 import type { Theme, ThemeControl } from "../../preferences/theme.ts";
 import type { EngineClient } from "../../protocol/client.ts";
+import type { ProviderAccess } from "../../protocol/frames.ts";
 import type { AppState } from "../../store/state.ts";
+import { Search } from "../../components/content/icons.tsx";
 import { CompactSelect } from "../../components/providers/ContextPanel.tsx";
-import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider } from "../../components/providers/Providers.tsx";
+import { EFFORT_CHOICES, EffortSelect, ModelSelect, MoreProviders, Provider, isFolded, matchesProvider, useJustDisconnected } from "../../components/providers/Providers.tsx";
 import { useRequest } from "../../hooks/use-request.ts";
 import { ProviderAnalytics, useProviderUsage } from "../../components/providers/ProviderUsage.tsx";
 
@@ -38,6 +40,12 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
   // Le même ordre qu'au premier lancement : les abonnements, les clés, puis les modèles locaux.
   const providers = (["oauth", "key", "local"] as const).flatMap(method => settings?.providers.filter(provider => provider.method === method) ?? []);
   const connectedProviders = providers.filter(provider => provider.connection !== "none"), otherProviders = providers.filter(provider => provider.connection === "none");
+  // La recherche ne porte que sur les fournisseurs à ajouter, repliés compris : ceux qui servent déjà restent en tête.
+  const [allProviders, setAllProviders] = useState(false), [providerQuery, setProviderQuery] = useState("");
+  const left = useJustDisconnected(providers), searching = otherProviders.length > 0 && providerQuery.trim() !== "";
+  const folded = otherProviders.filter(provider => isFolded(provider) && !left.has(provider.id)), matches = otherProviders.filter(provider => matchesProvider(provider, providerQuery));
+  const shown = (provider: ProviderAccess) => left.has(provider.id) || (searching ? matches.includes(provider) : allProviders || !folded.includes(provider));
+  const visible = otherProviders.filter(shown).length;
   return (
     <div class="settings">
       <LogoBerth role="back" id="settings" plain />
@@ -88,7 +96,20 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
                 </div>
               )),
               otherProviders.length > 0 && <h3 key="others" class="provider-heading">Add a provider</h3>,
-              ...otherProviders.map(provider => <div key={provider.id}><Provider card provider={provider} step={state.auth[provider.id]} client={client} /></div>),
+              otherProviders.length > 0 && (
+                <div key="search" class="provider-wide provider-search">
+                  <Search />
+                  <input type="search" aria-label="Search providers" placeholder="Search providers" value={providerQuery} autocomplete="off" spellcheck={false}
+                    onInput={event => { left.clear(); setProviderQuery(event.currentTarget.value); }} />
+                </div>
+              ),
+              // Le compte s'annonce sans se montrer ; l'absence de résultat se lit aussi.
+              <p key="found" role="status" class={searching && !matches.length ? "sub provider-wide provider-none" : "sr-only"}>
+                {!searching ? "" : matches.length ? `${visible} ${visible === 1 ? "provider" : "providers"}` : `No provider to add matches “${providerQuery.trim()}”.`}
+              </p>,
+              // Une tuile écartée reste dans la page, seulement cachée : la clé qu'on y tapait est encore là au retour.
+              ...otherProviders.map(provider => <div key={provider.id} hidden={!shown(provider)}><Provider card provider={provider} step={state.auth[provider.id]} client={client} /></div>),
+              !searching && folded.length > 0 && <MoreProviders key="more" count={folded.length} open={allProviders} onToggle={() => { left.clear(); setAllProviders(!allProviders); }} />,
             ]}</div>
             {!settings.available && <p class="sub bad-text pad-top" role="alert">{settings.reason}</p>}
           </>

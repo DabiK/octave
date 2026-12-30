@@ -1,4 +1,5 @@
-import { Provider } from "../../components/providers/Providers.tsx";
+import { useState } from "preact/hooks";
+import { MoreProviders, Provider, isFolded, useJustDisconnected } from "../../components/providers/Providers.tsx";
 import type { EngineClient } from "../../protocol/client.ts";
 import type { Settings } from "../../protocol/frames.ts";
 import type { AuthProgress } from "../../store/state.ts";
@@ -24,6 +25,8 @@ export function Connect({ settings, auth, client, onLater, onContinue }: {
   settings: Settings; auth: Record<string, AuthProgress>; client: EngineClient; onLater(): void; onContinue(): void;
 }) {
   const connected = settings.providers.some(provider => provider.connection !== "none");
+  const [all, setAll] = useState(false);
+  const left = useJustDisconnected(settings.providers), folded = settings.providers.filter(provider => isFolded(provider) && !left.has(provider.id));
   return (
     <WizardStep step={1} title="Connect a model provider" lead="Connect one to start. You can add the others at any time in Settings."
       actions={<>
@@ -47,7 +50,10 @@ export function Connect({ settings, auth, client, onLater, onContinue }: {
         <section key={method} aria-label={title}>
           <h2 class="wizard-label">{title}</h2>
           <div class="provider-grid">
-            {settings.providers.filter(provider => provider.method === method).map(provider => <Provider key={provider.id} card provider={provider} step={auth[provider.id]} client={client} />)}
+            {settings.providers.filter(provider => provider.method === method).map(provider => (
+              <div key={provider.id} hidden={!all && folded.includes(provider)}><Provider card provider={provider} step={auth[provider.id]} client={client} /></div>
+            ))}
+            {method === "key" && folded.length > 0 && <MoreProviders count={folded.length} open={all} onToggle={() => { left.clear(); setAll(!all); }} />}
           </div>
         </section>
       ))}

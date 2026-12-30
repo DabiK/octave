@@ -15,10 +15,12 @@ const before = Object.keys(SHELL).map(name => [name, process.env[name]] as const
 after(() => { for (const [name, value] of before) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
 
 const keys = { OPENAI_API_KEY: "cle-openai-0123456789", ANTHROPIC_API_KEY: "cle-anthropic-0123456789", OPENCODE_API_KEY: "cle-opencode-0123456789",
-  OPENROUTER_API_KEY: "cle-openrouter-0123456789", GEMINI_API_KEY: "cle-google-0123456789", XAI_API_KEY: "cle-xai-0123456789", MISTRAL_API_KEY: "cle-mistral-0123456789" };
+  OPENROUTER_API_KEY: "cle-openrouter-0123456789", GEMINI_API_KEY: "cle-google-0123456789", XAI_API_KEY: "cle-xai-0123456789", MISTRAL_API_KEY: "cle-mistral-0123456789",
+  DEEPSEEK_API_KEY: "cle-deepseek-0123456789", GROQ_API_KEY: "cle-groq-0123456789", CEREBRAS_API_KEY: "cle-cerebras-0123456789", FIREWORKS_API_KEY: "cle-fireworks-0123456789", HF_TOKEN: "cle-huggingface-0123456789", AI_GATEWAY_API_KEY: "cle-vercel-ai-gateway-0123456789", MOONSHOT_API_KEY: "cle-moonshotai-0123456789", KIMI_API_KEY: "cle-kimi-coding-0123456789", MINIMAX_API_KEY: "cle-minimax-0123456789", ZAI_API_KEY: "cle-zai-0123456789", XIAOMI_API_KEY: "cle-xiaomi-0123456789", OPENCODE_ZEN_API_KEY: "cle-opencode-zen-0123456789" };
 const copilot = "tid=essai-copilot;proxy-ep=proxy.individual.githubcopilot.com;";
 const own: Record<string, string> = { "opencode-go": keys.OPENCODE_API_KEY, openrouter: keys.OPENROUTER_API_KEY, google: keys.GEMINI_API_KEY,
-  xai: keys.XAI_API_KEY, mistral: keys.MISTRAL_API_KEY, "github-copilot": copilot };
+  xai: keys.XAI_API_KEY, mistral: keys.MISTRAL_API_KEY, "github-copilot": copilot,
+  deepseek: keys.DEEPSEEK_API_KEY, groq: keys.GROQ_API_KEY, cerebras: keys.CEREBRAS_API_KEY, fireworks: keys.FIREWORKS_API_KEY, huggingface: keys.HF_TOKEN, "vercel-ai-gateway": keys.AI_GATEWAY_API_KEY, moonshotai: keys.MOONSHOT_API_KEY, "kimi-coding": keys.KIMI_API_KEY, minimax: keys.MINIMAX_API_KEY, zai: keys.ZAI_API_KEY, xiaomi: keys.XIAOMI_API_KEY, opencode: keys.OPENCODE_ZEN_API_KEY };
 
 /** Une connexion Copilot enregistrée, sans fichier. */
 function copilotLogin(): CredentialStore {

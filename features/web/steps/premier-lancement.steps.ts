@@ -6,6 +6,7 @@ import type { Locator } from "playwright";
 import { expect } from "playwright/test";
 import { HomePanel } from "../pages/home.ts";
 import { OnboardingPage } from "../pages/onboarding.ts";
+import { fewerProviders, moreProviders } from "../pages/providers.ts";
 import { SessionList } from "../pages/session-list.ts";
 import { AUTHORIZED, OLLAMA_OFF, bindControl, controlOf } from "../support/fake-control.ts";
 import type { OctaveWorld } from "../support/world.ts";
@@ -17,6 +18,10 @@ const PROFILES: Record<string, string> = { "None (local)": "local", "Gondolin VM
 
 Given("un moteur dont aucun fournisseur n'est connecté", function (this: OctaveWorld) {
   bindControl(this, "openai/gpt-essai", {});
+});
+
+Given("un moteur réglé sur le modèle {texte}, avec seulement HF_TOKEN dans l'environnement", function (this: OctaveWorld, model: string) {
+  bindControl(this, model, { huggingface: "environment" }).fillCatalog("huggingface", 1);
 });
 
 Given("un moteur réglé sur le modèle {texte}, sans aucun fournisseur connecté", function (this: OctaveWorld, model: string) {
@@ -103,6 +108,18 @@ Then("le premier lancement range les fournisseurs, chacun avec son logo :", asyn
   expect(await onboarding(this).sections()).toEqual(table.raw());
 });
 
+When("je déplie les {int} autres fournisseurs depuis le premier lancement", async function (this: OctaveWorld, count: number) {
+  await moreProviders(this.app.page, count).click();
+});
+
+When("je replie les autres fournisseurs depuis le premier lancement", async function (this: OctaveWorld) { await fewerProviders(this.app.page).click(); });
+
+When("je retire la clé de Groq depuis le premier lancement", async function (this: OctaveWorld) { await onboarding(this).removeKey("Groq").click(); });
+
+Then("le bouton « Add a key » de Groq a le focus depuis le premier lancement", async function (this: OctaveWorld) {
+  await expect(onboarding(this).addKey("Groq")).toBeFocused();
+});
+
 Then("le premier lancement propose de créer une clé Claude sur {texte}", async function (this: OctaveWorld, url: string) {
   await expect(onboarding(this).createKey("Claude")).toHaveAttribute("href", url);
 });
@@ -117,7 +134,7 @@ When(/^l'autorisation de (?:ChatGPT|GitHub Copilot) aboutit$/, function (this: O
   this.engine.open(AUTHORIZED);
 });
 
-When(/^j'ajoute une clé (OpenCode Go|OpenRouter) depuis le premier lancement$/, async function (this: OctaveWorld, provider: string) {
+When(/^j'ajoute une clé (OpenCode Go|OpenRouter|Groq) depuis le premier lancement$/, async function (this: OctaveWorld, provider: string) {
   await onboarding(this).askKey(provider);
   await onboarding(this).saveKey(provider, "cle-d-essai");
 });
@@ -164,7 +181,7 @@ When("je colle une clé pour Claude et je la fais vérifier", async function (th
   await onboarding(this).saveKey("Claude", "cle-claude-d-essai");
 });
 
-Then(/^le premier lancement montre (ChatGPT|Claude|OpenCode Go|OpenRouter|GitHub Copilot|Ollama) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
+Then(/^le premier lancement montre (ChatGPT|Claude|OpenCode Go|OpenRouter|GitHub Copilot|Ollama|Hugging Face) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
   await expect(onboarding(this).providerState(provider)).toHaveText(state);
   await expect(onboarding(this).continueButton).toBeEnabled();
 });
@@ -213,6 +230,10 @@ Then("la liste n'a montré que {texte} après le clic", function (this: OctaveWo
 
 Then(/^le premier lancement dit avoir choisi « ([^»]*) » chez (ChatGPT|Claude|OpenRouter|Ollama)$/, async function (this: OctaveWorld, name: string, provider: string) {
   await expect(onboarding(this).picked).toHaveText(`Octave picked ${name} from ${provider}, which you just connected.`);
+});
+
+Then("le premier lancement dit avoir choisi {texte} chez Hugging Face, trouvé dans l'environnement", async function (this: OctaveWorld, name: string) {
+  await expect(onboarding(this).picked).toHaveText(`Octave picked ${name} from Hugging Face, found in your environment.`);
 });
 
 Then("le premier lancement ne dit pas avoir choisi de modèle", async function (this: OctaveWorld) {

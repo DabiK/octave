@@ -520,10 +520,16 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .provider.pick .btn::after { content: ""; position: absolute; inset: 0; border-radius: 14px; cursor: pointer; }
 .provider-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 10px; }
 /* Une tuile ouverte grandit seule, sans étirer sa voisine. */
-.provider-grid:has(.open) .provider.card-like { height: auto; }
-.provider-grid:has(.open) { align-items: start; }
+.provider-grid:has(> :not([hidden]) .open) .provider.card-like { height: auto; }
+.provider-grid:has(> :not([hidden]) .open) { align-items: start; }
 .provider-heading { grid-column: 1 / -1; margin: 14px 0 0; font-size: 13px; font-weight: 500; color: var(--muted); }
 .provider-wide { grid-column: 1 / -1; }
+.provider-more { grid-column: 1 / -1; justify-self: start; }
+.provider-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--faint); }
+.provider-search:focus-within { border-color: var(--text); }
+.provider-search input { flex: 1; min-width: 0; height: 36px; padding: 0; border: 0; background: transparent; color: var(--text); font-size: 13.5px; outline: none; }
+.provider-search input::placeholder { color: var(--faint); }
+.provider-none { margin: 4px 0; }
 .provider-logo { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; background: var(--raised); color: var(--text); font-size: 16px; font-weight: 500; }
 .provider-title { flex: 1 1 110px; min-width: 0; }
 .provider-state { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }

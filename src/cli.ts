@@ -51,7 +51,9 @@ OCTAVE_WIDGETS=on|off enables or disables agent widgets (ui.show) in the engine,
 PI_MODEL=provider/model (default ${DEFAULT_MODEL}). An unprefixed ID selects OpenAI.
 For openai, use /login openai (ChatGPT) or OPENAI_API_KEY. For openai-codex, use /login openai-codex. For github-copilot, use /login github-copilot.
 opencode-go uses OPENCODE_GO_API_KEY first, then OPENCODE_API_KEY.
-anthropic uses ANTHROPIC_API_KEY, openrouter OPENROUTER_API_KEY, google GEMINI_API_KEY, xai XAI_API_KEY and mistral MISTRAL_API_KEY. Logins are stored in HARNESS_AUTH_DIR (default ~/.harness).
+anthropic uses ANTHROPIC_API_KEY, openrouter OPENROUTER_API_KEY, google GEMINI_API_KEY, xai XAI_API_KEY and mistral MISTRAL_API_KEY.
+deepseek uses DEEPSEEK_API_KEY, groq GROQ_API_KEY, cerebras CEREBRAS_API_KEY, fireworks FIREWORKS_API_KEY, huggingface HF_TOKEN and vercel-ai-gateway AI_GATEWAY_API_KEY.
+moonshotai uses MOONSHOT_API_KEY, kimi-coding KIMI_API_KEY, minimax MINIMAX_API_KEY, zai ZAI_API_KEY, xiaomi XIAOMI_API_KEY and opencode (OpenCode Zen) OPENCODE_ZEN_API_KEY. Logins are stored in HARNESS_AUTH_DIR (default ~/.harness).
 For local models, start Ollama and use /login ollama. OLLAMA_HOST sets its address (default 127.0.0.1:11434) and connects it without a login. OCTAVE_OLLAMA_CONTEXT sets the context window to load, in tokens (default ${OLLAMA_CONTEXT}).
 Chat starts without a key so you can use /login. Authentication is required before any call. Octave loads .env.local if present.
 In python_repl, use await task.models(), h = await task.spawn('task', name='analysis', model='provider/model'), await task.wait(h, timeout=1).
