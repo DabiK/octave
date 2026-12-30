@@ -186,6 +186,9 @@ export class SessionEvents {
       + notice(this.turn.delivered);
   }
 
+  /** Sources extérieures des événements joints au tour en cours : leur texte a pu influencer l'agent. */
+  get outside(): string[] { return [...this.turn?.delivered ?? [], ...this.turn?.inFlight ?? []].map(event => event.source).filter(source => source !== SCHEDULE_SOURCE); }
+
   /** Vrai si le tour en cours a un événement à lire. */
   deliverable(): boolean { return this.ready().length > 0; }
 

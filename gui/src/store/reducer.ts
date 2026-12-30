@@ -317,6 +317,13 @@ function journal(state: AppState, event: JournalEvent): void {
       if (widgets.length) state.thread.push({ kind: "wake", key: key(state, "t"), turnId, widgets });
       break;
     }
+    // Tour ouvert par un horaire, un objectif ou une source externe : même règle.
+    case "event_wake": {
+      if (!main || !Array.isArray(data.events)) break;
+      const events = data.events.flatMap(entry => isFields(entry) && typeof entry.eventId === "string" && typeof entry.source === "string" ? [{ id: entry.eventId, source: entry.source }] : []);
+      if (events.length) state.thread.push({ kind: "wake", key: key(state, "t"), turnId, widgets: [], events });
+      break;
+    }
     case "user_message": {
       const message = excerpt(data.excerpt);
       if (!message) break;

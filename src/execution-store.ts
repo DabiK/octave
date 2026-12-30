@@ -72,6 +72,11 @@ export function lineageRoot(directory: string): string {
   }
 }
 const registry = (directory: string) => join(lineageRoot(directory), "requests");
+/** Reçu d'une demande lu dans le dossier de sa lignée, sans en être propriétaire. */
+export function requestReceipt(root: string, id: string): Receipt | undefined {
+  const path = join(root, "requests"), key = digest(id);
+  return privateEntry(path, true, true) && privateEntry(join(path, key + ".json"), false, true) ? receipt(path, key) : undefined;
+}
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 function receipt(path: string, key: string): Receipt {

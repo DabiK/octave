@@ -49,16 +49,24 @@ export function useNow(active: boolean, intervalMs = 1000): number {
   return now;
 }
 
-const read = (key: string): string => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
+/** Ce qui est écrit avant de connaître la session reste dans l'onglet : une autre conversation ne doit pas en hériter. */
+const EARLY = "octave:brouillon:", drawer = (key: string) => key === EARLY ? sessionStorage : localStorage;
+const read = (key: string): string => { try { return drawer(key).getItem(key) ?? ""; } catch { return ""; } };
 const write = (key: string, value: string): void => {
   // Une question latérale reste en mémoire, y compris pendant la saisie ou un refus.
   if (parseSlash(value)?.name === "btw") value = "";
-  try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* Stockage indisponible : le brouillon reste en mémoire. */ }
+  try { if (value) drawer(key).setItem(key, value); else drawer(key).removeItem(key); } catch { /* Stockage indisponible : le brouillon reste en mémoire. */ }
 };
 
-/** Brouillon gardé par session dans le navigateur : il survit à une coupure et à un rechargement. */
-export function useDraft(sessionId: string | undefined): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
-  const key = `octave:brouillon:${sessionId ?? ""}`;
+/** Une panne peut laisser deux versions d'un brouillon, dont l'une contient l'autre : elle ne se répète pas. */
+const holds = (all: string, part: string) => !part || `\n${all}\n`.includes(`\n${part}\n`);
+
+/**
+ * Brouillon gardé par session dans le navigateur : il survit à une coupure et à un rechargement. Celui de la conversation d'un bot est gardé
+ * par bot : chaque relance de son moteur ouvre une nouvelle session.
+ */
+export function useDraft(sessionId: string | undefined, bot?: string): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
+  const own = `octave:brouillon:${sessionId ?? ""}`, key = bot ? `octave:brouillon:bot:${bot}` : own;
   const [value, setValue] = useState(() => read(key));
   const typed = useRef(value);
   const deferred = useRef("");
@@ -73,16 +81,26 @@ export function useDraft(sessionId: string | undefined): { value: string; set(va
     }
   }, [value, key]);
   // Un texte écrit avant de connaître la session (moteur injoignable au chargement) suit la session au lieu d'être effacé.
-  useEffect(() => { if (typed.current) write(key, typed.current); else setValue(read(key)); }, [key]);
-  return {
+  useEffect(() => {
+    // La page apprend parfois après coup la session, ou que c'est celle d'un bot : ce qui vient d'être écrit suit, et quitte son ancienne place.
+    const texts = [read(key), ...[...new Set([own, EARLY])].filter(from => from !== key).map(from => { const text = read(from); if (text) write(from, ""); return text; })];
+    const join = (all: string, text: string) => holds(all, text) ? all : holds(text, all) ? text : restoredDraft(all, text);
+    // Un aparté en cours de saisie ne se mélange pas : le brouillon l'attend.
+    if (parseSlash(typed.current)?.name === "btw") { deferred.current = texts.reduce(join, deferred.current); return; }
+    const next = join(texts.reduce(join), typed.current);
+    typed.current = next;
+    setValue(next);
+    write(key, next);
+  }, [key]);
+  const draft = {
     value,
-    set(next) { typed.current = next; setValue(next); write(key, next); },
+    set(next: string) { typed.current = next; setValue(next); write(key, next); },
     /** Vide la zone de saisie sans oublier le texte : il reste gardé tant que le moteur n'a pas accusé réception. */
-    show(next) { typed.current = next; setValue(next); },
+    show(next: string) { typed.current = next; setValue(next); },
     /** Le message est arrivé : seul ce qui a été écrit depuis reste gardé. */
     forget() { write(key, typed.current); },
     /** Le message n'est pas parti : il revient devant ce qui a été écrit depuis. */
-    restore(message) {
+    restore(message: string) {
       if (parseSlash(typed.current)?.name === "btw") {
         deferred.current = restoredDraft(message, deferred.current);
         return;
@@ -93,6 +111,7 @@ export function useDraft(sessionId: string | undefined): { value: string; set(va
       write(key, next);
     },
   };
+  return draft;
 }
 
 /**

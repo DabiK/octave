@@ -108,8 +108,8 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
  * et de `keep`, la session relue, qui reste visible au-delà. Avec `query`, seuls restent les dossiers qui ont une session trouvée
  * ou dont le nom contient chacun des mots.
  */
-export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, collection = "sessions" }: {
-  query?: string; limit?: number; keep?: string; collection?: SessionCollection;
+export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, collection = "sessions", hidden }: {
+  query?: string; limit?: number; keep?: string; collection?: SessionCollection; /** Sessions rangées ailleurs : les conversations des bots. */ hidden?: Record<string, unknown>;
 } = {}): FolderGroup[] {
   const words = searchWords(query);
   const groups = new Map<string, FolderGroup & { at: string }>();
@@ -122,8 +122,9 @@ export function folderGroups(state: AppState, home: Home | undefined, { query = 
   if (collection === "sessions") {
     for (const folder of home?.folders ?? []) group(trimFolder(folder.path), folder.lastAt ?? folder.openedAt);
   }
-  for (const session of home?.[collection] ?? []) group(trimFolder(session.folder), session.lastActivityAt ?? session.startedAt);
+  for (const session of home?.[collection] ?? []) if (!hidden || !Object.hasOwn(hidden, session.id)) group(trimFolder(session.folder), session.lastActivityAt ?? session.startedAt);
   for (const entry of sessionEntries(state, home, Infinity, query, collection)) {
+    if (hidden && Object.hasOwn(hidden, entry.id)) continue;
     const target = group(entry.folder);
     if (entry.kind === "current") target.current = true;
     if (entry.kind === "current" || entry.id === keep || target.entries.length < limit + Number(target.current)) target.entries.push(entry);

@@ -1,0 +1,88 @@
+# language: fr
+Fonctionnalité: Les bots avec le vrai service
+  Les autres scénarios des bots simulent le service. Ceux-ci passent par le vrai, avec sa base et ses relances. Seuls les moteurs sont
+  simulés.
+
+  Contexte:
+    Étant donné le vrai service des bots
+    Et l'interface ouverte sur la session
+    Quand j'accepte l'invitation à créer un premier bot
+    Et je crée le bot « Iris »
+    Alors la conversation du bot « Iris » est ouverte
+
+  Scénario: ce qu'on confie à un nouveau bot se garde après un rechargement
+    Quand j'ouvre la vue « Memory » du bot
+    Et j'ajoute le souvenir « Le lundi, l’équipe commence à 10 h. » sur « équipe »
+    Alors sa mémoire garde « Le lundi, l’équipe commence à 10 h. »
+    Quand j'ouvre la vue « Goals » du bot
+    Et je crée l'objectif « Publier la page des tarifs » fini quand « La page est en ligne. »
+    Et je recharge la page du bot
+    Alors la vue « Goals » du bot est affichée
+    Et « Publier la page des tarifs » montre « La page est en ligne. »
+
+  Scénario: un autre programme réveille le bot avec le secret montré
+    Quand j'ouvre la vue « Automations » du bot
+    Et je prépare une automatisation « Demande » qui dit « Classe la demande. »
+    Et je la règle pour quand un autre programme l'appelle
+    Et j'enregistre l'automatisation
+    Alors le secret de « Demande » est montré avec un exemple à copier
+    Quand un autre programme appelle cette adresse avec « Séjour à déplacer »
+    Et j'ouvre la vue « Activity » du bot
+    Alors le panneau dit « From Demande »
+
+  Scénario: changer de modèle relance le bot sans quitter ses réglages
+    Quand j'ouvre la vue « Settings » du bot
+    Et je choisis le modèle « gpt-essai-pro » pour ce bot
+    Alors la conversation du bot « Iris » rejoint son nouveau moteur
+    Et la vue « Settings » du bot est affichée
+    Et le bot tourne sur le modèle « gpt-essai-pro »
+
+  Scénario: un modèle choisi dans la conversation apparaît dans les réglages
+    Quand j'ouvre la vue « Settings » du bot
+    Et le moteur du bot « Iris » garde le modèle « openai/gpt-essai-pro » choisi dans la conversation
+    Alors le bot tourne sur le modèle « gpt-essai-pro »
+    Et la conversation du bot « Iris » est ouverte
+
+  Scénario: un moteur qui tombe repart seul, et la conversation revient
+    Quand j'ouvre la vue « Goals » du bot
+    Et le moteur du bot « Iris » tombe
+    Alors la conversation est remplacée par « The engine stopped. It will restart shortly. »
+    Et la conversation du bot « Iris » rejoint son nouveau moteur
+    Et la vue « Goals » du bot est affichée
+
+  Scénario: un démarrage refusé dit pourquoi, puis se réessaie
+    Quand j'ouvre la vue « Settings » du bot
+    Et j'arrête le bot
+    Alors la conversation est remplacée par « Iris is stopped. »
+    Quand les moteurs ne démarrent plus : « The model refused the connection. »
+    Et je choisis « Start Iris » à la place de la conversation
+    Alors la conversation est remplacée par « The model refused the connection. »
+    Quand les moteurs démarrent de nouveau
+    Et je choisis « Try again » à la place de la conversation
+    Alors la conversation du bot « Iris » rejoint son nouveau moteur
+
+  Scénario: un bot sans accès au modèle garde sa conversation, et redémarre depuis ses réglages
+    Quand j'ouvre la vue « Settings » du bot
+    Et le moteur du bot « Iris » n'a plus accès au modèle : « Model access unavailable. »
+    Alors le panneau dit « Model access unavailable. »
+    Et la conversation du bot « Iris » est ouverte
+    Quand je choisis « Restart » dans le panneau
+    Alors la conversation du bot « Iris » rejoint son nouveau moteur
+    Et la vue « Settings » du bot est affichée
+
+  Scénario: remonter toutes les nouvelles, page après page
+    Quand le bot « Iris » a eu 120 nouvelles à dire
+    Et j'ouvre la vue « Activity » du bot
+    Et je remonte ses notifications jusqu'au début
+    Alors le panneau liste 120 notifications
+
+  Scénario: deux bots ne portent pas le même nom
+    Quand je demande un nouveau bot
+    Et je crée le bot « iris »
+    Alors la création répond « A bot is already named iris. »
+    Quand je crée le bot « Orca »
+    Alors la conversation du bot « Orca » est ouverte
+    Quand j'ouvre la vue « Settings » du bot
+    Et je tape « IRIS » dans le réglage « Name » et je valide
+    Alors le panneau refuse avec « A bot is already named IRIS. »
+    Et le réglage « Name » vaut « IRIS »

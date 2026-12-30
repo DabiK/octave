@@ -414,7 +414,13 @@ export const JOURNAL_BYTES = 8 * 1024 * 1024;
  * Le journal ne garde que des extraits bornés et masqués ; rien d'autre n'en sort.
  */
 export async function readJournal(directory: string, sessionId: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<{ session: RecentSession; events: unknown[]; truncated: boolean }> {
-  const session = await knownSession(directory, sessionId, environment), path = join(sessionLogRoot(session.folder, environment), session.id, "events.jsonl");
+  const session = await knownSession(directory, sessionId, environment);
+  return readJournalIn(sessionLogRoot(session.folder, environment), session.id);
+}
+
+/** Journal lu dans son dossier de journaux : celui d'un bot n'est dans aucun projet connu. */
+export async function readJournalIn(root: string, id: string): Promise<{ session: RecentSession; events: unknown[]; truncated: boolean }> {
+  const session = await readSession(root, id), path = join(root, id, "events.jsonl");
   let text: string, start: number;
   try {
     const size = statSync(path).size;
