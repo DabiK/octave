@@ -225,6 +225,11 @@ test("la molette fait lire un long message, sans changer la réponse choisie", a
   await until(() => /Lines 4 to/.test(lines()), "texte défilé");
   screen.input!(ENTER);
   assert.equal(await picked, "later");
+  // Court, il n'a rien à faire défiler : la réponse ne bouge pas davantage.
+  const short = await list(t, 80, { title: "Send this?", about: "Bonjour", items: ANSWERS });
+  short.mouse(65, "Bonjour");
+  short.screen.input!(ENTER);
+  assert.equal(await short.picked, "later");
 });
 
 test("une séquence de terminal dans un nom ou un message ne s'exécute pas", async t => {
@@ -241,7 +246,7 @@ function desk(answers: (request: BotRequest) => unknown) {
   const asked: BotRequest[] = [];
   return { asked, bots: { ask: async (request: BotRequest) => { asked.push(request); return answers(request); }, open: async () => assert.fail("rien à ouvrir") } as never };
 }
-const NOVA = { id: "b_1", name: "Nova", state: "idle" as const, model: "essai/m", unread: 60, waiting: 1 };
+const NOVA = { id: "b_1", name: "Nova", state: "idle" as const, model: "essai/m", unread: 51, waiting: 1 };
 
 test("les notifications montrées sont lues, les autres non, et un objectif dit ce qu'il coûte", async t => {
   const screen = new Screen(), theme = new ChatTheme(), ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: screen, theme, onInterrupt() {} });
@@ -249,8 +254,9 @@ test("les notifications montrées sont lues, les autres non, et un objectif dit 
   t.after(() => ui.close());
   const items = Array.from({ length: 50 }, (_, index) => ({ id: `n_${index}`, bot: "b_1", at: new Date().toISOString(), kind: "message", title: `Avis ${index}`, text: "…", read: false }));
   const goal = { id: "g_1", status: "claimed", title: "Ranger", why: "", doneWhen: "tout est rangé", review: "daily", budget: 40, log: Array.from({ length: 12 }, (_, index) => ({ at: "", kind: "evidence", text: `preuve ${index}` })) };
-  const { asked, bots } = desk(request => request.action === "list" ? { bots: [NOVA] } : request.action === "get" ? { bot: { ...NOVA, outbox: [], proposals: [], goals: [goal] } } : request.action === "notifications" ? { items, more: true } : {});
-  const done = browseBots({ ui, theme, bots, current: "", open: async () => {}, deleting() {} });
+  const older = [{ ...items[0]!, id: "n_vieux", title: "Avis ancien" }, { ...items[0]!, id: "n_lu", title: "Déjà lu", read: true }];
+  const { asked, bots } = desk(request => request.action === "list" ? { bots: [NOVA] } : request.action === "get" ? { bot: { ...NOVA, outbox: [], proposals: [], goals: [goal] } } : request.action === "notifications" ? request.before ? { items: older, more: true } : { items, more: true } : {});
+  const shown = t.mock.method(ui, "showView"), done = browseBots({ ui, theme, bots, current: "", open: async () => {}, deleting() {} });
   const see = (pattern: RegExp) => until(() => pattern.test(screen.output), String(pattern), 5000);
   await see(/New bot/);
   screen.input!(TAB);
@@ -263,7 +269,10 @@ test("les notifications montrées sont lues, les autres non, et un objectif dit 
   await until(() => asked.filter(item => item.action === "get").length === 2, "retour au menu");
   for (const key of [DOWN, DOWN, ENTER]) screen.input!(key);
   await done;
-  assert.deepEqual(asked.at(-1), { action: "read", bot: "b_1", ids: items.map(item => item.id) });
+  assert.deepEqual(asked.slice(-2), [{ action: "notifications", bot: "b_1", before: "n_49" }, { action: "read", bot: "b_1", ids: [...items, ...older].map(item => item.id) }]);
+  // Le panneau s'ouvre en haut de la liste ; la suite se lit en descendant.
+  await see(/Avis 0/);
+  assert.match(shown.mock.calls[0]!.arguments[1], /Avis 49[^]*Avis ancien[^]*Déjà lu/);
 });
 
 test("un bot illisible, une fois restauré, se gère de nouveau depuis /bots", async t => {
@@ -297,10 +306,18 @@ test("sans compte, le bot créé existe et le terminal dit comment en connecter 
   writeFileSync(join(place.root, ".env.local"), `PI_MODEL=opencode-go/deepseek-v4.1-flash\nNODE_OPTIONS=--import=${join(place.root, "modele.mjs")}\nESSAI_TRACES=${place.traces}\n`);
   const made = await octave("create", "$(touch x)");
   assert.equal(made.code, 0);
-  assert.match(made.text, /is created, but cannot answer yet\.[^]*open it with octave bot open '\$\(touch x\)', then type \/login\./);
+  assert.match(made.text, /is created\.[^]*is running, but cannot answer yet\.[^]*open it with octave bot open '\$\(touch x\)', then type \/login\./);
+  const again = await octave("start", "$(touch x)");
+  assert.equal(again.code, 0);
+  assert.match(again.text, /then type \/login\./);
+  // Aucun moteur n'a démarré : l'ouvrir échouerait aussi.
+  const wrong = await octave("create", "Mauvais", "--model", "inconnu/modele");
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.text, /Mauvais is created\.[^]*Mauvais did not start\./);
+  assert.doesNotMatch(wrong.text, /\/login/);
   await assert.rejects(octave("create", "$(touch x)"), /already named/);
 
-  const info = readService(place.directory)!, stop = new AbortController(), [bot] = (await askBots(info, { action: "list" })).bots;
+  const info = readService(place.directory)!, stop = new AbortController(), bot = (await askBots(info, { action: "list" })).bots.find(item => item.name !== "Mauvais");
   t.after(() => stop.abort());
   const window = async () => {
     let id = "";

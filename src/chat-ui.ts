@@ -541,7 +541,7 @@ export class ChatUI {
         },
         handleMouse: (event: TuiMouseEvent) => {
           // Devant un texte à lire, la molette le fait défiler : elle ne choisit pas de réponse.
-          if (event.type === "wheel" && hidden) { top = Math.max(0, top + ((event.wheelDelta ?? 1) < 0 ? -1 : 1) * 3); this.render(); return { handled: true }; }
+          if (event.type === "wheel" && about) { top = Math.max(0, top + ((event.wheelDelta ?? 1) < 0 ? -1 : 1) * 3); this.render(); return { handled: true }; }
           if (event.type === "wheel") return list.handleMouse(event);
           if (event.y >= head) return list.handleMouse({ ...event, y: event.y - head });
           return { handled: true };
@@ -571,7 +571,7 @@ export class ChatUI {
   /** Saisie d'une ligne, avec sa valeur du moment à corriger. */
   promptText({ title, value }: { title: string; value: string }): Promise<string | undefined> {
     const input = new Input({ prompt: "" });
-    input.setValue(value);
+    input.setValue(clean(value));
     return this.prompt(title, input, inner => [...input.render(inner), ""]);
   }
   private prompt(title: string, input: Input, body: (inner: number, input: Input) => readonly string[], signal?: AbortSignal): Promise<string | undefined> {

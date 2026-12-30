@@ -1,4 +1,4 @@
-import type { BotDetail, BotState, BotSummary } from "../gui/bot-contract.ts";
+import type { BotDetail, BotNotification, BotState, BotSummary } from "../gui/bot-contract.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { formatAgo } from "./chat-theme.ts";
 import type { ChatTheme } from "./chat-theme.ts";
@@ -35,7 +35,7 @@ function decisions({ id: bot, outbox, proposals, goals }: BotDetail, { ask }: Bo
     ...proposals.map((fact): Decision => ({ label: "Always remember", title: "Keep this in every conversation?", about: outside(fact.text, fact.trust === "external"), yes: "Keep", no: "Decline",
       answer: accept => ask({ action: "fact", bot, id: fact.id, do: accept ? "accept" : "decline" }) })),
     ...goals.filter(goal => goal.status === "proposed" || goal.status === "claimed").map((goal): Decision => {
-      const proposed = goal.status === "proposed", proofs = proposed ? [] : goal.log.filter(item => item.kind === "evidence").map(item => `Evidence: ${item.text}${item.source ? ` (${item.source})` : ""}`),
+      const proposed = goal.status === "proposed", proofs = proposed ? [] : goal.log.filter(item => item.kind === "evidence").map(item => `Evidence${item.fromOutside ? ", from outside" : ""}: ${item.text}${item.source ? ` (${item.source})` : ""}`),
         evidence = proofs.length > EVIDENCE ? [...proofs.slice(0, EVIDENCE), `${proofs.length - EVIDENCE} earlier pieces of evidence are not shown here.`] : proofs;
       return { label: proposed ? "New goal" : "Goal finished", title: proposed ? "Start this goal?" : "Is this goal finished?", yes: proposed ? "Start it" : "It is finished", no: proposed ? "Decline" : "Not yet",
         about: outside([goal.title, ...(goal.why ? [`Why: ${goal.why}`] : []), `Done when: ${goal.doneWhen}`, ...(goal.deadline ? [`Deadline: ${goal.deadline}`] : []), ...(goal.limits ? [`Limits: ${goal.limits}`] : []), `Review: ${goal.review}, up to ${count(goal.budget, "paid turn")} in between`, ...evidence].join("\n"), goal.fromOutside),
@@ -85,10 +85,14 @@ async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name
     if (action === "open") { await open(bot!); return true; }
     if (action === "decide") await decide(ui, waiting);
     else if (action === "notifications") {
-      const { items, more } = await bots.ask({ action: "notifications", bot: id });
-      // Seulement celles qui s'affichent : les autres n'ont pas été lues.
+      const items: BotNotification[] = [];
+      // Page après page, tant qu'il reste du nouveau : sans l'app, rien d'autre ne le montrerait.
+      for (let page = await bots.ask({ action: "notifications", bot: id }); ; page = await bots.ask({ action: "notifications", bot: id, before: page.items.at(-1)!.id })) {
+        items.push(...page.items);
+        if (!page.more || items.filter(item => !item.read).length >= bot!.unread) break;
+      }
       if (items.length) await bots.ask({ action: "read", bot: id, ids: items.map(item => item.id) });
-      ui.showView(`Notifications · ${bot!.name}`, items.map(item => `${item.read ? "" : "New · "}${item.title} · ${formatAgo(item.at)}\n${item.text}`).join("\n\n") + (more ? "\n\nOlder ones are in the app." : "") || "Nothing yet.");
+      ui.showView(`Notifications · ${bot!.name}`, items.map(item => `${item.read ? "" : "New · "}${item.title} · ${formatAgo(item.at)}\n${item.text}`).join("\n\n") || "Nothing yet.");
       return true;
     } else if (action === "start" || action === "stop") {
       ui.note(action === "start" ? `Starting ${bot!.name}` : `Saving and stopping ${bot!.name}`);

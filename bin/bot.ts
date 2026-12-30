@@ -49,6 +49,8 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     return bot;
   };
   const report = (bot: BotDetail, done: string): number => {
+    // Une conversation existe : seul l'accès au modèle manque, souvent faute de compte sur un serveur neuf. Il se donne de là.
+    if (bot.state === "error" && bot.sessionId) { say(`${bot.name} is running, but cannot answer yet. ${bot.problem ?? ""}`.trimEnd()); say(`To connect a provider from here, open it with octave bot open ${quoted(bot.name)}, then type /login.`); return 0; }
     if (bot.state === "error") { say(`${bot.name} did not start. ${bot.problem ?? ""}`.trimEnd()); return 1; }
     say(`${done} Talk to it with octave bot open ${quoted(bot.name)}.`);
     return 0;
@@ -58,8 +60,8 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     const { bot } = await askBots(info, { action: "create", settings: { name: name!, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
       ...(folder ? { folder: folder === "~" || folder.startsWith(`~${sep}`) ? `${homedir()}${folder.slice(1)}` : isAbsolute(folder) ? folder : resolve(runtime.cwd, folder) } : {}) } });
     const ready = await settled(bot);
-    // Le bot existe : seul son départ a échoué, souvent faute de compte sur un serveur neuf.
-    if (ready.state === "error") { say(`${ready.name} is created, but cannot answer yet. ${ready.problem ?? ""}`.trimEnd()); say(`To connect a provider, open it with octave bot open ${quoted(ready.name)}, then type /login.`); return 0; }
+    // Même en échec, il existe : le recréer serait refusé.
+    if (ready.state === "error") say(`${ready.name} is created.`);
     return report(ready, `${ready.name} is created${ready.state === "starting" ? " and starting" : " and ready"}.`);
   }
   const { bots } = await askBots(info, { action: "list" });
