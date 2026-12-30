@@ -5,7 +5,7 @@ import type { ProviderAccess } from "./models.ts";
 
 /** Ce qu'il faut pour connecter un fournisseur depuis le terminal : l'accès local l'offre directement, un moteur rattaché par son protocole. */
 export interface ConnectAccess {
-  /** Connexions par abonnement acceptées, dont celles que `providers` ne propose pas (`openai-codex`). */
+  /** Connexions sans clé acceptées, dont celles que `providers` ne propose pas (`openai-codex`). */
   logins: readonly string[];
   providers(): Promise<readonly ProviderAccess[]>;
   login(provider: string, interaction: AuthInteraction & { signal: AbortSignal }): Promise<void>;
@@ -23,10 +23,11 @@ const KEYS: Record<string, { about: string; url: string }> = {
   xai: { about: "Billed by usage, separately from a Grok or X subscription.", url: "https://console.x.ai" },
   mistral: { about: "Billed by usage.", url: "https://console.mistral.ai/api-keys" },
 };
-const CONNECTION = { oauth: "connected", key: "connected with a key", environment: "key from the environment", none: "" } as const;
+const CONNECTION = { oauth: "connected", key: "connected with a key", local: "connected", environment: "key from the environment", none: "" } as const;
+const CONNECT = { oauth: "sign in with your subscription", key: "paste an API key", local: "use the models you installed, no key" } as const;
 
-function describe(provider: ProviderAccess): string {
-  return CONNECTION[provider.connection] || (provider.method === "oauth" ? "sign in with your subscription" : "paste an API key");
+function describe({ method, connection }: ProviderAccess): string {
+  return method === "local" && connection === "environment" ? "address from the environment" : CONNECTION[connection] || CONNECT[method];
 }
 
 /** Le fournisseur demandé, sinon celui choisi dans la liste ; rien si la personne ferme la liste. */
@@ -58,6 +59,13 @@ export async function connectProvider(ui: ChatUI, access: ConnectAccess, request
     ui.note(`Connected to ${name} (${id}). Use /model to choose a model.`);
     return id;
   }
+  if (provider.method === "local") {
+    ui.note(`Looking for ${name}…`);
+    await access.login(id, { signal, prompt: prompt => ui.promptLogin(prompt, signal), notify() {} });
+    signal.throwIfAborted();
+    ui.note(`Connected to ${name} (${id}). Use /model to choose a model.`);
+    return id;
+  }
   const login = new AbortController(), stop = AbortSignal.any([signal, login.signal]);
   ui.beginLogin(() => login.abort(), name);
   try {
@@ -80,7 +88,7 @@ export async function connectProvider(ui: ChatUI, access: ConnectAccess, request
 }
 
 export async function disconnectProvider(ui: ChatUI, access: ConnectAccess, requested: string): Promise<string | undefined> {
-  const provider = await pick(ui, access, "/logout", "Disconnect a provider", requested, ({ connection }) => connection === "oauth" || connection === "key");
+  const provider = await pick(ui, access, "/logout", "Disconnect a provider", requested, ({ connection }) => connection !== "none" && connection !== "environment");
   if (!provider) return;
   await access.forget(provider.id);
   ui.note(`Disconnected (${provider.id}).`);

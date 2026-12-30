@@ -36,7 +36,7 @@ function sandbox(t) {
   const envFile = join(root, "cles.env");
   // Fenêtre cachée : les essais ne s'affichent pas et ne prennent pas le focus sur l'écran de qui travaille.
   const env = { ...process.env, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "",
-    OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", ANTHROPIC_API_KEY: "", OPENROUTER_API_KEY: "", GEMINI_API_KEY: "", XAI_API_KEY: "",
+    OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", ANTHROPIC_API_KEY: "", OPENROUTER_API_KEY: "", GEMINI_API_KEY: "", XAI_API_KEY: "", OLLAMA_HOST: "",
     MISTRAL_API_KEY: "", OCTAVE_ENV_FILE: envFile, OCTAVE_DESKTOP_HIDDEN: "1" };
   // Sans OCTAVE_NODE ni OCTAVE_HOME, la fenêtre prend node du PATH et le dépôt qui contient desktop/.
   for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_DESKTOP_ENTRY", "ELECTRON_RUN_AS_NODE"]) delete env[name];

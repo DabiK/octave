@@ -42,7 +42,8 @@ export function Connect({ settings, auth, client, onLater, onContinue }: {
           <p class="sub" role="status">{reach(settings, connected)}</p>
         </section>
       }>
-      {([["oauth", "Sign in with a subscription you have"], ["key", "Or use an API key"]] as const).map(([method, title]) => (
+      {([["oauth", "Sign in with a subscription you have"], ["key", "Or use an API key"], ["local", "Or run models on your computer"]] as const)
+        .filter(([method]) => settings.providers.some(provider => provider.method === method)).map(([method, title]) => (
         <section key={method} aria-label={title}>
           <h2 class="wizard-label">{title}</h2>
           <div class="provider-grid">

@@ -427,6 +427,7 @@ Assigning a value to a variable keeps it in Python. The agent chooses what to pr
 
 - **With ChatGPT**, `npm run chatgpt` uses the sign-in saved by Octave and ignores API keys. Choose a model with `/model` and adjust reasoning effort with `/effort`.
 - **With GitHub Copilot**, run `npm run chat`, then `/login github-copilot` and `/model`. Usage counts toward your Copilot quotas. [What to know first](docs/interface-web.md#premier-lancement-et-fournisseurs)
+- **With local models**, start [Ollama](https://ollama.com), run `npm run chat`, then `/login ollama` and `/model`. No key, no billing. The model must support tool calls. [Context window and limits](docs/guide.md#modèles-locaux-avec-ollama)
 - **With an API key**, copy [`.env.example`](.env.example) to `.env.local`, add your key (OpenAI, Claude, OpenCode Go, OpenRouter, Gemini, Grok or Mistral), and select a model with `PI_MODEL`. Run `npm run chat`. The default model is `opencode-go/deepseek-v4.1-flash`.
 
 [Configure providers and credential precedence](docs/guide.md#modèles-et-accès)

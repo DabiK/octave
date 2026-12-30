@@ -55,6 +55,13 @@ Fonctionnalité: TUI attachée au moteur détaché (lot T1)
     Quand l'utilisateur tape /login et choisit un fournisseur
     Alors la TUI montre l'adresse et le code à ouvrir sur un autre appareil
 
+  Scénario: Ollama se connecte depuis la TUI attachée, sans clé ni page à ouvrir
+    Étant donné une TUI attachée à un moteur sans accès au modèle
+    Quand l'utilisateur tape /login ollama pendant qu'Ollama est éteint
+    Alors la TUI donne la raison et n'enregistre aucune connexion
+    Quand il démarre Ollama et tape de nouveau /login ollama
+    Alors la TUI confirme la connexion et propose les modèles installés
+
   Scénario: un moteur sans compte connecté le dit dès l'attache et rend le message refusé
     Étant donné un moteur lancé sur un serveur où aucun compte n'est connecté
     Quand l'utilisateur s'y rattache

@@ -459,7 +459,7 @@ export class ChatLayout implements Component {
     const { theme } = this.options, a = this.current, blocked = a.status.startsWith("Access");
     const center = (text: string) => ({ text: " ".repeat(Math.max(0, Math.floor((width - visibleWidth(text)) / 2))) + text });
     const notes = a.entries.flatMap(entry => this.entryRows(entry, width)).slice(-Math.max(1, Math.floor(height / 2)));
-    const phrase = blocked ? [center(theme.bold("Connect a provider to start")), center(theme.muted("Type /login. A subscription or an API key both work."))]
+    const phrase = blocked ? [center(theme.bold("Connect a provider to start")), center(theme.muted("Type /login. Use a subscription, an API key or Ollama."))]
       : [center(theme.bold("What would you like to do?")), center(theme.muted(this.options.welcome))];
     const art = !theme.ascii && width >= ART_WIDTH + 4 && height >= ART.length + phrase.length + notes.length + 4
       ? [...ART.map(line => ({ text: " ".repeat(Math.floor((width - ART_WIDTH) / 2)) + theme.muted(line) })), { text: "" }] : [];

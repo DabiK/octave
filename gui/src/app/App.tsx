@@ -324,7 +324,15 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
     : connection.phase === "offline" ? "Engine temporarily unavailable"
     : connection.phase === "replaying" ? "Replaying log…" : connection.phase === "connecting" ? "Connecting to engine…" : undefined;
   const introduction = route.page === "introduction";
-  const fallback = state.settings && !state.settings.available && !unconnected ? fallbackModel(state.settings) : undefined;
+  const inaccessible = !!state.settings && !state.settings.available && !unconnected;
+  const fallback = state.settings && inaccessible ? fallbackModel(state.settings) : undefined;
+  // Ce qui manque se règle souvent hors de la page, comme démarrer Ollama : y revenir relit l'accès.
+  useEffect(() => {
+    if (!inaccessible || !live) return;
+    const refresh = () => { void client.request({ type: "settings" }); };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [client, inaccessible, live]);
   // Quitter les variables pendant le deuxième repère vaut « Next » : il ne parle que d'elles.
   useEffect(() => { if (tip === 2 && page === "session" && view !== "variables") setTip(3); }, [tip, page, view]);
   const endTips = () => setTip(undefined);

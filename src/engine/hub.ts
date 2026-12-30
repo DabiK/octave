@@ -655,6 +655,8 @@ export class EngineHub {
     }
     if (this.unavailableReason) {
       this.send(peer, { type: "ack", id, ok: false, reason: this.unavailableReason });
+      // L'accès a pu revenir hors d'ici, par exemple si Ollama vient de démarrer : le prochain envoi passera.
+      void this.publishSettings().catch(() => {});
       return;
     }
     if (saved) this.log.markAttachments({ prompt: saved.prompt, display: saved.display });

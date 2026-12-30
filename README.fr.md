@@ -429,6 +429,7 @@ L’agent choisit les extraits à afficher. Les valeurs des variables restent da
 
 - **Avec ChatGPT**, `npm run chatgpt` utilise la connexion enregistrée par Octave et ignore les clés API. Choisissez le modèle avec `/model` et l’effort de raisonnement avec `/effort`.
 - **Avec GitHub Copilot**, lancez `npm run chat`, puis `/login github-copilot` et `/model`. L’usage compte dans vos quotas Copilot. [À savoir avant](docs/interface-web.md#premier-lancement-et-fournisseurs)
+- **Avec des modèles locaux**, démarrez [Ollama](https://ollama.com), lancez `npm run chat`, puis `/login ollama` et `/model`. Ni clé ni facturation. Le modèle doit savoir appeler des outils. [Fenêtre de contexte et limites](docs/guide.md#modèles-locaux-avec-ollama)
 - **Avec une clé API**, copiez [`.env.example`](.env.example) dans `.env.local`, renseignez la clé (OpenAI, Claude, OpenCode Go, OpenRouter, Gemini, Grok ou Mistral) et sélectionnez le modèle avec `PI_MODEL`. Lancez `npm run chat`. Le modèle par défaut est `opencode-go/deepseek-v4.1-flash`.
 
 [Configurer les fournisseurs et les priorités d’accès](docs/guide.md#modèles-et-accès)

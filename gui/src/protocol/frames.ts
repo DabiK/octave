@@ -39,7 +39,7 @@ export type WidgetFrame =
   | { op: "pin"; id: string; pinned: boolean }
   | { op: "close"; id: string };
 
-export interface ProviderAccess { id: string; name: string; method: "oauth" | "key"; connection: "oauth" | "key" | "environment" | "none" }
+export interface ProviderAccess { id: string; name: string; method: "oauth" | "key" | "local"; connection: "oauth" | "key" | "local" | "environment" | "none" }
 export interface ModelChoice { id: string; name: string; provider: string; connected: boolean; contextWindow: number;
   /** Modèle proposé quand on vient de connecter son fournisseur. */
   suggested?: boolean }
@@ -231,7 +231,7 @@ function sandboxSettings(value: unknown): SandboxSettings | undefined {
 function settings(value: unknown): Settings | undefined {
   if (!isFields(value) || !text(value.model) || typeof value.effort !== "string" || typeof value.available !== "boolean") return;
   const providers = Array.isArray(value.providers) ? value.providers.filter((item): item is ProviderAccess => isFields(item) && text(item.id) && text(item.name)
-    && (item.method === "oauth" || item.method === "key") && ["oauth", "key", "environment", "none"].includes(item.connection as string)) : [];
+    && ["oauth", "key", "local"].includes(item.method as string) && ["oauth", "key", "local", "environment", "none"].includes(item.connection as string)) : [];
   const models = Array.isArray(value.models) ? value.models.filter((item): item is ModelChoice => isFields(item) && text(item.id) && typeof item.name === "string"
     && text(item.provider) && typeof item.connected === "boolean").map(item => ({ ...item, contextWindow: typeof item.contextWindow === "number" ? item.contextWindow : 0 })) : [];
   const sandbox = sandboxSettings(value.sandbox), decisions = value.decisions;

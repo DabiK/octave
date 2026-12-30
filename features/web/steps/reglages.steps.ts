@@ -5,7 +5,8 @@ import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { ComposerSettings } from "../pages/composer-settings.ts";
 import { SettingsPage } from "../pages/settings.ts";
-import { bindControl, controlOf } from "../support/fake-control.ts";
+import { SetupSettings } from "../pages/settings-setup.ts";
+import { OLLAMA_OFF, bindControl, controlOf } from "../support/fake-control.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 const settings = (world: OctaveWorld) => new SettingsPage(world.app.page);
@@ -17,6 +18,34 @@ Given("un moteur réglé sur le modèle {texte}, avec ChatGPT et OpenCode Go con
 
 Given("un moteur réglé sur le modèle {texte}, avec ChatGPT connecté et OpenCode Go encore à connecter", function (this: OctaveWorld, model: string) {
   bindControl(this, model, { openai: "oauth" });
+});
+
+Given("un moteur réglé sur le modèle {texte}, avec Ollama donné par l'environnement", function (this: OctaveWorld, model: string) {
+  bindControl(this, model, { ollama: "environment" });
+});
+
+Given("un moteur réglé sur le modèle {texte}, avec Ollama connecté mais éteint", function (this: OctaveWorld, model: string) {
+  bindControl(this, model, { ollama: "local" }).ollamaOff = true;
+});
+
+Given("Ollama éteint", function (this: OctaveWorld) { controlOf(this).ollamaOff = true; });
+When("Ollama démarre", function (this: OctaveWorld) { controlOf(this).ollamaOff = false; });
+
+Then("les réglages ne proposent ni de connecter ni de déconnecter Ollama", async function (this: OctaveWorld) {
+  await expect(settings(this).provider("Ollama")).toBeVisible();
+  await expect(settings(this).provider("Ollama").getByRole("button")).toHaveCount(0);
+});
+
+Then("la session dit qu'Ollama ne répond pas", async function (this: OctaveWorld) {
+  await expect(new SetupSettings(this.app.page).sessionAlert).toContainText(OLLAMA_OFF);
+});
+
+When("je reviens à la fenêtre d'Octave", async function (this: OctaveWorld) {
+  await this.app.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+});
+
+Then("la session ne signale plus d'accès manquant", async function (this: OctaveWorld) {
+  await expect(new SetupSettings(this.app.page).sessionAlert).toBeHidden();
 });
 
 Then("la zone de saisie montre le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
@@ -39,7 +68,7 @@ When("j'ouvre les réglages des fournisseurs", async function (this: OctaveWorld
   await expect(settings(this).title).toBeVisible();
 });
 
-When(/^je clique sur « ([^»]*) » pour (ChatGPT|OpenCode Go|GitHub Copilot) dans les réglages$/, async function (this: OctaveWorld, button: string, provider: string) {
+When(/^je clique sur « ([^»]*) » pour (ChatGPT|OpenCode Go|GitHub Copilot|Ollama) dans les réglages$/, async function (this: OctaveWorld, button: string, provider: string) {
   await settings(this).providerButton(provider, button).click();
 });
 
@@ -55,11 +84,11 @@ When("je double-clique sur « Sign in » pour GitHub Copilot dans les réglages"
   await this.app.page.mouse.up({ clickCount: 2 });
 });
 
-Then(/^les réglages refusent pour (ChatGPT|OpenCode Go|GitHub Copilot) : « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, reason: string) {
+Then(/^les réglages refusent pour (ChatGPT|OpenCode Go|GitHub Copilot|Ollama) : « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, reason: string) {
   await expect(settings(this).providerAlert(provider)).toHaveText(reason);
 });
 
-Then(/^les réglages montrent (ChatGPT|OpenCode Go|GitHub Copilot) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
+Then(/^les réglages montrent (ChatGPT|OpenCode Go|GitHub Copilot|Ollama) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
   await expect(settings(this).providerState(provider)).toHaveText(state);
 });
 
@@ -71,7 +100,7 @@ When("j'ajoute la clé de OpenCode Go dans les réglages", async function (this:
   await settings(this).addKey("OpenCode Go", "cle-go-d-essai-0123");
 });
 
-Then(/^le bouton « ([^»]*) » de (OpenCode Go|GitHub Copilot) a le focus dans les réglages$/, async function (this: OctaveWorld, name: string, provider: string) {
+Then(/^le bouton « ([^»]*) » de (OpenCode Go|GitHub Copilot|Ollama) a le focus dans les réglages$/, async function (this: OctaveWorld, name: string, provider: string) {
   await expect(settings(this).providerButton(provider, name)).toBeFocused();
 });
 

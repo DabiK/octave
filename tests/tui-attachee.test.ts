@@ -412,11 +412,11 @@ test("fermer la TUI ne ferme pas la session", timeout, async t => {
 function controlled(hub: EngineHub, options: { login?: EngineControl["login"] } = {}) {
   const calls: string[] = [];
   const settings: EngineSettings = { model: "openai/gpt-4.1-mini", effort: "medium", effectiveEffort: "medium", efforts: ["low", "medium", "high"], advisor: "off", available: true,
-    providers: [{ id: "openai", name: "ChatGPT", method: "oauth", connection: "none" }, { id: "anthropic", name: "Claude", method: "key", connection: "none" }],
-    models: [["openai/gpt-4.1-mini", "GPT 4.1 mini"], ["openai/gpt-6.2-astra", "GPT 6.2 Astra"], ["anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6"]]
+    providers: [{ id: "openai", name: "ChatGPT", method: "oauth", connection: "none" }, { id: "anthropic", name: "Claude", method: "key", connection: "none" }, { id: "ollama", name: "Ollama", method: "local", connection: "none" }],
+    models: [["openai/gpt-4.1-mini", "GPT 4.1 mini"], ["openai/gpt-6.2-astra", "GPT 6.2 Astra"], ["anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6"], ["ollama/qwen-essai:27b", "qwen-essai:27b"]]
       .map(([id, name]) => ({ id: id!, name: name!, provider: id!.split("/")[0]!, connected: id!.startsWith("openai"), contextWindow: 200_000 })),
     defaults: {}, storage: "~/.octave" };
-  const link = (id: string, connection: "oauth" | "key" | "none") => {
+  const link = (id: string, connection: "oauth" | "key" | "local" | "none") => {
     settings.providers.find(provider => provider.id === id)!.connection = connection;
     for (const model of settings.models) if (model.provider === id) model.connected = connection !== "none";
   };
@@ -430,7 +430,7 @@ function controlled(hub: EngineHub, options: { login?: EngineControl["login"] } 
       if (advisor) settings.advisor = advisor;
     },
     setDefault: async () => {},
-    async login(provider, interaction) { calls.push(`login ${provider}`); await options.login?.(provider, interaction); link(provider, "oauth"); },
+    async login(provider, interaction) { calls.push(`login ${provider}`); await options.login?.(provider, interaction); link(provider, provider === "ollama" ? "local" : "oauth"); },
     async logout(provider) { calls.push(`logout ${provider}`); link(provider, "none"); },
     async setKey(provider, key) {
       if (key !== "cle-valide") throw new AgentRunError("The provider rejected the key. It was not saved.");
@@ -490,6 +490,28 @@ test("un compte se connecte depuis la TUI attachée, sans navigateur sur le serv
   await until(() => screen.output.includes("Disconnected (openai)."), "déconnexion confirmée");
   assert.doesNotMatch(readFileSync(log.path, "utf8"), /RETOUR-PRIVE|connexion\?state/);
   assert.equal(socket.commands.filter(({ type }) => type === "send").length, 0);
+});
+
+test("Ollama se connecte depuis la TUI attachée, sans clé ni page à ouvrir", timeout, async t => {
+  const { hub, tui } = await engine(t, () => assert.fail("aucun appel modèle"));
+  let off = true;
+  const { calls, settings } = controlled(hub, { async login() { if (off) throw new AgentRunError("Ollama does not answer at http://127.0.0.1:11434. Start it, then try again."); } });
+  settings.available = false;
+  const client = tui();
+  await client.ready();
+  const { screen } = client, ollama = () => settings.providers.find(({ id }) => id === "ollama")!.connection;
+  screen.type("/login ollama");
+  await until(() => screen.output.includes("Ollama does not answer at http://127.0.0.1:11434"), "raison affichée");
+  assert.equal(ollama(), "none");
+  assert.doesNotMatch(screen.output, /Connected to Ollama|Paste your|subscription limits/);
+  off = false;
+  screen.type("/login ollama");
+  await until(() => screen.output.includes("Connected to Ollama (ollama)"), "connexion confirmée");
+  await until(() => screen.output.includes("Choose a model") && screen.output.includes("qwen-essai:27b"), "modèles installés proposés");
+  screen.input!("\x1b");
+  screen.type("/logout ollama");
+  await until(() => screen.output.includes("Disconnected (ollama)."), "déconnexion confirmée");
+  assert.deepEqual([ollama(), calls], ["none", ["login ollama", "login ollama", "logout ollama"]]);
 });
 
 test("un moteur sans compte connecté le dit dès l'attache et rend le message refusé", timeout, async t => {

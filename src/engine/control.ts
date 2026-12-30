@@ -76,11 +76,15 @@ export function createEngineControl(options: {
   signal: AbortSignal;
   /** Vérification déjà faite au démarrage : elle évite un second appel réseau à la première lecture. */
   check?: ModelAccessCheck;
+  /** Refus du modèle demandé au lancement. Il tient jusqu'à un choix de la personne : le modèle de repli ne sert jamais sans elle. */
+  invalidModel?: string;
 }): EngineControl {
   const { access, signal } = options;
   const setup = options.setup ?? createGondolinSetup();
   const sandbox = options.sandbox ?? { session: "local" };
-  let check = options.check;
+  // Un accès manquant se relit à chaque fois : Ollama peut démarrer sans qu'aucun réglage ne change ici, et les autres cas ne coûtent aucune requête.
+  const settled = (verified?: ModelAccessCheck) => verified?.state === "missing" ? undefined : verified;
+  let check: ModelAccessCheck | undefined = options.invalidModel ? { state: "missing", note: options.invalidModel } : settled(options.check);
   // Chaque changement d'accès ou de sandbox périme les lectures en cours : une réponse lente ne doit pas réécrire l'état d'après.
   let generation = 0;
   const stale = () => { generation++; check = undefined; };
@@ -111,7 +115,7 @@ export function createEngineControl(options: {
       let verified = check;
       if (!verified) {
         verified = await access.verifyAccess(model, signal);
-        if (started === generation) check = verified;
+        if (started === generation) check = settled(verified);
       }
       const [providers, checks] = await Promise.all([access.providers(signal), setup.status()]);
       const workers = access.availableWorkers ? await access.availableWorkers(undefined, signal) : access.list({ configuredOnly: true });

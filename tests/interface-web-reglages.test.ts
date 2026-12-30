@@ -403,6 +403,18 @@ test("le modèle préféré vaut pour les sessions suivantes", { timeout: 60000 
   mkdirSync(directory, { recursive: true }); chmodSync(directory, 0o700);
 });
 
+test("un modèle demandé et inconnu reste refusé, même si le modèle de repli répond", timeout, async t => {
+  const { root } = journal(t), access = { ...createModelAccess({ OPENCODE_GO_API_KEY: "test-only" }), async verifyAccess() { return { state: "verified" as const }; } };
+  const model = access.resolve("opencode-go/deepseek-v4.1-flash"), session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model), async waitForResumeSave() {}, configure() {} };
+  const read = (extra: object) => createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), signal: new AbortController().signal, ...extra });
+  const invalid = read({ invalidModel: "Unknown model: ollama/disparu." });
+  for (let i = 0; i < 2; i++) assert.deepEqual([(await invalid.settings()).available, (await invalid.settings()).reason], [false, "Unknown model: ollama/disparu."]);
+  await invalid.configure({ model: "opencode-go/deepseek-v4.1-flash" });
+  assert.equal((await invalid.settings()).available, true, "un choix de la personne lève le refus");
+  // Un accès qui manquait au lancement se relit.
+  assert.equal((await read({ check: { state: "missing", note: "Ollama does not answer." } }).settings()).available, true);
+});
+
 test("l'interface propose la connexion quand aucun fournisseur n'est connecté", () => {
   const state = initialState();
   const frame = (settings: unknown) => parseFrame(JSON.stringify({ type: "settings", settings }))!;
@@ -489,7 +501,7 @@ test("ChatGPT se connecte par une seule entrée", timeout, async t => {
   const settings = await control.settings();
   assert.deepEqual(settings.providers.map(provider => [provider.id, provider.name, provider.method]), [["openai", "ChatGPT", "oauth"], ["anthropic", "Claude", "key"], ["opencode-go", "OpenCode Go", "key"],
     ["openrouter", "OpenRouter", "key"], ["google", "Gemini", "key"], ["xai", "Grok", "key"], ["mistral", "Mistral", "key"],
-    ["github-copilot", "GitHub Copilot", "oauth"]]);
+    ["github-copilot", "GitHub Copilot", "oauth"], ["ollama", "Ollama", "local"]]);
   assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["anthropic", "github-copilot", "google", "mistral", "openai", "opencode-go", "openrouter", "xai"]);
   // Une session reprise sur un modèle openai-codex reste résolue par le moteur.
   assert.equal(real.resolve("openai-codex/gpt-5.6-sol", { requireAuth: false }).provider, "openai-codex");

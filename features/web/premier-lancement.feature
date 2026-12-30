@@ -107,13 +107,14 @@ Fonctionnalité: Premier lancement d'Octave
     Et le premier lancement dit avoir choisi « Anthropic: Claude Essai » chez OpenRouter
     Et le modèle « openrouter/anthropic/claude-essai » est réglé pour cette session et les suivantes
 
-  Scénario: chaque fournisseur montre son logo, les abonnements avant les clés
+  Scénario: chaque fournisseur montre son logo, les abonnements, puis les clés, puis les modèles locaux
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Quand j'ouvre l'interface pour un premier lancement
     Et je commence la configuration
     Alors le premier lancement range les fournisseurs, chacun avec son logo :
       | Sign in with a subscription you have | ChatGPT, GitHub Copilot                                |
       | Or use an API key                    | Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral |
+      | Or run models on your computer       | Ollama                                                 |
     Quand j'ouvre le champ de clé de Claude depuis le premier lancement
     Alors le premier lancement propose de créer une clé Claude sur « https://platform.claude.com/settings/keys »
     # Toute la tuile s'ouvre, pas seulement son bouton.
@@ -130,6 +131,22 @@ Fonctionnalité: Premier lancement d'Octave
     Alors le premier lancement attend encore GitHub Copilot, sans proposer de se reconnecter
     Quand les réglages arrivent
     Alors le premier lancement montre GitHub Copilot « Connected »
+
+  Scénario: connecter Ollama suffit pour commencer, une fois Ollama démarré
+    Étant donné un moteur réglé sur le modèle « opencode-go/deepseek-v4.1-flash », sans aucun fournisseur connecté
+    Et Ollama éteint
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je commence la configuration
+    Et je clique sur « Connect » pour Ollama depuis le premier lancement
+    Alors le premier lancement dit qu'Ollama ne répond pas
+    Et le premier lancement ne permet pas encore de continuer
+    Quand Ollama démarre
+    Et je clique sur « Try again » pour Ollama depuis le premier lancement
+    Alors le premier lancement montre Ollama « Connected »
+    Quand je continue vers le choix du modèle par défaut
+    Alors le premier lancement montre comme choix le modèle « ollama/qwen-essai:27b » et l'effort « Max »
+    Et le premier lancement dit avoir choisi « qwen-essai:27b » chez Ollama
+    Et le modèle « ollama/qwen-essai:27b » est réglé pour cette session et les suivantes
 
   Scénario: dans une fenêtre étroite, le champ garde la largeur d'une clé
     Étant donné un moteur dont aucun fournisseur n'est connecté

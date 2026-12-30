@@ -23,9 +23,9 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
   const section = chosenSection ?? "setup";
   const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
   useEffect(() => theme?.subscribe(setChosen), [theme]);
-  // Another engine or the CLI can change this installation's opt-in.
+  // Another engine or the CLI can change this installation's opt-in, and a local model can be installed meanwhile.
   useEffect(() => {
-    if (!live || (section !== "setup" && section !== "discovery" && section !== "workers")) return;
+    if (!live || (section !== "setup" && section !== "discovery" && section !== "workers" && section !== "model")) return;
     const refresh = () => { void client.request({ type: "settings" }); };
     refresh();
     window.addEventListener("focus", refresh);
@@ -35,8 +35,8 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
   const settings = state.settings, compaction = settings?.compaction;
   const originalAdvisor = settings?.originalAdvisor && (settings.models.find(model => model.id === settings.originalAdvisor)?.name || settings.originalAdvisor);
   const usage = useProviderUsage(state, client, live && section === "providers");
-  // Les abonnements d'abord, comme au premier lancement : ils ne demandent aucune clé.
-  const providers = (["oauth", "key"] as const).flatMap(method => settings?.providers.filter(provider => provider.method === method) ?? []);
+  // Le même ordre qu'au premier lancement : les abonnements, les clés, puis les modèles locaux.
+  const providers = (["oauth", "key", "local"] as const).flatMap(method => settings?.providers.filter(provider => provider.method === method) ?? []);
   const connectedProviders = providers.filter(provider => provider.connection !== "none"), otherProviders = providers.filter(provider => provider.connection === "none");
   return (
     <div class="settings">
