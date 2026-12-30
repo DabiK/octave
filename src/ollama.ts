@@ -160,6 +160,7 @@ export function createOllama(environment: OllamaEnvironment): Ollama {
     },
     empty: () => known?.models.length ? undefined : "Ollama has no installed model that can call tools, which Octave needs. Install one from https://ollama.com/search?c=tools, then try again.",
     refusal(id) {
+      if (invalid) return invalid;
       if (!known || find(id)) return;
       return known.unfit.has(id) || known.unfit.has(`${id}:latest`) ? `${id} cannot call tools, which Octave needs. Choose another Ollama model.`
         : `${id} is not installed in Ollama. Run: ollama pull ${id}`;
@@ -223,7 +224,7 @@ async function* parts(response: IncomingMessage): AsyncGenerator<Part> {
 
 /** Échec dit par Ollama. Le dépassement prend les mots que Pi reconnaît : ceux d'Ollama changent selon sa version et le moteur du modèle. */
 function failure(reason: string, status?: number): Error {
-  const overflow = /(exceeds|longer than) .*context (length|size)/i.test(reason) ? "prompt too long; exceeded context length: " : "";
+  const overflow = /(exceeds|longer than) .*context (length|size)|context size has been exceeded/i.test(reason) ? "prompt too long; exceeded context length: " : "";
   return new Error(`Ollama error${status ? ` (${status})` : ""}: ${overflow}${reason.slice(0, 1000)}`);
 }
 
@@ -301,7 +302,7 @@ function streamOllama(model: Model<Api>, context: TranscriptContext, options: Si
     output.stopReason = reason;
     // Une panne du réseau porte un code, et parfois un message vide ou « aborted », que Pi ne sait pas classer.
     const { code, message } = error as NodeJS.ErrnoException;
-    output.errorMessage = typeof code === "string" ? `Ollama connection lost (${code})` : message;
+    output.errorMessage = typeof code === "string" && reason === "error" ? `Ollama connection lost (${code})` : message;
     events.push({ type: "error", reason, error: output });
   }).finally(() => events.end());
   return events;

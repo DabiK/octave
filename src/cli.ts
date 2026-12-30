@@ -175,7 +175,12 @@ async function main(): Promise<void> {
       invalidModel = error.message;
       selector = DEFAULT_MODEL;
     }
-  } else access.resolve(selector, { requireAuth: !chat });
+  } else {
+    const model = access.resolve(selector, { requireAuth: !chat });
+    // Une demande ponctuelle n'a pas d'autre occasion d'attendre Ollama, donc de connaître la fenêtre et les niveaux d'effort du modèle.
+    const { note } = !chat && model.provider === "ollama" ? await access.verifyAccess(model, AbortSignal.timeout(10_000)) : {};
+    if (note) throw new AgentRunError(note);
+  }
   const controller = new AbortController();
   let signalExitCode = 0;
   let outcome: "finished" | "error" | "cancelled" = "finished";

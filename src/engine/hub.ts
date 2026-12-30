@@ -58,6 +58,8 @@ export class EngineHub {
   private readonly log: SessionLog;
   private readonly options: HubOptions;
   private unavailableReason?: string;
+  /** Commandes reçues pendant une relecture de l'accès, dans leur ordre : un changement de modèle ou un arrêt ne double pas le message qui l'attend. */
+  private held?: [EnginePeer, string][];
   private readonly relay: EngineLiveRelay;
   private pending?: Promise<void>;
   /** Dernières corrections et réponses acceptées. */
@@ -564,11 +566,16 @@ export class EngineHub {
 
   handle(peer: EnginePeer, text: string, rechecked = false): void {
     if (!this.peers.has(peer)) return;
+    if (this.held && !rechecked) { this.held.push([peer, text]); return; }
     const command = parseCommand(text);
     if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
     // Ollama a pu démarrer depuis : l'accès se relit avant de refuser, puis la commande reprend, une seule fois.
-    if (!rechecked && this.unavailableReason && ["send", "send_files", "btw_open", "btw_send", "btw_forward"].includes(command.type) && this.control?.mayRecover?.()) {
-      void this.publishSettings().catch(() => {}).then(() => this.handle(peer, text, true));
+    if (!rechecked && this.unavailableReason && !this.pending && ["send", "send_files", "btw_open", "btw_send", "btw_forward"].includes(command.type) && this.control?.mayRecover?.()) {
+      const held: [EnginePeer, string][] = this.held = [[peer, text]];
+      void this.publishSettings().catch(() => {}).then(() => {
+        this.held = undefined;
+        for (const [sender, command] of held) this.handle(sender, command, true);
+      });
       return;
     }
     if (command.type === "background") {

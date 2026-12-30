@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -254,7 +255,7 @@ test("un dépassement, une panne, une coupure et un arrêt restent des erreurs d
   assert.equal(overflow.message.stopReason, "error");
   assert.ok(isContextOverflow(overflow.message, 65_536), "Octave compacte puis réessaie");
   // Les mots changent selon la version d'Ollama et le moteur du modèle.
-  for (const error of ["input length (90000 tokens) exceeds the model's maximum context length (65536 tokens)", "the input length exceeds the context length",
+  for (const error of ["input length (90000 tokens) exceeds the model's maximum context length (65536 tokens)", "the input length exceeds the context length", "Context size has been exceeded.",
     "the prompt is longer than the context length currently available to the model; shorten the prompt, adjust the context length in settings, or use a model with a longer context length"]) {
     refuse(400, error);
     assert.ok(isContextOverflow((await run(access, selector, say("long"))).message, 65_536), error);
@@ -317,6 +318,7 @@ test("OCTAVE_OLLAMA_CONTEXT règle la fenêtre demandée, sans dépasser celle d
     const refused = await connected(t, server, { ...KEYS, OCTAVE_OLLAMA_CONTEXT: value });
     assert.equal(refused.resolve("openai/gpt-6.2-sol").provider, "openai");
     assert.match((await refused.verifyAccess(refused.resolve("ollama/simple-essai:8b", { requireAuth: false }), signal())).note!, /OCTAVE_OLLAMA_CONTEXT expects an integer from 8192/);
+    assert.throws(() => refused.resolve("ollama/simple-essai:8b"), /OCTAVE_OLLAMA_CONTEXT expects an integer from 8192/, "pas de valeur par défaut à la place");
   }
 });
 
@@ -405,7 +407,8 @@ test("un message refusé parce qu'Ollama est éteint passe une fois Ollama déma
   const access = createModelAccess({ OLLAMA_HOST: server.url }, await createModelAuth(directory));
   await access.initialize();
   const model = access.resolve("ollama/qwen-essai:27b"), asked: string[] = [];
-  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model), interrupt() {}, async runTurn(text: string) { asked.push(text); return "ok"; },
+  const configured: string[] = [];
+  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model), async waitForResumeSave() {}, configure(change: { model?: string }) { configured.push(change.model!); }, interrupt() {}, async runTurn(text: string) { asked.push(text); return "ok"; },
     openBtw: () => ({ async ask() { return ""; }, async close() {} }) };
   const log = new SessionLog({ root, mode: "chat", model: "ollama/qwen-essai:27b", environment: {} });
   const hub = new EngineHub(session, log, { unavailableReason: "Ollama does not answer." });
@@ -426,6 +429,14 @@ test("un message refusé parce qu'Ollama est éteint passe une fois Ollama déma
   };
   await until(() => frames.some(frame => frame.type === "settings"));
   assert.match(String(await send("eteint", { type: "send", text: "bonjour" })), /^false,Ollama does not answer at .*Start it/);
+  // Pendant cette relecture, rien ne double le message : un changement de modèle ne l'emmène pas chez un autre fournisseur, un fil fermé le reste.
+  for (const command of [{ type: "send", id: "tenu", text: "pour le modèle local" }, { type: "configure", id: "ailleurs", model: "openai/gpt-6.2-sol" },
+    { type: "btw_open", id: "ouvre", chat: "aparte-0" }, { type: "btw_close", id: "ferme", chat: "aparte-0" }]) hub.handle(peer, JSON.stringify(command));
+  const acks = () => frames.filter(frame => frame.type === "ack" && frame.id !== "eteint").map(frame => frame.id);
+  await until(() => acks().length === 4);
+  assert.equal(acks()[0], "tenu");
+  assert.ok(acks().indexOf("ouvre") < acks().indexOf("ferme"));
+  assert.deepEqual([asked, configured], [[], ["openai/gpt-6.2-sol"]]);
   // Il démarre sans ce modèle : la raison suit, au lieu de répéter la première.
   delete server.installed["qwen-essai:27b"];
   await server.start();
@@ -467,6 +478,33 @@ test("un vrai moteur lancé avant Ollama le retrouve dès qu'il démarre", { tim
   assert.equal(settings().available, true);
   assert.equal(ack("apres").ok, true);
   assert.deepEqual([server.requests("/api/chat")[0]!.body.options.num_ctx, server.requests("/api/chat")[0]!.body.think], [65_536, "xhigh"]);
+});
+
+test("une demande ponctuelle attend Ollama, et dit s'il est éteint", { timeout: 60_000 }, async t => {
+  const server = await ollama(t), root = mkdtempSync(join(tmpdir(), "octave-ollama-demande-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ask = async () => {
+    const child: ChildProcess = spawn(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "bonjour"], { cwd: root, stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH, HOME: root, HARNESS_AUTH_DIR: join(root, "reglages"), HARNESS_SESSION_LOG_DIR: join(root, "journal"), OLLAMA_HOST: server.url, PI_MODEL: "ollama/bascule-essai" } });
+    let out = "";
+    for (const stream of [child.stdout!, child.stderr!]) stream.on("data", chunk => { out += chunk; });
+    const [code] = await once(child, "close");
+    return { code, out };
+  };
+  // Plus lent que l'attente accordée quand un autre fournisseur est utilisé.
+  const answer = http.Server.prototype.emit;
+  t.mock.method(http.Server.prototype, "emit", function (this: http.Server, name: string, ...rest: any[]) {
+    if (name !== "request" || rest[0].url !== "/api/tags") return Reflect.apply(answer, this, [name, ...rest]);
+    setTimeout(() => Reflect.apply(answer, this, [name, ...rest]), 1300);
+    return true;
+  });
+  const slow = await ask();
+  assert.equal(slow.code, 0, slow.out);
+  assert.equal(server.requests("/api/chat")[0]!.body.options.num_ctx, 40_960, "la vraie fenêtre du modèle");
+  await server.stop();
+  const off = await ask();
+  assert.notEqual(off.code, 0);
+  assert.match(off.out, /Ollama does not answer at .*Start it/);
 });
 
 test("un modèle qu'Ollama exécute chez lui est signalé", timeout, async t => {
