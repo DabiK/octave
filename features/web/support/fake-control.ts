@@ -46,6 +46,8 @@ export class FakeControl implements EngineControl {
   readonly denied = new Set<string>();
   /** Ollama éteint : il refuse la connexion, et une session réglée sur lui n'a pas d'accès. */
   ollamaOff = false;
+  /** Ollama démarre juste après la prochaine lecture des réglages, qui le dit encore éteint. */
+  ollamaStartsAfterRead = false;
   /** Compactage automatique publié par le moteur ; absent, la page dit que le moteur ne le publie pas. */
   compaction?: EngineSettings["compaction"];
   workerFilter: Pick<NonNullable<EngineSettings["workerFilter"]>, "allow" | "crossProvider"> = { allow: null, crossProvider: false };
@@ -128,6 +130,7 @@ export class FakeControl implements EngineControl {
     }
     const provider = this.model.slice(0, this.model.indexOf("/")), denied = this.denied.has(provider), off = provider === "ollama" && this.ollamaOff;
     const available = (this.connections[provider] ?? "none") !== "none" && !denied && !off;
+    if (this.ollamaStartsAfterRead) this.ollamaOff = this.ollamaStartsAfterRead = false;
     return {
       model: this.model, effort: this.effort, advisor: this.advisor, originalAdvisor: this.originalAdvisor, effectiveEffort: this.effort, efforts: ["low", "medium", "high", "max"],
       available, ...(available ? {} : { reason: off ? OLLAMA_OFF : denied ? `Access denied for ${provider}.` : "Accès non configuré : connecte un fournisseur." }),

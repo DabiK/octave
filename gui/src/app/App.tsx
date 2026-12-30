@@ -327,7 +327,8 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const inaccessible = !!state.settings && !state.settings.available && !unconnected;
   const fallback = state.settings && inaccessible ? fallbackModel(state.settings) : undefined;
   // Ce qui manque se règle souvent hors de la page, comme démarrer Ollama : y revenir relit l'accès.
-  useEffect(() => {
+  // Posé avec l'avis, pas après l'image suivante comme useEffect : un retour entre les deux serait perdu.
+  useLayoutEffect(() => {
     if (!inaccessible || !live) return;
     const refresh = () => { void client.request({ type: "settings" }); };
     window.addEventListener("focus", refresh);

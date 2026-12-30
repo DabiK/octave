@@ -87,6 +87,14 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
     Et je reviens à la fenêtre d'Octave
     Alors la session ne signale plus d'accès manquant
 
+  Scénario: revenir sur la page à l'instant où elle signale l'accès manquant le relit
+    Étant donné un moteur réglé sur le modèle « ollama/qwen-essai:27b », avec Ollama connecté mais éteint
+    Et Ollama qui démarre dès que la page a reçu ses réglages
+    Et un retour à la fenêtre d'Octave à l'instant où la session signale l'accès manquant
+    Et l'interface ouverte sur la session
+    Alors la session a signalé l'accès manquant
+    Et la session ne signale plus d'accès manquant
+
   Scénario: un double-clic lance la connexion sans l'annuler
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter
     Et l'interface ouverte sur la session
