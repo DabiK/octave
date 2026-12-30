@@ -39,7 +39,7 @@ git clone https://github.com/DabiK/octave.git
 octave/scripts/install.sh --skip-desktop --skip-chromium --skip-gondolin
 ```
 
-Si le script signale que `~/.local/bin` manque au PATH, ajoutez la ligne qu’il donne. Relancez-le sans `--skip-chromium` ou `--skip-gondolin` si vos agents ont besoin d’un navigateur ou d’une [micro-VM](../README.fr.md#isoler-les-enfants-dans-une-micro-vm-expérimental).
+Si le script signale que `~/.local/bin` manque au PATH, ajoutez la ligne qu’il donne. Relancez-le sans `--skip-chromium` ou `--skip-gondolin` si vos agents ont besoin d’un navigateur ou d’une [micro-VM](sandbox.md).
 
 ## Démarrer avec le serveur
 

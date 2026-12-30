@@ -1,0 +1,48 @@
+# Installation
+
+[Présentation](../README.fr.md) · [Guide](guide.md) · [Serveur](serveur.md)
+
+Les quatre commandes de départ sont dans le [README](../README.fr.md#démarrage). Cette page donne le détail.
+
+## Commandes
+
+| Commande | Effet |
+| --- | --- |
+| `octave` | Terminal, sur la dernière session encore ouverte du dossier, sinon une nouvelle. `/sessions` [liste et ouvre](tui.md#sessions) aussi celles de l’app. Quitter les laisse travailler. |
+| `octave --resume [ID]` | Reprend une session, la dernière du dossier par défaut |
+| `octave --chat` | Chat dans son propre processus, sans service (comme `npm run chat`) |
+| `octave --chat --chatgpt` | Chat avec les seules connexions ChatGPT, sans clé API (comme `npm run chatgpt`) |
+| `octave --gui` | [Interface](interface-web.md) dans la [fenêtre Octave](app-bureau.md) ; sa première session travaille dans le dossier courant. |
+| `octave move SERVEUR` | Poursuivre une session sur un serveur, [avec son code, sa conversation et ses variables](guide.md#déplacer-une-session-sur-un-serveur) |
+| `octave bot` | Agents persistants, avec une mémoire : [les créer, leur parler, les arrêter](bots.md#depuis-le-terminal), ou [leur écrire depuis Telegram](bots.md#écrire-au-bot-depuis-telegram) |
+| `octave service` | Sessions restées ouvertes après la fermeture de la fenêtre : [les voir, les arrêter](app-bureau.md#service-darrière-plan), ou les faire [revenir au démarrage d’un serveur](serveur.md) |
+| `octave update` | Mise à jour d’Octave. Aussi dans l’app : [**Settings → Updates**](app-bureau.md#mettre-à-jour-depuis-la-fenêtre). |
+| `octave doctor` | Bilan : ce qui est prêt et ce qui manque, sans rien installer |
+| `octave --help` | Aide ; tout autre argument passe tel quel au moteur (`octave --chat --resume`, `octave --sessions`, `octave "demande"`) |
+
+## Ce que fait `scripts/install.sh`
+
+`scripts/install.sh` installe les dépendances (`npm ci`), puis écrit la commande `octave` dans `~/.local/bin` (`OCTAVE_BIN_DIR=…` pour un autre dossier). Cette commande fige le chemin de Node et celui du dépôt : elle marche depuis n’importe quel dossier, même là où Node n’est pas dans le PATH (Node installé par nvm, par exemple). Si ce dossier manque au PATH, le script donne la ligne à ajouter. Il ne remplace jamais une autre commande `octave`, comme celle de GNU Octave, ni sans `--force` celle d’une autre copie d’Octave encore présente. Relancez-le après avoir déplacé le dépôt ou changé de Node.
+
+Le script prépare ensuite le reste. Il reconstruit toujours la page, et ne refait les autres éléments que s’ils manquent :
+
+- le moteur de VM de Gondolin, une dépendance facultative que npm peut sauter sans erreur : le script le réinstalle alors ;
+- Python (`npm run setup:python`) ;
+- la page de l’interface web ;
+- la [fenêtre de bureau](app-bureau.md) : Electron (`npm --prefix desktop ci`, puis son binaire), et sous macOS l’app « Octave », avec son nom et son icône dans le Dock ;
+- la [micro-VM Gondolin](sandbox.md) des sous-agents (`npm run setup:gondolin`) ;
+- le Chromium de Playwright, pour les vérifications web et le navigateur des agents (`npm run setup:browser`).
+
+Il finit par un bilan, le même que `octave doctor` : chaque élément y est **Ready**, ou **Missing** avec la commande à lancer. L’installation échoue si un élément manque. `--skip-gondolin`, `--skip-chromium` et `--skip-desktop` laissent de côté la micro-VM, Chromium ou la fenêtre de bureau. Avec `--skip-desktop`, seule l’interface du terminal est disponible. Ces choix sont retenus pour `octave update` et `octave doctor` ; relancez l’installation sans eux pour les retirer. `--offline` n’écrit que la commande : il refuse ces options et ne change pas les choix retenus. Hors Mac Apple Silicon, installez QEMU vous-même : le bilan donne la commande (Homebrew sur Mac Intel, apt ou dnf sous Linux). Sur une plateforme que Gondolin ne prend pas en charge, la micro-VM n’est qu’un avertissement.
+
+## Ce que fait `octave update`
+
+`octave update` refuse, en disant quoi faire, si le dépôt n’est pas sur `main`, si des fichiers suivis sont modifiés ou si l’avance rapide est impossible. Sinon, il récupère `main` (`git pull --ff-only`), relance `npm ci` et reconstruit la page. Il refait Python si sa recette a changé ou s’il ne répond plus, la fenêtre de bureau si les versions épinglées de `desktop/` ou le code de l’app ont changé, Gondolin si un élément n’est plus prêt, et Chromium si la version de Playwright en attend un autre. Il finit par le même bilan que l’installation et suit les options de saut qu’elle a retenues. `--skip-gondolin`, `--skip-chromium` et `--skip-desktop` en ajoutent pour cette seule mise à jour. Il ne modifie aucun fichier non suivi ou ignoré qui vous appartient, comme `.env.local`. Il ne refait que `node_modules`, `desktop/node_modules`, l’app de `desktop/out`, le `.venv` (en gardant le Python invité de Gondolin) et `gui/dist`, et ne complète que les téléchargements de Gondolin, de Chromium et d’Electron. Fermez Octave avant, car ils sont refaits sous les sessions ouvertes. Les commandes `npm run …` restent disponibles depuis le dépôt.
+
+## Chercher une opération par intention (facultatif)
+
+Discover est facultatif et désactivé par défaut. Lancé dans un terminal, `scripts/install.sh` le propose et garde votre choix quand vous le relancez. Vous pouvez aussi démarrer Ollama en local, puis choisir **Install and enable** au premier démarrage ou dans **Settings → Discover**. Octave télécharge EmbeddingGemma 300M si nécessaire (environ 622 Mo). L’index est fourni avec Octave et les requêtes sont encodées localement. **Disable** retire la fonction et sa consigne des prochaines sessions, y compris les reprises, et conserve le modèle sur disque.
+
+Une fois l’option activée, `print(discover("afficher un formulaire HTML interactif"))` suggère jusqu’à trois opérations avec leur signature, leur aide en anglais et l’indication d’un éventuel `await`. `discover()` liste les familles. Vérifiez les propositions avec `help(obj)`. Une suggestion peut être hors sujet et ne confère aucun droit.
+
+Dans le terminal, utilisez `scripts/install.sh --with-discovery` pour l’activer sans question, ou `npm run setup:discovery` depuis une installation existante. Pour désactiver la fonction, utilisez `npm run disable:discovery`. [Installation et mesures](discovery.md).
