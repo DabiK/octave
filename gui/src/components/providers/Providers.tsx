@@ -12,7 +12,7 @@ const presentation: Record<string, { hint: string; about: string }> = {
   openai: { hint: "Your ChatGPT plan", about: "Sign in from your browser. Your plan’s models and quotas apply." },
   "github-copilot": { hint: "Your Copilot plan", about: "Uses your Copilot quotas. Signing in also enables the Copilot models your account has not set yet." },
   anthropic: { hint: "Claude Console", about: "Use a key scoped to one workspace. Billed by usage, separately from a Claude subscription." },
-  "opencode-go": { hint: "Open models, one key", about: "Billed by usage. Also runs typed decisions." },
+  "opencode-go": { hint: "Open models, one key", about: "Uses your OpenCode Go plan. Also runs typed decisions." },
   openrouter: { hint: "Many brands, one key", about: "Billed by usage with your OpenRouter credits." },
   google: { hint: "Google AI Studio", about: "Separate from a Gemini subscription." },
   xai: { hint: "xAI Console", about: "Billed by usage, separately from a Grok or X subscription." },
