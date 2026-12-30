@@ -212,7 +212,7 @@ Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le l
 | `octave --chat --chatgpt` | Chat avec les seules connexions ChatGPT, sans clé API (comme `npm run chatgpt`) |
 | `octave --gui` | [Interface](docs/interface-web.md) dans la [fenêtre Octave](docs/app-bureau.md) ; sa première session travaille dans le dossier courant. |
 | `octave move SERVEUR` | Poursuivre une session sur un serveur, [avec son code, sa conversation et ses variables](docs/guide.md#déplacer-une-session-sur-un-serveur) |
-| `octave service` | Sessions restées ouvertes après la fermeture de la fenêtre : [les voir, les arrêter](docs/app-bureau.md#service-darrière-plan) |
+| `octave service` | Sessions restées ouvertes après la fermeture de la fenêtre : [les voir, les arrêter](docs/app-bureau.md#service-darrière-plan), ou les faire [revenir au démarrage d’un serveur](docs/serveur.md) |
 | `octave update` | Mise à jour d’Octave |
 | `octave doctor` | Bilan : ce qui est prêt et ce qui manque, sans rien installer |
 | `octave --help` | Aide ; tout autre argument passe tel quel au moteur (`octave --chat --resume`, `octave --sessions`, `octave "demande"`) |
@@ -416,7 +416,7 @@ L’agent choisit les extraits à afficher. Les valeurs des variables restent da
 | Aller à une commande, un agent ou une cellule | **Ctrl+G** |
 | Afficher l’aide ou interrompre le tour | **F1** · **Ctrl+C** |
 
-`octave` garde ses sessions dans le [service d’arrière-plan](docs/app-bureau.md#service-darrière-plan), partagé avec l’app. Fermer le terminal n’interrompt rien : relancez `octave`, puis `/sessions`. Tout se fait depuis le terminal, [sur un serveur sans écran](docs/tui.md#travailler-sur-un-serveur) compris. Pour lancer un moteur seul et le rejoindre, voir le [moteur détaché](docs/guide.md#moteur-détaché).
+`octave` garde ses sessions dans le [service d’arrière-plan](docs/app-bureau.md#service-darrière-plan), partagé avec l’app. Fermer le terminal n’interrompt rien : relancez `octave`, puis `/sessions`. Tout se fait depuis le terminal, [sur un serveur sans écran](docs/serveur.md) compris. Pour lancer un moteur seul et le rejoindre, voir le [moteur détaché](docs/guide.md#moteur-détaché).
 
 `npm run gui` reconstruit l’interface, lance le moteur et ouvre la [fenêtre Octave](docs/app-bureau.md) avec Electron.
 
@@ -519,6 +519,6 @@ Par défaut, l’arbre d’agents accepte dix enfants simultanés (`OCTAVE_MAX_C
 
 ---
 
-[Guide complet](docs/guide.md) · [Interface du terminal](docs/tui.md) · [Dépannage](docs/guide.md#dépannage) · [Développement](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
+[Guide complet](docs/guide.md) · [Interface du terminal](docs/tui.md) · [Serveur](docs/serveur.md) · [Dépannage](docs/guide.md#dépannage) · [Développement](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
 
 Octave s’appuie sur Pi et sur le [runtime Python de PrimeIntellect](python/rlm/PROVENANCE.md).

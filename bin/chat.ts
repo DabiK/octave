@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import { currentRelease, sameRelease } from "../gui/server/release.ts";
 import type { Release } from "../gui/server/release.ts";
 import type { LauncherHome } from "../gui/server/launch.ts";
+import { unitCommand, unitLauncher, userUnits } from "../gui/server/boot-unit.ts";
 import { ServiceBusy, askSessions, ensureService, openWindow, serviceDirectory, stopService, stopSession } from "../gui/server/service-client.ts";
-import type { Joined, OpenedSession, ServiceInfo } from "../gui/server/service-client.ts";
+import type { Joined, OpenedSession, ServiceInfo, ServiceLauncher } from "../gui/server/service-client.ts";
 import { AgentRunError } from "../src/agent-run.ts";
 import { findEngine } from "../src/engine/discovery.ts";
 import type { AttachedSession, SessionRow, Sessions } from "../src/engine/sessions.ts";
@@ -18,6 +19,7 @@ export interface ChatOptions {
   home: string; cwd: string; environment: NodeJS.ProcessEnv; flags: string[]; say(line: string): void;
   /** Question à la personne avant l'écran. `true` : oui. */ ask(question: string): Promise<boolean>;
   directory?: string; entry?: string; release?: Release; tui?: typeof runEngineTui;
+  /** Le service démarre avec la machine, et rouvre ses sessions. */ launch?: ServiceLauncher;
 }
 const count = (value: number, name: string) => `${value} ${name}${value === 1 ? "" : "s"}`;
 const short = (path: string) => path === homedir() || path.startsWith(homedir() + sep) ? `~${path.slice(homedir().length)}` : path;
@@ -51,20 +53,21 @@ async function joinService(options: ChatOptions, directory: string): Promise<Joi
   for (let restarts = 0; ;) {
     // Relue à chaque passage : le code peut changer pendant la question. La page que sert le service n'intéresse pas un terminal.
     const { page: _page, ...release } = options.release ?? currentRelease(options.home);
-    const joined = await ensureService({ directory, environment: options.environment, entry: options.entry }), { status } = joined;
+    const joined = await ensureService({ directory, environment: options.environment, entry: options.entry, launch: options.launch }), { status } = joined;
     if (sameRelease(status.release, release)) return joined;
     if (restarts === 3) throw new AgentRunError("The background service still runs another version after three restarts. Wait until Octave's own files stop changing, then try again.");
+    const reopen = !!options.launch && status.reopens === true;
     const sessions = status.sessions.filter(item => !item.waiting && !item.closing), running = sessions.filter(item => item.running && item.id).map(item => item.id!);
     if (sessions.length || status.windows) {
       const which = status.release.home === release.home ? "the previous version" : `another copy, in ${short(status.release.home)}`;
       options.say(`Octave's background service still runs ${which}. It has ${count(sessions.length, "open session")}${running.length ? ` (${running.length} running a turn)` : ""} and ${count(status.windows, "open window")}.`);
-      const steps = [...(running.length ? ["interrupt the running work"] : []), ...(sessions.length ? ["save and close its sessions"] : []), ...(status.windows ? ["close its windows"] : [])];
+      const steps = [...(running.length ? ["interrupt the running work"] : []), ...(sessions.length ? [reopen ? "save its sessions and reopen them" : "save and close its sessions"] : []), ...(status.windows ? ["close its windows"] : [])];
       if (!await options.ask(`Switch to this version? This will ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]}.`))
         throw new AgentRunError("Nothing was changed. Run octave service restart when its sessions can close, or octave --chat for a chat outside the service.");
     }
     // Un tour commencé pendant la question n'a pas été montré : le service refuse, et la question revient avec le nouveau compte.
     options.say("Restarting the background service.");
-    try { if (!await stopService(directory, joined.info, { interrupt: running })) throw new AgentRunError("The background service is still saving its sessions. Try again in a moment."); restarts++; }
+    try { if (!await stopService(directory, joined.info, { interrupt: running, reopen })) throw new AgentRunError("The background service is still saving its sessions. Try again in a moment."); restarts++; }
     catch (error) { if (!(error instanceof ServiceBusy)) throw error; }
   }
 }
@@ -101,8 +104,9 @@ export async function runChat(options: ChatOptions): Promise<number> {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const say = (line: string) => { process.stderr.write(`${line}\n`); };
+  const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""), environment = process.env;
   try {
-    process.exitCode = await runChat({ home: fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""), cwd: process.cwd(), environment: process.env, flags: process.argv.slice(2), say,
+    process.exitCode = await runChat({ home, launch: unitLauncher(userUnits(), unitCommand({ home, node: process.execPath, environment, directory: serviceDirectory() })), cwd: process.cwd(), environment, flags: process.argv.slice(2), say,
       async ask(question) {
         const reader = createInterface({ input: process.stdin, output: process.stderr });
         try { return /^y(es)?$/i.test((await reader.question(`${question} [y/N] `)).trim()); } finally { reader.close(); }

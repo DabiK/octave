@@ -30,7 +30,8 @@ export const usage = `Usage: octave [--gui [options] | move | service | update |
   octave service            Show the background service and its open sessions
       stop [SESSION] [--force]   Save and close one session or all of them, then stop the service
       start, restart [--force]   Start it without a window, or restart it after an update
-      enable, disable       Start it at login or not (macOS, off by default)
+      enable, disable       Start it automatically or not: at login on macOS, at boot on Linux with
+                            its open sessions (off by default)
       kill                  Last resort: end it now without saving
       --force interrupts running turns
   octave update             Fast-forward main, run npm ci, install missing components and report status

@@ -16,7 +16,7 @@ import { readJournalIn, SESSION_ID } from "./home.ts";
 import { Engines, parseGuiArgs } from "./launch.ts";
 import { currentRelease, pageRelease, sameRelease } from "./release.ts";
 import type { Release } from "./release.ts";
-import { logPath, privateServiceDirectory, publishService, readService, serviceDirectory, serviceStatus, withdrawService } from "./service-client.ts";
+import { logPath, openSessionsPath, privateServiceDirectory, publishService, readOpenSessions, readService, serviceDirectory, serviceStatus, withdrawService, writeOpenSessions } from "./service-client.ts";
 import type { OpenedSession, ServiceStatus, WindowEvent, WindowRequest } from "./service-client.ts";
 import type { Bots } from "./bots.ts";
 import { startGuiServer } from "./static.ts";
@@ -38,7 +38,8 @@ function windowRequest(value: Record<string, unknown>): WindowRequest {
 }
 
 export interface ServiceOptions { settings?: string; /** Dossier de la page construite. */ page?: string; port?: number; release?: Release;
-  /** Version installée au moment de l'appel ; `octave update` la change sous un service qui dure. */ installed?: () => Release }
+  /** Version installée au moment de l'appel ; `octave update` la change sous un service qui dure. */ installed?: () => Release;
+  /** Rouvrir les sessions du service précédent, et tenir leur liste pour le suivant. */ reopen?: boolean }
 
 /**
  * Prend la place du service, ou rend `undefined` si un autre répond déjà. Le verrou couvre la vérification et la publication :
@@ -56,12 +57,12 @@ export async function startService(options: ServiceOptions = {}) {
     withdrawService(directory, previous?.instance);
     if ((statSync(logPath(directory), { throwIfNoEntry: false })?.size ?? 0) > MAX_LOG) truncateSync(logPath(directory));
     const service = await serve({ settings, directory, page, port: options.port, release: options.release ?? currentRelease(),
-      installed: options.installed ?? (options.release ? () => options.release! : () => currentRelease()), held: () => !lost });
+      installed: options.installed ?? (options.release ? () => options.release! : () => currentRelease()), held: () => !lost, reopen: options.reopen === true });
     return service;
   } finally { await release().catch(() => { /* Verrou déjà perdu. */ }); }
 }
 
-async function serve(options: { settings: string; directory: string; page: string; port?: number; release: Release; installed: () => Release; held: () => boolean }) {
+async function serve(options: { settings: string; directory: string; page: string; port?: number; release: Release; installed: () => Release; held: () => boolean; reopen: boolean }) {
   const { settings, directory } = options, instance = randomUUID(), token = randomBytes(32).toString("hex"), startedAt = new Date().toISOString();
   const windows = new Map<string, (event: WindowEvent) => void>();
   let engines: Engines | undefined, stopping: Promise<void> | undefined, bots: Promise<Bots> | undefined;
@@ -106,10 +107,17 @@ async function serve(options: { settings: string; directory: string; page: strin
   }
   // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.
   engines = new Engines({ origins: page.origins, settings, envFile, say: () => {},
-    trace: (event, engine, code) => note(`engine ${engine.id} ${event}${engine.sessionId ? ` session=${engine.sessionId}` : ""}${code === undefined ? "" : ` code=${code}`}`) });
+    trace: (event, engine, code) => note(`engine ${engine.id} ${event}${engine.sessionId ? ` session=${engine.sessionId}` : engine.resumed ? ` resuming=${engine.resumed}` : ""}${code === undefined ? "" : ` code=${code}`}`),
+    changed: () => { if (options.reopen && !stopping) keepOpenList(); } });
+
+  /** Écrite à chaque changement : une coupure de courant ne prévient pas. */
+  function keepOpenList(keep = true): void {
+    try { writeOpenSessions(directory, keep ? engines!.openList() : []); }
+    catch (error) { note(`open sessions not recorded: ${(error as NodeJS.ErrnoException).code ?? "error"}`); }
+  }
 
   const status = (): ServiceStatus => ({ instance, pid: process.pid, startedAt, release, port: page.port,
-    stopping: stopping !== undefined, windows: windows.size, sessions: engines!.sessions() });
+    stopping: stopping !== undefined, windows: windows.size, sessions: engines!.sessions(), reopens: true });
 
   function reply(response: ServerResponse, code: number, body: unknown): void {
     response.writeHead(code, { "Content-Type": typeof body === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8", "Cache-Control": "no-store" })
@@ -195,8 +203,9 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (request.method === "POST" && request.url === "/window") return openWindow(request, response);
     if (request.method === "POST" && ["/sessions", "/open", "/leave", "/rename", "/manage"].includes(request.url!)) return sessions(request, response);
     if (request.method === "POST" && request.url === "/stop") {
-      const { session, force, interrupt, unused, kill } = await read(request);
+      const { session, force, interrupt, unused, kill, reopen } = await read(request);
       if (kill === true) {
+        keepOpenList(false);
         const killed = engines!.kill();
         note(`killed ${killed} engines`);
         reply(response, 200, { killed });
@@ -214,6 +223,10 @@ async function serve(options: { settings: string; directory: string; page: strin
       // Fenêtre qui n'a pas pu s'ouvrir : le service qu'elle vient de lancer ne reste que si une autre l'a rejoint.
       if (unused !== undefined && [...windows.keys()].some(id => id !== unused)) return reply(response, 409, "Another window uses the background service.");
       reply(response, 200, {});
+      // La personne ferme ses sessions : le prochain démarrage ne les rouvre pas, même si le service s'arrêtait déjà pour repartir.
+      // Une relance les garde, comme la fenêtre qui met Octave à jour (`unused`) : elle ne dit rien des sessions.
+      const keep = reopen === true || unused !== undefined && options.reopen;
+      if (!stopping || !keep && unused === undefined) keepOpenList(keep);
       void stop("request");
       return;
     }
@@ -252,9 +265,20 @@ async function serve(options: { settings: string; directory: string; page: strin
   }
   try {
     if (!options.held()) throw new Error("Lost the background service lock while starting. Try again.");
+    // Avant l'annonce : une fenêtre qui arrive aussitôt rejoint ces moteurs au lieu d'en lancer d'autres pour les mêmes sessions.
+    const left = options.reopen ? readOpenSessions(directory) : [];
+    if (options.reopen && !left.length && existsSync(openSessionsPath(directory))) note("the list of open sessions is unreadable: none reopened");
+    for (const session of left) {
+      let refused: string | undefined;
+      // Une session abîmée n'empêche ni les autres de revenir, ni le service de démarrer.
+      try { refused = engines.reopen(session); } catch (error) { refused = error instanceof Error ? error.message.replaceAll(homedir(), "~") : "error"; }
+      note(`session ${session.id} ${refused ? `not reopened: ${refused}` : "reopening"}`);
+    }
+    keepOpenList(options.reopen);
     publishService(directory, { version: 1, instance, pid: process.pid, url: `http://127.0.0.1:${port}/`, token, startedAt, release: code });
   } catch (error) {
     control.close();
+    await engines.stop();
     await page.close();
     throw error;
   }
@@ -288,4 +312,7 @@ export async function runService(options: ServiceOptions = {}): Promise<number> 
   } finally { if (process.connected) process.disconnect(); }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await runService(parseGuiArgs(process.argv.slice(2)));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  process.exitCode = await runService({ ...parseGuiArgs(args.filter(arg => arg !== "--reopen")), reopen: args.includes("--reopen") });
+}

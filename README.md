@@ -212,7 +212,7 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 | `octave --chat --chatgpt` | Chat with ChatGPT sign-ins only, no API key (like `npm run chatgpt`) |
 | `octave --gui` | [Interface](docs/interface-web.md) in the [Octave window](docs/app-bureau.md); its first session works in the current folder. |
 | `octave move SERVER` | Continue a session on a server, [with its code, conversation and variables](docs/guide.md#déplacer-une-session-sur-un-serveur) (French) |
-| `octave service` | Sessions kept open after the window closes: [see them, stop them](docs/app-bureau.md#service-darrière-plan) (French) |
+| `octave service` | Sessions kept open after the window closes: [see them, stop them](docs/app-bureau.md#service-darrière-plan), or have them [come back when a server boots](docs/serveur.md) (French) |
 | `octave update` | Update Octave |
 | `octave doctor` | Report of what is ready and what is missing, without installing anything |
 | `octave --help` | Help; any other argument goes to the engine as is (`octave --chat --resume`, `octave --sessions`, `octave "request"`) |
@@ -414,7 +414,7 @@ Assigning a value to a variable keeps it in Python. The agent chooses what to pr
 | Go to a command, an agent or a cell | **Ctrl+G** |
 | Open help or interrupt the current turn | **F1** · **Ctrl+C** |
 
-`octave` keeps its sessions in the [background service](docs/app-bureau.md#service-darrière-plan) it shares with the app. Closing the terminal interrupts nothing: run `octave` again, then `/sessions`. Everything works from the terminal, including [on a server without a screen](docs/tui.md#travailler-sur-un-serveur). To run a single engine and join it, see the [detached engine](docs/guide.md#moteur-détaché).
+`octave` keeps its sessions in the [background service](docs/app-bureau.md#service-darrière-plan) it shares with the app. Closing the terminal interrupts nothing: run `octave` again, then `/sessions`. Everything works from the terminal, including [on a server without a screen](docs/serveur.md). To run a single engine and join it, see the [detached engine](docs/guide.md#moteur-détaché).
 
 `npm run gui` rebuilds the interface, starts the engine and opens the [Octave desktop app](docs/app-bureau.md) with Electron.
 
@@ -456,6 +456,6 @@ By default, the entire agent tree can run up to ten children at once (`OCTAVE_MA
 
 Further documentation is in French.
 
-[Full guide](docs/guide.md) · [Terminal interface](docs/tui.md) · [Troubleshooting](docs/guide.md#dépannage) · [Development](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
+[Full guide](docs/guide.md) · [Terminal interface](docs/tui.md) · [Server](docs/serveur.md) · [Troubleshooting](docs/guide.md#dépannage) · [Development](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
 
 Octave builds on Pi and [PrimeIntellect’s Python runtime](python/rlm/PROVENANCE.md).

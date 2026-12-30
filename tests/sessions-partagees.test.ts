@@ -2,44 +2,18 @@
 // est l'écran d'`octave`, et la fenêtre fait ce que fait la page.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { PassThrough } from "node:stream";
 import test from "node:test";
-import type { TestContext } from "node:test";
-import { Screen } from "./fixtures/terminal.ts";
+import { terminal } from "./fixtures/service-terminal.ts";
 import { family, gone, http, openPage, post, release, running, sandbox, timeout, until } from "./fixtures/service.ts";
 import type { Box } from "./fixtures/service.ts";
-import { runChat } from "../bin/chat.ts";
-import type { ChatOptions } from "../bin/chat.ts";
 import { openWindow, readService, serviceStatus, stopSession } from "../gui/server/service-client.ts";
 import type { LauncherHome } from "../gui/server/launch.ts";
-import { runEngineTui } from "../src/engine/tui-client.ts";
 
 type Page = Awaited<ReturnType<typeof openPage>>;
 const DOWN = "\x1b[B", TAB = "\t", ENTER = "\r", ESC = "\x1b";
 
-/** `octave` dans un terminal simulé, relié au vrai service. */
-function terminal(t: TestContext, box: Box, extra: Partial<ChatOptions> = {}) {
-  const screen = new Screen(), signals = new EventEmitter(), said: string[] = [], questions: string[] = [];
-  let attached = 0;
-  const done = runChat({ home: box.root, cwd: box.project, environment: box.environment, flags: [], directory: box.directory, entry: join(box.root, "service.mjs"), release: release(box, "v1"),
-    say: line => said.push(line), async ask(question) { questions.push(question); return false; },
-    tui: (engine, options) => { attached++; return runEngineTui(engine, { ...options, terminalAdapter: screen, input: new PassThrough(), signals }); }, ...extra });
-  done.catch(() => { /* Rendu à l'essai qui l'attend. */ });
-  t.after(async () => { signals.emit("SIGTERM"); await done.catch(() => {}); });
-  let from = 0;
-  return { screen, signals, said, questions, done, attached: () => attached,
-    /** Attend un texte écrit depuis le dernier geste. */
-    async see(pattern: RegExp) {
-      try { await until(() => pattern.test(screen.output.slice(from)), "écran", 15_000); }
-      catch { assert.fail(`${pattern} absent de l'écran : ${screen.output.slice(from).replace(/\s+/g, " ").slice(-1500)}`); }
-    },
-    shown: () => screen.output.slice(from),
-    press(...keys: string[]) { from = screen.output.length; for (const key of keys) screen.input!(key); },
-    type(line: string) { from = screen.output.length; screen.type(line); } };
-}
 const home = async (page: Page) => JSON.parse((await post(page.origin, "/api/home", { launcher: page.access.launcher })).body) as LauncherHome;
 /** Ce que fait un clic sur une session de la barre latérale. */
 async function openFromPage(page: Page, body: object) {

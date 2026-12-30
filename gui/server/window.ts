@@ -7,14 +7,14 @@ import { installAndRestart, reportUpdateFailure } from "./restart.ts";
 import { currentRelease, HOME, sameRelease } from "./release.ts";
 import type { Release } from "./release.ts";
 import { ServiceBusy, ensureService, openWindow, serviceDirectory, serviceStatus, stopService } from "./service-client.ts";
-import type { Joined, ServiceInfo, ServiceStatus } from "./service-client.ts";
+import type { Joined, ServiceInfo, ServiceLauncher, ServiceStatus } from "./service-client.ts";
 
 /** Ce que la fenêtre peut demander, et la question que ce processus lui pose. Un lien reste une simple chaîne. */
-export interface OutdatedService { type: "outdated"; sessions: number; running: number; windows: number; /** Autre dépôt d'Octave, s'il ne vient pas de celui-ci. */ otherHome?: string }
+export interface OutdatedService { type: "outdated"; sessions: number; running: number; windows: number; /** Le nouveau service les rouvrira. */ reopens?: true; /** Autre dépôt d'Octave, s'il ne vient pas de celui-ci. */ otherHome?: string }
 export type OutdatedChoice = "restart" | "keep" | "cancel";
 
 export interface WindowOptions { port?: number; chooseFolder?: true; engine: string[]; cwd?: string; environment?: NodeJS.ProcessEnv;
-  directory?: string; release?: Release; entry?: string }
+  directory?: string; release?: Release; entry?: string; launch?: ServiceLauncher }
 
 const LOST = "The background service stopped unexpectedly. Reopen Octave, then resume your sessions from the sidebar.";
 const count = (value: number, name: string) => `${value} ${name}${value === 1 ? "" : "s"}`;
@@ -54,6 +54,8 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     }
     else if (type === "unreachable") { abandoned = true; close(); }
   });
+  /** Le service suivant rouvrira ces sessions : systemd le lance, et celui-ci sait lui laisser la liste. */
+  const reopens = (status: ServiceStatus) => options.launch !== undefined && options.port === undefined && status.reopens === true;
   const tell = (message: unknown) => { if (process.connected) process.send!(message, () => { /* Fenêtre déjà partie. */ }); };
 
   /** `confirm` : la fenêtre doit redemander l'accord, un tour a commencé depuis sa question. */
@@ -77,7 +79,7 @@ export async function runWindow(options: WindowOptions): Promise<number> {
   async function joinService(): Promise<Joined | undefined> {
     const release = options.release ?? currentRelease();
     for (;;) {
-      const joined = await ensureService({ directory, environment, port: options.port, entry: options.entry, signal: closed.signal });
+      const joined = await ensureService({ directory, environment, port: options.port, entry: options.entry, launch: options.launch, signal: closed.signal });
       if (sameRelease(joined.status.release, release)) return joined;
       const sessions = sessionsOf(joined.status);
       running = runningIn(joined.status);
@@ -92,13 +94,13 @@ export async function runWindow(options: WindowOptions): Promise<number> {
           answer = done;
           if (closed.signal.aborted) done("cancel");
           closed.signal.addEventListener("abort", () => done("cancel"), { once: true });
-          tell({ type: "outdated", sessions: sessions.length, running: running.length, windows: joined.status.windows, ...(otherHome ? { otherHome } : {}) } satisfies OutdatedService);
+          tell({ type: "outdated", sessions: sessions.length, running: running.length, windows: joined.status.windows, ...(reopens(joined.status) ? { reopens: true as const } : {}), ...(otherHome ? { otherHome } : {}) } satisfies OutdatedService);
         });
       }
       if (choice === "keep") return joined;
       if (choice === "cancel") return undefined;
       // Un tour commencé pendant la question n'a pas été montré : le service refuse, et la question revient avec le nouveau compte.
-      try { await stopService(directory, joined.info, { interrupt: running }); }
+      try { await stopService(directory, joined.info, { interrupt: running, reopen: reopens(joined.status) }); }
       catch (error) { if (!(error instanceof ServiceBusy)) throw error; }
     }
   }
