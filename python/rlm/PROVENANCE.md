@@ -38,6 +38,8 @@ Le même jour, `main()` pose un gestionnaire SIGHUP et SIGQUIT sans effet, retir
 
 Le même jour, `_snapshot_state` essaie d'abord le pickler C sur chaque nom et ne le confie à `dill` que s'il contient autre chose que des données simples, ou un long texte accentué, que le pickler C alourdirait de sa copie UTF-8. Le format ne change pas.
 
+Le 30 décembre 2026, les autres fils de `repl.py` passent par `_post_to_loop` pour confier un travail à la boucle. Avant, une réponse ou la fin de l’entrée reçue juste après la fermeture de la boucle écrivait « Event loop is closed » sur la sortie du kernel, au hasard d’une course à l’arrêt. Le journal gardait cette sortie sans tour.
+
 Les classes `RLM*` gardent leurs noms et leurs champs, `factory_task_busy` compris : les instantanés `dill` des sessions sauvegardées les référencent par chemin de module. Une variable sauvegardée qui contenait un objet factory ou harness ne se relit plus. Elle est signalée parmi les noms perdus, sans bloquer le reste de la reprise. « mcp » reste dans les noms jamais sauvegardés.
 
 Les enveloppes upstream que l’hôte ne sert pas (`create_session`, `rename`, `progress_note`, `end_turn`, `rlm.inbox`, `rlm.session`) restent en place : elles reçoivent une erreur explicite de l’hôte.
