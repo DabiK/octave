@@ -4,7 +4,7 @@ import { BOT_VIEWS } from "../../app/route.ts";
 import type { BotPanel as Panel, BotView } from "../../app/route.ts";
 import { BotMark } from "../../components/bots/BotMark.tsx";
 import { Pending } from "../../components/bots/parts.tsx";
-import { Bell, Branch, Clock, Expand, Flag, Gear, Memory as Dots, Moon, PanelRight, Restore } from "../../components/content/icons.tsx";
+import { Bell, Branch, Clock, Expand, Flag, Gear, Memory as Dots, Moon, PanelRight, Plug, Restore } from "../../components/content/icons.tsx";
 import { Boundary } from "../../components/layout/Boundary.tsx";
 import { useNow, useStore } from "../../hooks/index.ts";
 import { plural } from "../../lib/format.ts";
@@ -17,6 +17,7 @@ import type { Store } from "../../store/store.ts";
 import { Activity } from "./Activity.tsx";
 import { Automations } from "./Automations.tsx";
 import { BotSettings } from "./BotSettings.tsx";
+import { Connections } from "./Connections.tsx";
 import { decisionsOf } from "./Decisions.tsx";
 import type { DecisionKind } from "./Decisions.tsx";
 import { Goals } from "./Goals.tsx";
@@ -26,7 +27,7 @@ import { Sessions } from "./Sessions.tsx";
 import type { Desk } from "./desk.ts";
 
 const TABS: Record<BotView, [label: string, icon: () => ComponentChildren]> = {
-  memory: ["Memory", Dots], passes: ["Consolidation", Moon], goals: ["Goals", Flag], sessions: ["Sessions", Branch], automations: ["Automations", Clock], activity: ["Activity", Bell], settings: ["Settings", Gear] };
+  memory: ["Memory", Dots], passes: ["Consolidation", Moon], goals: ["Goals", Flag], sessions: ["Sessions", Branch], automations: ["Automations", Clock], activity: ["Activity", Bell], connections: ["Connections", Plug], settings: ["Settings", Gear] };
 
 /**
  * Tout ce qu'un bot garde et fait, à droite de sa conversation. Il vit au-dessus du moteur : relancer le bot ne le ferme pas.
@@ -70,11 +71,11 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
           buttons[next]!.click();
         }}>
           {BOT_VIEWS.map(id => {
-            const [label, Icon] = TABS[id], count = counts(id), on = id === view, unread = id === "activity" && summary.unread > 0;
+            const [label, Icon] = TABS[id], count = counts(id), on = id === view, unread = id === "activity" && summary.unread > 0, cut = id === "connections" && !!bot?.links.some(link => link.state === "offline");
             return <div key={id} class={`panel-tab${on ? " selected" : ""}`}>
               <button type="button" ref={on ? active : undefined} class="panel-select" aria-current={on ? "page" : "false"} title={label}
-                aria-label={`${label}${count ? `, ${plural(count, "decision")} for you` : ""}${unread ? `, ${summary.unread} unread` : ""}`} onClick={() => { if (!on || panel.item || panel.subject) onGo({ view: id }); }}>
-                <Icon /><span class="tab-label">{label}</span>{count > 0 ? <span class="badge due" aria-hidden="true">{count}</span> : unread && <span class="badge" aria-hidden="true">{summary.unread}</span>}
+                aria-label={`${label}${count ? `, ${plural(count, "decision")} for you` : ""}${unread ? `, ${summary.unread} unread` : ""}${cut ? ", needs attention" : ""}`} onClick={() => { if (!on || panel.item || panel.subject) onGo({ view: id }); }}>
+                <Icon /><span class="tab-label">{label}</span>{count > 0 ? <span class="badge due" aria-hidden="true">{count}</span> : cut ? <span class="badge due" aria-hidden="true">!</span> : unread && <span class="badge" aria-hidden="true">{summary.unread}</span>}
               </button>
             </div>;
           })}
@@ -88,7 +89,8 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
         <Boundary name={TABS[view][0]} key={`${summary.id}/${view}`}>
           {!desk ? <Pending error={bots.state.failures[summary.id]} onRetry={() => void bots.refresh(summary.id)} />
             : view === "memory" ? <Memory desk={desk} /> : view === "passes" ? <Passes desk={desk} /> : view === "goals" ? <Goals desk={desk} />
-            : view === "sessions" ? <Sessions desk={desk} /> : view === "automations" ? <Automations desk={desk} /> : view === "activity" ? <Activity desk={desk} /> : <BotSettings desk={desk} defaults={defaults} onRemoved={onRemoved} />}
+            : view === "sessions" ? <Sessions desk={desk} /> : view === "automations" ? <Automations desk={desk} /> : view === "activity" ? <Activity desk={desk} />
+            : view === "connections" ? <Connections desk={desk} /> : <BotSettings desk={desk} defaults={defaults} onRemoved={onRemoved} />}
         </Boundary>
       </div>
     </aside>

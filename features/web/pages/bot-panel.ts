@@ -1,9 +1,9 @@
-// Page object du panneau d'un bot, à droite de sa conversation : mémoire, passages, objectifs, sessions, automatisations, activité, réglages.
+// Page object du panneau d'un bot, à droite de sa conversation : mémoire, passages, objectifs, sessions, automatisations, activité, connexions, réglages.
 import { expect } from "playwright/test";
 import type { Locator, Page } from "playwright";
 import { ModelPicker } from "./model-picker.ts";
 
-export type BotTab = "Memory" | "Consolidation" | "Goals" | "Sessions" | "Automations" | "Activity" | "Settings";
+export type BotTab = "Memory" | "Consolidation" | "Goals" | "Sessions" | "Automations" | "Activity" | "Connections" | "Settings";
 const exact = true;
 
 export class BotPanelPage {
@@ -112,6 +112,8 @@ export class BotPanelPage {
     await kept;
   }
   switch(label: string): Locator { return this.root.getByRole("switch", { name: label, exact }); }
+  /** Ce que les réglages disent des messageries reliées. */
+  get messaging(): Locator { return this.root.locator(".row").filter({ hasText: "Messaging apps" }); }
   connection(name: string): Locator { return this.root.getByRole("list", { name: "Connections" }).locator("> li").filter({ hasText: name }); }
   destination(name: string): Locator { return this.root.getByRole("list", { name: "Destinations" }).getByRole("listitem").filter({ hasText: name }); }
 }

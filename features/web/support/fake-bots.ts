@@ -3,7 +3,7 @@
 import { After } from "@cucumber/cucumber";
 import { Cron } from "croner";
 import type { Route } from "playwright";
-import type { BotAnswer, BotAutomation, BotCall, BotFact, BotGoal, BotLink, BotNotification, BotPass, BotSession, BotState, BotSummary, CallOf, FreshNotification, PassOperation } from "../../../gui/src/protocol/bots.ts";
+import type { BotAnswer, BotAutomation, BotCall, BotConnector, BotFact, BotGoal, BotLink, BotNotification, BotPass, BotSession, BotState, BotSummary, CallOf, FreshNotification, PassOperation } from "../../../gui/src/protocol/bots.ts";
 import { BOT_NOW, BOT_ZONE, defaults, emptyBot, seasonedBot } from "./bot-seed.ts";
 import type { Seed } from "./bot-seed.ts";
 import { homeLauncher, settledTurn } from "./home-launcher.ts";
@@ -231,8 +231,7 @@ export class FakeBots {
       this.touch();
       return this.detail(kept);
     }
-    if (body.action === "connectors") return { connectors: [{ type: "telegram", label: "Telegram", steps: ["In Telegram, open @BotFather and send /newbot.", "BotFather answers with a token. Give it to Octave."],
-      fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }] }] } satisfies BotAnswer<"connectors">;
+    if (body.action === "connectors") return { connectors: this.connectors } satisfies BotAnswer<"connectors">;
     if (body.action === "notifications" || body.action === "read") {
       const chosen = body.bot ? [this.get(body.bot)] : [...this.bots.values()];
       if (body.action === "read") {
@@ -249,6 +248,16 @@ export class FakeBots {
     return reply;
   }
 
+  /** Messageries que ce service sait relier. */
+  readonly connectors: BotConnector[] = [{ type: "telegram", label: "Telegram", steps: ["In Telegram, open @BotFather and send /newbot.", "BotFather answers with a token. Give it to Octave."],
+    fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }] }];
+  /** Messagerie déjà reliée, puis refusée. */
+  cut(name: string, label: string, person: string): void {
+    const { bot, notifications } = this.named(name);
+    notifications.unshift({ id: `n_${++this.made}`, at: BOT_NOW, kind: "error", title: `${label} is disconnected`, text: `${label} refused this token.`, read: false, target: { view: "connections" } });
+    bot.links = [{ id: `l_${++this.made}`, type: label.toLowerCase(), label, account: "@nova_essai_bot", person, linkedAt: BOT_NOW, state: "offline", problem: `${label} refused this token.` }];
+    this.touch();
+  }
   private invite() { return { code: "ABCDE23456", until: "2099-01-01T00:00:00.000Z", url: "https://t.me/nova_essai_bot?start=ABCDE23456" }; }
   /** La personne a envoyé son code depuis sa messagerie. */
   pair(name: string, person: string): void {

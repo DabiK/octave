@@ -1,7 +1,7 @@
 // Messageries d'un bot. Rien ici ne sait lesquelles existent : étapes et champs viennent du service.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { arrive, Confirm, Fields, Refusal, useRegain } from "../../components/bots/parts.tsx";
-import { useBotData, type BotAct } from "../../hooks/use-bots.ts";
+import { useBotAct, useBotData, type BotAct } from "../../hooks/use-bots.ts";
 import { useKept } from "../../hooks/use-kept.ts";
 import type { BotConnector, BotInvite, BotLink } from "../../protocol/bots.ts";
 import type { Desk } from "./desk.ts";
@@ -12,7 +12,11 @@ interface Shown extends BotInvite { link: string; linkedAt: string | undefined; 
 /** Où en est une messagerie, en une phrase. */
 const says = ({ person, pairing, state, problem }: BotLink) => state === "offline" ? problem ?? "Offline." : !person ? pairing ? "Waiting for your code." : "Not linked to you yet." : `${state === "online" ? "Online" : "Connecting"}. Only ${person} can write to it.`;
 
-export function Connections({ desk: { bot, bots }, act }: { desk: Desk; act: BotAct }) {
+/** La même chose en quelques mots, pour les réglages. */
+export const linkLine = ({ label, person, state }: BotLink) => state === "offline" ? `${label} is disconnected.` : person ? `${label}, for ${person}.` : `${label}, not linked to you yet.`;
+
+export function Connections({ desk: { bot, bots } }: { desk: Desk }) {
+  const act = useBotAct(bots, `${bot.id}/connections`);
   const { data, error, again } = useBotData(bots, "connectors", () => bots.call({ action: "connectors" }));
   /** Messagerie dont le formulaire est ouvert. Ses champs ne sont pas gardés : ce sont des secrets. */
   const [open, setOpen] = useState<string>();
@@ -33,14 +37,16 @@ export function Connections({ desk: { bot, bots }, act }: { desk: Desk; act: Bot
   const code = async (id: string) => { const reply = await act.run("link", { action: "link-invite", bot: bot.id, id }); if (reply) setInvite({ ...reply.invite, link: id, linkedAt: bot.links.find(link => link.id === id)?.linkedAt }); };
   if (!data) return error ? <p class="bot-refusal bad-text" role="alert">{error} <button type="button" class="link" onClick={again}>Try again</button></p> : null;
   return (
-    <div class="channels" ref={root}>
+    <div class="bot-page single channels connections" ref={root}>
+      <h2 class="settings-title">Connections</h2>
+      <p class="lead">Talk to {bot.name} from a messaging app. It is the same conversation as here, and only you can write to it.</p>
       <ul aria-label="Connections">{data.connectors.map(connector => {
         const link = bot.links.find(item => item.type === connector.type);
         if (open === connector.type) return <li key={connector.type}><Access connector={connector} act={act} onCancel={() => { act.clear(); setOpen(undefined); }} onSave={credentials => void connect(connector.type, credentials)} /></li>;
         const form = () => { act.clear(); setOpen(connector.type); };
         return (
           <li key={connector.type} class="channel">
-            <div><span>{connector.label}{link && ` · ${link.account}`}</span><span class={`sub ${link?.state === "offline" ? "bad-text" : ""}`}>{link ? says(link) : `Talk to ${bot.name} from there, while Octave runs on this computer.`}</span></div>
+            <div><span>{connector.label}{link && ` · ${link.account}`}</span><span class={`sub ${link?.state === "offline" ? "bad-text" : ""}`}>{link ? says(link) : "Not connected. Octave must be running on this computer for it to answer."}</span></div>
             {link ? <div>{link.state === "offline" && <button type="button" class="link" onClick={form}>Change its access</button>}
               <button type="button" class="link" onClick={() => void code(link.id)}>{link.person ? "Link another account" : "New code"}</button><button type="button" class="link" onClick={() => setRemoving(link.id)}>Disconnect</button></div>
               : <div><button type="button" class="btn" onClick={form}>Connect</button></div>}
@@ -57,7 +63,8 @@ export function Connections({ desk: { bot, bots }, act }: { desk: Desk; act: Bot
 
 const Invite = ({ invite: { code, url }, link }: { invite: BotInvite; link: BotLink }) => (
   <div class="invite" role="status">
-    <span>{url ? <><a class="link" href={url} target="_blank" rel="noopener noreferrer">Open {link.label}</a> and press Start, or send </> : "Send "}<code class="provider-code">{code}</code> to {link.account}.</span>
+    {url && <span class="invite-open"><a class="btn primary" href={url} target="_blank" rel="noopener noreferrer">Open {link.label}</a> and press Start there.</span>}
+    <span>{url ? "Or send " : "Send "}<code class="provider-code">{code}</code> to {link.account} yourself.</span>
     <span class="sub">The code works once, for 10 minutes.{link.person ? ` It replaces ${link.person}.` : " After that, only you can write to it there."}</span>
   </div>
 );
@@ -70,6 +77,7 @@ function Access({ connector: { label, steps, fields }, act, onSave, onCancel }: 
   return (
     <form class="sheet" aria-label={`Connect ${label}`} onSubmit={event => { event.preventDefault(); if (ready) onSave(typed); }}>
       <Fields busy={act.busy === "link"}>
+        <h3>Connect {label}</h3>
         <ol class="steps">{steps.map(step => <li key={step}>{step}</li>)}</ol>
         {fields.map((field, index) => <label class="name" key={field.name}>{field.label}<Entry secret={field.secret} input={index ? undefined : first} value={typed[field.name] ?? ""} onType={value => setTyped(now => ({ ...now, [field.name]: value }))} />
           <span class="sub">{field.help}</span></label>)}

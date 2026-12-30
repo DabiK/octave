@@ -219,7 +219,7 @@ export interface BotNotification {
   text: string;
   read: boolean;
   /** Ce qu'elle ouvre dans la page. */
-  target?: { view: "conversation" | "memory" | "passes" | "goals" | "automations" | "activity"; id?: string };
+  target?: { view: "conversation" | "memory" | "passes" | "goals" | "automations" | "activity" | "connections"; id?: string };
 }
 
 /** `unknown` : coupé pendant l'envoi. Il ne repart jamais seul. */

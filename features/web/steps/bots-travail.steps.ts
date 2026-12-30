@@ -5,6 +5,7 @@ import { homeLauncher } from "../support/home-launcher.ts";
 import { fakeBots } from "../support/fake-bots.ts";
 import type { OctaveWorld } from "../support/world.ts";
 import { bots, panel } from "./bots.steps.ts";
+import type { BotTab } from "../pages/bot-panel.ts";
 
 // ---------------------------------------------------------------- Objectifs et cartes
 
@@ -180,6 +181,21 @@ When("j'active le réglage {texte}", async function (this: OctaveWorld, label: s
 Then("le réglage {texte} est coupé", async function (this: OctaveWorld, label: string) { await expect(panel(this).switch(label)).not.toBeChecked(); });
 Then("le réglage {texte} est actif", async function (this: OctaveWorld, label: string) { await expect(panel(this).switch(label)).toBeChecked(); });
 When("j'arrête le bot", async function (this: OctaveWorld) { await panel(this).button("Stop").click(); });
+Given("un service qui sait aussi relier {texte}, avec {texte} et {texte}", function (this: OctaveWorld, label: string, first: string, second: string) {
+  fakeBots(this).connectors.push({ type: label.toLowerCase(), label, steps: ["Create an app.", "Copy its two tokens."], fields: [first, second].map((field, index) => ({ name: `key${index}`, label: field, help: "From the app page.", secret: true as const })) });
+});
+Given("le bot {texte} relié à {texte} pour {texte}, dont le jeton est refusé", function (this: OctaveWorld, name: string, app: string, person: string) { fakeBots(this).cut(name, app, person); });
+When("je demande à relier {texte}", async function (this: OctaveWorld, app: string) { await panel(this).connection(app).getByRole("button", { name: "Connect", exact: true }).click(); });
+Then("le formulaire de {texte} demande {texte} puis {texte}", async function (this: OctaveWorld, app: string, first: string, second: string) {
+  const form = panel(this).form(`Connect ${app}`);
+  await expect(form.getByLabel(first)).toBeFocused();
+  await form.getByLabel(first).fill("un");
+  await expect(form.getByRole("button", { name: "Connect", exact: true })).toBeDisabled();
+  await form.getByLabel(second).fill("deux");
+  await expect(form.getByRole("button", { name: "Connect", exact: true })).toBeEnabled();
+});
+Then("les réglages disent {texte}", async function (this: OctaveWorld, text: string) { await expect(panel(this).messaging).toContainText(text); });
+Then("l'onglet {texte} signale un problème", async function (this: OctaveWorld, view: BotTab) { await expect(panel(this).tab(view)).toHaveAccessibleName(`${view}, needs attention`); });
 When("je relie {texte} avec le jeton {texte}", async function (this: OctaveWorld, app: string, token: string) {
   await panel(this).connection(app).getByRole("button", { name: "Connect", exact: true }).click();
   const form = panel(this).form(`Connect ${app}`);

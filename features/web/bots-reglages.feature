@@ -56,21 +56,6 @@ Fonctionnalité: Réglages d'un bot
     Quand je retire la destination « Journal »
     Alors la destination « Journal » a disparu
 
-  Scénario: écrire au bot depuis une messagerie
-    Quand je relie « Telegram » avec le jeton « 123456:jeton-essai »
-    Alors la messagerie « Telegram » dit « ABCDE23456 »
-    Et la messagerie « Telegram » dit « Waiting for your code. »
-    Et le jeton n'est affiché nulle part
-    Quand « @camille » envoie le code de « Nestor »
-    Alors la messagerie « Telegram » dit « Only @camille can write to it. »
-    Et la messagerie « Telegram » ne montre plus « ABCDE23456 »
-    Quand je déconnecte « Telegram »
-    Alors la messagerie « Telegram » dit « Connect »
-
-  Scénario: un jeton refusé garde le formulaire ouvert
-    Quand je relie « Telegram » avec le jeton « rien »
-    Alors le panneau refuse avec « This is not a Telegram bot token. BotFather gives one that looks like 123456:ABC-DEF. »
-
   Scénario: supprimer un bot demande d'écrire son nom
     Alors le bot ne peut pas encore être supprimé
     Quand j'écris le nom « Nestor » et je supprime le bot
