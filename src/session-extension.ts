@@ -9,6 +9,12 @@ export interface SessionExtension {
   readonly facades: { module: string; names: readonly string[] };
   start(session: { /** Dossier commun aux reprises, où se trouve la boîte d'événements. */ root: string; sessionId: string; resumed: boolean }): void;
   handles(type: string): boolean;
+  /** Vrai si cet événement ne doit plus ouvrir de tour : il est alors abandonné. */
+  withdrawn?(event: InboxEvent): boolean;
+  /** Le tour de cet événement n'a pas pu s'ouvrir : il attend un autre essai. */
+  deferred?(event: InboxEvent): void;
+  /** Raison de refuser une question pendant ce tour : la personne lit ailleurs, et personne ne la verrait. */
+  unasked?(): string | undefined;
   /** `events` : sources des événements extérieurs remis à ce tour. */
   handle(data: Record<string, unknown>, events: readonly string[]): unknown;
   /** Placée à la fin de la consigne. Elle ne change qu'avec `refresh`, pour garder le cache du fournisseur. */

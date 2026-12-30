@@ -605,6 +605,26 @@ test("après un refus ou une interruption, tous les réveils attendent ensemble,
   assert.equal(events.next()?.id, "b", "second échec sans tour réussi entre les deux : le délai a doublé");
 });
 
+test("un message de la personne n'attend pas la fin d'une pause, mais un essai manqué suit le délai de tous", async t => {
+  const { directory, clock, events } = await bare(t);
+  events.begin();
+  events.pause();
+  events.end("interrupted");
+  depositEvent(directory, event("a"));
+  depositEvent(directory, event("m1", { source: "channel.telegram" }));
+  assert.equal(events.next()?.id, "m1");
+  // Le modèle est en panne : sans délai, ce message ouvrirait des tours sans fin.
+  events.defer("m1");
+  assert.equal(events.next(), undefined);
+  depositEvent(directory, event("m2", { source: "channel.telegram" }));
+  assert.equal(events.next()?.id, "m2", "la personne insiste : son nouveau message a droit à un essai");
+  events.defer("m2");
+  assert.equal(events.next(), undefined);
+  // Le délai a doublé au second échec.
+  clock.now += 121_000;
+  assert.ok(events.next());
+});
+
 test("une occurrence déjà convertie absorbe les suivantes : toujours un seul événement par échéance", async t => {
   const { directory, clock, events } = await bare(t);
   const cron = (message: string, if_active = "hold") => events.handle({ type: "schedule.cron", cron: "0 11 * * *", tz: "UTC", message, if_active, if_idle: "wake" });
