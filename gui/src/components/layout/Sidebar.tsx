@@ -9,6 +9,8 @@ import { folderGroups, folderOpen, SESSION_STATUS } from "../../store/sessions.t
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Speck } from "../../particles/Particles.tsx";
+import type { BotsState } from "../../store/bots.ts";
+import { BotNav } from "../bots/BotNav.tsx";
 import { MenuItem, SessionMenu } from "./SessionMenu.tsx";
 import type { SessionMenuItem } from "./SessionMenu.tsx";
 
@@ -46,10 +48,12 @@ function RenameSession({ draft, onChange, onCancel, onSave }: {
 const SORTS = { recent: "Most recent", title: "Title A–Z" } as const;
 const COLLECTIONS = { sessions: "Sessions", archived: "Archived", trashed: "Trash" } as const;
 
-export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, refreshError, onChanged, onHome, onSelect, onSettings, onIntroduction, pastOpen, onPast }: {
+export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, refreshError, onChanged, onHome, onSelect, onSettings, onIntroduction, pastOpen, onPast, bots, shownBot, creatingBot = false, onBot, onNewBot }: {
   state: AppState; connection: ConnectionStatus; selected: boolean; settingsOpen: boolean; collapsed: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher; refreshError?: string;
   onChanged(): void; onHome?(): void; onSelect(): void; onSettings(): void; onIntroduction(): void;
   pastOpen?: string; onPast?(sessionId: string): void;
+  /** Bots persistants, et celui que la page montre. */
+  bots?: BotsState; shownBot?: string; creatingBot?: boolean; onBot?(bot: string): void; onNewBot?(): void;
 }) {
   // Recherche dans les sessions connues du lanceur, y compris celles trop anciennes pour la liste.
   const [searchOpen, setSearchOpen] = useState(false);
@@ -62,9 +66,9 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
   const [collection, setCollection] = useState<SessionCollection>("sessions");
   // Changer le regroupement remonte la ligne : garder ici le brouillon et l’enregistrement en cours.
   const [editing, setEditing] = useState<RenameDraft>();
-  const groups = useMemo(() => folderGroups(state, recent, { query, keep: pastOpen, editing: editing?.id, collection, grouped, sort,
+  const groups = useMemo(() => folderGroups(state, recent, { query, keep: pastOpen, editing: editing?.id, collection, grouped, sort, hidden: bots?.sessions,
     ...(searching || collection !== "sessions" ? { limit: Infinity } : {}) }),
-    [state, state.title, state.session?.id, state.session?.cwd, state.session?.resumedFrom, state.session?.activity, recent, query, pastOpen, editing?.id, collection, grouped, sort]);
+    [state, state.title, state.session?.id, state.session?.cwd, state.session?.resumedFrom, state.session?.activity, recent, query, pastOpen, editing?.id, collection, grouped, sort, bots?.sessions]);
   const [selection, setSelection] = useState<Map<string, string>>();
   const [deleting, setDeleting] = useState<ReadonlyMap<string, string>>();
   const [menu, setMenu] = useState<{ entry?: SessionEntry; anchor: HTMLElement; x: number; y: number }>();
@@ -309,7 +313,8 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       </div>
     );
   };
-  const cwd = recent?.choosing ? "" : folderName(state.session?.cwd ?? "");
+  // Le dossier d'un bot se lit dans ses réglages : souvent le sien, au nom sans intérêt.
+  const cwd = recent?.choosing || Object.hasOwn(bots?.sessions ?? {}, state.session?.id ?? "") ? "" : folderName(state.session?.cwd ?? "");
   const sessionsTitle = useId();
   return (
     <nav id="conversations-sidebar" class="sidebar" aria-label="Conversations" hidden={collapsed} onKeyDown={event => {
@@ -322,6 +327,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       <div class="brand">Octave</div>
       {onHome ? <button class={`nav-action ${homeOpen ? "on" : ""}`} aria-current={homeOpen ? "page" : undefined} onClick={onHome}><Plus />New session</button>
         : <button class="nav-action" disabled title="Opened without the launcher. Run npm run gui again."><Plus />New session</button>}
+      {bots && onBot && onNewBot && <BotNav state={bots} shown={shownBot} creating={creatingBot} onOpen={onBot} onNew={onNewBot} />}
       <div class="nav-heading" onContextMenu={event => {
         if (saving || deleting || !optionsButton.current) return;
         event.preventDefault();

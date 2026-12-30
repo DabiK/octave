@@ -3,7 +3,7 @@
 // sur demande (octave service stop, menu de l'app) ou sur un signal, après avoir sauvegardé ses sessions.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { statSync, truncateSync } from "node:fs";
+import { existsSync, statSync, truncateSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,11 +12,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import lockfile from "proper-lockfile";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
+import { readJournalIn, SESSION_ID } from "./home.ts";
 import { Engines, parseGuiArgs } from "./launch.ts";
 import { currentRelease, pageRelease, sameRelease } from "./release.ts";
 import type { Release } from "./release.ts";
 import { logPath, privateServiceDirectory, publishService, readService, serviceDirectory, serviceStatus, withdrawService } from "./service-client.ts";
 import type { OpenedSession, ServiceStatus, WindowEvent, WindowRequest } from "./service-client.ts";
+import type { Bots } from "./bots.ts";
 import { startGuiServer } from "./static.ts";
 
 /** Journal du service : des étapes, des identifiants et des codes, jamais le texte d'un moteur. */
@@ -62,19 +64,37 @@ export async function startService(options: ServiceOptions = {}) {
 async function serve(options: { settings: string; directory: string; page: string; port?: number; release: Release; installed: () => Release; held: () => boolean }) {
   const { settings, directory } = options, instance = randomUUID(), token = randomBytes(32).toString("hex"), startedAt = new Date().toISOString();
   const windows = new Map<string, (event: WindowEvent) => void>();
-  let engines: Engines | undefined, stopping: Promise<void> | undefined;
+  let engines: Engines | undefined, stopping: Promise<void> | undefined, bots: Promise<Bots> | undefined;
+  const envFile = join(options.release.home, ".env.local");
+  /** Ouverts au démarrage s'il y en a, sinon à la première demande d'une page. */
+  const openBots = () => stopping ? Promise.reject(new Error("Octave is shutting down.")) : bots ??= (async () => {
+    const [{ Bots }, { modelAsk }] = await Promise.all([import("./bots.ts"), import("./bot-model.ts")]);
+    const opened = new Bots({ settings, envFile, launch: (folder, flags, ended) => engines!.startBot(folder, flags, ended), ask: modelAsk({ settings, envFile }), trace: note });
+    await opened.start();
+    return opened;
+  })().catch(error => { bots = undefined; throw error; });
   // Sur un serveur, la page n'est peut-être jamais construite. Sa version ne compte qu'à partir de la première fenêtre d'app.
   const { page: _unread, ...code } = options.release;
   let release: Release = code;
+  /** La conversation d'un bot s'ouvre avec son bot, d'où qu'on la reprenne : une page, un terminal ou `--resume`. */
+  async function botEngine(session: string | undefined): Promise<string | undefined> {
+    const known = session === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(session!);
+    return bot && (await known!.request({ action: "open", bot }) as { engine: string }).engine;
+  }
+  const start = async (request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string) => await botEngine(request.resume) ?? engines!.start(request, window);
 
   const page = await startGuiServer({ root: options.page, port: options.port, keepPage: true, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
       projectFolder: engine => engines!.projectFolder(engine), opened: (engine, window) => engines!.opened(engine, window),
       rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
       manageSessions: (action, ids, window) => engines!.manageSessions(action, ids, window),
-      workflows: engine => engines!.workflows(engine), start: (request, window) => engines!.start(request, window),
-      changes: () => engines!.changes(), closeSession: id => engines!.closeSession(id),
-      journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window) } });
+      workflows: engine => engines!.workflows(engine), start, changes: () => engines!.changes(), closeSession: id => engines!.closeSession(id),
+      journal: async (id, window) => {
+        // Le début de la conversation d'un bot, avant ses reprises : son dossier n'est pas un projet de la personne.
+        const known = SESSION_ID.test(id) ? (await bots?.catch(() => undefined))?.conversation(id) : undefined;
+        return known ? readJournalIn(known.root, id) : engines!.journal(id, window);
+      }, pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window),
+      bots: async request => (await openBots()).request(request) } });
   // Lue dès maintenant : après une mise à jour, le service sert encore la page de sa propre version.
   const early = await page.loadPage().then(() => true, () => false);
   /** La page de la première fenêtre d'app, relue si le code installé est encore celui du service : elle a pu être construite depuis. */
@@ -85,7 +105,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     return pageRelease(await page.loadPage(current));
   }
   // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.
-  engines = new Engines({ origins: page.origins, settings, envFile: join(options.release.home, ".env.local"), say: () => {},
+  engines = new Engines({ origins: page.origins, settings, envFile, say: () => {},
     trace: (event, engine, code) => note(`engine ${engine.id} ${event}${engine.sessionId ? ` session=${engine.sessionId}` : ""}${code === undefined ? "" : ` code=${code}`}`) });
 
   const status = (): ServiceStatus => ({ instance, pid: process.pid, startedAt, release, port: page.port,
@@ -124,6 +144,12 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (stopping) { send({ type: "stopping" }); response.end(); return; }
     try {
       if (!terminal) release = { ...code, page: await appPage() };
+      const at = flags.indexOf("--resume"), bot = await botEngine(at >= 0 && !flags[at + 1]?.startsWith("--") ? flags[at + 1] : undefined);
+      if (bot) {
+        engines!.opened(bot, id);
+        send(terminal ? { type: "session", session: engines!.openedSession(bot) } : { type: "link", link: page.mintLink(bot, undefined, id) });
+        return;
+      }
       const engine = await engines!.open(id, { ...(folder === undefined ? {} : { folder }), flags });
       // Le terminal est parti pendant le démarrage : personne n'a rien pu y dire.
       if (terminal && !windows.has(id)) { if (engine.sessionId) engines!.leaveBlank(engine.sessionId, id); }
@@ -142,7 +168,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (request.url === "/sessions") return reply(response, 200, await engines!.home(undefined, window));
     if (request.url === "/open") {
       if (!text(folder) || resume !== undefined && !text(resume)) return reply(response, 400, "Invalid folder or session.");
-      const engine = await engines!.start({ folder, ...(resume === undefined ? {} : { resume }) }, window), opened: OpenedSession = engines!.openedSession(engine);
+      const engine = await start({ folder, ...(resume === undefined ? {} : { resume }) }, window), opened: OpenedSession = engines!.openedSession(engine);
       if (!windows.has(window)) { engines!.leaveBlank(opened.id, window); return reply(response, 404, "This window is closed."); }
       engines!.opened(engine, window);
       return reply(response, 200, opened);
@@ -212,8 +238,10 @@ async function serve(options: { settings: string; directory: string; page: strin
     return stopping ??= (async () => {
       note(`stopping (${reason}), ${engines!.sessions().length} sessions`);
       for (const send of windows.values()) send({ type: "stopping" });
-      try { await engines!.stop(); await page.close(); }
+      const opened = await bots?.catch(() => undefined);
+      try { await opened?.close(); await engines!.stop(); await page.close(); }
       finally {
+        opened?.release();
         withdrawService(directory, instance);
         control.close();
         control.closeAllConnections();
@@ -231,6 +259,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     throw error;
   }
   note(`started pid=${process.pid} node=${process.version}`);
+  if (existsSync(join(settings, "bots"))) openBots().catch(() => note("bots unavailable"));
   return { stop, stopped };
 }
 

@@ -67,7 +67,7 @@ export class SessionList {
   }
 
   async chooseListOption(name: string, via: "right-click" | "button" = "button"): Promise<void> {
-    if (via === "right-click") await this.root.getByRole("heading", { level: 2 }).click({ button: "right" });
+    if (via === "right-click") await this.root.getByRole("heading", { level: 2, name: /^(Sessions|Archived|Trash)$/ }).click({ button: "right" });
     else await this.button("Session list options").click();
     const menu = this.root.getByRole("menu", { name: "Session list options" });
     await menu.getByText(name, { exact: true }).click();

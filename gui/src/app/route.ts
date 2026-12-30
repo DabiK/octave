@@ -1,23 +1,51 @@
 import { SESSION_ID } from "../../session-id.ts";
 
 export type Section = "setup" | "providers" | "model" | "workers" | "discovery" | "sandbox" | "appearance" | "updates";
-export type View = "thread" | "panel" | "btw" | "agents" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files";
-export type SessionRoute = { page: "session"; sessionId: string; view: View; agentId?: string; cell?: number; threadId?: string };
+export type View = "thread" | "panel" | "btw" | "agents" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files" | "bot";
+/** Vues du panneau d'un bot, dans l'ordre des onglets. */
+export const BOT_VIEWS = ["memory", "passes", "goals", "automations", "activity", "settings"] as const;
+export type BotView = typeof BOT_VIEWS[number];
+/** Ce que montre le panneau d'un bot. `item` : le souvenir, le passage, l'objectif ou l'automatisation ouverte. */
+export type BotPanel = { view: BotView; item?: string; subject?: string };
+/** `bot` : le panneau, quand `view` vaut « bot ». La session dit elle-même de quel bot il s'agit. */
+export type SessionRoute = { page: "session"; sessionId: string; view: View; agentId?: string; cell?: number; threadId?: string; bot?: BotPanel };
 export type Route =
   | { page: "root"; engine?: string }
   | { page: "home" }
   | { page: "settings"; section?: Section }
   | { page: "introduction"; agents?: true }
   | SessionRoute
+  | { page: "new-bot" }
+  /** Bot dont la conversation n'est pas ouverte : il démarre, il est arrêté ou il n'a pas pu démarrer. */
+  | { page: "bot"; bot: string; panel?: BotPanel }
   | { page: "unknown"; address: string };
+
+/** `memory/fait?subject=chemin`, commun aux deux adresses d'un bot. Faux si l'adresse ne se lit pas. */
+function parsePanel(view: string | undefined, item: string | undefined, query: URLSearchParams): BotPanel | false {
+  const known = BOT_VIEWS.find(name => name === view);
+  if (!known) return false;
+  const subject = query.get("subject");
+  try { return { view: known, ...(item ? { item: decodeURIComponent(item) } : {}), ...(subject && known === "memory" ? { subject } : {}) }; } catch { return false; }
+}
+const formatPanel = ({ view, item, subject }: BotPanel) => `/${view}${item ? `/${encodeURIComponent(item)}` : ""}${subject ? `?subject=${encodeURIComponent(subject)}` : ""}`;
 
 export function parseRoute(pathname: string, search: string): Route {
   const unknown: Route = { page: "unknown", address: pathname + search };
   const query = new URLSearchParams(search);
   if (pathname === "/") return { page: "root", engine: query.get("moteur") ?? undefined };
   if (pathname === "/sessions/new") return { page: "home" };
-  const [start, group, id, view, detail, extra] = pathname.split("/");
+  if (pathname === "/bots/new") return { page: "new-bot" };
+  const [start, group, id, view, detail, item, extra] = pathname.split("/");
   if (start !== "" || extra !== undefined) return unknown;
+  if (group === "bots" && id && /^[\w-]{1,64}$/.test(id) && item === undefined) {
+    const panel = view === undefined ? undefined : parsePanel(view, detail, query);
+    return panel === false ? unknown : { page: "bot", bot: id, ...(panel ? { panel } : {}) };
+  }
+  if (group === "sessions" && id && SESSION_ID.test(id) && view === "bot") {
+    const bot = parsePanel(detail, item, query);
+    return bot ? { page: "session", sessionId: id, view, bot } : unknown;
+  }
+  if (item !== undefined) return unknown;
   if (group === "settings" && view === undefined) {
     if (id === undefined || id === "setup" || id === "providers" || id === "model" || id === "workers" || id === "discovery" || id === "sandbox" || id === "appearance" || id === "updates")
       return { page: "settings", section: id };
@@ -55,9 +83,12 @@ export function formatRoute(route: Route): string {
     case "home": return "/sessions/new";
     case "settings": return route.section ? `/settings/${route.section}` : "/settings";
     case "introduction": return route.agents ? "/introduction/agents" : "/introduction";
+    case "new-bot": return "/bots/new";
+    case "bot": return `/bots/${route.bot}${route.panel ? formatPanel(route.panel) : ""}`;
     case "unknown": return route.address;
     case "session": {
       const base = `/sessions/${route.sessionId}`;
+      if (route.view === "bot") return route.bot ? `${base}/bot${formatPanel(route.bot)}` : base;
       if (route.view === "agents" || route.view === "thread") return route.agentId ? `${base}/agents/${encodeURIComponent(route.agentId)}` : route.view === "agents" ? `${base}/agents` : base;
       const cell = route.view === "cells" && route.cell !== undefined ? `/${route.cell}` : "";
       const filter = (route.view === "cells" || route.view === "variables") && route.agentId !== undefined

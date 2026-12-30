@@ -70,6 +70,8 @@ export class HomeLauncher implements Supervisor {
   readonly root = realpathSync(mkdtempSync(join(tmpdir(), "octave-bdd-lanceur-")));
   readonly settings = join(this.root, "reglages");
   readonly environment = { HARNESS_SESSION_LOG_DIR: join(this.root, "journaux") };
+  /** Service des bots, quand le scénario branche le vrai (support/real-bots.ts). */
+  bots?: Supervisor["bots"];
   private readonly world: OctaveWorld;
   /** Journaux hors des dossiers retenus : seule leur ligne choisie les fait connaître du lanceur. */
   private readonly loose = join(this.root, "journaux-isoles");

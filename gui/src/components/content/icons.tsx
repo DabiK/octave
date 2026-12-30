@@ -27,7 +27,7 @@ export const Send = () => <Icon size={16}><path d="M12 19V5M6 11l6-6 6 6" /></Ic
 export const Search = () => <Icon><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></Icon>;
 export const Star = () => <Icon><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" /></Icon>;
 export const Folder = () => <Icon><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></Icon>;
-export const Prompt = () => <Icon size={30}><rect x="3" y="4" width="18" height="16" rx="4" /><path d="M7.5 10l3 2.5-3 2.5M13 15.5h4" /></Icon>;
+export const Prompt = ({ size = 30 }: { size?: number }) => <Icon size={size}><rect x="3" y="4" width="18" height="16" rx="4" /><path d="M7.5 10l3 2.5-3 2.5M13 15.5h4" /></Icon>;
 export const Check = ({ size = 12 }: { size?: number }) => <Icon size={size}><path d="M5 12l5 5 9-10" /></Icon>;
 export const Copy = () => <Icon size={15}><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></Icon>;
 export const PanelLeft = () => <Icon size={18}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></Icon>;
@@ -42,3 +42,8 @@ export const Workflow = () => <Icon><rect x="3" y="3" width="7" height="7" rx="2
 export const Braces = () => <Icon><path d="M9 3H8a2 2 0 0 0-2 2v4a3 3 0 0 1-3 3 3 3 0 0 1 3 3v4a2 2 0 0 0 2 2h1M15 3h1a2 2 0 0 1 2 2v4a3 3 0 0 0 3 3 3 3 0 0 0-3 3v4a2 2 0 0 1-2 2h-1" /></Icon>;
 export const Layers = () => <Icon><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5" /></Icon>;
 export const Chat = () => <Icon><path d="M21 14a4 4 0 0 1-4 4H9l-6 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" /></Icon>;
+export const Memory = () => <Icon><circle cx="12" cy="12" r="2.5" /><circle cx="5" cy="6" r="1.5" /><circle cx="19" cy="6" r="1.5" /><circle cx="5" cy="18" r="1.5" /><circle cx="19" cy="18" r="1.5" /><path d="m6.2 7.1 3.7 3.2M17.8 7.1l-3.7 3.2M6.2 16.9l3.7-3.2M17.8 16.9l-3.7-3.2" /></Icon>;
+export const Moon = () => <Icon><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z" /></Icon>;
+export const Flag = () => <Icon><path d="M5 21V4m0 1c4-2.5 8 2.5 14 0v9c-6 2.5-10-2.5-14 0" /></Icon>;
+export const Clock = () => <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></Icon>;
+export const Bell = () => <Icon><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4" /></Icon>;

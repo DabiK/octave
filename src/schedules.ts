@@ -33,7 +33,7 @@ export const occurrenceId = (schedule: Schedule) => occurrencePrefix(schedule.id
 export const occurrenceOf = (event: InboxEvent, id: string) => event.source === SCHEDULE_SOURCE && event.id.startsWith(occurrencePrefix(id));
 
 /** Cinq champs, sans raccourci ni date : `croner` accepterait aussi les deux. */
-function cron(expression: unknown, tz: unknown): Cron {
+export function cron(expression: unknown, tz: unknown): Cron {
   if (typeof expression !== "string" || expression.length > 128 || expression.trim().split(/\s+/).length !== 5)
     return fail("cron must have five fields: minute hour day month weekday, for example '0 9 * * 1-5'.");
   const zone = typeof tz === "string" && tz.length <= 64 ? tz : "";
@@ -53,6 +53,14 @@ function parseSchedule(value: unknown): Schedule {
   if (row.cron === undefined) return { ...base, at: date(row.at) };
   cron(row.cron, row.tz);
   return { ...base, cron: row.cron as string, tz: row.tz as string };
+}
+
+/** Dit à l'agent qu'une occurrence est en retard, ou combien elle en remplace. Vide si elle est ponctuelle. */
+export function lateNote(planned: string, now: number, pattern?: Cron): string {
+  let count = 1, last = planned;
+  for (let run = pattern?.nextRun(last); run && run.getTime() <= now && count < MISSED_LIMIT; run = pattern!.nextRun(run)) { count++; last = iso(run); }
+  return count > 1 ? `[${count >= MISSED_LIMIT ? "At least " : ""}${count} planned occurrences were missed, from ${planned} to ${last}. This single event replaces them.]\n`
+    : now - Date.parse(planned) > LATE_MS ? `[This occurrence is late. It was planned for ${planned}.]\n` : "";
 }
 
 /** Échéances d'une lignée, dans `schedules.json`. Seul le moteur propriétaire écrit ce fichier. */
@@ -127,15 +135,8 @@ export class ScheduleBook {
 
   /** Un seul événement pour une échéance due, quel que soit le nombre d'occurrences manquées. */
   occurrence(schedule: Schedule, now: number): InboxEvent {
-    let count = 1, last = schedule.next;
-    if ("cron" in schedule) {
-      const pattern = cron(schedule.cron, schedule.tz);
-      for (let run = pattern.nextRun(last); run && run.getTime() <= now && count < MISSED_LIMIT; run = pattern.nextRun(run)) { count++; last = iso(run); }
-    }
-    const note = count > 1 ? `[${count >= MISSED_LIMIT ? "At least " : ""}${count} planned occurrences were missed, from ${schedule.next} to ${last}. This single event replaces them.]\n`
-      : now - Date.parse(schedule.next) > LATE_MS ? `[This occurrence is late. It was planned for ${schedule.next}.]\n` : "";
     return { schemaVersion: 1, id: occurrenceId(schedule), source: SCHEDULE_SOURCE, at: schedule.next,
-      text: note + schedule.text, ifActive: schedule.ifActive, ifIdle: schedule.ifIdle };
+      text: lateNote(schedule.next, now, "cron" in schedule ? cron(schedule.cron, schedule.tz) : undefined) + schedule.text, ifActive: schedule.ifActive, ifIdle: schedule.ifIdle };
   }
 
   /** Le fichier d'abord : si l'écriture échoue, la mémoire garde l'état du disque. */

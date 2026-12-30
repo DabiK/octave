@@ -109,11 +109,14 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
  * ou dont le nom contient chacun des mots. Sans regroupement, une liste unique conserve l’ordre global du lanceur.
  * Le tri par titre précède la limite pour ne pas écarter les premiers titres de l’alphabet.
  */
-export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, editing, collection = "sessions", grouped = true, sort = "recent" }: {
+export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, editing, collection = "sessions", grouped = true, sort = "recent", hidden }: {
   query?: string; limit?: number; keep?: string; editing?: string; collection?: SessionCollection; grouped?: boolean; sort?: "recent" | "title";
+  /** Sessions rangées ailleurs : les conversations des bots. */
+  hidden?: Record<string, unknown>;
 } = {}): FolderGroup[] {
   const words = searchWords(query);
-  const entries = sessionEntries(state, home, Infinity, query, collection);
+  const visible = (row: { id: string }) => !hidden || !Object.hasOwn(hidden, row.id);
+  const entries = sessionEntries(state, home, Infinity, query, collection).filter(visible);
   if (sort === "title") {
     const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
     entries.sort((a, b) => collator.compare(a.title, b.title));
@@ -129,7 +132,7 @@ export function folderGroups(state: AppState, home: Home | undefined, { query = 
   if (collection === "sessions") {
     for (const folder of home?.folders ?? []) group(trimFolder(folder.path), folder.lastAt ?? folder.openedAt);
   }
-  for (const session of home?.[collection] ?? []) group(trimFolder(session.folder), session.lastActivityAt ?? session.startedAt);
+  for (const session of home?.[collection] ?? []) if (visible(session)) group(trimFolder(session.folder), session.lastActivityAt ?? session.startedAt);
   for (const entry of entries) {
     const target = group(entry.folder);
     if (entry.kind === "current") target.current = true;

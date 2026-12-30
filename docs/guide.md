@@ -542,6 +542,10 @@ await schedule.cron("0 9 * * 1-5", tz="Europe/Paris", message="Lire les nouvelle
 
 Le moteur doit tourner à l’heure prévue. Sinon, les occurrences manquées arrivent en un seul événement à sa prochaine ouverture. Chaque réveil coûte un tour de modèle. [Options, garanties et contrat de fichiers](evenements.md).
 
+## Bots persistants
+
+Un bot est une session que le service d’arrière-plan garde ouverte. Il a une mémoire durable, des objectifs, des réveils, des hooks et des envois soumis à votre accord. Une consolidation relit ses échanges chaque nuit. [Fonctionnement, réglages et limites](bots.md).
+
 ## Cellules en arrière-plan
 
 L’outil unique `python_repl` reçoit `code`, puis les paramètres facultatifs `yield_time_ms` et `preview_limit`. Après 30 000 ms par défaut, la cellule qui travaille encore rend la main au modèle. La valeur `0` rend la main dès l’envoi au noyau. Le calcul garde son identifiant et continue une seule fois. Les délais des opérations, par exemple `bash(..., timeout=60)`, restent indépendants.

@@ -68,6 +68,8 @@ export interface WidgetInfo { id: string; agentId: string; cellId: string | null
   enginePinned?: boolean;
   phase: "open" | "closed" | "lost" }
 export interface AgentUpdate { kind: "notification"; key: string; text: string }
+/** Horaire, objectif ou source externe qui a lancé un tour. */
+export interface WakeEvent { id: string; source: string }
 export type ThreadItem =
   | { kind: "user"; key: string; turnId: string | null; text: string; truncated: boolean; steer: boolean }
   | { kind: "assistant"; key: string; turnId: string | null; text: string; truncated: boolean; task?: TaskResult }
@@ -79,7 +81,7 @@ export type ThreadItem =
   | AgentUpdate
   | { kind: "widget"; key: string; id: string }
   /** Tour lancé par des widgets que l'agent a choisis pour le réveiller : ni texte ni message de la personne. */
-  | { kind: "wake"; origin?: "btw"; key: string; turnId: string | null; widgets: { id: string; events: number }[] }
+  | { kind: "wake"; origin?: "btw"; key: string; turnId: string | null; widgets: { id: string; events: number }[]; events?: WakeEvent[] }
   | { kind: "failure"; key: string; turnId: string; reason: string }
   | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
   | { kind: "btw"; key: string; noteId: string; text: string; status: BtwStatus }

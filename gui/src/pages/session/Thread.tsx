@@ -1,12 +1,13 @@
 import { AgentMark, AgentResult, answerPreview } from "../../components/thread/AgentResult.tsx";
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { createContext } from "preact";
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { formatDuration, plural, retryNotice } from "../../lib/format.ts";
 import { compactionNote } from "../../lib/context.ts";
 import { useStreamingText } from "../../hooks/index.ts";
 import type { Store } from "../../store/store.ts";
 import type { HistorySegment } from "../../store/lineage.ts";
 import { working } from "../../store/state.ts";
-import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../../store/state.ts";
+import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem, WakeEvent } from "../../store/state.ts";
 import type { EngineClient } from "../../protocol/client.ts";
 import { BackgroundButton, CellCode, CellOutput, CellDuration, foldAttributes } from "../../components/thread/CellParts.tsx";
 import { CopyButton } from "../../components/content/CopyButton.tsx";
@@ -15,7 +16,7 @@ import { ChevronDown, ChevronRight, Warning } from "../../components/content/ico
 import { WidgetCard } from "../../components/thread/Widget.tsx";
 import { Speck } from "../../particles/Particles.tsx";
 import { particles } from "../../particles/particles.ts";
-import { wakeLine } from "../../store/widget-labels.ts";
+import { eventLine, wakeLine } from "../../store/widget-labels.ts";
 
 interface Props {
   client?: EngineClient;
@@ -155,6 +156,12 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
 }
 
 // Le réducteur peut compléter un extrait et sa remise en place, sans changer la référence du message.
+/** Dans la conversation d'un bot : le nom de l'automatisation ou de l'objectif d'où vient cet événement. */
+export const WakeNames = createContext<(event: string) => string | undefined>(() => undefined);
+function EventWake({ events }: { events: WakeEvent[] }) {
+  return <div class="aside" role="note" aria-label="Turn started by an event">{eventLine(events, useContext(WakeNames))}</div>;
+}
+
 function MessageTurn({ item, main }: {
   item: Extract<ThreadItem, { kind: "user" | "assistant" }>; main: boolean;
 }) {
@@ -208,7 +215,7 @@ function threadItem(item: ThreadItem, { state, main, agentId, client, store, onG
       </article>
     );
     case "widget": return <WidgetCard key={item.key} state={state} id={item.id} />;
-    case "wake": return item.origin === "btw" ? <div key={item.key} class="aside" role="note">Reply requested via BTW</div> : (
+    case "wake": return item.events ? <EventWake key={item.key} events={item.events} /> : item.origin === "btw" ? <div key={item.key} class="aside" role="note">Reply requested via BTW</div> : (
       <div key={item.key} class="aside" role="note" aria-label="Turn started by a widget">
         {wakeLine(item.widgets.map(({ id, events }) => ({ title: state.widgets[id]?.title ?? id, events })))}
       </div>
