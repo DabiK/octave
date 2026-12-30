@@ -17,7 +17,7 @@ export interface ConnectAccess {
 /** Ce qu'il faut savoir avant de coller une clé, et la page où la créer. */
 const KEYS: Record<string, { about: string; url: string }> = {
   anthropic: { about: "Use a key scoped to one workspace. Billed by usage, separately from a Claude subscription.", url: "https://platform.claude.com/settings/keys" },
-  "opencode-go": { about: "Billed by usage. Also runs typed decisions.", url: "https://opencode.ai/auth" },
+  "opencode-go": { about: "Uses your OpenCode Go plan. Also runs typed decisions.", url: "https://opencode.ai/auth" },
   openrouter: { about: "Billed by usage with your OpenRouter credits.", url: "https://openrouter.ai/settings/keys" },
   google: { about: "Separate from a Gemini subscription.", url: "https://aistudio.google.com/apikey" },
   xai: { about: "Billed by usage, separately from a Grok or X subscription.", url: "https://console.x.ai" },
