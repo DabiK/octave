@@ -4,6 +4,7 @@ import type { Readable, Writable } from "node:stream";
 import { parseAnswer } from "../user-channel.ts";
 import { renderChatAnswer } from "../chat-answer.ts";
 import { CHAT_COMMANDS, SESSION_COMMANDS, chatHelp } from "../chat-commands.ts";
+import { browseBots } from "../chat-bots.ts";
 import { browseSessions, folderFrom } from "../chat-sessions.ts";
 import { ChatTheme } from "../chat-theme.ts";
 import { ChatUsage } from "../chat-usage.ts";
@@ -118,6 +119,8 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   let unconfirmed = earlier?.unconfirmed, unanswered = earlier?.unanswered ?? [];
   /** La session choisie pour prendre la place de celle-ci, si celle-ci a déjà reçu un message, et celle qu'elle reprend. */
   let next: AttachedSession | undefined, opening = false, spoken = false, resumedFrom: string | undefined;
+  /** Nom du bot affiché, supprimé depuis cet écran : sa conversation ne se reprend plus. */
+  let deleted: string | undefined;
   const widgets = new Set<string>();
   /** Commandes envoyées dont l'accusé n'est pas revenu. La trame qui répond porte le même identifiant et arrive avant lui. */
   const requests = new Map<string, { frame?: EngineMessage; resolve(frame?: EngineMessage): void; reject(error: Error): void }>();
@@ -323,21 +326,22 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
         "", sessions ? `Leaving keeps it running. To come back, run octave --resume ${info.sessionId.slice(0, 8)} from ${folder}.` : "Leaving keeps it running. To come back, run octave --attach from the folder where the engine was started."].join("\n"));
     },
     ...(sessions ? {
-      "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, request, title) }),
+      "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title) }),
+      "/bots": () => browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id), `Opening ${name}`, name), deleting: name => { deleted = name; } }),
       async "/new"(args) {
         if (!args && !spoken && !resumedFrom && activity !== "turn") { ui.note("This session is already new. Type your first message."); return; }
-        await switchTo(sessions, { folder: args ? folderFrom(folder, args) : folder });
+        await switchTo(sessions, () => sessions.open({ folder: args ? folderFrom(folder, args) : folder }), "Starting a new session");
       },
     } satisfies typeof handlers : {}),
   };
   /** Passe à une autre session. Celle-ci continue, et garde ce qui y était commencé. */
-  async function switchTo(from: Sessions, request: { folder: string; resume?: string }, title?: string): Promise<void> {
+  async function switchTo(from: Sessions, open: () => Promise<AttachedSession>, saying: string, title?: string): Promise<void> {
     if (opening) { ui.note("Another session is already opening."); return; }
     if (!joined) { ui.note("Still connecting to this session. Try again in a moment."); return; }
     opening = true;
-    ui.note(request.resume ? "Opening the session" : "Starting a new session");
+    ui.note(saying);
     try {
-      const opened = await from.open(request);
+      const opened = await open();
       if (finished || opened.engine.sessionId === info.sessionId) return;
       const draft = ui.draft(), heading = ui.heading(), pending = [...unanswered, ...answers.values()];
       if (draft || unconfirmed || pending.length) kept.set(info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending });
@@ -613,7 +617,7 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   // Une session sauvegardée sans nouveau message laisse celle qu'elle reprenait à reprendre.
   const session = spoken || reachable ? info.sessionId : resumedFrom, state = closed ? "Session saved and closed. " : live || left === false ? "Session still running. " : "";
   const where = options.folder && options.folder !== folder ? `, from ${folder}` : "";
-  const last = !sessions ? live && !closed ? `${state}Come back with: octave --attach` : undefined
+  const last = deleted !== undefined ? `${deleted} is deleted.` : !sessions ? live && !closed ? `${state}Come back with: octave --attach` : undefined
     : !left && session && (reachable || closed) ? `${state}Come back with: octave --resume ${session.slice(0, 8)}${where}` : undefined;
   if (last) (options.terminalAdapter ?? process.stdout).write(`${clean(last)}\r\n`);
   return exitCode;

@@ -35,6 +35,7 @@ l’ancienne sauvegarde reste disponible.
 | `/sessions` | Liste les sessions récentes et toutes celles qui sont ouvertes, app comprise. Tapez pour filtrer, **Entrée** ouvre. |
 | **Tab** dans la liste | Renomme, ferme, archive ou met à la corbeille la session choisie |
 | `/new` · `/new ../site` | Nouvelle session dans ce dossier, ou dans un autre |
+| `/bots` | Liste les [bots](bots.md#depuis-le-terminal), ouvre leur conversation, répond à leurs demandes |
 | `octave --resume ID` | Reprend une session dès le lancement ; sans identifiant, la dernière du dossier |
 | `/exit` · **Ctrl+D** | Quitte l’écran, la session continue |
 
