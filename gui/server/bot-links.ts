@@ -150,7 +150,7 @@ export class BotLinks {
         this.host.trace(`${bot.id} ${connector.type} ${failure.kind}`);
         this.turn(live, "offline", failure.message);
         if (failure.kind === "credentials") {
-          bot.store.notify("error", `${connector.label} is disconnected`, failure.message, { view: "conversation", id });
+          bot.store.notify("error", `${connector.label} is disconnected`, failure.message, { view: "connections", id });
           this.host.moved();
           return;
         }

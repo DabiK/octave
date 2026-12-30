@@ -19,10 +19,12 @@ import type { BotRuntime } from "../bin/bot.ts";
 import { runChat } from "../bin/chat.ts";
 import { UsageError, parseBotArgs, parseOctaveArgs, runOctave } from "../bin/octave.ts";
 import type { Launch } from "../bin/octave.ts";
-import type { BotReply, BotRequest } from "../gui/bot-contract.ts";
+import type { BotReply, BotRequest, BotSettings } from "../gui/bot-contract.ts";
+import { settingsChange } from "../gui/server/bots.ts";
 import { askBots, openWindow, readService, stopService } from "../gui/server/service-client.ts";
 import type { ServiceInfo } from "../gui/server/service-client.ts";
 import { browseBots } from "../src/chat-bots.ts";
+import { botSettings } from "../src/chat-bot-settings.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { Goals } from "../src/bot/goals.ts";
 import { Outbox } from "../src/bot/outbox.ts";
@@ -30,7 +32,7 @@ import { ChatUI } from "../src/chat-ui.ts";
 import { ChatTheme } from "../src/chat-theme.ts";
 import { runEngineTui } from "../src/engine/tui-client.ts";
 
-const DOWN = "\x1b[B", TAB = "\t", ENTER = "\r", PAGE_DOWN = "\x1b[6~";
+const DOWN = "\x1b[B", TAB = "\t", ENTER = "\r", PAGE_DOWN = "\x1b[6~", ESC = "\x1b", SAVE = "\x13", CLEAR = "\x15";
 
 /** Le service lit les clés du dépôt d'Octave, jamais celles du terminal : un bot part avec elles. */
 function box(t: TestContext): Box {
@@ -282,7 +284,7 @@ test("les notifications montrées sont lues, les autres non, et un objectif dit 
   const goal = { id: "g_1", status: "claimed", title: "Ranger", why: "", doneWhen: "tout est rangé", review: "daily", budget: 40, log: Array.from({ length: 12 }, (_, index) => ({ at: "", kind: "evidence", text: `preuve ${index}` })) };
   const older = [{ ...items[0]!, id: "n_vieux", title: "Avis ancien" }, { ...items[0]!, id: "n_lu", title: "Déjà lu", read: true }];
   const { asked, bots } = desk(request => request.action === "list" ? { bots: [NOVA] } : request.action === "get" ? { bot: { ...NOVA, outbox: [], proposals: [], goals: [goal] } } : request.action === "notifications" ? request.before ? { items: older, more: true } : { items, more: true } : {});
-  const shown = t.mock.method(ui, "showView"), done = browseBots({ ui, theme, bots, current: "", open: async () => {}, deleting() {} });
+  const shown = t.mock.method(ui, "showView"), done = browseBots({ ui, theme, bots, current: "", open: async () => {}, models: async () => [], deleting() {} });
   const see = (pattern: RegExp) => until(() => pattern.test(screen.output), String(pattern), 5000);
   await see(/New bot/);
   screen.input!(TAB);
@@ -312,7 +314,7 @@ test("un bot illisible, une fois restauré, se gère de nouveau depuis /bots", a
     return { bot: { ...NOVA, outbox: [], proposals: [], goals: [] } };
   });
   const see = (pattern: RegExp) => until(() => pattern.test(screen.output), String(pattern), 5000);
-  const done = browseBots({ ui, theme, bots, current: "", open: async () => {}, deleting() {} });
+  const done = browseBots({ ui, theme, bots, current: "", open: async () => {}, models: async () => [], deleting() {} });
   await see(/New bot/);
   screen.input!(ENTER);
   await see(/Its data cannot be read/);
@@ -438,7 +440,7 @@ test("l'écran /bots relie Telegram, attend le code, puis le retire", timeout, a
   telegram.write(`/start ${/start=(\w{10})/.exec(screen.output)![1]}`);
   // La fenêtre se ferme seule.
   await see(/Nova now answers you in Telegram\./);
-  await see(/Rename/);
+  await see(/Settings +Name, identity/);
   press("\x1b");
   await see(/New bot/);
   press("\x1b");
@@ -460,6 +462,245 @@ test("l'écran /bots relie Telegram, attend le code, puis le retire", timeout, a
   press("\x1b");
   type("/exit");
   await opened;
+});
+
+test("les réglages d'un bot se changent tous au terminal, et un refus garde la saisie", timeout, async t => {
+  const place = box(t), octave = commands(place), { open, see, press, type } = terminal(t, place);
+  await octave("create", "Nova");
+  const info = readService(place.directory)!, { id } = (await askBots(info, { action: "list" })).bots[0]!;
+  const now = async () => (await askBots(info, { action: "get", bot: id })).bot;
+  const done = open();
+  await see(/\/sessions to open another session/);
+  type("/bots");
+  await see(/Nova/);
+  press(TAB);
+  await see(/Settings +Name, identity/);
+  press(DOWN, DOWN, DOWN, DOWN, ENTER);
+  await see(/Settings · Nova[^]*Identity +not written yet[^]*Folder +its own folder[^]*Model +Octave's default, opencode-go\/deepseek-v4\.1-flash[^]*Notifications +at any hour/);
+  /** Va à la ligne voulue, change, et attend le retour à la liste. La liste rouvre sur la dernière ligne choisie. */
+  let line = 0;
+  const pick = (to: number) => { const keys = Array.from({ length: to - line }, () => DOWN); line = to; press(...keys, ENTER); };
+
+  pick(1);
+  await see(/Who it is, how it speaks[^]*Ctrl\+S save/);
+  press(..."Tu es Nova.", ENTER, ..."Réponds court.", ESC);
+  await see(/Esc again to lose your changes/);
+  press(SAVE);
+  await see(/Identity +Tu es Nova\./);
+  assert.equal((await now()).settings.soul, "Tu es Nova.\nRéponds court.");
+
+  pick(2);
+  await see(/Leave it empty for its own folder/);
+  press(..."/nulle/part", ENTER);
+  await see(/Move Nova to \/nulle\/part\?/);
+  press(DOWN, ENTER);
+  await see(/Folder not found\.[^]*\/nulle\/part/);
+  press(CLEAR, ...place.project, ENTER);
+  await see(/Its memory stays/);
+  press(DOWN, ENTER);
+  await see(/Folder +\S*projet/);
+  assert.equal((await now()).settings.folder, place.project);
+
+  pick(3);
+  await see(/Default +Current · The model Octave uses/);
+  press(..."v4.1-flash", ENTER);
+  await see(/Model +opencode-go\/deepseek-v4\.1-flash/);
+
+  pick(4);
+  await see(/Reasoning effort/);
+  press(DOWN, DOWN, DOWN, ENTER);
+  await see(/Effort +low/);
+
+  pick(5);
+  await see(/Zero turns this off/);
+  press(CLEAR, ..."beaucoup", ENTER);
+  await see(/Recall must be from 0 to 20 memories\.[^]*beaucoup/);
+  press(CLEAR, "0", ENTER);
+  await see(/Memories recalled +off/);
+
+  pick(7);
+  await see(/Filter:/);
+  press(..."Reykjavik", ENTER);
+  await see(/Time zone +Atlantic\/Reykjavik/);
+
+  pick(8);
+  await see(/Every month +on/);
+  press(ENTER);
+  await see(/Hour of these passes/);
+  press(CLEAR, ..."25:00", ENTER);
+  await see(/Times must look like 03:00\./);
+  press(CLEAR, ..."04:15", ENTER);
+  await see(/Hour +04:15/);
+  press(DOWN, DOWN, DOWN, ENTER);
+  await see(/Every month +off/);
+  press(ESC);
+  await see(/Consolidation +04:15, every night, week/);
+
+  pick(9);
+  await see(/Before a message leaves/);
+  press(DOWN, ENTER);
+  await see(/Messages it sends +leave on their own/);
+
+  pick(10);
+  await see(/Add a webhook/);
+  press(ENTER);
+  await see(/Name of this webhook/);
+  press(..."Journal", ENTER);
+  await see(/Address of Journal/);
+  press(CLEAR, ..."ftp://journal", ENTER);
+  await see(/The address must be an http or https URL[^]*Journal/);
+  press(ENTER);
+  await see(/Address of Journal/);
+  press(CLEAR, ..."https://journal.exemple.test/", ENTER);
+  await see(/Journal +on · https:\/\/journal\.exemple\.test\//);
+  press(ESC);
+  await see(/Webhooks +1 address/);
+
+  pick(11);
+  await see(/Quiet hours +off/);
+  press(ENTER);
+  await see(/Nothing rings/);
+  press(CLEAR, ..."la nuit", ENTER);
+  await see(/Write them like 22:00 to 07:30\./);
+  press(CLEAR, ..."21:30 to 07:00", ENTER);
+  await see(/Quiet hours +21:30 to 07:00/);
+  press(DOWN, DOWN, DOWN, ENTER);
+  await see(/Approvals +off/);
+  press(ESC);
+  await see(/Notifications +quiet from 21:30 to 07:00/);
+
+  const { settings, channels } = await now();
+  assert.deepEqual([settings.model, settings.effort, settings.recall, settings.timezone, settings.consolidation.time, settings.consolidation.monthly, settings.outbox, settings.notifications.quiet, settings.notifications.muted],
+    ["opencode-go/deepseek-v4.1-flash", "low", 0, "Atlantic/Reykjavik", "04:15", false, "allow", { from: "21:30", to: "07:00" }, ["approval"]]);
+  assert.equal(channels.some(({ name, url, enabled }) => name === "Journal" && url === "https://journal.exemple.test/" && enabled), true);
+  press(ESC);
+  await see(/Settings +Name, identity/);
+  press(ESC);
+  await see(/New bot/);
+  press(ESC);
+  type("/exit");
+  assert.equal(await done, 0);
+});
+
+test("une identité refusée ne se perd pas sur un Échap, et changer une ligne n'en change pas une autre", async t => {
+  const screen = new Screen(), theme = new ChatTheme(), ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: screen, theme, onInterrupt() {} });
+  ui.start("");
+  t.after(() => ui.close());
+  const settings: BotSettings = { name: "Nova", soul: "avant", folder: "", model: "parti/modele", effort: "", timezone: "UTC", recall: 5, sessions: 3, outbox: "ask",
+    consolidation: { model: "", time: "03:00", nightly: true, weekly: true, monthly: true }, notifications: { desktop: true, muted: [] } };
+  let now = settings, refusing = true;
+  const changes: unknown[] = [], channels = [{ id: "w", type: "webhook", name: "Journal", url: "https://avant.test/", enabled: true }];
+  const { bots } = desk(request => {
+    if (request.action === "update") {
+      if (request.change.soul !== undefined && refusing) throw new Error("The identity can have up to 8000 characters.");
+      changes.push(request.change);
+      now = settingsChange(now, request.change);
+    }
+    if (request.action === "channel") Object.assign(channels[0]!, { name: request.name, url: request.url, enabled: request.enabled });
+    return { bot: { ...NOVA, settings: now, channels } };
+  });
+  const done = botSettings({ ui, bots, models: async () => [{ provider: "essai", id: "m", name: "Essai" }] }, "b_1", false);
+  let from = 0;
+  const see = (pattern: RegExp) => until(() => pattern.test(screen.output.slice(from)), String(pattern), 5000);
+  const press = (...keys: string[]) => { from = screen.output.length; for (const key of keys) screen.input!(key); };
+  await see(/Identity +avant/);
+
+  press(DOWN, ENTER);
+  await see(/Ctrl\+S save/);
+  press(..." et après", SAVE);
+  await see(/up to 8000 characters[^]*avant et après/);
+  press(ESC);
+  await see(/Esc again to lose your changes/);
+  // Ctrl+C prévient aussi.
+  press("x");
+  await see(/Ctrl\+S save . Enter new line/);
+  press("\x03");
+  await see(/Esc again to lose your changes/);
+  refusing = false;
+  press(SAVE);
+  await see(/Identity +avant et aprèsx/);
+
+  // Un modèle dont le fournisseur n'est plus connecté reste choisi : Entrée ne le change pas.
+  press(DOWN, DOWN, ENTER);
+  await see(/parti\/modele +Current · Its provider is not connected/);
+  press(ENTER);
+  await see(/Model +parti\/modele/);
+
+  press(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+  await see(/Hour +03:00/);
+  now = settingsChange(now, { consolidation: { time: "05:00" } });
+  press(DOWN, DOWN, ENTER);
+  await see(/Hour +05:00[^]*Every week +off/);
+  press(ESC);
+  await see(/Consolidation +05:00, every night, month/);
+
+  press(DOWN, DOWN, ENTER);
+  await see(/Journal +on/);
+  press(ENTER);
+  await see(/Turn off/);
+  channels[0]!.url = "https://apres.test/";
+  press(DOWN, ENTER);
+  await see(/Journal +off · https:\/\/apres\.test/);
+  press(ESC);
+  await see(/Webhooks +1 address/);
+
+  press(DOWN, ENTER);
+  await see(/Approvals +on/);
+  now = settingsChange(now, { notifications: { muted: ["goal"], quiet: { from: "22:00", to: "07:00" } } });
+  press(DOWN, DOWN, DOWN, ENTER);
+  await see(/Quiet hours +22:00 to 07:00[^]*Approvals +off[^]*Goals +off/);
+  press(ESC);
+  await see(/Notifications +quiet/);
+  press(ESC);
+  await done;
+  assert.deepEqual(changes, [{ soul: "avant et aprèsx" }, { model: "parti/modele" }, { consolidation: { weekly: false } }, { notifications: { muted: ["goal", "approval"] } }]);
+});
+
+test("l'écran ouvert sur un bot le suit quand un réglage le redémarre, puis dans son nouveau dossier", timeout, async t => {
+  const place = box(t), { chat, see, press, type } = terminal(t, place), octave = commands(place, { chat });
+  await octave("create", "Nova");
+  const opened = octave("open", "Nova");
+  await see(/\/sessions to open another session/);
+  type("retiens");
+  await see(/variable posée/);
+  const info = readService(place.directory)!, bot = async () => (await askBots(info, { action: "list" })).bots[0]!, { id, sessionId: first } = await bot();
+  const ready = async (label: string, not?: string) => until(async () => { const { state, sessionId } = await bot(); return state === "idle" && sessionId !== not; }, label);
+  await ready("tour sauvegardé");
+
+  // Changé ailleurs, dans l'app ou une messagerie : la conversation continue ici.
+  press();
+  await askBots(info, { action: "update", bot: id, change: { effort: "low" } });
+  await see(/Opening Nova again/);
+  await ready("bot redémarré", first);
+  await see(/variable posée/);
+  type("relis");
+  await see(/la variable vaut 42/);
+  await ready("tour sauvegardé");
+
+  // Une liste ouverte reste en place ; l'écran suit une fois qu'elle est fermée.
+  const { sessionId: second } = await bot();
+  type("/bots");
+  await see(/New bot/);
+  press(TAB);
+  await see(/Settings +Name, identity/);
+  await askBots(info, { action: "update", bot: id, change: { folder: place.project } });
+  await ready("bot dans son nouveau dossier", second);
+  press(DOWN, DOWN, DOWN, ENTER);
+  await see(/Settings · Nova[^]*Folder +\S*projet/);
+  press(ENTER);
+  await see(/Enter save/);
+  press(CLEAR, ..."Orca", ENTER);
+  await see(/Settings · Orca/);
+  press(ESC);
+  await see(/Settings +Name, identity/);
+  press(ESC);
+  await see(/New bot/);
+  press(ESC);
+  await see(/octave {2}Orca[^]*\/sessions to open another session/);
+  type("relis");
+  await see(/cellule en échec/);
+  type("/exit");
+  assert.equal((await opened).code, 0);
 });
 
 test("les secrets d'une entrée redirigée se lisent un par ligne, et une entrée vide le dit", async () => {

@@ -307,7 +307,7 @@ test("une clé refusée arrête l'écoute et prévient, une panne passagère se 
   await pause(60);
   assert.equal(wire.calls.listen, stopped, "rien ne réessaie une clé refusée");
   const { items } = await ask({ action: "notifications", bot: bot.id });
-  assert.deepEqual([items[0]!.title, items[0]!.text], ["Essai is disconnected", "Essai refused this key."]);
+  assert.deepEqual([items[0]!.title, items[0]!.text, items[0]!.target], ["Essai is disconnected", "Essai refused this key.", { view: "connections", id: bot.link }]);
   // Ce qui attendait part avec la nouvelle clé du même compte, que la personne n'a pas à relier de nouveau.
   bot.outbox.send("Écrit pendant la panne", "essai");
   await assert.rejects(link(bot.id, "mauvaise"), /Essai refused this key/);

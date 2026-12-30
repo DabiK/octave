@@ -14,6 +14,7 @@
 .badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--raised); color: var(--text); font-size: 11.5px; font-variant-numeric: tabular-nums; line-height: 1; }
 .on > .nav-badges > .badge, .selected .badge { background: var(--line-strong); }
 .badge.due, .on > .nav-badges > .badge.due, .selected .badge.due { background: color-mix(in srgb, var(--amber) 20%, transparent); color: var(--amber); font-weight: 600; }
+.badge.cut, .selected .badge.cut { background: color-mix(in srgb, var(--red) 20%, transparent); color: var(--red); font-weight: 600; }
 
 /* Barre latérale */
 .nav-bots, .nav-bots > [role="list"] { display: flex; flex-direction: column; gap: 1px; }
@@ -325,7 +326,9 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
 .channel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 11px 0 11px 16px; border-bottom: 1px solid transparent; background: var(--dots-bottom); font-size: 14px; }
 .channel > :first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; } .channel .sub { display: block; }
 .channel > :nth-child(2) { display: flex; align-items: center; gap: 12px; } .channel .link { align-self: center; } .channel > .confirm, .channel > .invite { flex-basis: 100%; margin-top: 4px; }
-.invite { font-size: 14px; } .channel .invite .link { align-self: auto; } .steps { margin: 0 0 14px; padding-left: 20px; font-size: 14px; } .steps li { margin: 3px 0; }
+.connections .lead { margin-bottom: 14px; } .connections .channel { padding: 14px 0; }
+.invite { display: grid; gap: 8px; padding: 4px 0; font-size: 14px; } .invite-open { display: flex; align-items: center; gap: 10px; } .invite-open .btn { display: grid; place-items: center; text-decoration: none; }
+.invite .provider-code { display: inline; margin: 0; font-size: 14.5px; letter-spacing: .06em; } .steps { margin: 0 0 14px; padding-left: 20px; font-size: 14px; } .steps li { margin: 3px 0; }
 
 /* Création : la pieuvre se rassemble à mesure qu'on décrit le bot. */
 .birth { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 40px; padding: 40px 48px; }

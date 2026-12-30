@@ -3,7 +3,7 @@ import { SESSION_ID } from "../../session-id.ts";
 export type Section = "setup" | "providers" | "model" | "workers" | "discovery" | "sandbox" | "appearance" | "updates";
 export type View = "thread" | "panel" | "btw" | "agents" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files" | "bot";
 /** Vues du panneau d'un bot, dans l'ordre des onglets. */
-export const BOT_VIEWS = ["memory", "passes", "goals", "sessions", "automations", "activity", "settings"] as const;
+export const BOT_VIEWS = ["memory", "passes", "goals", "sessions", "automations", "activity", "connections", "settings"] as const;
 export type BotView = typeof BOT_VIEWS[number];
 /** Ce que montre le panneau d'un bot. `item` : le souvenir, le passage, l'objectif ou l'automatisation ouverte. */
 export type BotPanel = { view: BotView; item?: string; subject?: string };

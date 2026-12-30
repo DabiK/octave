@@ -123,7 +123,7 @@ const connector = shape<BotConnector>({ type: text, label: text, steps: list(tex
 type Target = NonNullable<BotNotification["target"]>;
 const notificationFields = {
   id: text, at: text, kind: notificationKind, title: text, text, read: flag,
-  target: maybe(shape<Target>({ view: word<Target["view"]>({ conversation: true, memory: true, passes: true, goals: true, automations: true, activity: true }), id: maybe(text) })),
+  target: maybe(shape<Target>({ view: word<Target["view"]>({ conversation: true, memory: true, passes: true, goals: true, automations: true, activity: true, connections: true }), id: maybe(text) })),
 };
 
 const detail = shape<Bot>({ ...summaryFields, settings, goals: list(goal), sessions: list(session), automations: list(automation), channels: list(channel), links: list(link), passes: list(pass), proposals: list(fact), outbox: list(sent) });

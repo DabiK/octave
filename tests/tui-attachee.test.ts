@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +15,8 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { Screen } from "./fixtures/terminal.ts";
+import { askBots } from "../gui/server/service-client.ts";
+import type { ServiceInfo } from "../gui/server/service-client.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import type { EngineControl, EngineSettings } from "../src/engine/control.ts";
@@ -125,12 +129,12 @@ async function engine(t: TestContext, stream: StreamFn, trace?: SessionLog["onTr
   hub.bindContext(() => current.context());
   hub.bindCoordination(() => current.coordination());
   hub.bindBranches(current);
-  function tui(target = hub, signals = new EventEmitter(), sessions?: Sessions) {
+  function tui(target: EngineHub | ((url: URL) => EngineHub) = hub, signals = new EventEmitter(), sessions?: Sessions) {
     const screen = new Screen(), input = new PassThrough();
     const sockets: { socket: Socket; url: URL }[] = [];
     const done = runEngineTui({ ...log.identity, url: "ws://127.0.0.1:49152/", token: secret }, {
       input, terminalAdapter: screen, signals, ...(sessions ? { sessions } : {}), createSocket(url) {
-        const socket = new Socket(target, url);
+        const socket = new Socket(typeof target === "function" ? target(url) : target, url);
         sockets.push({ socket, url });
         return socket;
       } });
@@ -1252,4 +1256,217 @@ test("une connexion annulée puis relancée aussitôt repart de zéro", timeout,
   await until(() => screen.output.includes("Connected to ChatGPT (openai)."), "seconde connexion aboutie");
   assert.deepEqual(calls, ["login openai", "login openai"]);
   assert.doesNotMatch(screen.output, /Sign-in is already in progress|Sign-in canceled/);
+});
+
+/** L'écran d'un bot dont le moteur se ferme, puis repart sous une autre session. `open` tient la réouverture jusqu'à `release`. */
+async function restarting(t: TestContext, hold = false, other?: Awaited<ReturnType<typeof engine>>) {
+  const before = await engine(t, model => response(model, [text("avant")])), after = await engine(t, model => response(model, [text("après")]));
+  for (const { hub } of [before, after]) controlled(hub, { async login(_provider, { prompt }) { await prompt("Paste the final redirect URL here:"); } });
+  const bot = { id: "b_1", name: "Nova", state: "idle", model: "essai/m", sessionId: before.log.identity.sessionId, unread: 0, waiting: 0, outbox: [], proposals: [], goals: [], links: [], channels: [],
+    settings: { name: "Nova", soul: "", folder: "", model: "", effort: "", timezone: "UTC", recall: 5, sessions: 3, outbox: "ask", consolidation: { model: "", time: "03:00", nightly: true, weekly: true, monthly: true }, notifications: { desktop: true, muted: [] } } };
+  const known: { bot?: typeof bot; /** Le service ne répond plus, ou refuse de rouvrir. */ gone?: boolean; refused?: string; signal?: AbortSignal } = { bot }, opened: string[] = [];
+  let release = () => {};
+  const held = hold ? new Promise<void>(done => { release = done; }) : undefined;
+  const port = (url: URL) => url.port === "49153" ? after.hub : url.port === "49154" ? other!.hub : before.hub;
+  const client = before.tui(port, undefined, { leaveBlank: async () => false, listen() {},
+    open: async () => ({ engine: { ...other!.log.identity, url: "ws://127.0.0.1:49154/", token: secret }, folder: "/ailleurs" }), bots: {
+    async ask(request: { action: string; change?: object }) {
+      if (known.gone) throw new Error("fetch failed");
+      if (request.action === "list") return { bots: known.bot ? [known.bot] : [] };
+      if (!known.bot) throw new Error("This bot no longer exists.");
+      if (request.action === "remove") { delete known.bot; return {}; }
+      return { bot: known.bot };
+    },
+    async open(id: string, signal?: AbortSignal) { opened.push(id); known.signal = signal; if (known.refused) throw new Error(known.refused); await held; return { engine: { ...after.log.identity, url: "ws://127.0.0.1:49153/", token: secret }, folder: "/projet" }; },
+  } } as unknown as Sessions);
+  await client.ready();
+  await delay(20);
+  const first = client.sockets[0]!.socket;
+  /** Le moteur se ferme pour repartir. */
+  const restart = () => { bot.sessionId = after.log.identity.sessionId; first.deliver({ type: "closing", reason: "Session saved." }); };
+  const follows = () => until(() => client.sockets.at(-1)!.url.port === "49153" && client.sockets.at(-1)!.socket.frames.some(frame => frame.type === "live"), "nouvelle conversation rejointe");
+  const see = (pattern: RegExp) => until(() => pattern.test(client.screen.output), String(pattern));
+  return { client, first, bot, known, opened, release, restart, follows, see, sent: () => client.sockets.filter(({ url }) => url.port === "49153").flatMap(({ socket }) => socket.commands) };
+}
+
+test("une clé en cours de collage reste dans sa fenêtre quand le bot affiché redémarre", timeout, async t => {
+  const { client: { screen, sockets }, restart, follows, see, sent } = await restarting(t);
+  screen.type("/login anthropic");
+  await see(/Paste your Claude API key/);
+  screen.input!("CLE-");
+  restart();
+  await delay(300);
+  assert.equal(sockets.length, 1, "l'écran attend la fin de la saisie");
+  screen.input!("CONFIDENTIELLE"); screen.input!("\r");
+  await follows();
+  // La clé n'est pas gardée : le nouvel écran le dit.
+  const from = screen.output.length;
+  screen.type("bonjour");
+  await until(() => sent().some(command => command.type === "send"), "message envoyé");
+  assert.deepEqual(sent().flatMap(command => command.type === "send" ? [command.text] : []), ["bonjour"]);
+  assert.doesNotMatch(screen.raw, /CLE-|CONFIDENTIELLE/);
+  assert.match(screen.output.slice(0, from), /Engine connection unavailable\.[^]*Engine connection unavailable\./);
+});
+
+test("un code de connexion collé trop tard ne part pas au modèle quand le bot affiché redémarre", timeout, async t => {
+  const { client: { screen, sockets }, restart, follows, see, sent } = await restarting(t);
+  screen.type("/login openai");
+  await see(/Paste the final redirect URL here/);
+  restart();
+  await see(/The sign-in stopped/);
+  screen.input!("\x1b[200~CODE-CONFIDENTIEL\x1b[201~"); screen.input!("\r");
+  await follows();
+  await delay(50);
+  assert.equal(sockets.length, 2);
+  assert.deepEqual(sent().filter(command => command.type === "send"), []);
+  assert.doesNotMatch(screen.raw, /CODE-CONFIDENTIEL/);
+});
+
+test("une fenêtre ouverte pendant la réouverture du bot reste en place, et la suite l'attend", timeout, async t => {
+  const { client: { screen, sockets }, restart, release, opened, follows, see } = await restarting(t, true);
+  restart();
+  await see(/Opening Nova again/);
+  await until(() => opened.length === 1, "réouverture demandée");
+  screen.type("/bots");
+  await see(/New bot/);
+  release();
+  await delay(300);
+  assert.equal(sockets.length, 1, "la liste n'est pas fermée sous les doigts");
+  screen.input!("\x1b");
+  await follows();
+});
+
+test("le brouillon et le message sans accusé suivent le bot qui redémarre", timeout, async t => {
+  for (const chosen of [false, true]) {
+    const { client, first, restart, follows, see } = await restarting(t), { screen } = client;
+    let gone = false;
+    first.send = json => { gone ||= (JSON.parse(json) as EngineCommand).type === "send"; };
+    screen.type("message incertain");
+    await until(() => gone, "message parti, sans accusé");
+    screen.input!("brouillon commencé");
+    if (chosen) {
+      // Rouvrir soi-même le bot depuis la liste garde la même chose.
+      screen.input!("\x07");
+      await see(/Go to/);
+      for (const key of "/bots") screen.input!(key);
+      screen.input!("\r");
+      await see(/New bot/);
+    }
+    const from = screen.output.length;
+    restart();
+    await delay(150);
+    if (chosen) screen.input!("\r");
+    await follows();
+    await until(() => /Not sent: message incertain[^]*│ brouillon commencé/.test(screen.output.slice(from)), "brouillon et message rendus");
+    screen.input!("\x15");
+    screen.type("/exit");
+    assert.equal(await client.done, 0);
+    assert.doesNotMatch(screen.output.slice(-300), /Not sent in/);
+  }
+});
+
+test("l'écran d'un bot se ferme quand le bot est arrêté, supprimé, ou que le service s'en va", timeout, async t => {
+  for (const end of ["arrêté", "supprimé", "service", "panne"] as const) {
+    const { client, bot, known, opened, first } = await restarting(t);
+    // Le moteur prévient avant d'avoir fini : le bot paraît encore au repos.
+    first.deliver({ type: "closing", reason: "Session saved." });
+    await delay(end === "arrêté" ? 300 : 0);
+    if (end === "arrêté") bot.state = "stopped"; else if (end === "supprimé") delete known.bot; else if (end === "service") known.gone = true;
+    else { bot.state = "error"; known.refused = "The bot could not start: no model."; }
+    assert.equal(await client.done, 0, end);
+    // En panne, le rouvrir est le geste de l'app : un refus se lit avant que le terminal soit rendu.
+    assert.deepEqual(opened, end === "panne" ? ["b_1"] : [], end);
+    if (end === "panne") assert.match(client.screen.output, /could not start: no model/);
+  }
+});
+
+test("partir pendant que le bot redémarre rend le terminal aussitôt, sans rien relancer", timeout, async t => {
+  for (const leaves of ["\x04", "/exit\r"]) {
+    // Pendant la réouverture : le service n'a pas encore répondu, et on ne l'attend plus.
+    const { client, restart, opened, known } = await restarting(t, true);
+    restart();
+    await until(() => opened.length === 1, "réouverture demandée");
+    for (const key of leaves) client.screen.input!(key);
+    assert.equal(await Promise.race([client.done, delay(1000, "encore là")]), 0, JSON.stringify(leaves));
+    assert.ok(known.signal?.aborted, "la demande en cours est abandonnée");
+  }
+  // Un bot choisi dans la liste n'est pas attendu non plus.
+  const chosen = await restarting(t, true);
+  chosen.bot.sessionId = "autre";
+  chosen.client.screen.type("/bots");
+  await chosen.see(/New bot/);
+  chosen.client.screen.input!("\r");
+  await until(() => chosen.opened.length === 1, "ouverture demandée");
+  chosen.client.screen.input!("\x04");
+  assert.equal(await Promise.race([chosen.client.done, delay(1000, "encore là")]), 0);
+  assert.ok(chosen.known.signal?.aborted);
+  // Avant : le moteur n'a pas fini, le bot paraît encore au repos.
+  const { client, first, opened, bot } = await restarting(t);
+  first.deliver({ type: "closing", reason: "Session saved." });
+  await delay(50);
+  client.screen.input!("\x04");
+  assert.equal(await Promise.race([client.done, delay(1000, "encore là")]), 0);
+  bot.sessionId = "autre";
+  await delay(500);
+  assert.deepEqual(opened, []);
+});
+
+test("une demande d'ouverture abandonnée libère la liaison avec le service", timeout, async t => {
+  let asked = 0, cut = 0;
+  const server = createServer((request, reply) => { asked++; request.resume(); reply.once("close", () => { cut++; }); });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const leaving = new AbortController(), info = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, token: secret } as ServiceInfo;
+  const opening = assert.rejects(askBots(info, { action: "open", bot: "b_1" }, "w", leaving.signal), { name: "AbortError" });
+  await until(() => asked === 1, "demande reçue");
+  leaving.abort();
+  await opening;
+  await until(() => cut === 1, "liaison fermée");
+});
+
+test("une consigne et une réponse sans accusé se redisent quand le bot affiché redémarre", timeout, async t => {
+  const { client: { screen }, first, restart, follows } = await restarting(t);
+  let gone = 0;
+  first.send = json => { if (["steer", "answer"].includes((JSON.parse(json) as EngineCommand).type)) gone++; };
+  screen.type("/steer consigne perdue");
+  screen.type("/answer q1 réponse perdue");
+  await until(() => gone === 2, "parties, sans accusé");
+  screen.input!("brouillon");
+  const from = screen.output.length;
+  restart();
+  await follows();
+  await until(() => /Not confirmed by the engine: consigne perdue[^]*Not confirmed by the engine: réponse perdue[^]*│ brouillon/.test(screen.output.slice(from)), "redites, avec le brouillon");
+});
+
+test("un brouillon laissé chez un bot l'attend, même s'il a redémarré entre-temps", timeout, async t => {
+  const { client: { screen, sockets }, first, bot, follows, see } = await restarting(t, false, await engine(t, () => assert.fail("aucun appel modèle")));
+  const go = async (command: string) => { screen.input!("\x07"); await delay(50); for (const key of command) screen.input!(key); await delay(50); screen.input!("\r"); };
+  screen.type("bonjour");
+  await until(() => first.frames.some(frame => frame.type === "result"), "réponse reçue");
+  screen.input!("brouillon chez Nova");
+  await go("/new");
+  await until(() => sockets.at(-1)!.url.port === "49154" && sockets.at(-1)!.socket.frames.some(frame => frame.type === "live"), "autre session ouverte");
+  bot.sessionId = "redémarré";
+  const from = screen.output.length;
+  await go("/bots");
+  await see(/New bot/);
+  screen.input!("\r");
+  await follows();
+  await until(() => screen.output.slice(from).includes("│ brouillon chez Nova"), "brouillon rendu");
+});
+
+test("un bot supprimé après son redémarrage, dans la même liste, ne propose pas de reprise", timeout, async t => {
+  const { client, restart, see } = await restarting(t), { screen } = client;
+  screen.type("/bots");
+  await see(/New bot/);
+  restart();
+  await delay(100);
+  screen.input!("\t");
+  await see(/Settings +Name, identity/);
+  for (let row = 0; row < 4; row++) screen.input!("\x1b[B");
+  screen.input!("\r");
+  await see(/Delete Nova\?/);
+  screen.input!("\x1b[B"); screen.input!("\r");
+  assert.equal(await client.done, 0);
+  assert.match(screen.output, /Nova is deleted\.\r\n$/);
 });

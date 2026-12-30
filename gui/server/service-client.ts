@@ -140,8 +140,8 @@ async function text(response: IncomingMessage): Promise<string> {
   return value;
 }
 
-async function json<T>(info: ServiceInfo, method: "GET" | "POST", path: string, body?: unknown, timeoutMs = PROBE_MS): Promise<T> {
-  const response = await call(info, method, path, body, { timeoutMs }), value = await text(response);
+async function json<T>(info: ServiceInfo, method: "GET" | "POST", path: string, body?: unknown, timeoutMs = PROBE_MS, signal?: AbortSignal): Promise<T> {
+  const response = await call(info, method, path, body, { timeoutMs, signal }), value = await text(response);
   if (response.statusCode !== 200) throw new Refused(response.statusCode ?? 0, value || "The background service refused the request.");
   return JSON.parse(value) as T;
 }
@@ -264,10 +264,10 @@ export async function askSessions<T>(info: ServiceInfo, window: string, path: "/
 
 type BotAction = Exclude<BotRequest["action"], "watch">;
 /** Demande d'un terminal sur les bots, la même que celle d'une page. `open` rend la session à rejoindre au lieu d'un lien. */
-export async function askBots<A extends BotAction>(info: ServiceInfo, request: BotRequest & { action: A }, window?: string): Promise<A extends "open" ? OpenedSession : BotReply<A>> {
+export async function askBots<A extends BotAction>(info: ServiceInfo, request: BotRequest & { action: A }, window?: string, signal?: AbortSignal): Promise<A extends "open" ? OpenedSession : BotReply<A>> {
   // Un moteur qui démarre, ou qui finit sa sauvegarde, prend plus que le délai d'une lecture.
   const wait = ({ open: START_MS + PREVIOUS_MS, start: START_MS + PREVIOUS_MS, stop: STOP_MS, update: STOP_MS, remove: STOP_MS, link: START_MS } as Partial<Record<BotAction, number>>)[request.action] ?? PROBE_MS * 3;
-  try { return await json(info, "POST", "/bots", window === undefined ? request : { ...request, window }, wait); }
+  try { return await json(info, "POST", "/bots", window === undefined ? request : { ...request, window }, wait, signal); }
   catch (error) {
     // Lancé avant une mise à jour, il prend cette demande pour celle d'un bot sans identifiant.
     if (error instanceof Refused && request.action === "connectors") throw new Error("The background service still runs an older version of Octave. Run octave service restart.");
