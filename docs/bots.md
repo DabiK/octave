@@ -160,17 +160,21 @@ La session ne voit ni la conversation du bot, ni sa mémoire. Tout doit être da
 | --- | --- |
 | Elle finit son tour | Réveille le bot avec le début de la réponse. `sessions.get` donne la suite. |
 | Elle pose une question | Réveille le bot avec la question. Il y répond, ou la pose à la personne. |
-| Son moteur tombe, le modèle refuse, le tour est interrompu | Réveille le bot avec la raison. Rien ne repart seul. |
-| La personne l'arrête dans la page du bot | Réveille le bot, avec la consigne de ne pas la relancer sans demande. |
+| Son moteur tombe ou le modèle refuse | Réveille le bot avec la raison, et lui dit si son dernier message n'est peut-être pas arrivé. Rien ne repart seul. |
+| La personne l'arrête, l'interrompt ou la ferme | Réveille le bot, avec la consigne de ne pas la relancer sans demande. |
 | Le bot l'arrête | Aucun réveil : il le sait déjà. |
 
-`sessions.send` sur une session finie ou arrêtée rouvre sa conversation, même des jours plus tard.
+`sessions.send` sur une session finie ou arrêtée rouvre sa conversation, même des jours plus tard. Si la personne l'a continuée entre-temps, le bot reprend cette suite. Si un tour manqué n'a rien enregistré, ce que le bot y avait écrit est redit avant le nouveau message.
 
-- **Nombre.** Trois sessions ouvertes à la fois par bot. La personne règle de 0 à 8. À 0, le bot n'a plus la fonction. Chaque moteur ouvert compte aussi dans la limite du service, partagée avec les sessions de la personne.
+Une réponse qui arrive après la question part comme un message. Si la connexion au moteur est coupée à l'instant d'un envoi, la demande repart avec le même identifiant : une mission n'est jamais faite deux fois, mais une correction envoyée en plein tour peut être lue deux fois.
+
+- **Dossier.** Celui du projet du bot, sinon le bot doit le donner. Son dossier privé disparaît avec lui : il ne sert que s'il écrit `folder="."`.
+- **Nombre.** Trois sessions ouvertes à la fois par bot. La personne règle de 0 à 8. À 0, le bot n'a plus la fonction ni la consigne. Passer à 0 ou en revenir relance son moteur, à la fin de son tour. Chaque moteur ouvert compte aussi dans la limite du service, partagée avec les sessions de la personne.
 - **Fermeture.** Le moteur se ferme à la fin du tour, pour rendre la mémoire. Si la personne a ouvert la session dans une fenêtre, il reste.
 - **Origine.** Une session demandée ou corrigée pendant un tour venu de l'extérieur le dit dans la page. Le bot reçoit alors sa réponse comme un texte extérieur.
 - **Modèle.** Celui des réglages d'Octave, sauf si le bot en choisit un.
-- **Secrets.** Un texte qui contient un secret connu d'Octave est refusé avant d'être enregistré.
+- **Secrets.** Un texte ou un titre qui contient un secret connu d'Octave est refusé avant d'être enregistré.
+- **Longueur.** 32 000 caractères pour une mission ou un message, environ 4 000 pour une réponse à une question.
 
 La consigne de coordinateur est dans `src/agent-instructions.ts` (`COORDINATOR_INSTRUCTIONS`). Elle remplace la consigne générale tant que le réglage n'est pas à 0.
 

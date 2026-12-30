@@ -107,11 +107,11 @@ class Sessions(_Facade):
 
     async def start(self, mission, *, folder=None, title=None, model=None, effort=None):
         """Open a session and give it a mission. It sees neither this conversation nor your memory, so the mission must stand alone: context, limits, what done means and how to check it.
-        folder is the project directory, your own folder by default. model='provider/model' and effort follow Octave's defaults when omitted."""
+        folder is the project directory, required unless the person gave you a project folder. folder='.' is where you work. model='provider/model' and effort follow Octave's defaults when omitted."""
         return await _call("sessions.start", mission=mission, folder=None if folder is None else str(folder), title=title, model=model, effort=effort)
 
     async def send(self, id, text, *, question=None):
-        """Write to a session. This answers its oldest question if it asks one (question='q2' picks another), corrects its turn if it works, and opens a new turn otherwise, even after a stop."""
+        """Write to a session. This answers its oldest question if it asks one (question='q2' picks another, about 4,000 characters at most), corrects its turn if it works, and opens a new turn otherwise, even after a stop."""
         return await _call("sessions.send", id=id, text=text, question=question)
 
     async def get(self, id):

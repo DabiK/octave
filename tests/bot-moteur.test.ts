@@ -623,7 +623,8 @@ test("seul le bot voit les sessions, dans sa consigne comme dans son aide", limi
   alone.say("Lance une session");
   await alone.turn(1);
   assert.doesNotMatch(alone.prompts[0]!, /sessions\.start|coordinator/);
-  assert.match(JSON.stringify(alone.inputs[1]!.at(-1)), /The person turned off the sessions you start/);
+  assert.match(JSON.stringify(alone.inputs[1]!.at(-1)), /name 'sessions' is not defined/);
+  assert.doesNotMatch(alone.prompts[0]!, /open sessions/);
 });
 
 test("le bot lance une session en Python, et son réveil arrive avec l'état du moment", limit, async t => {
@@ -680,7 +681,7 @@ test("le suivi d'une session parle le protocole du vrai moteur : mission, questi
   sessions.send(id, "Garde l'ancien format", undefined, "agent");
   await until(() => prompts().length === 2, "fin");
   assert.match(prompts()[1]!, /finished its turn\. Its answer:\nCorrigé avec SQLite\./);
-  assert.ok(work.inputs.some(input => /\[From Nova\]\\nGarde l'ancien format/.test(JSON.stringify(input))), "la correction est arrivée dans le tour");
+  assert.ok(work.inputs.some(input => /\[From Nova\.\]\\n\\nGarde l'ancien format/.test(JSON.stringify(input))), "la correction est arrivée dans le tour");
   assert.equal(sessions.row(id).status, "done");
   sessions.send(id, "Ajoute un délai", undefined, "agent");
   await until(() => prompts().length === 3, "suite");

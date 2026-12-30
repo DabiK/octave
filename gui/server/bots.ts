@@ -540,7 +540,8 @@ export class Bots {
           await this.halt(bot);
           this.forgetSession(bot);
           if (this.wanted(bot)) this.keep(bot);
-        } else if (next.model !== old.model || next.effort !== old.effort) bot.restart = true;
+        // La consigne et les fonctions Python d'un bot sont celles de son départ.
+        } else if (next.model !== old.model || next.effort !== old.effort || !next.sessions !== !old.sessions) bot.restart = true;
         return { bot: this.detail(bot) };
       }
       case "memory": return memory.view(request);

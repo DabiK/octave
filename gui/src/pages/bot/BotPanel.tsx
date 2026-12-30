@@ -33,7 +33,7 @@ const TABS: Record<BotView, [label: string, icon: () => ComponentChildren]> = {
  */
 export function BotPanel({ bots, summary, panel, launcher, store, client, defaults, onGo, onSession, onTalk, onClose, onRemoved }: {
   bots: BotsStore; summary: BotSummary; panel: Panel; launcher: Launcher; store: Store; client: EngineClient; defaults?: { model: string; effort: string };
-  onGo(panel: Panel, replace?: boolean): void; /** Montre le journal d'une session fermée. */ onSession(id: string): void; onTalk(): void; onClose(): void; onRemoved(): void;
+  onGo(panel: Panel, replace?: boolean): void; /** Montre une session lancée par le bot. */ onSession(id: string): Promise<void>; onTalk(): void; onClose(): void; onRemoved(): void;
 }) {
   // La liste des modèles vient du moteur de la page ; elle arrive après la connexion.
   useStore(store.page);
@@ -49,9 +49,7 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
   useLayoutEffect(() => { body.current?.scrollTo({ top: 0 }); }, [summary.id, view, panel.subject]);
   const counts = (id: BotView) => id === "memory" || id === "goals" || id === "activity" ? bot ? decisionsOf(bot).filter(item => item.tab === id satisfies DecisionKind).length : 0 : 0;
   const resize = expanded ? "Restore panel" : "Expand panel";
-  const desk = bot && ({ bots, bot, panel, now, zone: bot.settings.timezone, launcher, store, client, go: onGo, talk: onTalk,
-    // Vivante, elle s'ouvre dans la page. Fermée, elle se relit.
-    openSession: id => launcher.open({ live: id }).catch(() => onSession(id)) } satisfies Desk);
+  const desk = bot && ({ bots, bot, panel, now, zone: bot.settings.timezone, launcher, store, client, go: onGo, talk: onTalk, openSession: onSession } satisfies Desk);
   return (
     <aside class={`session-panel bot-panel${expanded ? " expanded" : ""}`} aria-label="Bot panel" onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented) return;

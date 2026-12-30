@@ -20,7 +20,7 @@ const restoredAt = Symbol("restoredAt");
 const originFolder = Symbol("originFolder");
 /** `lastActivityAt` is the last user message, or inherited recency for a continuation without a message. */
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string;
-  lastActivityAt?: string; [activitySession]?: string; [restoredAt]?: string; [originFolder]?: string }
+  lastActivityAt?: string; /** Sessions dont celle-ci continue la conversation, de la plus proche à la plus ancienne. */ lineage?: string[]; [activitySession]?: string; [restoredAt]?: string; [originFolder]?: string }
 const sessionRecency = (session: RecentSession) => session.lastActivityAt ?? session.startedAt;
 const newestFirst = (a: RecentSession, b: RecentSession) => sessionRecency(b).localeCompare(sessionRecency(a))
   || (a[activitySession] ?? a.id).localeCompare(b[activitySession] ?? b.id);
@@ -226,7 +226,7 @@ function conversationEntry(session: RecentSession, byId: Map<string, RecentSessi
     next = origin.resumedFrom;
   }
   const source = activity ?? oldest;
-  return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}), lastActivityAt: sessionRecency(source),
+  return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}), lastActivityAt: sessionRecency(source), lineage: [...seen].slice(1),
     [activitySession]: source.id, ...(restored ? { [restoredAt]: restored } : {}) };
 }
 
@@ -247,6 +247,16 @@ export function conversations(sessions: RecentSession[], restorations?: Readonly
     }
   }
   return sessions.filter(session => !continued.has(session.id)).map(session => conversationEntry(session, byId, restorations));
+}
+
+/**
+ * La suite la plus récente d'une session, puis celles d'où elle vient, jusqu'à `id`. La personne a pu la reprendre elle-même :
+ * repartir de `id` perdrait ce qu'elles se sont dit.
+ */
+export async function continuations(folder: string, id: string, environment: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const { sessions, origins } = await folderSessions(folder, environment);
+  const next = conversations(sessions, undefined, origins).filter(row => row.lineage?.includes(id)).sort(newestFirst)[0];
+  return next ? [next.id, ...next.lineage!.slice(0, next.lineage!.indexOf(id) + 1)] : [id];
 }
 
 /** Un fichier privé par identifiant : deux lanceurs peuvent renommer des sessions différentes sans conflit. */

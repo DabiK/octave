@@ -6,7 +6,7 @@ import type { UserEvent } from "../user-channel.ts";
 import type { WidgetFrame, WidgetWake } from "../widgets.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { AgentRunError } from "../agent-run.ts";
+import { AgentRunError, TURN_INTERRUPTED } from "../agent-run.ts";
 import type { Receipt } from "../execution-store.ts";
 import type { InboxEvent } from "../event-inbox.ts";
 import { eventPrompt } from "../session-events.ts";
@@ -589,7 +589,7 @@ export class EngineHub {
       if (pending) { this.session?.events?.pause(); this.session?.btwInbox?.takeWake(); this.session?.widgets?.cancelWake(); clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
       if (pending) queueMicrotask(() => {
         if (this.pending !== pending) return;
-        if (this.waiting) this.waiting.abort(new AgentRunError("Turn interrupted.")); else this.session?.interrupt();
+        if (this.waiting) this.waiting.abort(new AgentRunError(TURN_INTERRUPTED)); else this.session?.interrupt();
       });
       this.send(peer, { type: "ack", id, ok: true });
       return;

@@ -11,8 +11,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { EFFORT_LEVELS } from "../../src/models.ts";
-import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
+import { SESSION_ID, continuations, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
 import type { Home, SessionDefaults } from "./home.ts";
+import { NOTHING_SAVED } from "../../src/session-resume.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { latestReceipt } from "../../src/execution-store.ts";
@@ -458,7 +459,13 @@ export class Engines implements Supervisor {
    * l'ouvrir. `leave` la ferme, sauf si une fenêtre l'a montrée : elle est alors à la personne. `ended` : comme `startBot`.
    */
   async startFor(request: { folder: string; resume?: string; model?: string; effort?: string; name: string }, ended: (requested: boolean) => void): Promise<BotSessionEngine> {
-    const { name, ...wanted } = request, engine = this.engines.get(await this.start(wanted, undefined, true));
+    const { name, resume, ...wanted } = request, folder = await resolveFolder(request.folder);
+    const from = resume === undefined ? [undefined] : await continuations(folder, resume, this.base.environment);
+    let id: string | undefined;
+    // Une reprise dont aucun tour n'a fini n'a rien enregistré : celle d'avant garde la conversation.
+    while (!id) try { id = await this.start({ ...wanted, folder, ...(from[0] ? { resume: from[0] } : {}) }, undefined, true); }
+      catch (error) { from.shift(); if (!from.length || !(error instanceof Error) || !error.message.includes(NOTHING_SAVED)) throw error; }
+    const engine = this.engines.get(id);
     if (!engine?.access || !engine.sessionId || !engine.sessionsRoot) throw new Error("The engine stopped before it was ready.");
     const { sessionId } = engine;
     // Le nom que la personne lui a donné reste.

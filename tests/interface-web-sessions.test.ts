@@ -7,7 +7,7 @@ import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { Engines } from "../gui/server/launch.ts";
-import { conversations, folderSessions, readHome, readJournal, rememberFolder } from "../gui/server/home.ts";
+import { continuations, conversations, folderSessions, readHome, readJournal, rememberFolder } from "../gui/server/home.ts";
 import { parseHome } from "../gui/src/protocol/launcher.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
@@ -273,6 +273,34 @@ test("une session ouverte reste listée au-delà des trente dernières", { timeo
   const listed = async (open?: ReadonlySet<string>) => (await readHome(settings, environment, undefined, open)).sessions.map(row => row.id);
   assert.deepEqual(await listed(), ids.slice(2).reverse());
   assert.deepEqual(await listed(new Set([ids[0]!])), [...ids.slice(2).reverse(), ids[0]], "sinon rien, ni ici ni dans le terminal, ne permettrait de la fermer");
+});
+
+test("reprendre une session part de sa suite la plus récente, sauf si rien n'y a été dit", { timeout: 60_000 }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-suite-"))), project = join(root, "projet");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(project);
+  const environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  const session = async (resumedFrom?: string, message?: string) => {
+    const log = new SessionLog({ cwd: project, mode: "chat", model: "openai/gpt-essai", environment, resumedFrom }), { sessionId } = log.identity;
+    let emit: (event: unknown) => void = () => {};
+    log.onAgent({ subscribe(next: (event: unknown) => void) { emit = next; return () => {}; } } as never, "main");
+    if (message) emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: message }] } });
+    log.finish("finished");
+    await new Promise(done => setTimeout(done, 5));
+    return sessionId;
+  };
+  const first = await session(undefined, "Corrige le test"), other = await session(undefined, "Autre sujet");
+  assert.deepEqual(await continuations(project, first, environment), [first]);
+  const second = await session(first, "Et le port ?"), third = await session(second, "Et le nom ?");
+  // Rouverte puis refermée sans un mot : la conversation est restée à la précédente.
+  await session(third);
+  assert.deepEqual(await continuations(project, first, environment), [third, second, first]);
+  assert.deepEqual(await continuations(project, third, environment), [third]);
+  assert.deepEqual(await continuations(project, other, environment), [other]);
+  // La page relie ainsi toute la conversation à ce qui l'a commencée, sans suivre d'identifiant malformé.
+  const row = (await readHome(join(root, "reglages"), environment, third)).sessions.find(item => item.id === third) ?? conversations((await folderSessions(project, environment)).sessions).find(item => item.id === third)!;
+  assert.deepEqual(row.lineage, [second, first]);
+  assert.deepEqual(parseHome({ folders: [], sessions: [{ ...row, lineage: [first, "../x"] }] })?.sessions[0]?.lineage, [first]);
 });
 
 test("le lanceur indique de quelle session vient une session reprise", { timeout: 60_000 }, async t => {

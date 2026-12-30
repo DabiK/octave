@@ -190,6 +190,29 @@ test("la session d'un bot est une session ordinaire : nommée, comptée, et gard
   assert.ok(engines.engineForSession(second.session), "la session montrée reste ouverte");
 });
 
+test("un bot poursuit la suite que la personne a donnée à sa session, ou la précédente si rien n'y est enregistré", async t => {
+  const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet"), environment = { HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
+  mkdirSync(project);
+  const session = (message: string, resumedFrom?: string) => {
+    const log = new SessionLog({ cwd: project, mode: "chat", model: selector, environment, resumedFrom });
+    let emit: (event: unknown) => void = () => {};
+    log.onAgent({ subscribe(next: (event: unknown) => void) { emit = next; return () => {}; } } as never, "main");
+    emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: message }] } });
+    log.finish("finished");
+    return log.identity.sessionId;
+  };
+  const first = session("Mission du bot"), second = session("Message de la personne", first);
+  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "auth"), environment, envFile: join(root, "absent.env"), max: 2 }), tried: (string | undefined)[] = [];
+  const reasons = ["Engine stopped: No saved session found to resume.", "Engine stopped: Access not configured."];
+  engines.start = async ({ resume }) => { tried.push(resume); throw new Error(reasons[tried.length - 1]); };
+  await assert.rejects(engines.startFor({ folder: project, resume: first, name: "Session" }, () => {}), /Access not configured/);
+  assert.deepEqual(tried, [second, first]);
+  // Une autre raison ne fait pas revenir en arrière : la conversation est bien là.
+  reasons.unshift("", "", "Engine stopped: Access not configured.");
+  await assert.rejects(engines.startFor({ folder: project, resume: first, name: "Session" }, () => {}), /Access not configured/);
+  assert.deepEqual(tried.slice(2), [second]);
+});
+
 test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec lui", { timeout: 120_000 }, async t => {
   const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet");
   mkdirSync(project);

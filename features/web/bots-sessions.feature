@@ -30,6 +30,12 @@ Fonctionnalité: Sessions lancées par un bot
     Quand j'ouvre sa session « Écrire le guide des tarifs »
     Alors la session passée « Écrire le guide des tarifs » montre la réponse « Le guide est prêt. »
 
+  Scénario: retrouver une session que j'ai continuée moi-même
+    Étant donné une reprise passée de la session « Écrire le guide des tarifs » du dossier « boutique », où j'ai demandé « Ajoute les remises » et l'agent a répondu « Les remises y sont. »
+    Et la vue « Sessions » du bot « Nestor » ouverte
+    Quand j'ouvre sa session « Écrire le guide des tarifs »
+    Alors la session passée « Écrire le guide des tarifs » montre la réponse « Les remises y sont. »
+
   Scénario: arrêter une session
     Étant donné la vue « Sessions » du bot « Nestor » ouverte
     Quand j'arrête sa session « Corriger le test de connexion »

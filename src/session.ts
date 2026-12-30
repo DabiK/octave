@@ -28,7 +28,7 @@ import { agentInstructions, type AgentRole, type ModelCard } from "./agent-instr
 import { discoveryEnabled } from "./discovery-config.ts";
 import { loadAgentResources } from "./agent-resources.ts";
 import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
-import { AgentRunError, runPrompt } from "./agent-run.ts";
+import { AgentRunError, TURN_INTERRUPTED, runPrompt } from "./agent-run.ts";
 import { RetryCoordinator } from "./model-retry.ts";
 import type { ModelRetryPolicy } from "./model-retry.ts";
 import type { ModelAccess } from "./models.ts";
@@ -693,7 +693,7 @@ export class AgentSession {
         const preparing = this.preparing = new AbortController();
         try {
           await this.saver.pending;
-          if (preparing.signal.aborted) throw new AgentRunError("Turn interrupted.");
+          if (preparing.signal.aborted) throw new AgentRunError(TURN_INTERRUPTED);
         } finally { this.preparing = undefined; }
       }
       if (this.stopped) throw new AgentRunError("Session closed.");
@@ -740,7 +740,7 @@ export class AgentSession {
       try {
         if (attachments && this.model.input.includes("image")) await this.runtime.images.prepareUser(attachments);
         signal?.throwIfAborted();
-        if (this.closed || turn.interrupted) throw new AgentRunError("Turn interrupted.");
+        if (this.closed || turn.interrupted) throw new AgentRunError(TURN_INTERRUPTED);
         answer = await runPrompt(this.agent, user ?? prompt, turn.completion);
       }
       finally {
@@ -772,7 +772,7 @@ export class AgentSession {
       const pythonLost = !this.stopped && !this.runtime.usable;
       if (this.closed && !saver) await this.close();
       if (pythonLost) throw new AgentRunError("Python is unavailable. The conversation has ended.");
-      if (turn.interrupted && !this.stopped) throw new AgentRunError("Turn interrupted.");
+      if (turn.interrupted && !this.stopped) throw new AgentRunError(TURN_INTERRUPTED);
       throw error;
     } finally {
       signal?.removeEventListener("abort", abort);

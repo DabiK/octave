@@ -295,6 +295,19 @@ test("un moteur qui n'a pas fini de sauvegarder ne fait pas perdre la conversati
   assert.deepEqual((await again.ask({ action: "notifications", bot: id })).items, []);
 });
 
+test("couper ou rendre les sessions relance le bot, changer leur nombre non", limit, async t => {
+  const { engines, ask, create } = await setup(t), { id } = await create();
+  await ask({ action: "update", bot: id, change: { sessions: 5 } });
+  await pause(50);
+  assert.equal(engines.length, 1);
+  // Sa consigne et ses fonctions Python sont lues au départ du moteur : sans relance, il croirait encore pouvoir en ouvrir.
+  await ask({ action: "update", bot: id, change: { sessions: 0 } });
+  await until(() => engines.length === 2, "relance sans sessions");
+  assert.ok(engines[1]!.flags.includes("--resume"));
+  await ask({ action: "update", bot: id, change: { sessions: 2 } });
+  await until(() => engines.length === 3, "relance avec sessions");
+});
+
 test("changer de dossier ouvre une autre conversation, changer de modèle attend la fin du tour", limit, async t => {
   const { settings, engines, ask, create, get } = await setup(t), { id, store } = await create();
   store.setMeta("busy", "x");

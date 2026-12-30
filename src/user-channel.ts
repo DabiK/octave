@@ -20,7 +20,9 @@ export function parseAnswer(command: string) {
   return { question: parts[1]!, text: parts[2]! };
 }
 
-function text(value: unknown, max = 4096): string {
+/** Longueur maximale d'une question, d'une réponse ou d'une notification. */
+export const ANSWER_CHARS = 4096;
+function text(value: unknown, max = ANSWER_CHARS): string {
   if (typeof value !== "string" || !value.trim() || value.length > max)
     throw new AgentRunError(`Expected nonempty text of up to ${max} characters.`);
   return value.trim();
