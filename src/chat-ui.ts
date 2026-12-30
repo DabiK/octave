@@ -1,6 +1,6 @@
 import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, AuthPrompt } from "@earendil-works/pi-ai";
-import { Editor, Input, SelectList, Markdown, hyperlink, ProcessTerminal, Text, TuiAltScreen, CombinedAutocompleteProvider, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Editor, Input, SelectList, Markdown, hyperlink, ProcessTerminal, Text, TuiAltScreen, CombinedAutocompleteProvider, matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Component, Focusable, Terminal, OverlayHandle, TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { Writable } from "node:stream";
 import { execFile, spawnSync } from "node:child_process";
@@ -565,19 +565,48 @@ export class ChatUI {
   }
   /** Saisie d'un secret : l'écran n'en montre que la longueur. Rien n'entre dans le fil, l'historique de saisie ni le journal. */
   promptSecret({ title, about, url, label = "Key", signal }: { title: string; about?: string; url?: string; label?: string; signal?: AbortSignal }): Promise<string | undefined> {
-    return this.prompt(title, new Input(), (inner, input) => {
+    const input = new Input();
+    return this.promptLine(title, input, inner => {
       const typed = input.getValue().trim().length, { muted, symbols } = this.theme;
       return [...new Text([about, url && `Create one at ${url}`].filter(Boolean).join("\n"), 0, 0).render(inner), "",
         `${label}: ${symbols.secret.repeat(Math.min(typed, Math.max(0, inner - 21 - label.length)))}${typed ? ` ${typed} characters` : muted("hidden while you type")}`, ""];
-    }, signal);
+    }, { signal });
   }
-  /** Saisie d'une ligne, avec sa valeur du moment à corriger. */
-  promptText({ title, value }: { title: string; value: string }): Promise<string | undefined> {
+  /** Saisie d'une ligne, avec sa valeur du moment à corriger. `empty` : une ligne vide est une réponse. */
+  promptText({ title, value, about, empty }: { title: string; value: string; about?: string; empty?: boolean }): Promise<string | undefined> {
     const input = new Input({ prompt: "" });
     input.setValue(clean(value));
-    return this.prompt(title, input, inner => [...input.render(inner), ""]);
+    return this.promptLine(title, input, inner => [...(about ? [...new Text(clean(about), 0, 0).render(inner), ""] : []), ...input.render(inner), ""], { empty });
   }
-  private prompt(title: string, input: Input, body: (inner: number, input: Input) => readonly string[], signal?: AbortSignal): Promise<string | undefined> {
+  private promptLine(title: string, input: Input, body: (inner: number) => readonly string[], { empty, signal }: { empty?: boolean; signal?: AbortSignal } = {}): Promise<string | undefined> {
+    return this.prompt(title, input, body, () => ["Enter save", "Ctrl+U clear", "Esc cancel"], (data, finish) => {
+      if (matchesKey(data, "escape")) finish();
+      else if (matchesKey(data, "enter")) { const value = input.getValue().trim(); if (value || empty) finish(value); }
+      else input.handleInput(data);
+    }, signal).finally(() => input.setValue(""));
+  }
+  /** Saisie de plusieurs lignes. Entrée va à la ligne, et un texte changé ne se perd pas sur un seul Échap. */
+  promptLong({ title, value, about }: { title: string; value: string; about?: string }): Promise<string | undefined> {
+    if (!this.tui) return Promise.resolve(undefined);
+    const editor = this.newEditor();
+    let leaving = false;
+    editor.setText(clean(value));
+    const before = editor.getText();
+    return this.prompt(title, editor, inner => {
+      // L'éditeur rend son texte entre deux bordures, qui disent aussi combien de lignes dépassent.
+      const lines = editor.render(inner), hidden = [lines[0], lines.at(-1)].flatMap(line => /[↑↓] \d+ more/.exec(stripTerminalSequences(line ?? ""))?.[0] ?? []);
+      return [...(about ? [...new Text(clean(about), 0, 0).render(inner), ""] : []), ...lines.slice(1, -1), this.theme.muted(hidden.join("  "))];
+    }, () => leaving ? ["Esc again to lose your changes", "Ctrl+S save"] : ["Ctrl+S save", "Enter new line", "Esc cancel"], (data, finish) => {
+      if (matchesKey(data, "escape")) { if (leaving || editor.getText() === before) finish(); else leaving = true; return; }
+      leaving = false;
+      if (matchesKey(data, "ctrl+s")) finish(editor.getExpandedText().trim());
+      else if (matchesKey(data, "enter")) editor.insertTextAtCursor("\n");
+      else editor.handleInput(data);
+    });
+  }
+  /** Fenêtre de saisie autour d'un champ. `type` reçoit chaque touche et décide de la fin. */
+  private prompt(title: string, input: Component & Focusable, body: (inner: number) => readonly string[], keys: () => string[],
+    type: (data: string, finish: (value?: string) => void) => void, signal?: AbortSignal): Promise<string | undefined> {
     const tui = this.tui;
     if (!tui || this.inputEnded || signal?.aborted) return Promise.resolve(undefined);
     return new Promise(resolve => {
@@ -585,7 +614,7 @@ export class ChatUI {
       const finish = (value?: string) => {
         this.cancelOverlay = undefined;
         signal?.removeEventListener("abort", cancel);
-        overlay.hide(); input.setValue("");
+        overlay.hide();
         resolve(value);
       };
       const cancel = () => finish();
@@ -596,14 +625,8 @@ export class ChatUI {
         get focused() { return input.focused; },
         set focused(value: boolean) { input.focused = value; },
         invalidate() { input.invalidate(); },
-        render: (width: number) => this.dialog(width, title, body(Math.max(1, width - 4), input),
-          `Enter save ${this.theme.symbols.dot} Ctrl+U clear ${this.theme.symbols.dot} Esc cancel`),
-        handleInput: data => {
-          if (matchesKey(data, "escape")) finish();
-          else if (matchesKey(data, "enter")) { const value = input.getValue().trim(); if (value) finish(value); }
-          else input.handleInput(data);
-          this.render();
-        },
+        render: (width: number) => this.dialog(width, title, body(Math.max(1, width - 4)), keys().join(` ${this.theme.symbols.dot} `)),
+        handleInput: data => { type(data, finish); this.render(); },
       };
       overlay = tui.showOverlay(field, { width: 78, margin: 1 });
     });

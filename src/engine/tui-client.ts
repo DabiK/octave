@@ -123,6 +123,10 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   let next: AttachedSession | undefined, opening = false, spoken = false, resumedFrom: string | undefined;
   /** Nom du bot affiché, supprimé depuis cet écran : sa conversation ne se reprend plus. */
   let deleted: string | undefined;
+  /** Bot dont l'écran montre la conversation. */
+  let shownBot: string | undefined;
+  /** Listes ouvertes par la personne, et ce qu'elles ouvrent. */
+  let menus: Promise<unknown> = Promise.resolve();
   const widgets = new Set<string>();
   /** Commandes envoyées dont l'accusé n'est pas revenu. La trame qui répond porte le même identifiant et arrive avant lui. */
   const requests = new Map<string, { frame?: EngineMessage; resolve(frame?: EngineMessage): void; reject(error: Error): void }>();
@@ -328,16 +332,34 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
         "", sessions ? `Leaving keeps it running. To come back, run octave --resume ${info.sessionId.slice(0, 8)} from ${folder}.` : "Leaving keeps it running. To come back, run octave --attach from the folder where the engine was started."].join("\n"));
     },
     ...(sessions ? {
-      "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title) }),
-      "/bots": () => browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id), `Opening ${name}`, name), deleting: name => { deleted = name; } }),
+      "/sessions": () => menu(browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title) })),
+      "/bots": () => menu(browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, models: async () => { await currentSettings(); return connectedModels(); }, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id), `Opening ${name}`, name), deleting: name => { deleted = name; } })),
       async "/new"(args) {
         if (!args && !spoken && !resumedFrom && activity !== "turn") { ui.note("This session is already new. Type your first message."); return; }
-        await switchTo(sessions, () => sessions.open({ folder: args ? folderFrom(folder, args) : folder }), "Starting a new session");
+        await menu(switchTo(sessions, () => sessions.open({ folder: args ? folderFrom(folder, args) : folder }), "Starting a new session"));
       },
     } satisfies typeof handlers : {}),
   };
-  /** Passe à une autre session. Celle-ci continue, et garde ce qui y était commencé. */
-  async function switchTo(from: Sessions, open: () => Promise<AttachedSession>, saying: string, title?: string): Promise<void> {
+  function menu(work: Promise<unknown>): Promise<unknown> { menus = Promise.allSettled([menus, work]); return work; }
+  /**
+   * Le moteur se ferme. Celui d'un bot repart quand un réglage ou son dossier change, depuis cet écran, l'app ou une messagerie :
+   * l'écran le suit, une fois refermée la liste où la personne se trouve. Arrêté ou supprimé, il laisse l'écran se fermer.
+   */
+  async function leave(): Promise<void> {
+    closed = true;
+    if (!shownBot || !joined) return finish(0);
+    connection?.close();
+    cut();
+    // Lu après la liste : elle a pu le renommer, l'arrêter ou le supprimer.
+    await menus;
+    const bot = finished ? undefined : await sessions!.bots.ask({ action: "get", bot: shownBot }).then(reply => reply.bot, () => undefined);
+    if (!bot || bot.state === "stopped") return finish(0);
+    try { await switchTo(sessions!, () => sessions!.bots.open(bot.id), `Opening ${bot.name} again`, bot.name, true); }
+    catch (error) { ui.note(error instanceof Error ? error.message : "The bot did not start again.", "failed"); }
+    finish(0);
+  }
+  /** Passe à une autre session. Celle-ci continue, et garde ce qui y était commencé. `follow` : l'autre en est la suite, et le reçoit. */
+  async function switchTo(from: Sessions, open: () => Promise<AttachedSession>, saying: string, title?: string, follow = false): Promise<void> {
     if (opening) { ui.note("Another session is already opening."); return; }
     if (!joined) { ui.note("Still connecting to this session. Try again in a moment."); return; }
     opening = true;
@@ -346,8 +368,8 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
       const opened = await open();
       if (finished || opened.engine.sessionId === info.sessionId) return;
       const draft = ui.draft(), heading = ui.heading(), pending = [...unanswered, ...answers.values()];
-      if (draft || unconfirmed || pending.length) kept.set(info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending });
-      else if (blank()) void from.leaveBlank(info.sessionId).catch(() => { /* Déjà fermée. */ });
+      if (draft || unconfirmed || pending.length) kept.set(follow ? opened.engine.sessionId : info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending });
+      else if (!follow && blank()) void from.leaveBlank(info.sessionId).catch(() => { /* Déjà fermée. */ });
       next = { ...(title ? { name: title } : {}), ...opened };
       finish(0);
     } finally { opening = false; }
@@ -557,8 +579,27 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
         if (message.op === "open" && !widgets.has(message.widget.id)) { widgets.add(message.widget.id); ui.note(`The agent shows "${message.widget.title}" in the Octave app. Open this session there to see it.`); }
         break;
       case "error": ui.note(message.reason); break;
-      case "closing": closed = true; ui.note(message.reason); finish(0); break;
+      case "closing": ui.note(message.reason); void leave(); break;
     }
+  }
+
+  /** Plus de moteur au bout : ce qui attendait sa réponse n'en aura pas de lui. */
+  function cut(): void {
+    live = false;
+    ui.setOffline(true);
+    rejoining = true;
+    for (const { reject } of requests.values()) reject(new AgentRunError("Connection lost before the engine replied."));
+    requests.clear();
+    // Le moteur redonne la page et la question d'une connexion encore ouverte ; celle finie entre-temps ne reviendrait jamais.
+    shownLogin = undefined;
+    login?.lost();
+    ending?.finish();
+    // Rien ne dit si la consigne est arrivée : elle revient à la personne, et le journal montrera celle que l'agent a lue.
+    for (const text of steers.values()) ui.steerRefused(text, "The connection dropped before the engine confirmed this message. Check the thread before sending it again.");
+    steers.clear();
+    // Chaque essai de reconnexion manqué repasse ici : ce qui attendait déjà reste.
+    unanswered.push(...answers.values()); answers.clear(); reopened = new Set();
+    ui.resetAgentStreams();
   }
 
   ui.setReadyStatus("Connecting to engine…");
@@ -566,6 +607,7 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   if (name) ui.setTitle(name);
   if (earlier?.draft) ui.setDraft(earlier.draft);
   sessions?.listen(line => ui.note(line));
+  void sessions?.bots?.ask({ action: "list" }).then(({ bots }) => { shownBot = bots.find(bot => bot.sessionId === info.sessionId)?.id; }, () => { /* Un service trop ancien n'a pas de bots. */ });
   signals.on("SIGINT", signalInterrupt);
   signals.on("SIGTERM", signalTerminate);
   signals.on("SIGHUP", signalHangup);
@@ -574,23 +616,8 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   if (input.readableEnded || input.destroyed) endInput();
   try {
     connection = openEngineConnection(info, { receive, note: text => ui.note(text), createSocket: options.createSocket,
-      disconnected() {
-        live = false;
-        ui.setOffline(true);
-        rejoining = true;
-        for (const { reject } of requests.values()) reject(new AgentRunError("Connection lost before the engine replied."));
-        requests.clear();
-        // Le moteur redonne la page et la question d'une connexion encore ouverte ; celle finie entre-temps ne reviendrait jamais.
-        shownLogin = undefined;
-        login?.lost();
-        ending?.finish();
-        // Rien ne dit si la consigne est arrivée : elle revient à la personne, et le journal montrera celle que l'agent a lue.
-        for (const text of steers.values()) ui.steerRefused(text, "The connection dropped before the engine confirmed this message. Check the thread before sending it again.");
-        steers.clear();
-        // Chaque essai de reconnexion manqué repasse ici : ce qui attendait déjà reste.
-        unanswered.push(...answers.values()); answers.clear(); reopened = new Set();
-        ui.resetAgentStreams();
-      }, failed() {
+      disconnected: cut,
+      failed() {
         finish(1);
       } });
     for await (const line of ui.messages()) {

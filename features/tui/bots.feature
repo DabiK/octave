@@ -38,3 +38,17 @@ Fonctionnalité: Bots au terminal
     Quand le code arrive depuis Telegram
     Alors l'écran le dit, et ce qu'elle écrit depuis Telegram paraît aussi dans la conversation
     Et la même liste permet de déconnecter le bot
+
+  Scénario: les réglages d'un bot se changent tous au terminal, et un refus garde la saisie
+    Étant donné un bot créé au terminal
+    Quand la personne ouvre /bots, puis Settings
+    Alors elle change son identité, son dossier, son modèle, ses heures, ses webhooks et ses notifications
+    Et une valeur refusée revient à corriger, avec la raison
+    Et Échap ne perd pas un long texte du premier coup
+
+  Scénario: l'écran ouvert sur un bot le suit quand un réglage le redémarre, puis dans son nouveau dossier
+    Étant donné la conversation d'un bot ouverte au terminal
+    Quand un réglage changé dans l'app le redémarre
+    Alors l'écran rouvre la même conversation
+    Quand il change de dossier pendant qu'une liste est ouverte
+    Alors la liste reste en place, puis l'écran montre la nouvelle conversation

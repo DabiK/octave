@@ -6,12 +6,16 @@ import type { Ask } from "./bot/asks.ts";
 import { formatAgo } from "./chat-theme.ts";
 import type { ChatTheme } from "./chat-theme.ts";
 import type { ChatUI } from "./chat-ui.ts";
+import { botSettings } from "./chat-bot-settings.ts";
+import type { ModelChoice } from "./chat-bot-settings.ts";
 import type { BotDesk } from "./engine/sessions.ts";
 
 /** L'écran qui ouvre la liste : la session qu'il montre, et comment passer à la conversation d'un bot. */
 export interface BotHost {
   ui: ChatUI; theme: ChatTheme; bots: BotDesk; /** Session montrée. */ current: string;
   open(bot: { id: string; name: string }): Promise<void>;
+  /** Modèles à proposer. Aucun si aucun fournisseur n'est connecté. */
+  models(): Promise<readonly ModelChoice[]>;
   /** Le bot affiché va être supprimé : l'écran ne doit plus proposer d'y revenir. Sans nom, la suppression a échoué. */
   deleting(name?: string): void;
 }
@@ -63,7 +67,8 @@ export async function browseBots(host: BotHost): Promise<void> {
 }
 
 /** Les gestes sur un bot. Rend `true` si l'écran passe à sa conversation, montre un texte, ou perd la session affichée. */
-async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name, unreadable }: BotSummary): Promise<boolean> {
+async function manage(host: BotHost, { id, name, unreadable }: BotSummary): Promise<boolean> {
+  const { ui, bots, current, open, deleting } = host;
   for (;;) {
     // Des données illisibles ne laissent qu'un geste. Le service les relit à chaque demande : la personne a pu les restaurer.
     const read = bots.ask({ action: "get", bot: id }), { bot } = unreadable ? await read.catch(() => ({ bot: undefined })) : await read, shown = !!bot && bot.sessionId === current, waiting = bot ? asksOf(bot) : [];
@@ -74,7 +79,7 @@ async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name
       ...(bot && !shown ? [{ value: "open", label: "Open the conversation", ...(talk > 0 ? { description: `${count(talk, "goal")} to discuss` } : {}) }] : []),
       ...(bot ? [{ value: "notifications", label: "Notifications", description: bot.unread ? `${bot.unread} new` : "" },
         bot.state === "stopped" || bot.state === "error" ? { value: "start", label: "Start" } : { value: "stop", label: "Stop", description: "It keeps its memory and wakes up for nothing" },
-        ...(bot.links ? [{ value: "links", label: "Connections", description: bot.links.map(({ label, state }) => state === "offline" ? `${label}, offline` : label).join(", ") || "Talk to it from a messaging app" }] : []), { value: "rename", label: "Rename" }] : []),
+        ...(bot.links ? [{ value: "links", label: "Connections", description: bot.links.map(({ label, state }) => state === "offline" ? `${label}, offline` : label).join(", ") || "Talk to it from a messaging app" }] : []), { value: "settings", label: "Settings", description: "Name, identity, model, folder, hours, webhooks" }] : []),
       { value: "remove", label: "Delete", description: "With its conversation, memory and goals" },
     ] });
     if (action === "open") { await open(bot!); return true; }
@@ -97,10 +102,8 @@ async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name
       // Le moteur de cet écran annonce lui-même sa fermeture.
       return shown && action === "stop";
     } else if (action === "links") await connections(ui, bots, bot!);
-    else if (action === "rename") {
-      const next = await ui.promptText({ title: "Rename the bot", value: bot!.name });
-      if (next) { await bots.ask({ action: "update", bot: id, change: { name: next } }); if (shown) ui.setTitle(next); }
-    } else if (action === "remove") {
+    else if (action === "settings") await botSettings(host, id);
+    else if (action === "remove") {
       if (await ui.choose({ title: `Delete ${bot?.name ?? name}?`, about: "Its conversation, memory, goals and automations are erased. This cannot be undone.",
         items: [{ value: "keep", label: "Keep it" }, { value: "remove", label: "Delete it" }] }) !== "remove") continue;
       if (shown) deleting(bot.name);

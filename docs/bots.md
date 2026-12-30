@@ -34,7 +34,7 @@ flowchart LR
 | Côté moteur | Consigne, rappel, façades Python | `src/bot/runtime.ts` |
 | Côté service | Démarrage, réveils, port des hooks, demandes de la page | `gui/server/bots.ts` |
 | Écoute | Messages reçus, commandes, envois vers les messageries | `gui/server/bot-links.ts` |
-| Terminal | `octave bot` et l'écran `/bots` | `bin/bot.ts`, `src/chat-bots.ts` |
+| Terminal | `octave bot`, l'écran `/bots` et ses réglages | `bin/bot.ts`, `src/chat-bots.ts`, `src/chat-bot-settings.ts` |
 | Contrat | Types échangés avec la page et le terminal | `gui/bot-contract.ts` |
 
 ## Depuis le terminal
@@ -59,12 +59,14 @@ Dans `octave`, `/bots` montre la même liste. **Entrée** ouvre la conversation,
 
 Sauf la liste, ces commandes lancent le service s'il est arrêté : les bots qui tournaient se réveillent aussi.
 
-Ce sont les bots de l'app : un changement fait d'un côté se voit de l'autre. L'identité, l'heure de consolidation, le nombre de sessions, les hooks et les webhooks de destination se règlent encore dans l'app.
+Ce sont les bots de l'app : un changement fait d'un côté se voit de l'autre. Un écran ouvert sur un bot le suit quand un réglage le redémarre.
+
+**Settings**, dans le même menu, change tout ce que l'app règle : nom, identité, dossier, modèle, effort, souvenirs rappelés, sessions, fuseau, consolidation, envois, webhooks et notifications. L'identité s'écrit sur plusieurs lignes et s'enregistre avec **Ctrl+S**. Seules les automatisations et leurs hooks se créent encore dans l'app, ou en le demandant au bot.
 
 ## Écrire au bot depuis Telegram
 
 1. Dans Telegram, ouvrez **@BotFather** et envoyez `/newbot`. Il donne un jeton.
-2. Donnez ce jeton à Octave : `octave bot connect Nova telegram`, `/bots` puis **Tab** et **Connections**, ou les réglages du bot dans l'app.
+2. Donnez ce jeton à Octave : `octave bot connect Nova telegram`, l'onglet **Connections** du bot dans l'app, ou `/bots` puis **Tab** et **Connections**.
 3. Ouvrez le lien affiché et appuyez sur **Démarrer**. Il porte un code qui vous relie, vous seul.
 
 Écrivez ensuite comme dans Octave. C'est la même conversation : ce que vous écrivez depuis Telegram se lit aussi dans l'app et dans le terminal, et la réponse revient là où vous avez posé la question.
