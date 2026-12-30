@@ -90,13 +90,27 @@ jobs:
           Set-Location -LiteralPath $env:APP_ROOT
           $remote = Join-Path $env:RUNNER_TEMP 'Test upstream'
           git switch -C main
+          $before = git rev-parse HEAD
+          Add-Content scripts/setup-python.ts '// Rebuild the venv in this disposable checkout.' -Encoding utf8
+          git -c user.email=offline@example.invalid -c user.name=CI commit -m 'test: simuler une mise a jour' -- scripts/setup-python.ts
+          $after = git rev-parse HEAD
+          if ($before -eq $after) { throw 'Test commit failed' }
           git clone --bare . "$remote"
+          git reset --keep $before
           git remote set-url origin "$remote"
           git fetch origin main:refs/remotes/origin/main
           git branch --set-upstream-to=origin/main main
-          & '.\.harness-state\bin\octave.cmd' update
+          $launcher = Join-Path $env:APP_ROOT '.harness-state\bin\octave.cmd'
+          # Ne jamais choisir le git.exe d'un projet ouvert par la personne.
+          $project = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'Project with spaces')
+          Set-Location $project.FullName
+          Copy-Item "$env:SystemRoot\System32\where.exe" git.exe
+          & $launcher update
           if ($LASTEXITCODE) { throw 'Update failed' }
-          & '.\.harness-state\bin\octave.cmd' doctor
+          if ((git -C "$env:APP_ROOT" rev-parse HEAD) -ne $after) { throw 'Not updated' }
+          $recipe = (Get-FileHash "$env:APP_ROOT\scripts\setup-python.ts").Hash
+          if ((Get-Content "$env:APP_ROOT\.venv\.octave-recipe") -ne $recipe) { throw 'Python was not updated' }
+          & $launcher doctor
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: octave-windows-x64

@@ -1171,7 +1171,7 @@ test("bin/prepare.ts refuse une option inconnue et dit de relancer l'installatio
 test("setup:python garde le Python invité de Gondolin, même interrompu, et tamponne le .venv", { timeout: 30_000 }, t => {
   // Copie de la recette et de ce qu'elle importe, lancée avec un faux uv : le vrai .venv du dépôt n'est pas touché.
   const root = temporary(t), tools = join(root, "outils");
-  for (const file of ["scripts/setup-python.ts", "bin/update.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
+  for (const file of ["scripts/setup-python.ts", "bin/update.ts", "src/infra/platform.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
   mkdirSync(tools);
   // Faux uv : note ses arguments ; « echec » le fait échouer, « tuer » tue setup-python pendant qu'il tourne, comme un Ctrl+C.
   writeFileSync(join(tools, "uv"), `#!/bin/sh
@@ -1206,7 +1206,7 @@ exit 0
 
 test("setup:python compile les sources d'Octave, et une source modifiée ensuite est relue", { timeout: 30_000 }, t => {
   const root = temporary(t), tools = join(root, "outils"), source = join(root, "python/rlm/module.py");
-  for (const file of ["scripts/setup-python.ts", "bin/update.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
+  for (const file of ["scripts/setup-python.ts", "bin/update.ts", "src/infra/platform.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
   for (const path of [tools, dirname(source)]) mkdirSync(path, { recursive: true });
   // Faux uv : son .venv mène au vrai Python du dépôt.
   writeFileSync(join(tools, "uv"), `#!/bin/sh\n[ "$1" = venv ] && mkdir -p .venv/bin && ln -sf ${shellQuote(join(repo, ".venv/bin/python"))} .venv/bin/python\nexit 0\n`, { mode: 0o755 });

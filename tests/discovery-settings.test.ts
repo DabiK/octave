@@ -60,7 +60,7 @@ else:
 
 test("Discover settings are explicit, serialized and published to all attached clients", { timeout: 5000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), "octave-discovery-engine-"));
-  const log = new SessionLog({ root, mode: "chat", model: "openai/test", environment: {} });
+  const log = new SessionLog({ root: join(root, "sessions"), mode: "chat", model: "openai/test", environment: {} });
   const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
   t.after(() => { hub.close("test"); log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
   let enabled = false;

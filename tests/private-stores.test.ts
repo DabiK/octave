@@ -11,6 +11,7 @@ import { depositEvent, EventInbox } from "../src/event-inbox.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { createModelAuth } from "../src/model-auth.ts";
 import { ensurePrivateDirectory, privateEntry, UnsafeEntry } from "../src/private-entry.ts";
+import { closePrivateHelper } from "../src/windows-private.ts";
 import { SessionLog, sameProcess } from "../src/session-log.ts";
 import { loadResume, SessionOpen, writeResume } from "../src/session-resume.ts";
 
@@ -69,7 +70,8 @@ test("boîte, bot, moteur et service publient des fichiers privés sans écraser
   const bot = join(directory, "bot");
   new BotStore(bot, { create: true }).close();
   new BotStore(bot).close();
-  assert.ok(privateEntry(join(bot, "bot.db"), false));
+  closePrivateHelper();
+  assert.ok(privateEntry(join(bot, "bot.db"), false), "le contrôle repart après la libération du venv");
   const token = "a".repeat(64), startedAt = event.at, pid = process.pid;
   const engine = { token, startedAt, pid, url: "ws://127.0.0.1:9001/", sessionId: "offline" };
   publishEngine(directory, engine);

@@ -44,7 +44,9 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     if (bots.some(bot => bot.waiting || bot.unread)) say("Type /bots in octave to read and answer them.");
     return 0;
   }
-  const { info } = await ensureService({ directory, environment, entry, launch: runtime.launch });
+  // Arrêter ou révoquer reste possible sous Windows, sans démarrer de moteur local.
+  const existing = process.platform === "win32" && (command.action === "stop" || command.action === "disconnect") ? readService(directory) : undefined;
+  const info = existing && await serviceStatus(existing) ? existing : (await ensureService({ directory, environment, entry, launch: runtime.launch })).info;
   /** L'état une fois le démarrage fini, ou celui du moment s'il dure. */
   const settled = async (bot: BotDetail): Promise<BotDetail> => {
     for (const end = Date.now() + (runtime.startMs ?? START_MS); bot.state === "starting" && Date.now() < end; await sleep(POLL_MS)) ({ bot } = await askBots(info, { action: "get", bot: bot.id }));

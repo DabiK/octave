@@ -1,5 +1,6 @@
 // Côté client du service d'arrière-plan : trouver celui de la personne, le lancer s'il manque, lui parler et l'arrêter.
 // Le service publie son adresse et son jeton dans un fichier privé, comme un moteur dans engine.json.
+import { checkConnectionSandbox } from "../../src/preferences.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -211,6 +212,9 @@ function launchService({ directory, environment, port, entry = SERVICE_ENTRY }: 
  * vivre qu'un, et les deux appels rejoignent celui qui a publié son fichier.
  */
 export async function ensureService(options: StartOptions): Promise<Joined> {
+  // Le lancement réveille les bots avant même que la fenêtre envoie sa demande.
+  checkConnectionSandbox(dirname(options.directory), options.environment,
+    options.environment.OCTAVE_ENV_FILE?.trim() || join(import.meta.dirname, "../../.env.local"));
   const joined = new AbortController();
   try { return await joinOrStart(options, joined.signal); } finally { joined.abort(); }
 }

@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import lockfile from "proper-lockfile";
+import { closePrivateHelper } from "../../src/windows-private.ts";
 import { parentRunning } from "../../desktop/rules.mjs";
 import { lockUpdate, type UpdatePlan } from "../../bin/update.ts";
 import { HOME } from "./release.ts";
@@ -34,6 +35,7 @@ export async function installAndRestart(options: Restart): Promise<void> {
     options.quit();
     for (let i = 0; parentRunning(parent) && i < 200; i++) await sleep(50);
     if (parentRunning(parent) || readService(directory)) throw new Error("Octave is still running.");
+    closePrivateHelper();
     const child = spawn(process.execPath, [join(HOME, "bin/desktop-update.ts"), "apply", plan.before, plan.target],
       { cwd: HOME, windowsHide: true, env: { ...environment, GIT_TERMINAL_PROMPT: "0" }, stdio: "ignore" });
     const [code] = await once(child, "exit");

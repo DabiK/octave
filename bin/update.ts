@@ -1,6 +1,7 @@
 // `octave update` : avance rapide de main sur sa branche amont, puis dépendances, et bin/prepare.ts (ce qui manque, puis bilan).
 // Les refus sont décidés par les codes de sortie de git, jamais par ses messages. Les fichiers non suivis, ignorés compris
 // (.env.local), ne sont jamais touchés : git refuse lui-même une avance rapide qui en écraserait un.
+import { gitExecutable } from "../src/infra/platform.ts";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -126,7 +127,7 @@ export function lockUpdate(home: string): () => void {
 
 function revision(home: string): string | undefined {
   if (!existsSync(join(home, ".git"))) return undefined;
-  const head = spawnSync("git", ["-C", home, "rev-parse", "--verify", "HEAD"], { encoding: "utf8" }).stdout?.trim();
+  const head = spawnSync(gitExecutable(), ["-C", home, "rev-parse", "--verify", "HEAD"], { cwd: home, encoding: "utf8" }).stdout?.trim();
   return head && commitId.test(head) ? head : undefined;
 }
 
@@ -148,7 +149,7 @@ export function installationVersion(home: string) {
       version = stamp.version;
     }
   } catch { /* Installation antérieure au tampon ou copie de développement. */ }
-  const dirty = !!head && spawnSync("git", ["-C", home, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).stdout !== "";
+  const dirty = !!head && spawnSync(gitExecutable(), ["-C", home, "status", "--porcelain", "--untracked-files=no"], { cwd: home, encoding: "utf8" }).stdout !== "";
   return { version, installed, head, dirty };
 }
 
@@ -162,7 +163,7 @@ function inspectUpdate(options: UpdateOptions, desktop: boolean) {
   const { home, say } = options, where = shellQuote(home);
   const environment = options.environment ?? process.env;
   const git = (...args: string[]): SpawnSyncReturns<string> =>
-    spawnSync("git", ["-C", home, ...args], { encoding: "utf8", env: environment, stdio: ["ignore", "pipe", "pipe"] });
+    spawnSync(gitExecutable(), ["-C", home, ...args], { cwd: home, encoding: "utf8", env: environment, stdio: ["ignore", "pipe", "pipe"] });
   const out = (...args: string[]) => {
     const result = git(...args);
     if (result.error || result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(result.stderr || result.error?.message || "").trim()}`);

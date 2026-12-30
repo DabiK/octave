@@ -55,6 +55,15 @@ test("CLI native : interrompre Bash, déléguer en local, fermer puis reprendre 
     PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "offline-only", OCTAVE_CHILD_SANDBOX: "local" };
   for (const key of ["PATH", "PATHEXT", "SystemRoot", "ComSpec", "ProgramFiles", "TEMP", "TMP", "TMPDIR", "LANG", "OCTAVE_GIT_BASH"]) env[key] = process.env[key];
   const cli = ["--import", pathToFileURL(model).href, join(import.meta.dirname, "../src/cli.ts")];
+  if (process.platform === "win32") {
+    for (const args of [[...cli, "--attach"], [join(import.meta.dirname, "../bin/bot.ts"), "open", "offline"],
+      [join(import.meta.dirname, "../bin/service.ts"), "restart"]]) {
+      const denied = spawnSync(process.execPath, args, { cwd, env: { ...env, OCTAVE_CHILD_SANDBOX: "gondolin" }, encoding: "utf8", timeout: 20_000 });
+      assert.notEqual(denied.status, 0);
+      assert.match(denied.stderr, /Gondolin is unavailable/);
+      assert.equal(existsSync(join(env.HARNESS_AUTH_DIR!, "service", "service.json")), false);
+    }
+  }
   const child = spawn(process.execPath, [...cli, "--serve", "--stop-with-stdin"], { cwd, env });
   const closed = once(child, "close");
   let stdout = "", stderr = "", socket: WebSocket | undefined;

@@ -35,7 +35,7 @@ test("Windows : la mise à jour détecte la sortie d’Electron même si le PID 
 });
 
 test("Windows : le choix du dossier ne met jamais le chemin dans PowerShell et distingue annulation et erreur", async t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "dossier d'été $; ")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "dossier d'été $; ")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   let code = 0;
   const picker = createFolderPicker({ platform: "win32", run: async (command, args, _signal, env) => {
@@ -83,6 +83,11 @@ test("arrêter une session laisse au moteur le temps de clore son journal et de 
   assert.ok(engine.sessionId && engine.sessionsRoot);
   const session = join(engine.sessionsRoot, engine.sessionId);
   assert.ok(existsSync(join(session, "engine.json")));
+  if (process.platform === "win32") {
+    engines.addWindow("isolated", { environment: { OCTAVE_CHILD_SANDBOX: "gondolin" }, envFile: join(root, "absent.env"), flags: [] });
+    await assert.rejects(engines.open("isolated", { folder: root, flags: ["--resume", engine.sessionId] }), /Gondolin is unavailable/);
+    await assert.rejects(engines.start({ folder: root, resume: engine.sessionId }, "isolated"), /Gondolin is unavailable/);
+  }
   assert.ok(await engines.stopSession(engine.sessionId));
   assert.equal(await engine.exited, 143);
   assert.equal(existsSync(join(session, "engine.json")), false);

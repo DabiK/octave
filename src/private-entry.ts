@@ -4,6 +4,14 @@ import { windowsMove, windowsPrivate } from "./windows-private.ts";
 
 export class UnsafeEntry extends AgentRunError {}
 
+// Codes privés du helper : ni chemin, ni SID, ni texte issu du système dans le diagnostic.
+const refusals = new Map<bigint, string>([
+  [-10n, "owner is Administrators"], [-11n, "owner is not the current user"], [-12n, "null DACL"],
+  [-13n, "unsupported access rule"], [-14n, "access granted to another identity"], [-15n, "missing private inheritance"],
+  [-16n, "reparse point"], [-17n, "unexpected file type"], [-18n, "multiple file links"],
+  [-19n, "filesystem error"], [-20n, "invalid local path or value"], [-21n, "invalid native argument"],
+]);
+
 function check(path: string, directory: boolean, optional: boolean, create: boolean): boolean {
   if (process.platform === "win32") {
     let result: bigint;
@@ -11,7 +19,10 @@ function check(path: string, directory: boolean, optional: boolean, create: bool
     catch (cause) { throw new UnsafeEntry("Cannot verify Windows private storage. Check the Octave Python installation.", { cause }); }
     if (result === 1n) return true;
     if (result === 0n && optional) return false;
-    if (result !== 0n) throw new UnsafeEntry(`Access denied. ${path} must be private, owned by the current user, with a local, inheritable private ACL and no links or reparse points.`);
+    if (result !== 0n) {
+      const reason = result < -1000n && result >= -66535n ? `Win32 error ${-result - 1000n}` : refusals.get(result) ?? "verification failed";
+      throw new UnsafeEntry(`Access denied (${reason}). Windows storage must be private, user-owned and free of links, with an inheritable directory ACL.`);
+    }
   } else {
     if (create) mkdirSync(path, { recursive: true, mode: 0o700 });
     const entry = lstatSync(path, { throwIfNoEntry: false });

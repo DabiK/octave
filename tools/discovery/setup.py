@@ -103,7 +103,13 @@ def _exclusive(folder):
         # publications. O_TEMPORARY removes the file at last close, even on crash.
         import msvcrt
 
-        fd = os.open(folder / ".setup.lock", os.O_RDWR | os.O_CREAT | os.O_TEMPORARY)
+        try:
+            fd = os.open(folder / ".setup.lock", os.O_RDWR | os.O_CREAT | os.O_TEMPORARY)
+        except PermissionError as error:
+            # Delete-on-close may deny a concurrent open before locking() runs.
+            if not (folder / ".setup.lock").exists():
+                raise
+            raise BlockingIOError from error
         try:
             try:
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)

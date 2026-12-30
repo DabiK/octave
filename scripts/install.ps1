@@ -110,10 +110,14 @@ try {
         if (-not (Test-Path -LiteralPath $exe)) { throw 'Octave.exe was not packaged.' }
         $shell = New-Object -ComObject WScript.Shell
         $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Octave.lnk'))
-        $link.TargetPath = $exe
-        $link.Arguments = '--choose-folder'
-        $link.WorkingDirectory = $env:USERPROFILE
-        $link.Save()
+        if ($link.TargetPath -and $link.TargetPath -ne $exe) {
+            Write-Warning "An existing Octave shortcut points elsewhere. Leaving it unchanged. Run octave --gui."
+        } else {
+            $link.TargetPath = $exe
+            $link.Arguments = '--choose-folder'
+            $link.WorkingDirectory = $env:USERPROFILE
+            $link.Save()
+        }
     }
 } finally { Pop-Location }
 Write-Host "Installed: $launcher"

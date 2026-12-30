@@ -35,6 +35,8 @@ token_info = api(security, "GetTokenInformation", w.BOOL, ptr, w.DWORD, ptr, w.D
 sid_text = api(security, "ConvertSidToStringSidW", w.BOOL, ptr, out)
 get_security = api(security, "GetNamedSecurityInfoW", w.DWORD, w.LPCWSTR, w.DWORD, w.DWORD, out, out, out, out, out)
 get_ace = api(security, "GetAce", w.BOOL, ptr, w.DWORD, out)
+from_sddl = api(security, "ConvertStringSecurityDescriptorToSecurityDescriptorW", w.BOOL, w.LPCWSTR, w.DWORD, out, ptr)
+create_directory = api(kernel, "CreateDirectoryW", w.BOOL, w.LPCWSTR, ptr)
 
 
 def sid(address):
@@ -63,6 +65,25 @@ user = user_sid()
 trusted = {user, "S-1-5-18", "S-1-5-32-544", "S-1-3-4"}
 
 
+class SecurityAttributes(c.Structure):
+    _fields_ = [("length", w.DWORD), ("descriptor", ptr), ("inherit_handle", w.BOOL)]
+
+
+def mkdir_private(path):
+    # mkdir(0700) on CPython 3.14 uses OWNER RIGHTS and the token's default owner,
+    # which can be a group on elevated Windows. Bind both owner and inheritable
+    # permissions to TokenUser at creation. Never rewrite an existing object's ACL.
+    sddl = f"O:{user}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{user})"
+    descriptor = ptr()
+    require(from_sddl(sddl, 1, c.byref(descriptor), None))
+    try:
+        attrs = SecurityAttributes(c.sizeof(SecurityAttributes), descriptor, False)
+        if not create_directory(path, c.byref(attrs)) and c.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+            raise c.WinError(c.get_last_error())
+    finally:
+        free(descriptor)
+
+
 class ACL(c.Structure):
     _fields_ = [("revision", w.BYTE), ("reserved", w.BYTE), ("size", w.WORD), ("count", w.WORD), ("reserved2", w.WORD)]
 
@@ -78,8 +99,11 @@ def private_acl(path, directory):
     if error:
         raise c.WinError(error)
     try:
-        if not owner or sid(owner) != user or not acl:
-            return False  # A NULL DACL grants everyone full control.
+        owner_sid = sid(owner) if owner else None
+        if owner_sid != user:
+            return -10 if owner_sid == "S-1-5-32-544" else -11
+        if not acl:
+            return -12  # A NULL DACL grants everyone full control.
         inheritable = False
         for index in range(ACL.from_address(acl.value).count):
             address = ptr()
@@ -88,17 +112,17 @@ def private_acl(path, directory):
             if rule.type == 1:  # ACCESS_DENIED_ACE
                 continue
             if rule.type != 0:  # Only ordinary ACCESS_ALLOWED_ACE has this layout.
-                return False
+                return -13
             trustee = sid(address.value + Allow.sid.offset)
             if trustee == "S-1-3-0" and rule.flags & 8:  # CREATOR OWNER, INHERIT_ONLY
                 continue
             if trustee not in trusted:
-                return False
+                return -14
             # Files and directories created by Node inherit this DACL. Do not let
             # it silently run out after one generation (NO_PROPAGATE_INHERIT).
             if trustee in (user, "S-1-3-4") and rule.flags & 7 == 3:
                 inheritable = True
-        return not directory or inheritable
+        return 1 if not directory or inheritable else -15
     finally:
         free(descriptor)
 
@@ -125,17 +149,17 @@ def check(path, directory, create):
                 raise c.WinError(c.get_last_error())
             if not create:
                 return 0
-            try:
-                # CPython 3.14 creates the protected DACL atomically (no chmod race).
-                os.mkdir(name, 0o700)
-            except FileExistsError:
-                pass
+            mkdir_private(name)
             flags = attributes(name)
-        if flags == 0xffffffff or flags & 0x400 or bool(flags & 0x10) != (current != path or directory):
-            return -1
+        if flags == 0xffffffff:
+            raise c.WinError(c.get_last_error())
+        if flags & 0x400:
+            return -16
+        if bool(flags & 0x10) != (current != path or directory):
+            return -17
     if not directory and os.lstat(name).st_nlink != 1:
-        return -1
-    return 1 if private_acl(name, directory) else -1
+        return -18
+    return private_acl(name, directory)
 
 
 def started(pid):
@@ -167,6 +191,13 @@ for line in sys.stdin.buffer:
         reply = dispatch(*json.loads(line))
     except FileExistsError:
         reply = -2
+    except OSError as error:
+        code = getattr(error, "winerror", None)
+        reply = -1000 - code if code and 0 < code <= 65535 else -19
+    except ValueError:
+        reply = -20
+    except (TypeError, c.ArgumentError):
+        reply = -21
     except Exception:
         reply = -1  # No command data, paths or credentials on stderr.
     print(reply, flush=True)

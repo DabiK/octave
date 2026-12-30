@@ -52,12 +52,12 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
     assert.equal(await app.evaluate(({ app }) => app.isPackaged), Boolean(packaged));
     const page = await app.firstWindow();
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
+    for (const name of ["Set up Octave", "Later"]) await page.getByRole("button", { name, exact: true }).click();
     await page.getByRole("region", { name: "Composer", exact: true }).waitFor();
     return page;
   }
   const page = await launch();
   const address = page.url(), id = new URL(address).pathname.split("/").at(-1);
-  for (const name of ["Set up Octave", "Later"]) await page.getByRole("button", { name, exact: true }).click();
   const draft = page.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Brouillon sans envoi");
   assert.equal(await draft.inputValue(), "Brouillon sans envoi");

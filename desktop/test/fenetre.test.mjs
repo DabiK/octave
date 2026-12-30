@@ -150,15 +150,17 @@ function windowState(app) {
 }
 
 /** Page du fil d'une session en direct : adresse /sessions/…, clé retirée, zone de saisie présente. */
-async function threadPage(app) {
+async function threadPage(app, welcomed = false) {
   const page = await app.firstWindow();
   await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
+  // Le compositeur peut apparaître avant les réglages puis être masqué par l'accueil.
+  if (!welcomed) for (const name of ["Set up Octave", "Later"]) await page.getByRole("button", { name, exact: true }).click({ timeout: 15_000 });
   await page.getByRole("region", { name: "Composer", exact: true }).waitFor({ timeout: 60_000 });
   return page;
 }
 
 async function openUpdates(page) {
-  for (const name of ["Set up Octave", "Later", "Settings", "Updates"]) {
+  for (const name of ["Settings", "Updates"]) {
     await page.getByRole("button", { name, exact: true }).click({ timeout: 10000 });
   }
 }
@@ -176,14 +178,20 @@ test("les réglages affichent la version locale du dépôt d'Octave et non celle
   assert.equal(frame, "undefined");
 });
 
-test("la mise à jour du bureau attend la sortie de la fenêtre et du service avant l’installation et la relance", timeout, async t => {
-  const box = sandbox(t), home = join(box.root, "octave"), source = dirname(desktop);
+function disposableHome(box) {
+  const home = join(box.root, "octave"), source = dirname(desktop);
   // Copie jetable : vrai lanceur et vrai service, doublures pour l’installation et l’ouverture de la nouvelle app.
   for (const dir of ["desktop", "gui", "bin"]) mkdirSync(join(home, dir), { recursive: true });
   for (const path of ["src", "node_modules", "gui/dist", "gui/session-id.ts", "desktop/rules.mjs", "bin/update.ts"])
     symlinkSync(join(source, path), join(home, path));
   cpSync(join(source, "gui/server"), join(home, "gui/server"), { recursive: true });
   writeFileSync(join(home, "package.json"), '{"type":"module"}');
+  box.env.OCTAVE_HOME = home;
+  return home;
+}
+
+test("la mise à jour du bureau attend la sortie de la fenêtre et du service avant l’installation et la relance", timeout, async t => {
+  const box = sandbox(t), home = disposableHome(box);
   writeFileSync(join(home, "bin/desktop-update.ts"), `import { writeFileSync, existsSync, readFileSync } from "node:fs";
     const [action, before, target] = process.argv.slice(2);
     const plan = { before: "a".repeat(40), target: "b".repeat(40) };
@@ -261,7 +269,7 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et laisse ses sessio
   const before = await clipboardState();
   await app.evaluate(async ({ clipboard, ClipboardItem }) => {
     const items = await clipboard.read();
-    globalThis.savedClipboard = await Promise.all(items.map(async item =>
+    globalThis.savedClipboard = await Promise.all(items.filter(item => item.types.length).map(async item =>
       new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))));
     globalThis.savedText = await clipboard.readText();
   });
@@ -370,12 +378,12 @@ test("ouverte comme depuis le Finder, l'app demande un dossier puis y lance la p
   // Aucun fournisseur dans ces réglages jetables : la bienvenue vient d'abord, sans attendre de projet.
   await page.getByRole("button", { name: "Set up Octave", exact: true }).click({ timeout: 60_000 });
   await page.getByRole("button", { name: "Later", exact: true }).click();
-  await page.getByRole("heading", { name: "Choose a folder to work in", exact: true }).waitFor({ timeout: 60_000 });
+  await page.getByRole("heading", { name: "Choose a folder", exact: true }).waitFor({ timeout: 15_000 });
   await page.getByRole("button", { name: "Enter a path…", exact: true }).click();
   await page.getByRole("textbox", { name: "Folder path", exact: true }).fill(box.project);
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await page.getByRole("region", { name: "Home", exact: true }).getByRole("button", { name: "New session", exact: true }).click();
-  await threadPage(app);
+  await threadPage(app, true);
   const { tree, engines, kept } = harnessProcesses(box, child);
   assert.equal(engines.length, 2, "le moteur d'attente et celui du projet");
   await app.evaluate(({ app }) => app.quit());
@@ -459,13 +467,13 @@ test("le menu montre l'état du service ; son arrêt, une fois accepté, ferme l
 });
 
 test("après une mise à jour, l'app demande avant de remplacer un service qui a des sessions", timeout, async t => {
-  const box = sandbox(t), first = await launch(t, box), address = (await threadPage(first.app)).url();
+  const box = sandbox(t), home = disposableHome(box), first = await launch(t, box), address = (await threadPage(first.app)).url();
   const { kept } = harnessProcesses(box, first.child);
   await first.app.evaluate(({ app }) => app.quit());
   await first.exited;
-  // Le service publié annonce une autre empreinte, comme si `octave update` avait changé le dépôt depuis son démarrage.
-  const file = join(box.directory, "service.json"), info = JSON.parse(readFileSync(file, "utf8"));
-  writeFileSync(file, JSON.stringify({ ...info, release: { ...info.release, fingerprint: "ancienne" } }));
+  // Le service annonce la version qu’il a chargée, pas celle du fichier de connexion.
+  const info = readService(box.directory);
+  writeFileSync(join(home, "gui/server/version-test.ts"), "export {};\n");
 
   const cancelled = startEntry(box);
   assert.deepEqual(await cancelled.exited, { code: 0, signal: null }, cancelled.output.stderr);

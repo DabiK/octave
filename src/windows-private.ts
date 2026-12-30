@@ -6,7 +6,7 @@ import { projectPython } from "./infra/platform.ts";
 
 // Les lecteurs de fichiers privés sont synchrones. Un seul interpréteur isolé par moteur,
 // pas de PowerShell par fichier ni de cache d'autorisations devenu faux après un changement d'ACL.
-type Query = ["check", string, boolean, boolean] | ["started", number] | ["move", string, string, boolean];
+type Query = ["stop"] | ["check", string, boolean, boolean] | ["started", number] | ["move", string, string, boolean];
 const waiting = -3n, unavailable = -4n;
 let worker: Worker | undefined;
 
@@ -25,7 +25,11 @@ function serve() {
     Atomics.notify(result, 0);
   }
   function fail() { failed = true; reply(unavailable); }
-  child.on("error", fail).on("close", fail);
+  let stopping = false;
+  child.on("error", fail).on("close", () => {
+    if (stopping) { reply(1n); parentPort!.close(); }
+    else fail();
+  });
   child.stdin.on("error", fail);
   child.stdout.on("error", fail);
   createInterface({ input: child.stdout }).on("line", line => {
@@ -34,6 +38,7 @@ function serve() {
   parentPort!.on("message", ({ query, result }: { query: Query; result: BigInt64Array }) => {
     pending = result; // A single caller, blocked until we acknowledge this request.
     if (failed) reply(unavailable);
+    else if (query[0] === "stop") { stopping = true; child.stdin.end(); }
     else child.stdin.write(JSON.stringify(query) + "\n");
   });
 }
@@ -56,6 +61,13 @@ function call(query: Query): bigint {
     throw new Error("Windows private storage helper unavailable. Check the Octave Python installation.");
   }
   return value;
+}
+
+/** La mise à jour peut devoir recréer le venv. Attendre que Windows ait libéré python.exe. */
+export function closePrivateHelper() {
+  if (!worker) return;
+  call(["stop"]);
+  worker = undefined;
 }
 
 export function windowsPrivate(path: string, directory: boolean, create = false) {

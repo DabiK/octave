@@ -443,7 +443,7 @@ function cell(model: Model<Api>, code: string) {
 
 test("session Pi hors ligne : le Python de la session et son shell portent OCTAVE_SESSION_ID", { timeout: 15_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "harness-session-id-"));
-  const log = new SessionLog({ root: directory, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
+  const log = new SessionLog({ root: join(directory, "sessions"), mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
   const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
   const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel modèle"); } },
     "openai/gpt-4.1-mini", undefined, { resourceDiscovery: "none", subagents: "disabled",
@@ -468,7 +468,7 @@ assert r.exit_code == 0 and r.output == ${JSON.stringify(sessionId)}
 
 test("un worker de la session voit OCTAVE_SESSION_ID du parent et le transmet à son shell", { timeout: 15_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "harness-worker-session-id-"));
-  const log = new SessionLog({ root: directory, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
+  const log = new SessionLog({ root: join(directory, "sessions"), mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
   const sessionId = log.identity.sessionId;
   const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,

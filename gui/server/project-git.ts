@@ -1,5 +1,4 @@
 import { gitExecutable } from "../../src/infra/platform.ts";
-import { devNull } from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -7,11 +6,11 @@ const run = promisify(execFile);
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   try {
-    const { stdout } = await run(gitExecutable(), ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false", ...args], {
+    const { stdout } = await run(gitExecutable(), ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
       cwd, windowsHide: true, timeout: 5_000, maxBuffer: 1024 * 1024,
       env: {
         PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: devNull, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1",
       },
     });
     return stdout;

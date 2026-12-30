@@ -11,7 +11,7 @@ import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
 import { DEFAULT_MODEL, EFFORT_LEVELS, SUGGESTED_MODELS, createModelAccess } from "./models.ts";
 import { OLLAMA_CONTEXT } from "./ollama.ts";
-import { readPreferences } from "./preferences.ts";
+import { checkConnectionSandbox, readPreferences } from "./preferences.ts";
 import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirectory } from "./model-auth.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { projectRouter } from "./routing/router.ts";
@@ -63,6 +63,7 @@ OCTAVE_MAX_CONCURRENT_CHILDREN=${LIMITS.concurrent} and OCTAVE_MAX_CHILDREN=${LI
 async function main(): Promise<void> {
   if (process.argv[2] === "--attach") {
     if (process.argv.length > 4 || process.argv[3]?.startsWith("--")) throw new AgentRunError("Usage: --attach [session directory]");
+    checkConnectionSandbox(modelAuthDirectory(), process.env);
     const { findEngine } = await import("./engine/discovery.ts");
     const info = findEngine(sessionLogRoot(), process.argv[3]);
     if (process.stdin.isTTY && process.stdout.isTTY) {

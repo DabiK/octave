@@ -1,6 +1,7 @@
 // Moteurs de l'interface, lancés avec l'origine de la page autorisée. Un moteur garde tous ses contrôles (Host, Origin, jeton) :
 // la page s'y connecte directement, sans relais. Le service d'arrière-plan (service.ts) les possède tous et les arrête avec lui.
 // Lancé par Electron, ce fichier relie sa fenêtre à ce service (window.ts) : fermer la fenêtre laisse les moteurs tourner.
+import { checkConnectionSandbox } from "../../src/preferences.ts";
 import { removedGuiOption } from "../../desktop/rules.mjs";
 import { readWorkflows } from "./workflows.ts";
 import { spawn } from "node:child_process";
@@ -218,6 +219,12 @@ export class Engines implements Supervisor {
   removeWindow(id: string): void { this.windows.delete(id); }
   private context(window?: string): LaunchContext { return (window !== undefined ? this.windows.get(window)?.context : undefined) ?? this.base; }
 
+  // Une reconnexion peut éviter complètement la CLI : vérifier la demande avant de réutiliser un moteur local.
+  checkSandbox(window?: string) {
+    const { environment, envFile } = this.context(window);
+    checkConnectionSandbox(this.options.settings, environment, envFile);
+  }
+
   /** La page d'une fenêtre vient d'ouvrir ce moteur. */
   opened(id: string, window?: string): void {
     const engine = this.engines.get(id), shown = window === undefined ? undefined : this.windows.get(window);
@@ -359,6 +366,7 @@ export class Engines implements Supervisor {
    */
   async open(window: string, request: { folder?: string; flags: readonly string[] }): Promise<Engine> {
     const context = this.context(window), folder = request.folder === undefined ? undefined : await resolveFolder(request.folder);
+    this.checkSandbox(window);
     const notice = context.notice ?? context.say;
     const at = request.flags.indexOf("--resume"), wanted = at >= 0 && !request.flags[at + 1]?.startsWith("--") ? request.flags[at + 1] : undefined;
     const serves = (item: Engine) => item.folder === folder && ([item.sessionId, item.resumed].some(id => id?.startsWith(wanted!))
@@ -559,6 +567,7 @@ export class Engines implements Supervisor {
 
   async start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string, errand = false): Promise<string> {
     const folder = await resolveFolder(request.folder), context = this.context(window);
+    this.checkSandbox(window);
     // Les nouvelles sessions d'une fenêtre reprennent ses options de délégation et de compaction, pas sa reprise.
     const flags = choiceFlags(withoutResume(context.flags), request);
     if (request.resume !== undefined) {

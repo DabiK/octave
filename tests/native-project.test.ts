@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmod, link, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { projectRequest } from "../gui/server/project.ts";
@@ -101,7 +101,7 @@ test("Git natif : changements et branche locale depuis un sous-dossier avec espa
   await mkdir(sub);
   const git = (...args: string[]) => execFileSync(gitExecutable(), args, {
     cwd: root, env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT,
-      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull },
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   });
   git("init", "-q", "--template=");
   await writeFile(join(sub, "été.txt"), "avant\r\n");

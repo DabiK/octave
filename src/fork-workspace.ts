@@ -1,7 +1,7 @@
 import { gitExecutable } from "./infra/platform.ts";
 import { execFile } from "node:child_process";
 import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AgentRunError } from "./agent-run.ts";
 
@@ -11,7 +11,7 @@ function git(cwd: string, args: string[], input?: Buffer, env: NodeJS.ProcessEnv
   return new Promise((done, fail) => {
     signal?.throwIfAborted();
     const stop = () => child.kill();
-    const child = execFile(gitExecutable(), ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false", ...args], {
+    const child = execFile(gitExecutable(), ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
       cwd, windowsHide: true, encoding: "buffer", maxBuffer: 64 * 1024 * 1024,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, SYSTEMROOT: process.env.SYSTEMROOT,
         GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...env },
@@ -57,7 +57,7 @@ export class ForkWorkspace {
   private run(root: string, args: string[], { input, index, signal }: { input?: Buffer; index?: string; signal?: AbortSignal } = {}) {
     return git(root, args, input, {
       GIT_DIR: this.metadata, GIT_WORK_TREE: root,
-      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
       ...(index ? { GIT_INDEX_FILE: join(this.directory, index) } : {}),
     }, signal);
   }

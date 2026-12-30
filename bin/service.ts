@@ -1,5 +1,6 @@
 // `octave service` : voir, lancer et arrêter le service d'arrière-plan qui garde les sessions ouvertes, et l'inscrire à
 // l'ouverture de session de macOS ou au démarrage de Linux. bin/octave.ts lit les arguments et cède la place à ce fichier.
+import { checkConnectionSandbox } from "../src/preferences.ts";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep, win32 } from "node:path";
@@ -109,6 +110,8 @@ async function current(directory: string): Promise<{ info: ServiceInfo; status: 
 
 export async function runServiceCommand(args: readonly string[], runtime: ServiceRuntime): Promise<number> {
   const command = parseServiceArgs(args), { say, directory, environment, entry } = runtime;
+  if (command.action === "restart" || command.action === "enable")
+    checkConnectionSandbox(dirname(directory), environment, environment.OCTAVE_ENV_FILE?.trim() || join(runtime.home, ".env.local"));
   const start = () => ensureService({ directory, environment, entry, launch: unitLauncher(runtime.units, unitCommand(runtime)) });
   /** Un service tombé en panne laisse sa liste au suivant. L'arrêter, c'est aussi y renoncer. `false` s'il n'y en avait pas. */
   const forget = () => {
