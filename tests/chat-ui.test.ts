@@ -259,6 +259,32 @@ test("TUI /login ollama : sans clé ni page à ouvrir, puis le choix d'un modèl
   input.end(); await chat;
 });
 
+test("TUI /login : taper un nom retrouve un fournisseur hors de la partie visible", { timeout: 5000 }, async t => {
+  const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
+  input.resume();
+  const controller = new AbortController(), base = createModelAccess(), saved: string[][] = [];
+  const ui = new ChatUI({ output, terminal: true, terminalAdapter: terminal, onInterrupt: () => controller.abort() });
+  const modelAccess = { ...base, async probeKey() { return "unverified" as const; }, async setKey(provider: string, key: string) { saved.push([provider, key]); } };
+  const session = await AgentSession.start(modelAccess, selector, undefined, { allowUnconfiguredModel: true, onTrace: ui.trace, onAgent(agent, id, runtime) { ui.attach(agent, id, runtime); } });
+  t.after(async () => { controller.abort(); input.end(); ui.close(); await session.close(); });
+  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui, modelAccess });
+  chat.catch(() => {});
+  const see = seen(ui);
+  terminal.input!("/login"); terminal.input!("\r");
+  await see(/Connect a provider/);
+  assert.doesNotMatch(ui.screenLines().join("\n"), /Xiaomi/);
+  for (const character of "xiaomi") terminal.input!(character);
+  await see(/Xiaomi MiMo[^\n]*paste an API key/);
+  terminal.input!("\r");
+  await see(/Paste your Xiaomi MiMo API key/);
+  await see(/separately from a MiMo Token Plan/);
+  for (const character of "cle-d-essai-0123456789") terminal.input!(character);
+  terminal.input!("\r");
+  await see(/Connected to Xiaomi MiMo \(xiaomi\)/);
+  assert.deepEqual(saved, [["xiaomi", "cle-d-essai-0123456789"]]);
+  terminal.input!("\x1b"); input.end(); await chat;
+});
+
 test("TUI : un message écrit pendant qu'Ollama est éteint revient, puis part une fois Ollama démarré", { timeout: 5000 }, async t => {
   const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
   input.resume();

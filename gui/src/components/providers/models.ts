@@ -1,4 +1,5 @@
 import type { ModelChoice, Settings } from "../../protocol/frames.ts";
+import { isIncidental } from "../../store/reducer.ts";
 
 /** Version lue dans un identifiant : 5.5 pour `claude-opus-5-5`, 4.1 pour `deepseek-v4.1-flash`. Une date n'en est pas une. */
 function version(id: string): [number, number] {
@@ -19,12 +20,15 @@ export function orderModels(models: readonly ModelChoice[], providers: readonly 
 /**
  * Modèle proposé à la place d'un modèle de session sans accès : celui que suggère un fournisseur connecté, sinon son premier.
  * Quand le fournisseur est connecté mais refuse ses identifiants, ses autres modèles sont refusés aussi : ils ne sont pas proposés.
+ * Un accès trouvé là par hasard (`isIncidental`) ne passe qu'à défaut d'un autre.
  */
-export function fallbackModel(settings: Pick<Settings, "model" | "models" | "available">): ModelChoice | undefined {
+export function fallbackModel(settings: Pick<Settings, "model" | "models" | "available"> & Partial<Pick<Settings, "providers">>): ModelChoice | undefined {
   const current = settings.models.find(model => model.id === settings.model);
   const refused = !settings.available && current?.connected ? current.provider : undefined;
   const models = settings.models.filter(model => model.connected && model.id !== settings.model && model.provider !== refused);
-  return models.find(model => model.suggested) ?? models[0];
+  const incidental = new Set(settings.providers?.filter(isIncidental).map(provider => provider.id));
+  const chosen = models.filter(model => !incidental.has(model.provider)), offered = chosen.length ? chosen : models;
+  return offered.find(model => model.suggested) ?? offered[0];
 }
 
 /** Modèles utilisables maintenant : ceux des fournisseurs connectés, le modèle courant toujours présent. */

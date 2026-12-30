@@ -227,12 +227,12 @@ Si le shell ne trouve pas `octave`, l’installateur a affiché la ligne à ajou
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/providers-dark.webp">
-    <img src="assets/readme/providers-light.webp" alt="Les fournisseurs dans les réglages de l’app : ChatGPT connecté, puis GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral et Ollama à ajouter." width="620">
+    <img src="assets/readme/providers-light.webp" alt="Les fournisseurs dans les réglages de l’app : ChatGPT connecté, puis GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral et Ollama à ajouter, et un bouton pour en montrer douze autres." width="620">
   </picture>
 </p>
 
 - **Par abonnement :** ChatGPT avec `/login openai`, GitHub Copilot avec `/login github-copilot` ([à savoir avant](docs/interface-web.md#premier-lancement-et-fournisseurs)).
-- **Par clé API :** Claude, Gemini, Grok, Mistral, OpenRouter ou OpenCode Go, dans **Settings → Providers**. Ou copiez [`.env.example`](.env.example) sous le nom `.env.local` dans le dossier d’Octave, ajoutez votre clé (OpenAI compris) et réglez `PI_MODEL`. Un abonnement Claude, Gemini ou Grok ne donne pas accès.
+- **Par clé API :** Claude, Gemini, Grok, Mistral, OpenRouter, OpenCode Go et [douze autres](docs/guide.md#modèles-et-accès), de DeepSeek et Groq à Hugging Face et Vercel AI Gateway, dans **Settings → Providers**. Ou copiez [`.env.example`](.env.example) sous le nom `.env.local` dans le dossier d’Octave, ajoutez votre clé (OpenAI compris) et réglez `PI_MODEL`. Un abonnement Claude, Gemini ou Grok ne donne pas accès.
 - **Sur votre machine :** démarrez [Ollama](https://ollama.com), puis `/login ollama`. Ni clé ni facturation. Le modèle doit savoir appeler des outils.
 
 Choisissez un modèle avec `/model`. Par défaut, c’est `opencode-go/deepseek-v4.1-flash`. [Fournisseurs et priorités d’accès](docs/guide.md#modèles-et-accès)

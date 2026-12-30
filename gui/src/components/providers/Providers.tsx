@@ -7,8 +7,8 @@ import { Check } from "../content/icons.tsx";
 import { ProviderLogo } from "./logos.tsx";
 import { usableModels } from "./models.ts";
 
-/** Une ligne sous le nom, puis ce qu'il faut savoir avant de se connecter ou de coller une clé. */
-const presentation: Record<string, { hint: string; about: string }> = {
+/** Une ligne sous le nom, puis ce qu'il faut savoir avant de se connecter ou de coller une clé. `more` : replié tant qu'on ne le demande pas. */
+const presentation: Record<string, { hint: string; about: string; more?: true }> = {
   openai: { hint: "Your ChatGPT plan", about: "Sign in from your browser. Your plan’s models and quotas apply." },
   "github-copilot": { hint: "Your Copilot plan", about: "Uses your Copilot quotas. Signing in also enables the Copilot models your account has not set yet." },
   anthropic: { hint: "Claude Console", about: "Use a key scoped to one workspace. Billed by usage, separately from a Claude subscription." },
@@ -17,6 +17,18 @@ const presentation: Record<string, { hint: string; about: string }> = {
   google: { hint: "Google AI Studio", about: "Separate from a Gemini subscription." },
   xai: { hint: "xAI Console", about: "Billed by usage, separately from a Grok or X subscription." },
   mistral: { hint: "Mistral console", about: "Billed by usage." },
+  deepseek: { hint: "DeepSeek platform", about: "Billed by usage.", more: true },
+  groq: { hint: "Groq console", about: "Billed by usage.", more: true },
+  cerebras: { hint: "Cerebras Cloud", about: "Billed by usage.", more: true },
+  fireworks: { hint: "Open models, one key", about: "Billed by usage.", more: true },
+  huggingface: { hint: "Inference Providers", about: "Use a token allowed to call Inference Providers.", more: true },
+  "vercel-ai-gateway": { hint: "Many brands, one key", about: "Billed by usage with your AI Gateway credits.", more: true },
+  moonshotai: { hint: "Kimi models, by usage", about: "Billed by usage, separately from a Kimi plan.", more: true },
+  "kimi-coding": { hint: "Your Kimi Code plan", about: "Uses your Kimi Code plan and its quotas.", more: true },
+  minimax: { hint: "MiniMax platform", about: "Use a key from the international platform.", more: true },
+  zai: { hint: "GLM models", about: "A Coding Plan key uses your plan’s quotas. A standard key is billed by usage.", more: true },
+  xiaomi: { hint: "Xiaomi MiMo platform", about: "Billed by usage, separately from a MiMo Token Plan.", more: true },
+  opencode: { hint: "Many brands, by usage", about: "Billed by usage, separately from OpenCode Go.", more: true },
   ollama: { hint: "Models on your computer", about: "Uses the models you installed with Ollama. No key, no billing." },
 };
 /** Nom d'usage de la clé, rappelé dans le champ où la coller, et page où la créer. */
@@ -27,7 +39,40 @@ const keys: Record<string, { name: string; url: string }> = {
   google: { name: "GEMINI_API_KEY", url: "https://aistudio.google.com/apikey" },
   xai: { name: "XAI_API_KEY", url: "https://console.x.ai" },
   mistral: { name: "MISTRAL_API_KEY", url: "https://console.mistral.ai/api-keys" },
+  deepseek: { name: "DEEPSEEK_API_KEY", url: "https://platform.deepseek.com/api_keys" },
+  groq: { name: "GROQ_API_KEY", url: "https://console.groq.com/keys" },
+  cerebras: { name: "CEREBRAS_API_KEY", url: "https://cloud.cerebras.ai" },
+  fireworks: { name: "FIREWORKS_API_KEY", url: "https://app.fireworks.ai/settings/users/api-keys" },
+  huggingface: { name: "HF_TOKEN", url: "https://huggingface.co/settings/tokens" },
+  "vercel-ai-gateway": { name: "AI_GATEWAY_API_KEY", url: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys" },
+  moonshotai: { name: "MOONSHOT_API_KEY", url: "https://platform.kimi.ai/console/api-keys" },
+  "kimi-coding": { name: "KIMI_API_KEY", url: "https://www.kimi.com/code/console" },
+  minimax: { name: "MINIMAX_API_KEY", url: "https://platform.minimax.io/console/keys" },
+  zai: { name: "ZAI_API_KEY", url: "https://z.ai/manage-apikey/apikey-list" },
+  xiaomi: { name: "XIAOMI_API_KEY", url: "https://platform.xiaomimimo.com/console/api-keys" },
+  opencode: { name: "OPENCODE_ZEN_API_KEY", url: "https://opencode.ai/auth" },
 };
+/** Fournisseur moins courant et pas encore connecté : la page le garde derrière « Show … more providers ». Un accès déjà donné reste visible. */
+export const isFolded = ({ id, connection }: ProviderAccess) => connection === "none" && presentation[id]?.more === true;
+/**
+ * Fournisseurs déconnectés depuis l'ouverture de la page ou depuis le dernier `clear`. Leur tuile reste visible, même moins courante ou hors
+ * de la recherche : le focus revient à son bouton et son nouvel état s'annonce.
+ */
+export function useJustDisconnected(providers: readonly ProviderAccess[]): Set<string> {
+  const connected = useRef(new Set<string>()), left = useRef(new Set<string>());
+  for (const { id, connection } of providers) {
+    if (connection !== "none") { connected.current.add(id); left.current.delete(id); }
+    else if (connected.current.delete(id)) left.current.add(id);
+  }
+  return left.current;
+}
+/** La recherche lit ce que la tuile dit du fournisseur, et le nom d'usage de sa clé. */
+export const matchesProvider = ({ id, name }: ProviderAccess, query: string) =>
+  [id, name, presentation[id]?.hint, presentation[id]?.about, keys[id]?.name].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+/** Déplie ou replie les fournisseurs moins courants. Ses tuiles restent dans la page : une clé commencée n'est pas perdue. */
+export function MoreProviders({ count, open, onToggle }: { count: number; open: boolean; onToggle(): void }) {
+  return <button class="btn provider-more" aria-expanded={open} onClick={onToggle}>{open ? "Show fewer providers" : `Show ${count} more ${count === 1 ? "provider" : "providers"}`}</button>;
+}
 const connectionLabel: Record<ProviderAccess["connection"], string> = {
   oauth: "Connected", key: "Key saved", local: "Connected", environment: "Key from environment", none: "Not connected",
 };

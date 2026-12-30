@@ -4,6 +4,7 @@ import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { ComposerSettings } from "../pages/composer-settings.ts";
+import { fewerProviders, moreProviders, noProvider, providerCount, providerSearch } from "../pages/providers.ts";
 import { SettingsPage } from "../pages/settings.ts";
 import { SetupSettings } from "../pages/settings-setup.ts";
 import { OLLAMA_OFF, bindControl, controlOf } from "../support/fake-control.ts";
@@ -79,7 +80,7 @@ When("j'ouvre les réglages des fournisseurs", async function (this: OctaveWorld
   await expect(settings(this).title).toBeVisible();
 });
 
-When(/^je clique sur « ([^»]*) » pour (ChatGPT|OpenCode Go|GitHub Copilot|Ollama) dans les réglages$/, async function (this: OctaveWorld, button: string, provider: string) {
+When(/^je clique sur « ([^»]*) » pour (ChatGPT|OpenCode Go|GitHub Copilot|Ollama|Groq) dans les réglages$/, async function (this: OctaveWorld, button: string, provider: string) {
   await settings(this).providerButton(provider, button).click();
 });
 
@@ -99,7 +100,7 @@ Then(/^les réglages refusent pour (ChatGPT|OpenCode Go|GitHub Copilot|Ollama) :
   await expect(settings(this).providerAlert(provider)).toHaveText(reason);
 });
 
-Then(/^les réglages montrent (ChatGPT|OpenCode Go|GitHub Copilot|Ollama) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
+Then(/^les réglages montrent (ChatGPT|OpenCode Go|GitHub Copilot|Ollama|Groq) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
   await expect(settings(this).providerState(provider)).toHaveText(state);
 });
 
@@ -107,11 +108,40 @@ Then("les réglages rangent les fournisseurs, chacun avec son logo :", async fun
   await expect.poll(() => settings(this).sections()).toEqual(table.raw());
 });
 
-When("j'ajoute la clé de OpenCode Go dans les réglages", async function (this: OctaveWorld) {
-  await settings(this).addKey("OpenCode Go", "cle-go-d-essai-0123");
+When(/^j'ajoute la clé de (OpenCode Go|Groq) dans les réglages$/, async function (this: OctaveWorld, provider: string) {
+  await settings(this).addKey(provider, "cle-d-essai-0123456");
 });
 
-Then(/^le bouton « ([^»]*) » de (OpenCode Go|GitHub Copilot|Ollama) a le focus dans les réglages$/, async function (this: OctaveWorld, name: string, provider: string) {
+When("je déplie les {int} autres fournisseurs dans les réglages", async function (this: OctaveWorld, count: number) {
+  await moreProviders(this.app.page, count).click();
+});
+
+When("je replie les autres fournisseurs dans les réglages", async function (this: OctaveWorld) { await fewerProviders(this.app.page).click(); });
+
+When(/^je cherche le fournisseur « ([^»]*) » dans les réglages$/, async function (this: OctaveWorld, query: string) {
+  await providerSearch(this.app.page).fill(query.trim());
+});
+
+Then(/^les réglages disent qu'aucun fournisseur à ajouter ne correspond à « ([^»]*) »$/, async function (this: OctaveWorld, query: string) {
+  await expect(noProvider(this.app.page, query)).toBeVisible();
+});
+
+Then(/^les réglages annoncent « (\d+ providers?) »$/, async function (this: OctaveWorld, text: string) {
+  await expect(providerCount(this.app.page, text)).toHaveCount(1);
+});
+
+const STARTED = "cle-commencee";
+When("je commence à saisir une clé pour OpenCode Go dans les réglages", async function (this: OctaveWorld) {
+  await settings(this).providerButton("OpenCode Go", "Add a key").click();
+  await settings(this).keyField("OpenCode Go").fill(STARTED);
+});
+
+Then("la clé commencée pour OpenCode Go est toujours là", async function (this: OctaveWorld) {
+  await expect(settings(this).keyField("OpenCode Go")).toBeVisible();
+  await expect(settings(this).keyField("OpenCode Go")).toHaveValue(STARTED);
+});
+
+Then(/^le bouton « ([^»]*) » de (OpenCode Go|GitHub Copilot|Ollama|Groq) a le focus dans les réglages$/, async function (this: OctaveWorld, name: string, provider: string) {
   await expect(settings(this).providerButton(provider, name)).toBeFocused();
 });
 

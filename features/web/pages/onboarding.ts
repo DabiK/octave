@@ -57,10 +57,11 @@ export class OnboardingPage {
 
   keyField(name: string): Locator { return this.provider(name).getByLabel(`API key ${name}`, { exact: true }); }
 
+  addKey(name: string): Locator { return this.provider(name).getByRole("button", { name: "Add a key", exact: true }); }
+  removeKey(name: string): Locator { return this.provider(name).getByRole("button", { name: "Remove", exact: true }); }
+
   /** Ouvre le champ de clé d'un fournisseur, replié sur sa carte. */
-  async askKey(name: string): Promise<void> {
-    await this.provider(name).getByRole("button", { name: "Add a key", exact: true }).click();
-  }
+  async askKey(name: string): Promise<void> { await this.addKey(name).click(); }
 
   /** Colle `key` dans le champ ouvert et la fait vérifier. */
   async saveKey(name: string, key: string): Promise<void> {

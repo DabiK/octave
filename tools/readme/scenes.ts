@@ -253,7 +253,7 @@ const providers: Scene = {
     await app.sidebar.settings.click();
     await page.getByRole("button", { name: "Providers" }).first().click();
     await page.waitForTimeout(1500);
-    return { x: 452, y: 85, width: 720, height: 680 };
+    return { x: 452, y: 85, width: 720, height: 765 };
   },
 };
 

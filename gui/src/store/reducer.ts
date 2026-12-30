@@ -2,7 +2,7 @@ import { publicValue } from "../../../src/public-value.ts";
 // Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
 // et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
 import { contextGauge, isFields } from "../protocol/frames.ts";
-import type { Fields, Frame, JournalEvent, TaskResult, UserEvent, WidgetFrame } from "../protocol/frames.ts";
+import type { Fields, Frame, JournalEvent, ProviderAccess, TaskResult, UserEvent, WidgetFrame } from "../protocol/frames.ts";
 import { initialState } from "./state.ts";
 import type { AgentInfo, AgentStatus, AppState, Cell, ThreadItem } from "./state.ts";
 
@@ -654,10 +654,13 @@ export function reduce(state: AppState, frame: Frame): AppState {
   return state;
 }
 
-/** Vrai quand le moteur annonce ses réglages et qu'aucun fournisseur n'a d'accès : la page propose alors la connexion. */
+/** `HF_TOKEN` sert souvent à télécharger des modèles : le trouver dans l'environnement n'est pas un choix de fournisseur. */
+export const isIncidental = ({ id, connection }: Pick<ProviderAccess, "id" | "connection">) => id === "huggingface" && connection === "environment";
+
+/** Vrai quand le moteur annonce ses réglages et que personne n'a donné d'accès : la page propose alors la connexion. */
 export function needsConnection(state: AppState): boolean {
-  const providers = state.settings?.providers ?? [];
-  return providers.length > 0 && providers.every(provider => provider.connection === "none");
+  const providers = state.settings?.providers ?? [], chosen = [state.settings?.model, state.settings?.defaults?.model];
+  return providers.length > 0 && providers.every(provider => provider.connection === "none" || (isIncidental(provider) && !chosen.some(model => model?.startsWith(`${provider.id}/`))));
 }
 
 export { initialState };

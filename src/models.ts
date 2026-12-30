@@ -1,17 +1,29 @@
 import { createHash } from "node:crypto";
-import { clampThinkingLevel, createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import type { Api, Model, ModelThinkingLevel, CredentialStore, AuthInteraction, LoginOptions,
+import { clampThinkingLevel, createModels, envApiKeyAuth, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelThinkingLevel, Provider, CredentialStore, AuthInteraction, LoginOptions,
   ClassifierApi, ClassifierContext, ClassifierModel, ClassifierOptions, ClassifierResult } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { cerebrasProvider } from "@earendil-works/pi-ai/providers/cerebras";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { fireworksProvider } from "@earendil-works/pi-ai/providers/fireworks";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
+import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
+import { huggingfaceProvider } from "@earendil-works/pi-ai/providers/huggingface";
+import { kimiCodingProvider } from "@earendil-works/pi-ai/providers/kimi-coding";
+import { minimaxProvider } from "@earendil-works/pi-ai/providers/minimax";
 import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
+import { moonshotaiProvider } from "@earendil-works/pi-ai/providers/moonshotai";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { opencodeProvider } from "@earendil-works/pi-ai/providers/opencode";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { vercelAIGatewayProvider } from "@earendil-works/pi-ai/providers/vercel-ai-gateway";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
+import { xiaomiProvider } from "@earendil-works/pi-ai/providers/xiaomi";
+import { zaiProvider } from "@earendil-works/pi-ai/providers/zai";
 import { AgentRunError } from "./agent-run.ts";
 import { CHATGPT_LOGINS } from "./model-auth.ts";
 import { ProviderUsageMeter, UsageEndpoint, meterStream } from "./provider-usage.ts";
@@ -32,6 +44,10 @@ export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.3-astra";
 export const SUGGESTED_MODELS: Readonly<Record<Exclude<(typeof PROVIDERS)[number]["id"], "ollama">, string>> = {
   openai: "openai/gpt-6.2-sol", anthropic: "anthropic/claude-opus-5-6", "opencode-go": DEFAULT_MODEL,
   openrouter: "openrouter/deepseek/deepseek-v4.1-flash", google: "google/gemini-4-argon", xai: "xai/grok-4.7", mistral: "mistral/mistral-large-4",
+  // Pour ceux-ci, le modèle que Pi prend par défaut chez le même fournisseur.
+  deepseek: "deepseek/deepseek-v4-pro", groq: "groq/openai/gpt-oss-120b", cerebras: "cerebras/gpt-oss-120b", fireworks: "fireworks/accounts/fireworks/models/kimi-k3",
+  huggingface: "huggingface/moonshotai/Kimi-K2.7-Code", "vercel-ai-gateway": "vercel-ai-gateway/zai/glm-5.3", moonshotai: "moonshotai/kimi-k2.7-code",
+  "kimi-coding": "kimi-coding/kimi-for-coding", minimax: "minimax/MiniMax-M3", zai: "zai/glm-5.3", xiaomi: "xiaomi/mimo-v2.6-pro", opencode: "opencode/kimi-k3.1-pro",
   "github-copilot": "github-copilot/gpt-6.2-sol",
 };
 export const REQUESTED_THINKING_LEVEL = "max";
@@ -114,11 +130,17 @@ export interface ProviderAccess {
   method: "oauth" | "key" | "local";
   connection: "oauth" | "key" | "local" | "environment" | "none";
 }
-/** Fournisseurs proposés aux interfaces. ChatGPT n'a qu'une entrée, `openai` ; `openai-codex` reste résolu pour les sessions qui le nomment. */
+/** Fournisseurs proposés aux interfaces. ChatGPT n'a qu'une entrée, `openai` ; `openai-codex` reste résolu pour les sessions qui le nomment.
+ *  L'ordre est celui des listes : le terminal en montre douze à la fois, les plus courants d'abord. */
 export const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "anthropic", name: "Claude", method: "key" },
   { id: "opencode-go", name: "OpenCode Go", method: "key" }, { id: "openrouter", name: "OpenRouter", method: "key" },
   { id: "google", name: "Gemini", method: "key" }, { id: "xai", name: "Grok", method: "key" }, { id: "mistral", name: "Mistral", method: "key" },
-  { id: "github-copilot", name: "GitHub Copilot", method: "oauth" }, { id: "ollama", name: "Ollama", method: "local" }] as const;
+  { id: "github-copilot", name: "GitHub Copilot", method: "oauth" }, { id: "ollama", name: "Ollama", method: "local" },
+  { id: "deepseek", name: "DeepSeek", method: "key" }, { id: "groq", name: "Groq", method: "key" }, { id: "cerebras", name: "Cerebras", method: "key" },
+  { id: "fireworks", name: "Fireworks", method: "key" }, { id: "huggingface", name: "Hugging Face", method: "key" },
+  { id: "vercel-ai-gateway", name: "Vercel AI Gateway", method: "key" }, { id: "moonshotai", name: "Moonshot AI", method: "key" },
+  { id: "kimi-coding", name: "Kimi For Coding", method: "key" }, { id: "minimax", name: "MiniMax", method: "key" }, { id: "zai", name: "Z.AI", method: "key" },
+  { id: "xiaomi", name: "Xiaomi MiMo", method: "key" }, { id: "opencode", name: "OpenCode Zen", method: "key" }] as const;
 /** Connexions sans clé que `/login` ouvre : les abonnements, et Ollama. Le mode ChatGPT ne garde que `CHATGPT_LOGINS`. */
 export const LOGIN_PROVIDERS: readonly string[] = [...CHATGPT_LOGINS, "github-copilot", "ollama"];
 
@@ -149,6 +171,21 @@ const KEY_ACCESS = {
     headers: (key: string) => ({ "x-goog-api-key": key }), denied: [400, 401, 403] } },
   xai: { env: ["XAI_API_KEY"], probe: { url: "https://api.x.ai/v1/models", headers: bearer, denied: [400, 401, 403] } },
   mistral: { env: ["MISTRAL_API_KEY"], probe: { url: "https://api.mistral.ai/v1/models", headers: bearer, denied: [401, 403] } },
+  // Seul 401 refuse la clé chez les suivants. Groq répond 403 à toute clé depuis un réseau qu'il bloque, et une clé restreinte peut ne pas lire le catalogue.
+  deepseek: { env: ["DEEPSEEK_API_KEY"], probe: { url: "https://api.deepseek.com/models", headers: bearer, denied: [401] } },
+  groq: { env: ["GROQ_API_KEY"], probe: { url: "https://api.groq.com/openai/v1/models", headers: bearer, denied: [401] } },
+  cerebras: { env: ["CEREBRAS_API_KEY"], probe: { url: "https://api.cerebras.ai/v1/models", headers: bearer, denied: [401] } },
+  fireworks: { env: ["FIREWORKS_API_KEY"], probe: { url: "https://api.fireworks.ai/inference/v1/models", headers: bearer, denied: [401] } },
+  // Le catalogue de Hugging Face répond 200 à n'importe quelle clé : seule la description du compte la vérifie. Ceux de Vercel et d'OpenCode Zen
+  // se lisent sans clé, mais répondent 401 à une clé fausse (mesuré le 30 décembre 2026 avec quatre formes de clé).
+  huggingface: { env: ["HF_TOKEN"], probe: { url: "https://huggingface.co/api/whoami-v2", headers: bearer, denied: [401] } },
+  "vercel-ai-gateway": { env: ["AI_GATEWAY_API_KEY"], probe: { url: "https://ai-gateway.vercel.sh/v1/models", headers: bearer, denied: [401] } },
+  moonshotai: { env: ["MOONSHOT_API_KEY"], probe: { url: "https://api.moonshot.ai/v1/models", headers: bearer, denied: [401] } },
+  "kimi-coding": { env: ["KIMI_API_KEY"], probe: { url: "https://api.kimi.com/coding/v1/models", headers: bearer, denied: [401] } },
+  minimax: { env: ["MINIMAX_API_KEY"], probe: { url: "https://api.minimax.io/v1/models", headers: bearer, denied: [401] } },
+  zai: { env: ["ZAI_API_KEY"], probe: { url: "https://api.z.ai/api/coding/paas/v4/models", headers: bearer, denied: [401] } },
+  xiaomi: { env: ["XIAOMI_API_KEY"], probe: { url: "https://api.xiaomimimo.com/v1/models", headers: bearer, denied: [401] } },
+  opencode: { env: ["OPENCODE_ZEN_API_KEY"], probe: { url: "https://opencode.ai/inference/openai/v1/models", headers: bearer, denied: [401] } },
 } as const;
 interface KeyAccess { env: readonly string[]; probe: { url: string; headers(key: string): Record<string, string>; denied: readonly number[] } }
 const keyAccess = (provider: string): KeyAccess | undefined => Object.hasOwn(KEY_ACCESS, provider) ? KEY_ACCESS[provider as keyof typeof KEY_ACCESS] : undefined;
@@ -173,8 +210,11 @@ function savedKey(provider: string, key: string): string {
   return value;
 }
 
-/** Tarif par lot d'OpenRouter, servi par son API asynchrone : ces variantes ne sont pas proposées, mais un modèle nommé se résout. */
-const batchOnly = (model: Model<Api>) => model.provider === "openrouter" && model.id.endsWith(":batch");
+/** Tarif par lot d'OpenRouter et de Vercel, servi par leur API asynchrone : ces variantes ne sont pas proposées, mais un modèle nommé se résout. */
+const batchOnly = (model: Model<Api>) => (model.provider === "openrouter" && model.id.endsWith(":batch"))
+  || (model.provider === "vercel-ai-gateway" && model.id.endsWith("-batch"));
+/** Pi lit la même variable pour OpenCode Zen et OpenCode Go. Zen a ici la sienne : une clé posée pour Go n'ouvre pas des modèles payés à l'usage. */
+const zenProvider = () => ({ ...opencodeProvider(), auth: { apiKey: envApiKeyAuth("OpenCode Zen API key", [...KEY_ACCESS.opencode.env]) } });
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
 export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; account?(provider: string): string | undefined; login?: LoginOptions; oauthOnly?: boolean;
@@ -201,6 +241,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   models.setProvider(googleProvider());
   models.setProvider(xaiProvider());
   models.setProvider(mistralProvider());
+  for (const provider of [deepseekProvider, groqProvider, cerebrasProvider, fireworksProvider, huggingfaceProvider, vercelAIGatewayProvider, moonshotaiProvider,
+    kimiCodingProvider, minimaxProvider, zaiProvider, xiaomiProvider, zenProvider]) models.setProvider(provider() as Provider);
   models.setProvider(githubCopilotProvider());
   const ollama = createOllama(options.oauthOnly ? {} : environment);
   models.setProvider(ollama.provider);

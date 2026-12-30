@@ -27,10 +27,12 @@ export class SettingsPage {
 
   sections(): Promise<string[][]> { return providerSections(this.page, ".settings-body"); }
 
+  keyField(name: string): Locator { return this.provider(name).getByLabel(`API key ${name}`, { exact: true }); }
+
   /** Ouvre le champ de clé d'un fournisseur à ajouter, y colle `key` et la fait vérifier. */
   async addKey(name: string, key: string): Promise<void> {
     await this.providerButton(name, "Add a key").click();
-    await this.provider(name).getByLabel(`API key ${name}`, { exact: true }).fill(key);
+    await this.keyField(name).fill(key);
     await this.providerButton(name, "Verify").click();
   }
 

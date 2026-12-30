@@ -22,6 +22,18 @@ const KEYS: Record<string, { about: string; url: string }> = {
   google: { about: "Separate from a Gemini subscription.", url: "https://aistudio.google.com/apikey" },
   xai: { about: "Billed by usage, separately from a Grok or X subscription.", url: "https://console.x.ai" },
   mistral: { about: "Billed by usage.", url: "https://console.mistral.ai/api-keys" },
+  deepseek: { about: "Billed by usage.", url: "https://platform.deepseek.com/api_keys" },
+  groq: { about: "Billed by usage.", url: "https://console.groq.com/keys" },
+  cerebras: { about: "Billed by usage.", url: "https://cloud.cerebras.ai" },
+  fireworks: { about: "Billed by usage.", url: "https://app.fireworks.ai/settings/users/api-keys" },
+  huggingface: { about: "Use a token allowed to call Inference Providers.", url: "https://huggingface.co/settings/tokens" },
+  "vercel-ai-gateway": { about: "Billed by usage with your AI Gateway credits.", url: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys" },
+  moonshotai: { about: "Billed by usage, separately from a Kimi plan.", url: "https://platform.kimi.ai/console/api-keys" },
+  "kimi-coding": { about: "Uses your Kimi Code plan and its quotas.", url: "https://www.kimi.com/code/console" },
+  minimax: { about: "Use a key from the international platform.", url: "https://platform.minimax.io/console/keys" },
+  zai: { about: "A Coding Plan key uses your plan’s quotas. A standard key is billed by usage.", url: "https://z.ai/manage-apikey/apikey-list" },
+  xiaomi: { about: "Billed by usage, separately from a MiMo Token Plan.", url: "https://platform.xiaomimimo.com/console/api-keys" },
+  opencode: { about: "Billed by usage, separately from OpenCode Go.", url: "https://opencode.ai/auth" },
 };
 const CONNECTION = { oauth: "connected", key: "connected with a key", local: "connected", environment: "key from the environment", none: "" } as const;
 const CONNECT = { oauth: "sign in with your subscription", key: "paste an API key", local: "use the models you installed, no key" } as const;
@@ -37,7 +49,7 @@ async function pick(ui: ChatUI, access: ConnectAccess, command: string, title: s
   const accepted = [...new Set([...access.logins, ...providers.map(({ id }) => id)])];
   const offered = providers.filter(offer);
   if (!requested && !offered.length) { ui.note("No provider is connected. Use /login to connect one."); return; }
-  const id = requested || await ui.choose({ title, items: offered.map(provider => ({ value: provider.id, label: provider.name, description: describe(provider) })) });
+  const id = requested || await ui.choose({ title, /* Au-delà de douze, la liste défile : on la filtre en tapant un nom. */ filter: offered.length > 12, items: offered.map(provider => ({ value: provider.id, label: provider.name, description: describe(provider) })) });
   if (!id) return;
   if (!accepted.includes(id)) throw new AgentRunError(`Usage: ${command} [${accepted.join("|")}]`);
   const provider = providers.find(item => item.id === id);

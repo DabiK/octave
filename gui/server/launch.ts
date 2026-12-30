@@ -122,7 +122,7 @@ export interface LaunchContext { environment: NodeJS.ProcessEnv; envFile: string
 export function launchSettings({ environment, envFile }: LaunchContext): string {
   let keys = "";
   try { keys = readFileSync(envFile, "utf8"); } catch { /* Aucun fichier de clés. */ }
-  const variables = Object.entries(environment).filter(([name]) => /_API_KEY$|^OLLAMA_HOST$|^(PI|HARNESS|OCTAVE)_/.test(name) && !/^OCTAVE_(HOME|NODE|ENV_FILE|ASCII|THEME|DESKTOP_.*)$/.test(name));
+  const variables = Object.entries(environment).filter(([name]) => /_API_KEY$|^HF_TOKEN$|^OLLAMA_HOST$|^(PI|HARNESS|OCTAVE)_/.test(name) && !/^OCTAVE_(HOME|NODE|ENV_FILE|ASCII|THEME|DESKTOP_.*)$/.test(name));
   return createHash("sha256").update(JSON.stringify([keys, variables.sort(([a], [b]) => a < b ? -1 : 1)])).digest("hex");
 }
 

@@ -8,7 +8,7 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { createEngineControl } from "../src/engine/control.ts";
 import { createModelAuth } from "../src/model-auth.ts";
 import { parseCommand } from "../src/engine/protocol.ts";
-import { choiceFlags } from "../gui/server/launch.ts";
+import { choiceFlags, launchSettings } from "../gui/server/launch.ts";
 import { createModelAccess, DEFAULT_DECISION_MODEL, SUGGESTED_MODELS } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 
@@ -25,6 +25,32 @@ const PROVIDERS = [
     probe: "https://api.x.ai/v1/models", denied: [400, 401, 403], unverified: [500], origin: "https://api.x.ai" },
   { id: "mistral", name: "Mistral", env: "MISTRAL_API_KEY", model: "mistral/mistral-large-4", header: "authorization", value: `Bearer ${key}`,
     probe: "https://api.mistral.ai/v1/models", denied: [401, 403], unverified: [400, 500], origin: "https://api.mistral.ai" },
+  // 401 seul refuse une clé : Groq répond 403 à une bonne clé depuis un réseau qu'il bloque, et une clé restreinte peut ne pas lire le catalogue.
+  // Le catalogue de Hugging Face est public : seule la description du compte vérifie sa clé.
+  { id: "deepseek", name: "DeepSeek", env: "DEEPSEEK_API_KEY", model: "deepseek/deepseek-v4-pro", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.deepseek.com/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.deepseek.com" },
+  { id: "groq", name: "Groq", env: "GROQ_API_KEY", model: "groq/openai/gpt-oss-120b", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.groq.com/openai/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.groq.com" },
+  { id: "cerebras", name: "Cerebras", env: "CEREBRAS_API_KEY", model: "cerebras/gpt-oss-120b", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.cerebras.ai/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.cerebras.ai" },
+  { id: "fireworks", name: "Fireworks", env: "FIREWORKS_API_KEY", model: "fireworks/accounts/fireworks/models/kimi-k3", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.fireworks.ai/inference/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.fireworks.ai" },
+  { id: "huggingface", name: "Hugging Face", env: "HF_TOKEN", model: "huggingface/moonshotai/Kimi-K2.7-Code", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://huggingface.co/api/whoami-v2", denied: [401], unverified: [400, 403, 500], origin: "https://router.huggingface.co" },
+  { id: "vercel-ai-gateway", name: "Vercel AI Gateway", env: "AI_GATEWAY_API_KEY", model: "vercel-ai-gateway/zai/glm-5.3", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://ai-gateway.vercel.sh/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://ai-gateway.vercel.sh" },
+  { id: "moonshotai", name: "Moonshot AI", env: "MOONSHOT_API_KEY", model: "moonshotai/kimi-k2.7-code", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.moonshot.ai/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.moonshot.ai" },
+  { id: "kimi-coding", name: "Kimi For Coding", env: "KIMI_API_KEY", model: "kimi-coding/kimi-for-coding", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.kimi.com/coding/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.kimi.com" },
+  { id: "minimax", name: "MiniMax", env: "MINIMAX_API_KEY", model: "minimax/MiniMax-M3", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.minimax.io/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.minimax.io" },
+  { id: "zai", name: "Z.AI", env: "ZAI_API_KEY", model: "zai/glm-5.3", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.z.ai/api/coding/paas/v4/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.z.ai" },
+  { id: "xiaomi", name: "Xiaomi MiMo", env: "XIAOMI_API_KEY", model: "xiaomi/mimo-v2.6-pro", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://api.xiaomimimo.com/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://api.xiaomimimo.com" },
+  { id: "opencode", name: "OpenCode Zen", env: "OPENCODE_ZEN_API_KEY", model: "opencode/kimi-k3.1-pro", header: "authorization", value: `Bearer ${key}`,
+    probe: "https://opencode.ai/inference/openai/v1/models", denied: [401], unverified: [400, 403, 500], origin: "https://opencode.ai" },
 ] as const;
 
 /** Intercepte tout le réseau : aucune clé réelle, aucune requête sortante. */
@@ -117,6 +143,37 @@ test("OpenRouter : les variantes par lot restent hors des listes, mais un modèl
     assert.ok(!models.some(model => model.id.endsWith(":batch")));
   }
   assert.equal(access.resolve("openrouter/anthropic/claude-opus-5.5:batch").id, "anthropic/claude-opus-5.5:batch");
+});
+
+test("Vercel AI Gateway : les variantes par lot restent hors des listes, mais un modèle nommé se résout", async () => {
+  const access = createModelAccess({ AI_GATEWAY_API_KEY: key });
+  for (const models of [access.list(), access.list({ configuredOnly: true }), await access.availableWorkers!()]) {
+    const ids = models.filter(model => model.provider === "vercel-ai-gateway").map(model => model.id);
+    assert.ok(ids.includes("anthropic/claude-opus-5.6"));
+    assert.deepEqual(ids.filter(id => id.endsWith("-batch")), []);
+  }
+  assert.equal(access.resolve("vercel-ai-gateway/anthropic/claude-opus-5.6-batch").id, "anthropic/claude-opus-5.6-batch");
+});
+
+test("OpenCode Zen et OpenCode Go ont chacun leur clé : l'une n'ouvre pas l'autre", async t => {
+  const connections = async (access: ReturnType<typeof createModelAccess>) => {
+    await access.initialize();
+    const states = await access.providers();
+    return ["opencode-go", "opencode"].map(id => states.find(provider => provider.id === id)?.connection);
+  };
+  // Zen se paie à l'usage : une clé posée pour Go ne doit pas l'ouvrir en silence.
+  for (const name of ["OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"] as const) assert.deepEqual(await connections(createModelAccess({ [name]: key })), ["environment", "none"], name);
+  assert.deepEqual(await connections(createModelAccess({ OPENCODE_ZEN_API_KEY: key })), ["none", "environment"]);
+  const saved = createModelAccess({}, await createModelAuth(join(folder(t), "reglages")));
+  await saved.setKey("opencode", key);
+  assert.deepEqual(await connections(saved), ["none", "key"]);
+  assert.throws(() => saved.resolveClassifier(DEFAULT_DECISION_MODEL), /OPENCODE_GO_API_KEY or OPENCODE_API_KEY is missing/);
+  assert.equal(saved.resolveClassifier("opencode/jev-1.14").provider, "opencode");
+});
+
+test("changer une clé de fournisseur signale les sessions ouvertes avec l'ancienne", t => {
+  const settings = (environment: Record<string, string>) => launchSettings({ environment, envFile: join(folder(t), "absent"), flags: [] });
+  for (const { env } of PROVIDERS) assert.notEqual(settings({ [env]: key }), settings({}), env);
 });
 
 test("OpenRouter : un identifiant à deux barres tient dans les réglages et les favoris", async t => {

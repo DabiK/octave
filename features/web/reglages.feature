@@ -45,6 +45,80 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
     Alors les réglages montrent OpenCode Go « Not connected »
     Et le bouton « Add a key » de OpenCode Go a le focus dans les réglages
 
+  Scénario: les fournisseurs moins courants se déplient, et la recherche les retrouve
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter
+    Et un navigateur qui retire le focus à un élément déplacé
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages des fournisseurs
+    Et je déplie les 12 autres fournisseurs dans les réglages
+    Alors les réglages rangent les fournisseurs, chacun avec son logo :
+      | Connected      | ChatGPT                                                                                                                                                                                                                      |
+      | Add a provider | GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral, DeepSeek, Groq, Cerebras, Fireworks, Hugging Face, Vercel AI Gateway, Moonshot AI, Kimi For Coding, MiniMax, Z.AI, Xiaomi MiMo, OpenCode Zen, Ollama |
+    Quand je replie les autres fournisseurs dans les réglages
+    Alors les réglages rangent les fournisseurs, chacun avec son logo :
+      | Connected      | ChatGPT                                                                        |
+      | Add a provider | GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral, Ollama |
+    # La recherche parcourt aussi les fournisseurs repliés, par leur nom ou par ce que dit leur tuile.
+    Quand je cherche le fournisseur « glm » dans les réglages
+    Alors les réglages rangent les fournisseurs, chacun avec son logo :
+      | Connected      | ChatGPT |
+      | Add a provider | Z.AI    |
+    Quand je cherche le fournisseur « groq » dans les réglages
+    Et j'ajoute la clé de Groq dans les réglages
+    Alors les réglages montrent Groq « Key saved »
+    Et le bouton « Replace key » de Groq a le focus dans les réglages
+    Et les réglages disent qu'aucun fournisseur à ajouter ne correspond à « groq »
+    # Une fois connecté, il reste visible, recherche vidée et liste repliée.
+    Quand je cherche le fournisseur «  » dans les réglages
+    Alors les réglages rangent les fournisseurs, chacun avec son logo :
+      | Connected      | ChatGPT, Groq                                                                  |
+      | Add a provider | GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral, Ollama |
+
+  Scénario: un fournisseur moins courant qu'on déconnecte reste visible, avec le clavier
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter
+    Et un navigateur qui retire le focus à un élément déplacé
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages des fournisseurs
+    Et je déplie les 12 autres fournisseurs dans les réglages
+    Et j'ajoute la clé de Groq dans les réglages
+    Et je replie les autres fournisseurs dans les réglages
+    Et je clique sur « Remove » pour Groq dans les réglages
+    Alors le bouton « Add a key » de Groq a le focus dans les réglages
+    Et les réglages montrent Groq « Not connected »
+    Et les réglages rangent les fournisseurs, chacun avec son logo :
+      | Connected      | ChatGPT                                                                              |
+      | Add a provider | GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral, Groq, Ollama |
+    # Les onze autres restent repliés.
+    Quand je déplie les 11 autres fournisseurs dans les réglages
+    Et je replie les autres fournisseurs dans les réglages
+    Alors les réglages rangent les fournisseurs, chacun avec son logo :
+      | Connected      | ChatGPT                                                                        |
+      | Add a provider | GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral, Ollama |
+
+  Scénario: un fournisseur déconnecté pendant une recherche reste visible, avec le clavier
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et un navigateur qui retire le focus à un élément déplacé
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages des fournisseurs
+    Et je cherche le fournisseur « groq » dans les réglages
+    Et je clique sur « Remove » pour OpenCode Go dans les réglages
+    Alors le bouton « Add a key » de OpenCode Go a le focus dans les réglages
+    Et les réglages annoncent « 2 providers »
+    # La recherche suivante l'écarte comme les autres.
+    Quand je cherche le fournisseur « glm » dans les réglages
+    Alors les réglages rangent les fournisseurs, chacun avec son logo :
+      | Connected      | ChatGPT |
+      | Add a provider | Z.AI    |
+
+  Scénario: une clé en cours de saisie survit à une recherche
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages des fournisseurs
+    Et je commence à saisir une clé pour OpenCode Go dans les réglages
+    Et je cherche le fournisseur « groq » dans les réglages
+    Et je cherche le fournisseur «  » dans les réglages
+    Alors la clé commencée pour OpenCode Go est toujours là
+
   Scénario: après une connexion par abonnement, le clavier reste chez le fournisseur connecté
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter
     Et un navigateur qui retire le focus à un élément déplacé
