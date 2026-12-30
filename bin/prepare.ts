@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { dependenciesReady, packagedApp } from "../desktop/state.mjs";
 import type { PackagedState } from "../desktop/state.mjs";
 import { pageState } from "./page.ts";
-import { projectPython } from "../src/infra/platform.ts";
+import { createsUserOwnedFiles, projectPython } from "../src/infra/platform.ts";
 import { discoveryEnabled } from "../src/discovery-config.ts";
 import type { PageState } from "./page.ts";
 import { recordInstallation, PYTHON_STAMP, findInPath, npmFor, pythonRecipe, run, shellQuote, withNode } from "./update.ts";
@@ -299,9 +299,7 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
 export async function defaultProbe(home: string, node: string, environment: NodeJS.ProcessEnv): Promise<Probe> {
   const { createGondolinSetup } = await import("../src/infra/gondolin-setup.ts");
   const setup = createGondolinSetup();
-  const userOwned = process.platform !== "win32" || spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"),
-    ["-NoProfile", "-NonInteractive", "-Command", "$id = [Security.Principal.WindowsIdentity]::GetCurrent(); if (-not $id.User.Equals($id.Owner)) { exit 1 }"],
-    { cwd: home, windowsHide: true, stdio: "ignore" }).status === 0;
+  const userOwned = createsUserOwnedFiles(home);
   return { platform: process.platform, arch: process.arch, userOwned, sandbox: () => setup.status(), page: () => pageState(home),
     chromium: () => chromiumReady(home, node, environment),
     desktop: () => ({ dependencies: dependenciesReady(join(home, "desktop")), packaged: packagedApp(join(home, "desktop")).state }) };

@@ -63,6 +63,19 @@ jobs:
           "APP_ROOT=$env:RUNNER_TEMP\Octave CI" >> $env:GITHUB_ENV
       - name: Install twice with Windows PowerShell, then start the real CLI
         run: |
+          # Avant de reproduire le compte interactif, contrôler le refus sur le jeton élevé du runner.
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          if (-not $identity.Owner.Equals($identity.User)) {
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { existsSync } from "node:fs";
+              import { updateOctave, checkDesktopUpdate } from "./bin/update.ts";
+              const options = { home: process.cwd(), say() {} };
+              for (const action of [updateOctave, checkDesktopUpdate]) assert.throws(() => action(options), /non-administrator/);
+              assert.equal(existsSync(".harness-state"), false);
+              assert.equal(existsSync("node_modules"), false);'
+            if ($LASTEXITCODE) { throw 'Unsafe elevated update' }
+          }
           . ./scripts/ci-windows-owner.ps1
           1..2 | ForEach-Object {
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File distribution/install.ps1 -InstallDir "$env:APP_ROOT"

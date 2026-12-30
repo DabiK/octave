@@ -1,6 +1,7 @@
 // Vraie fenêtre, vrai service et vrai moteur. OCTAVE_TEST_APP sélectionne l'exécutable empaqueté
 // (également depuis une installation avec espaces) ; sans lui, même scénario sur l'app de développement.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -36,8 +37,16 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
     if (!app) return;
     const child = app.process();
     const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
-    try { await app.close(); } finally { clearTimeout(timer); app = undefined; }
+    const exited = once(child, "exit");
+    try {
+      if (child.exitCode === null && child.signalCode === null) {
+        // La vraie commande Quit ; ne pas attendre la fermeture des flux hérités par le service.
+        await app.evaluate(({ app }) => { setImmediate(() => app.quit()); });
+        await exited;
+      }
+    } finally { clearTimeout(timer); app = undefined; }
     assert.equal(child.exitCode, 0);
+    t.diagnostic("Desktop process exited normally");
   }
   t.after(async () => {
     try { await close(); }
@@ -50,10 +59,15 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
   async function launch() {
     app = await _electron.launch({ executablePath, env, args, timeout: 60_000 });
     assert.equal(await app.evaluate(({ app }) => app.isPackaged), Boolean(packaged));
-    const page = await app.firstWindow();
+    t.diagnostic("Desktop process started");
+    const page = await app.firstWindow({ timeout: 45_000 });
+    page.setDefaultTimeout(20_000);
+    t.diagnostic("Window opened");
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
+    t.diagnostic("Session loaded");
     for (const name of ["Set up Octave", "Later"]) await page.getByRole("button", { name, exact: true }).click();
     await page.getByRole("region", { name: "Composer", exact: true }).waitFor();
+    t.diagnostic("Composer ready");
     return page;
   }
   const page = await launch();
@@ -64,6 +78,7 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
   const active = async () => (await serviceStatus(readService(directory)))?.sessions.find(session => session.id === id);
   const engine = await active();
   assert.ok(engine && !engine.running);
+  t.diagnostic("Draft and engine verified");
   await close();
   assert.equal((await active())?.pid, engine.pid, "fermer la fenêtre garde la session ouverte");
   const reopened = await launch();

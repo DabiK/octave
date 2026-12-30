@@ -1,7 +1,7 @@
 // `octave update` : avance rapide de main sur sa branche amont, puis dépendances, et bin/prepare.ts (ce qui manque, puis bilan).
 // Les refus sont décidés par les codes de sortie de git, jamais par ses messages. Les fichiers non suivis, ignorés compris
 // (.env.local), ne sont jamais touchés : git refuse lui-même une avance rapide qui en écraserait un.
-import { gitExecutable } from "../src/infra/platform.ts";
+import { createsUserOwnedFiles, gitExecutable } from "../src/infra/platform.ts";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -113,8 +113,13 @@ const STAMP = ".harness-state/octave-version.json";
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const packageVersion = (home: string) => JSON.parse(readFileSync(join(home, "package.json"), "utf8")).version as string;
 
+function requireUserOwnership(home: string) {
+  if (!createsUserOwnedFiles(home)) throw new UpdateRefusal("Update refused. Use a non-administrator PowerShell window that creates files owned by your account.");
+}
+
 /** Le lanceur réserve la copie avant de fermer la fenêtre. La CLI utilise le même verrou, sans dépendre de node_modules. */
 export function lockUpdate(home: string): () => void {
+  requireUserOwnership(home);
   const file = join(home, ".harness-state/octave-update.lock");
   mkdirSync(dirname(file), { recursive: true });
   try { writeFileSync(file, `${process.pid}\n`, { flag: "wx" }); }
@@ -155,6 +160,7 @@ export function installationVersion(home: string) {
 
 /** Le bureau ne suit ni une branche de test ni le dépôt d'un autre projet. */
 export function checkDesktopUpdate(options: UpdateOptions): UpdatePlan {
+  requireUserOwnership(options.home);
   const { before, target } = inspectUpdate(options, true);
   return { before, target };
 }
@@ -209,6 +215,7 @@ function inspectUpdate(options: UpdateOptions, desktop: boolean) {
 
 export function updateOctave(options: UpdateOptions): void {
   // Le bureau tient déjà le verrou dans le processus qui attend le redémarrage.
+  if (options.plan) requireUserOwnership(options.home);
   const unlock = options.plan ? undefined : lockUpdate(options.home);
   try { applyUpdate(options); } finally { unlock?.(); }
 }
