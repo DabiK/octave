@@ -1,11 +1,13 @@
 // Les bots depuis un terminal : `octave bot` et l'écran /bots. Vrais processus (service, moteurs, Python), modèle simulé, aucun réseau.
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { Screen } from "./fixtures/terminal.ts";
 import { openPage, post, release, sandbox, services, timeout, until } from "./fixtures/service.ts";
 import type { Box } from "./fixtures/service.ts";
@@ -194,6 +196,9 @@ test("octave bot lance le service comme octave le fait, par l'unité de démarra
   const place = box(t);
   await assert.rejects(commands(place, { launch: async () => "lancé par l'unité" })("create", "Nova"), /lancé par l'unité/);
   assert.equal(readService(place.directory), undefined, "aucun autre service n'a démarré");
+  // Un réglage invalide se dit en une phrase.
+  const wrong = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/bot.ts", import.meta.url)), "list"], { encoding: "utf8", env: { ...place.environment, HARNESS_AUTH_DIR: "relatif" } });
+  assert.deepEqual([wrong.status, wrong.stderr.replace(/^\(node.*\n|^\(Use.*\n/gm, "")], [1, "[error] HARNESS_AUTH_DIR must be an absolute path.\n"]);
 });
 
 /** Une liste ouverte dans un terminal simulé, et de quoi cliquer sur l'une de ses lignes. */
@@ -316,6 +321,16 @@ test("sans compte, le bot créé existe et le terminal dit comment en connecter 
   assert.match(wrong.text, /Mauvais is created\.[^]*Mauvais did not start\./);
   assert.doesNotMatch(wrong.text, /\/login/);
   await assert.rejects(octave("create", "$(touch x)"), /already named/);
+  // Déjà démarré une fois, il garde sa conversation, mais plus rien ne tourne quand son dossier a disparu.
+  const away = join(place.root, "parti");
+  mkdirSync(away);
+  assert.equal((await octave("create", "Nova", "--folder", away)).code, 0);
+  await octave("stop", "Nova");
+  renameSync(away, `${away}-ailleurs`);
+  const gone = await octave("start", "Nova");
+  assert.equal(gone.code, 1);
+  assert.match(gone.text, /^Nova did not start\. .*older not found/);
+  assert.doesNotMatch(gone.text, /\/login/);
 
   const info = readService(place.directory)!, stop = new AbortController(), bot = (await askBots(info, { action: "list" })).bots.find(item => item.name !== "Mauvais");
   t.after(() => stop.abort());

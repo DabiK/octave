@@ -48,9 +48,9 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     for (const end = Date.now() + (runtime.startMs ?? START_MS); bot.state === "starting" && Date.now() < end; await sleep(POLL_MS)) ({ bot } = await askBots(info, { action: "get", bot: bot.id }));
     return bot;
   };
-  const report = (bot: BotDetail, done: string): number => {
-    // Une conversation existe : seul l'accès au modèle manque, souvent faute de compte sur un serveur neuf. Il se donne de là.
-    if (bot.state === "error" && bot.sessionId) { say(`${bot.name} is running, but cannot answer yet. ${bot.problem ?? ""}`.trimEnd()); say(`To connect a provider from here, open it with octave bot open ${quoted(bot.name)}, then type /login.`); return 0; }
+  const report = async (bot: BotDetail, done: string): Promise<number> => {
+    // Son moteur tourne : seul l'accès au modèle manque, souvent faute de compte sur un serveur neuf. Il se donne de là.
+    if (bot.state === "error" && (await serviceStatus(info))?.sessions.some(session => session.id === bot.sessionId && !session.closing)) { say(`${bot.name} is running, but cannot answer yet. ${bot.problem ?? ""}`.trimEnd()); say(`To connect a provider from here, open it with octave bot open ${quoted(bot.name)}, then type /login.`); return 0; }
     if (bot.state === "error") { say(`${bot.name} did not start. ${bot.problem ?? ""}`.trimEnd()); return 1; }
     say(`${done} Talk to it with octave bot open ${quoted(bot.name)}.`);
     return 0;
@@ -86,8 +86,9 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const terminal = !!(process.stdin.isTTY && process.stdout.isTTY), home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""), directory = serviceDirectory();
+  const terminal = !!(process.stdin.isTTY && process.stdout.isTTY), home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
   try {
+    const directory = serviceDirectory();
     process.exitCode = await runBotCommand(process.argv.slice(2), { home, cwd: process.cwd(), environment: process.env, directory, terminal, launch: unitLauncher(userUnits(), unitCommand({ home, node: process.execPath, environment: process.env, directory })),
       say: line => { process.stdout.write(`${line}\n`); },
       async ask(question) {
