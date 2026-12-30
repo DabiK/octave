@@ -342,7 +342,7 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
     },
     ...(sessions ? {
       "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title) }),
-      "/bots": () => browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, shown: shownBot, models: async () => { await currentSettings(); return connectedModels(); }, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id), `Opening ${name}`, name, id), deleting: name => { deleted = name; } }),
+      "/bots": () => browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, shown: shownBot, models: async () => { await currentSettings(); return connectedModels(); }, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id, stop.signal), `Opening ${name}`, name, id), deleting: name => { deleted = name; } }),
       async "/new"(args) {
         if (!args && !spoken && !resumedFrom && activity !== "turn") { ui.note("This session is already new. Type your first message."); return; }
         await switchTo(sessions, () => sessions.open({ folder: args ? folderFrom(folder, args) : folder }), "Starting a new session");

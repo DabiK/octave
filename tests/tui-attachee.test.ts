@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +15,8 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { Screen } from "./fixtures/terminal.ts";
+import { askBots } from "../gui/server/service-client.ts";
+import type { ServiceInfo } from "../gui/server/service-client.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import type { EngineControl, EngineSettings } from "../src/engine/control.ts";
@@ -1386,6 +1390,16 @@ test("partir pendant que le bot redémarre rend le terminal aussitôt, sans rien
     assert.equal(await Promise.race([client.done, delay(1000, "encore là")]), 0, JSON.stringify(leaves));
     assert.ok(known.signal?.aborted, "la demande en cours est abandonnée");
   }
+  // Un bot choisi dans la liste n'est pas attendu non plus.
+  const chosen = await restarting(t, true);
+  chosen.bot.sessionId = "autre";
+  chosen.client.screen.type("/bots");
+  await chosen.see(/New bot/);
+  chosen.client.screen.input!("\r");
+  await until(() => chosen.opened.length === 1, "ouverture demandée");
+  chosen.client.screen.input!("\x04");
+  assert.equal(await Promise.race([chosen.client.done, delay(1000, "encore là")]), 0);
+  assert.ok(chosen.known.signal?.aborted);
   // Avant : le moteur n'a pas fini, le bot paraît encore au repos.
   const { client, first, opened, bot } = await restarting(t);
   first.deliver({ type: "closing", reason: "Session saved." });
@@ -1395,6 +1409,19 @@ test("partir pendant que le bot redémarre rend le terminal aussitôt, sans rien
   bot.sessionId = "autre";
   await delay(500);
   assert.deepEqual(opened, []);
+});
+
+test("une demande d'ouverture abandonnée libère la liaison avec le service", timeout, async t => {
+  let asked = 0, cut = 0;
+  const server = createServer((request, reply) => { asked++; request.resume(); reply.once("close", () => { cut++; }); });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const leaving = new AbortController(), info = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, token: secret } as ServiceInfo;
+  const opening = assert.rejects(askBots(info, { action: "open", bot: "b_1" }, "w", leaving.signal), { name: "AbortError" });
+  await until(() => asked === 1, "demande reçue");
+  leaving.abort();
+  await opening;
+  await until(() => cut === 1, "liaison fermée");
 });
 
 test("une consigne et une réponse sans accusé se redisent quand le bot affiché redémarre", timeout, async t => {
