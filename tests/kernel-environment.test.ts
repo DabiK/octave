@@ -45,7 +45,7 @@ test("environnement réel : HOME privé, cwd, tmp/cache et secrets absents jusqu
     const result = await runtime.execute(`${boot}
 import os, json, pathlib, subprocess, tempfile
 assert os.environ['HOME'] == ${JSON.stringify(home)}
-assert os.getcwd() == os.path.realpath(${JSON.stringify(cwd)})
+assert os.path.samefile(os.getcwd(), ${JSON.stringify(cwd)})
 assert os.path.expanduser('~') == os.environ['HOME']
 for key in ('HARNESS_TEST_SECRET', 'HARNESS_TEST_ARBITRARY', 'OPENAI_API_KEY', 'OPENCODE_GO_API_KEY', 'NODE_OPTIONS', 'OCTAVE_SESSION_ID'):
     assert key not in os.environ
@@ -441,9 +441,9 @@ function cell(model: Model<Api>, code: string) {
   return stream;
 }
 
-test("session Pi hors ligne : le Python de la session et son shell portent OCTAVE_SESSION_ID", posix, async () => {
+test("session Pi hors ligne : le Python de la session et son shell portent OCTAVE_SESSION_ID", { timeout: 15_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "harness-session-id-"));
-  const log = new SessionLog({ root: directory, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
+  const log = new SessionLog({ root: join(directory, "sessions"), mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
   const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
   const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel modèle"); } },
     "openai/gpt-4.1-mini", undefined, { resourceDiscovery: "none", subagents: "disabled",
@@ -466,9 +466,9 @@ assert r.exit_code == 0 and r.output == ${JSON.stringify(sessionId)}
   }
 });
 
-test("un worker de la session voit OCTAVE_SESSION_ID du parent et le transmet à son shell", posix, async () => {
+test("un worker de la session voit OCTAVE_SESSION_ID du parent et le transmet à son shell", { timeout: 15_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "harness-worker-session-id-"));
-  const log = new SessionLog({ root: directory, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
+  const log = new SessionLog({ root: join(directory, "sessions"), mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
   const sessionId = log.identity.sessionId;
   const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
@@ -509,7 +509,7 @@ print("WORKER_OK")`;
   }
 });
 
-test("session Pi hors ligne : bash/environment préchargés parent et enfant, outil unique et traces", posix, async () => {
+test("session Pi hors ligne : bash/environment préchargés parent et enfant, outil unique et traces", { timeout: 15_000 }, async () => {
   const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
   let mainId = "";
   const traces: Record<string, unknown>[] = [];

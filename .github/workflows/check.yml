@@ -33,3 +33,103 @@ jobs:
       - run: npm run setup:python
       - run: npm run setup:browser
       - run: npm run check
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.10.2
+          enable-cache: false
+      - name: Build the standalone installer for this commit
+        run: |
+          $sha = git rev-parse HEAD
+          $source = Get-Content scripts/install.ps1 -Raw
+          $pinned = $source.Replace("`$Revision = 'main'", "`$Revision = '$sha'")
+          if ($source -eq $pinned) { throw 'Installer was not pinned' }
+          New-Item -ItemType Directory -Path distribution | Out-Null
+          Set-Content distribution/install.ps1 $pinned -Encoding ascii
+          "$sha  DabiK/octave" | Set-Content distribution/source.txt
+          (Get-FileHash distribution/install.ps1).Hash | Set-Content distribution/install.ps1.sha256
+          "APP_ROOT=$env:RUNNER_TEMP\Octave CI" >> $env:GITHUB_ENV
+      - name: Install twice with Windows PowerShell, then start the real CLI
+        run: |
+          # Avant de reproduire le compte interactif, contrôler le refus sur le jeton élevé du runner.
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          if (-not $identity.Owner.Equals($identity.User)) {
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { existsSync } from "node:fs";
+              import { updateOctave, checkDesktopUpdate } from "./bin/update.ts";
+              const options = { home: process.cwd(), say() {} };
+              for (const action of [updateOctave, checkDesktopUpdate]) assert.throws(() => action(options), /non-administrator/);
+              assert.equal(existsSync(".harness-state"), false);
+              assert.equal(existsSync("node_modules"), false);'
+            if ($LASTEXITCODE) { throw 'Unsafe elevated update' }
+          }
+          . ./scripts/ci-windows-owner.ps1
+          1..2 | ForEach-Object {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File distribution/install.ps1 -InstallDir "$env:APP_ROOT"
+            if ($LASTEXITCODE) { throw 'Installation failed' }
+          }
+          if ((git -C "$env:APP_ROOT" rev-parse HEAD) -ne (git rev-parse HEAD)) { throw 'Wrong revision' }
+          $env:Path = "$env:APP_ROOT\.harness-state\bin;$env:Path"
+          octave.cmd --help
+          if ($LASTEXITCODE) { throw 'CLI failed' }
+          octave.cmd doctor
+          if ($LASTEXITCODE) { throw 'Doctor failed' }
+          if (Test-Path "$env:APP_ROOT\.venv\guest") { throw 'Unexpected VM' }
+          if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Octave.lnk'))) { throw 'No shortcut' }
+      - name: Native unit, security and integration tests (offline providers)
+        run: |
+          . ./scripts/ci-windows-owner.ps1
+          Set-Location -LiteralPath $env:APP_ROOT
+          node --test --test-concurrency=1 tests/windows-*.test.ts tests/native-project.test.ts tests/private-stores.test.ts tests/service-windows.test.ts tests/kernel-environment.test.ts tests/task-result.test.ts tests/python-authorizer.test.ts tests/discovery.test.ts tests/discovery-settings.test.ts tests/playwright-cli.test.ts tests/browser/playwright.test.ts
+      - name: Launch the installed Electron app and reconnect
+        if: ${{ !cancelled() && env.APP_ROOT != '' }}
+        run: |
+          . ./scripts/ci-windows-owner.ps1
+          Set-Location -LiteralPath $env:APP_ROOT
+          $env:OCTAVE_TEST_APP = "$env:APP_ROOT\desktop\out\Octave-win32-x64\Octave.exe"
+          node --test desktop/test/windows-smoke.test.mjs
+      - name: Exercise octave update against a disposable local upstream
+        run: |
+          . ./scripts/ci-windows-owner.ps1
+          Set-Location -LiteralPath $env:APP_ROOT
+          $remote = Join-Path $env:RUNNER_TEMP 'Test upstream'
+          git switch -C main
+          $before = git rev-parse HEAD
+          Add-Content scripts/setup-python.ts '// Rebuild the venv in this disposable checkout.' -Encoding utf8
+          git -c user.email=offline@example.invalid -c user.name=CI commit -m 'test: simuler une mise a jour' -- scripts/setup-python.ts
+          $after = git rev-parse HEAD
+          if ($before -eq $after) { throw 'Test commit failed' }
+          git clone --bare . "$remote"
+          git reset --keep $before
+          git remote set-url origin "$remote"
+          git fetch origin main:refs/remotes/origin/main
+          git branch --set-upstream-to=origin/main main
+          $launcher = Join-Path $env:APP_ROOT '.harness-state\bin\octave.cmd'
+          # Ne jamais choisir le git.exe d'un projet ouvert par la personne.
+          $project = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'Project with spaces')
+          Set-Location $project.FullName
+          Copy-Item "$env:SystemRoot\System32\where.exe" git.exe
+          & $launcher update
+          if ($LASTEXITCODE) { throw 'Update failed' }
+          if ((git -C "$env:APP_ROOT" rev-parse HEAD) -ne $after) { throw 'Not updated' }
+          $recipe = (Get-FileHash "$env:APP_ROOT\scripts\setup-python.ts").Hash
+          if ((Get-Content "$env:APP_ROOT\.venv\.octave-recipe") -ne $recipe) { throw 'Python was not updated' }
+          & $launcher doctor
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: octave-windows-x64
+          path: distribution/
+          if-no-files-found: error

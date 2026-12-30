@@ -1,6 +1,6 @@
 """Optional local workflow traces for Octave and standalone Python scripts."""
 # Keep the standalone copy in showcase/factory/.agents/skills/factory/observe.py in sync.
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, ExitStack, suppress
 from contextvars import ContextVar
 from functools import wraps
 import inspect
@@ -19,20 +19,41 @@ if os.name == "posix":
 _SESSION_ID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
 
 
-def _private_directory(folder):
-    missing = []
-    current = folder
-    while not current.exists():
-        missing.append(current)
-        parent = current.parent
-        if parent == current:
-            break
-        current = parent
-    for directory in reversed(missing):
-        try:
-            directory.mkdir(mode=0o700)
-        except FileExistsError:
-            pass
+def _pin_directory(path, stack):
+    # Le skill reste copiable seul. Sur Windows, interdire le renommage et
+    # les changements de point de jonction jusqu'à la création du journal.
+    import ctypes as c
+    from ctypes import wintypes as w
+    import stat
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = w.HANDLE
+    handle = kernel.CreateFileW(str(path), 0x81, 1, None, 3, 0x02200000, None)
+    if handle == w.HANDLE(-1).value:
+        raise c.WinError(c.get_last_error())
+    stack.callback(kernel.CloseHandle, w.HANDLE(handle))
+    tag = (w.DWORD * 2)()  # FileAttributeTagInfo
+    if not kernel.GetFileInformationByHandleEx(w.HANDLE(handle), 9, tag, c.sizeof(tag)):
+        raise c.WinError(c.get_last_error())
+    if tag[0] & stat.FILE_ATTRIBUTE_REPARSE_POINT or not tag[0] & stat.FILE_ATTRIBUTE_DIRECTORY:
+        raise ValueError()
+
+
+def _open_trace(root, session):
+    parts = [".harness-state", "workflows"]
+    if session and _SESSION_ID.fullmatch(session):
+        parts.append(session)
+    with ExitStack() as stack:
+        folder = root
+        for part in parts:
+            folder = folder / part
+            try:
+                folder.mkdir(mode=0o700)
+            except FileExistsError:
+                pass
+            if os.name == "nt":
+                _pin_directory(folder, stack)
+        return open(folder / (uuid.uuid4().hex + ".jsonl"), "x", encoding="utf-8",
+                    opener=lambda path, flags: os.open(path, flags, 0o600))
 
 
 class _Run:
@@ -45,17 +66,23 @@ class _Run:
              else ContextVar("octave_observation", default=None))
 
     def __init__(self):
-        folder = Path.cwd() / ".harness-state" / "workflows"
-        session = os.environ.get("OCTAVE_SESSION_ID")
-        if session and _SESSION_ID.fullmatch(session):
-            folder = folder / session
-        _private_directory(folder)
         self.lock = threading.RLock()
         self.count = 0
-        self.file = open(folder / (uuid.uuid4().hex + ".jsonl"), "x", encoding="utf-8",
-                         opener=lambda path, flags: os.open(path, flags, 0o600))
-        if os.name == "posix":
-            fcntl.flock(self.file, fcntl.LOCK_EX)
+        self.file = _open_trace(Path.cwd(), os.environ.get("OCTAVE_SESSION_ID"))
+        try:
+            if os.name == "nt":
+                import msvcrt
+                # Verrou obligatoire Windows : réserver un octet hors des données
+                # (même offset dans gui/server/read-workflows.py).
+                fd = self.file.fileno()
+                os.lseek(fd, 1 << 30, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                os.lseek(fd, 0, os.SEEK_SET)
+            else:
+                fcntl.flock(self.file, fcntl.LOCK_EX)
+        except OSError:
+            self.file.close()
+            raise
 
     def write(self, **fields):
         self.file.write(json.dumps(dict(time=time.time(), **fields), ensure_ascii=False) + "\n")

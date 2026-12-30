@@ -10,7 +10,7 @@ import type { EngineClient } from "../../protocol/client.ts";
 import type { Settings } from "../../protocol/frames.ts";
 import type { AppState } from "../../store/state.ts";
 import type { DiscoveryRequest } from "./Discover.tsx";
-import { SANDBOX_LABEL, missingForVm } from "./Sandbox.tsx";
+import { SANDBOX_LABEL, vmUnavailable, missingForVm } from "./Sandbox.tsx";
 
 interface Action { label: string; run(): void; disabled?: boolean }
 interface CapabilityRow {
@@ -91,7 +91,7 @@ export function Setup({ state, settings, client, live, discoveryRequest, onIntro
     what: <>{decisions.available ? decisions.name : "A decision model"} answers inside the agent’s Python. <code>decide</code></>,
     ...(decisions.available ? {} : missingProvider(settings, decisions.model.split("/")[0]!)) });
 
-  if (sandbox) {
+  if (sandbox && !vmUnavailable(sandbox.checks)) {
     const missing = missingForVm(sandbox.checks), { preparation } = state, running = preparation?.state === "running";
     const chosen = (sandbox.override ?? sandbox.default) === "gondolin", on = chosen && !missing.length;
     // Le moteur sait télécharger ces deux-là. Le reste s'explique dans la rubrique de la sandbox.

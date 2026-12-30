@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, workFolder } from "./rules.mjs";
+import { externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, parentRunning, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, workFolder } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -32,7 +32,9 @@ let quittingSince = 0, failure;
 const FORCE_AFTER_MS = 1500;
 
 /** Ouverte depuis le Finder ou le Dock : dossier courant `/`, PATH du système, et personne pour lire le terminal. */
-const finder = openedFromFinder(process.cwd(), process.env);
+const windows = process.platform === "win32";
+const entry = process.env.OCTAVE_DESKTOP_ENTRY === "1";
+const finder = windows ? app.isPackaged && !entry : openedFromFinder(process.cwd(), process.env);
 // Propre à cette fenêtre : une app ouverte depuis une session d'Octave ne doit pas en hériter.
 delete process.env.OCTAVE_DESKTOP_ENTRY;
 const fail = message => process.stderr.write(`[error] ${maskKey(message)}\n`);
@@ -73,14 +75,14 @@ process.on("warning", warning => process.stderr.write(`${warning.name}: ${maskKe
 
 function prepare() {
   const options = windowArgs(process.argv, process.defaultApp);
-  const installed = finder ? installedCommand(readInstalled()) : {};
+  const installed = finder && !windows ? installedCommand(readInstalled()) : {};
   const home = findHome(process.env, app.getAppPath(), existsSync, installed.home);
-  if (!home) throw new Error("Octave repository not found. Run scripts/install.sh or set OCTAVE_HOME.");
-  const folder = workFolder(options.folder, process.cwd());
+  if (!home) throw new Error(`Octave repository not found. Run scripts/install.${windows ? "ps1" : "sh"} or set OCTAVE_HOME.`);
+  const folder = windows && finder && options.folder === undefined ? undefined : workFolder(options.folder, process.cwd());
   if (folder !== undefined && (!existsSync(folder) || !statSync(folder).isDirectory())) throw new Error(`Working folder not found: ${folder}`);
   // Comme start.mjs, qui ne passe pas par ici : les clés du dépôt, jamais celles du dossier courant.
-  const env = finder ? { OCTAVE_ENV_FILE: join(home, ".env.local"), ...finderEnvironment(process.env, homedir(), installed, existsSync) } : process.env;
-  return { home, node: nodeCommand(env), launch: join(home, "gui/server/launch.ts"), env,
+  const env = finder && !windows ? { OCTAVE_ENV_FILE: join(home, ".env.local"), ...finderEnvironment(process.env, homedir(), installed, existsSync) } : process.env;
+  return { home, node: nodeCommand(env, existsSync), launch: join(home, "gui/server/launch.ts"), env,
     ...(folder === undefined ? { folder: homedir(), args: ["--choose-folder", ...options.launcher] } : { folder, args: options.launcher }) };
 }
 
@@ -91,7 +93,7 @@ function readInstalled() {
 
 /** Le lien passe par le canal IPC. Sa fermeture prévient le lanceur si la fenêtre disparaît. OCTAVE_WINDOW_DIALOGS dit au lanceur que cette fenêtre sait poser ses questions. */
 function startLauncher({ node, launch, folder, args, env }) {
-  launcher = spawn(node, [launch, ...args], { cwd: folder, env: { ...env, OCTAVE_WINDOW_DIALOGS: "1" }, stdio: ["ignore", "ignore", finder ? "pipe" : "inherit", "ipc"] });
+  launcher = spawn(node, [launch, ...args], { cwd: folder, windowsHide: true, env: { ...env, OCTAVE_WINDOW_DIALOGS: "1" }, stdio: ["ignore", "ignore", finder ? "pipe" : "inherit", "ipc"] });
   // Sans terminal, la dernière erreur du lanceur explique la fermeture.
   let reason;
   if (launcher.stderr) createInterface({ input: launcher.stderr }).on("line", line => {
@@ -174,7 +176,7 @@ ipcMain.handle("octave:updates", async (event, action) => {
       if (action === "check") checked = undefined;
       const result = await new Promise(done => {
         execFile(plan.node, [join(plan.home, "bin/desktop-update.ts"), action], {
-          cwd: plan.home, env: { ...plan.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 60_000,
+          cwd: plan.home, windowsHide: true, env: { ...plan.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 60_000,
         }, (error, stdout) => {
           if (!error) try { done(JSON.parse(stdout)); return; } catch { /* Réponse illisible. */ }
           done({ error: "Could not check this installation. Check Git and your connection, then try again." });
@@ -214,13 +216,14 @@ function openWindow(link) {
 
 const running = () => launcher !== undefined && launcher.exitCode === null && launcher.signalCode === null;
 
-/** Fenêtre fermée ou échec : SIGTERM au lanceur, qui se détache du service ; l'app quitte à sa sortie. Les sessions restent ouvertes. */
+/** Fenêtre fermée ou échec : fermeture du canal sous Windows (SIGTERM tue sans préavis), SIGTERM ailleurs. Le lanceur se détache du service ; l'app quitte à sa sortie. Les sessions restent ouvertes. */
 function stop(status, unreachable) {
   failure ??= status;
   if (quitting) return;
   quitting = true;
   quittingSince = Date.now();
   if (running() && unreachable) tell({ type: "unreachable" });
+  else if (running() && windows) { if (launcher.connected) launcher.disconnect(); }
   else if (running()) launcher.kill("SIGTERM");
   else app.exit(failure ?? 0);
 }
@@ -277,5 +280,11 @@ if (plan) {
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     ]));
     startLauncher(plan);
+    // Sur Windows Ctrl+C ferme start.mjs, sans atteindre l'app détachée. Même fermeture qu'avec le menu.
+    if (windows && entry) {
+      const parent = process.ppid;
+      const check = setInterval(() => { if (!parentRunning(parent)) { clearInterval(check); stop(); } }, 500);
+      check.unref();
+    }
   }, error => { fail(error.message); app.exit(1); });
 }

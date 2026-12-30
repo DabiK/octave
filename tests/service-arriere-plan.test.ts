@@ -160,7 +160,7 @@ test("le canal de contrôle exige son jeton et son adresse exacte, et refuse tou
 
 test("le service démarre avec un environnement neutre, le même d'où qu'il soit lancé", () => {
   const environment = serviceEnvironment({ HOME: "/h", USER: "u", LANG: "fr_FR.UTF-8", LC_ALL: "C", HARNESS_AUTH_DIR: "/r", PATH: "/projet/bin", OPENAI_API_KEY: "secret", OCTAVE_ENV_FILE: "/projet/.env.local",
-    HARNESS_SESSION_LOG_DIR: "/projet/journaux", PI_MODEL: "x/y", NODE_OPTIONS: "--import=/projet/x.mjs", VIRTUAL_ENV: "/projet/.venv", SSH_AUTH_SOCK: "/s" });
+    HARNESS_SESSION_LOG_DIR: "/projet/journaux", PI_MODEL: "x/y", NODE_OPTIONS: "--import=/projet/x.mjs", VIRTUAL_ENV: "/projet/.venv", SSH_AUTH_SOCK: "/s" }, "linux");
   assert.deepEqual(environment, { HOME: "/h", USER: "u", LANG: "fr_FR.UTF-8", LC_ALL: "C", HARNESS_AUTH_DIR: "/r", PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" });
 });
 

@@ -1,8 +1,9 @@
+import { projectPython } from "../../src/infra/platform.ts";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { projectChanges, projectDiff } from "./project-git.ts";
 
-const python = fileURLToPath(new URL("../../.venv/bin/python", import.meta.url));
+const python = projectPython(fileURLToPath(new URL("../../", import.meta.url)));
 const script = fileURLToPath(new URL("./project-files.py", import.meta.url));
 
 export async function projectRequest(folder: string, fields: Record<string, unknown>): Promise<unknown> {
@@ -15,7 +16,7 @@ export async function projectRequest(folder: string, fields: Record<string, unkn
   }
   return new Promise((resolve, reject) => {
     const fail = () => reject(new Error("File or folder unavailable."));
-    const child = execFile(python, ["-IS", script, folder], { env: {}, timeout: 6000, maxBuffer: 7 * 1024 * 1024 }, (error, output) => {
+    const child = execFile(python, ["-ISB", "-X", "utf8", script, folder], { windowsHide: true, env: { SYSTEMROOT: process.env.SYSTEMROOT }, timeout: 6000, maxBuffer: 7 * 1024 * 1024 }, (error, output) => {
       if (error) return fail();
       try {
         const result = JSON.parse(output);

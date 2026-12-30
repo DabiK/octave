@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { AgentRunError } from "../src/agent-run.ts";
 import { discoveryEnabled } from "../src/discovery-config.ts";
@@ -23,24 +23,26 @@ test("Discover commands accept only an explicit boolean and no client-provided i
 });
 
 test("Discover setup runs only the installation's Python and cannot leak credentials or subprocess errors", async t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-discovery-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave découverte-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, ".venv", "bin"), { recursive: true });
-  const python = join(root, ".venv", "bin", "python");
-  // A stub instead of Python and Ollama. No model, local service or network is involved.
-  writeFileSync(python, `#!/bin/sh
-set -eu
-test -z "\${DISCOVERY_SECRET_TEST:-}" && test -z "\${PYTHONPATH:-}" || exit 1
-test "$1" = -B && test "$2" = "$PWD/tools/discovery/setup.py" || exit 2
-mkdir -p .harness-state/discovery
-if [ "$#" = 2 ]; then
-  echo '{"version":1,"enabled":true}' > .harness-state/discovery/enabled.json
-elif [ "$#" = 3 ] && [ "$3" = --disable ]; then
-  rm .harness-state/discovery/enabled.json
-else
-  exit 3
-fi
-`, { mode: 0o700 });
+  // A real venv launcher (a junction on Windows), but no model, local service or network.
+  symlinkSync(resolve(".venv"), join(root, ".venv"), process.platform === "win32" ? "junction" : "dir");
+  mkdirSync(join(root, "tools", "discovery"), { recursive: true });
+  const setup = join(root, "tools", "discovery", "setup.py");
+  writeFileSync(setup, `import os, sys
+from pathlib import Path
+assert not os.getenv("DISCOVERY_SECRET_TEST") and not os.getenv("PYTHONPATH")
+assert sys.flags.dont_write_bytecode and sys.flags.utf8_mode
+assert Path(__file__) == Path.cwd() / "tools" / "discovery" / "setup.py"
+marker = Path(".harness-state/discovery/enabled.json")
+marker.parent.mkdir(parents=True, exist_ok=True)
+if sys.argv[1:] == []:
+    marker.write_text('{"version":1,"enabled":true}')
+elif sys.argv[1:] == ["--disable"]:
+    marker.unlink()
+else:
+    sys.exit(3)
+`);
   const previous = process.env.DISCOVERY_SECRET_TEST;
   process.env.DISCOVERY_SECRET_TEST = "sensitive";
   t.after(() => { if (previous === undefined) delete process.env.DISCOVERY_SECRET_TEST; else process.env.DISCOVERY_SECRET_TEST = previous; });
@@ -50,7 +52,7 @@ fi
   assert.equal(discoveryEnabled(root), true);
   await updateDiscovery(false, signal, root);
   assert.equal(discoveryEnabled(root), false);
-  writeFileSync(python, "#!/bin/sh\necho sensitive >&2\nexit 1\n");
+  writeFileSync(setup, "raise SystemExit('sensitive')\n");
   await assert.rejects(updateDiscovery(true, signal, root), error =>
     error instanceof AgentRunError && error.message.includes("Ollama") && !error.message.includes("sensitive"));
   assert.equal(discoveryEnabled(root), false);
@@ -58,7 +60,7 @@ fi
 
 test("Discover settings are explicit, serialized and published to all attached clients", { timeout: 5000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), "octave-discovery-engine-"));
-  const log = new SessionLog({ root, mode: "chat", model: "openai/test", environment: {} });
+  const log = new SessionLog({ root: join(root, "sessions"), mode: "chat", model: "openai/test", environment: {} });
   const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
   t.after(() => { hub.close("test"); log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
   let enabled = false;

@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { Authorize } from "../ports/authorize.ts";
+import { killWindowsTree } from "./kill-windows-tree.ts";
+import { projectPython } from "./platform.ts";
 import { localKernelRoot } from "./local-kernel.ts";
 
 const startupError = () => new Error("Could not start the authorize evaluator.");
@@ -10,9 +12,9 @@ export async function startAuthorizer(encoded: string, signal: AbortSignal): Pro
   authorize: Authorize; close(): Promise<void>;
 }> {
   if (signal.aborted || /[\r\n]/.test(encoded)) throw startupError();
-  const executable = join(localKernelRoot, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
-  const child = spawn(executable, ["-I", "-B", join(localKernelRoot, "python/harness_authorize.py")], {
-    cwd: localKernelRoot, env: {}, stdio: ["pipe", "pipe", "ignore"],
+  const child = spawn(projectPython(localKernelRoot), ["-I", "-B", join(localKernelRoot, "python/harness_authorize.py")], {
+    cwd: localKernelRoot, env: process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : {},
+    stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
   });
 
   // Une ligne par requête, un octet par réponse, dans l’ordre (y compris l’initialisation).
@@ -25,7 +27,7 @@ export async function startAuthorizer(encoded: string, signal: AbortSignal): Pro
     for (const resolve of pending.splice(0)) resolve(false);
     child.stdin.destroy();
     child.stdout.destroy();
-    child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null && !(child.pid && killWindowsTree(child.pid))) child.kill("SIGKILL");
   }
   const closed = new Promise<void>(resolve => child.once("close", () => { stop(); resolve(); }));
   const close = () => { stop(); return closed; };

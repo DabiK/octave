@@ -1,7 +1,7 @@
 // `octave` dans un terminal : l'écran devient une fenêtre du service d'arrière-plan. Les sessions sont donc celles de l'app, dans
 // les deux sens, et continuent quand le terminal se ferme. Rien ici ne demande la page web ni Electron : un serveur suffit.
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { currentRelease, sameRelease } from "../gui/server/release.ts";
@@ -57,7 +57,7 @@ async function joinService(options: ChatOptions, directory: string): Promise<Joi
     const joined = await ensureService({ directory, environment: options.environment, entry: options.entry, launch: options.launch }), { status } = joined;
     if (sameRelease(status.release, release)) return joined;
     if (restarts === 3) throw new AgentRunError("The background service still runs another version after three restarts. Wait until Octave's own files stop changing, then try again.");
-    const reopen = !!options.launch && status.reopens === true;
+    const reopen = (process.platform === "win32" || !!options.launch) && status.reopens === true;
     const sessions = status.sessions.filter(item => !item.waiting && !item.closing), running = sessions.filter(item => item.running && item.id).map(item => item.id!);
     if (sessions.length || status.windows) {
       const which = status.release.home === release.home ? "the previous version" : `another copy, in ${short(status.release.home)}`;
@@ -103,9 +103,9 @@ export async function runChat(options: ChatOptions): Promise<number> {
   return screen;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
   const say = (line: string) => { process.stderr.write(`${line}\n`); };
-  const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""), environment = process.env;
+  const home = dirname(import.meta.dirname), environment = process.env;
   try {
     process.exitCode = await runChat({ home, launch: unitLauncher(userUnits(), unitCommand({ home, node: process.execPath, environment, directory: serviceDirectory() })), cwd: process.cwd(), environment, flags: process.argv.slice(2), say,
       async ask(question) {

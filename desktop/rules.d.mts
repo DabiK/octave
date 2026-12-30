@@ -10,7 +10,8 @@ export function installedCommand(script: string | undefined): { home?: string; n
 export function finderEnvironment(env: Record<string, string | undefined>, user: string, installed: { node?: string }, exists: (path: string) => boolean): Record<string, string | undefined>;
 export function openedFromFinder(cwd: string, env: Record<string, string | undefined>): boolean;
 export function launcherFailure(code: number | null, signal: string | null, reason: string | undefined): string | undefined;
-export function nodeCommand(env: Record<string, string | undefined>): string;
+export function nodeCommand(env: Record<string, string | undefined>, exists?: (path: string) => boolean, platform?: NodeJS.Platform): string;
+export function parentRunning(pid: number, platform?: NodeJS.Platform): boolean;
 export function maskKey(text: unknown): string;
 export function workFolder(folder: string | undefined, cwd: string): string | undefined;
 /** Options de `dialog.showMessageBox`. */

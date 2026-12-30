@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRunError } from "../agent-run.ts";
+import { privateEntry } from "../private-entry.ts";
 import { sameProcess } from "../session-log.ts";
 
 export interface EngineInfo { pid: number; sessionId: string; url: string; token: string; startedAt: string }
 const filename = "engine.json";
 
 export function publishEngine(directory: string, info: EngineInfo): string {
+  if (process.platform === "win32") privateEntry(directory, true);
   const path = join(directory, filename), temporary = `${path}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, JSON.stringify(info) + "\n", { flag: "wx", mode: 0o600 });
@@ -17,6 +19,11 @@ export function publishEngine(directory: string, info: EngineInfo): string {
 }
 
 function readEngine(directory: string): EngineInfo {
+  if (process.platform === "win32") {
+    privateEntry(directory, true);
+    privateEntry(join(directory, filename), false, true);
+    privateEntry(join(directory, "session.json"), false, true);
+  }
   try {
     const info = JSON.parse(readFileSync(join(directory, filename), "utf8")) as Partial<EngineInfo>;
     const port = typeof info?.url === "string" ? /^ws:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/$/.exec(info.url)?.[1] : undefined;

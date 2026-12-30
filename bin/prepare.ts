@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { dependenciesReady, packagedApp } from "../desktop/state.mjs";
 import type { PackagedState } from "../desktop/state.mjs";
 import { pageState } from "./page.ts";
+import { createsUserOwnedFiles, projectPython } from "../src/infra/platform.ts";
 import { discoveryEnabled } from "../src/discovery-config.ts";
 import type { PageState } from "./page.ts";
 import { recordInstallation, PYTHON_STAMP, findInPath, npmFor, pythonRecipe, run, shellQuote, withNode } from "./update.ts";
@@ -28,6 +29,7 @@ const aliases = new Map([
 ]);
 export const internalOption = (option: string) => aliases.get(option) ?? option;
 const publicOption = (option: string) => [...aliases].find(([, value]) => value === option)?.[0] ?? option;
+const installer = process.platform === "win32" ? "scripts/install.ps1" : "scripts/install.sh";
 export const SKIP_LIST = "--skip-gondolin, --skip-chromium and --skip-desktop";
 
 export interface Wanted { gondolin: boolean; chromium: boolean; desktop: boolean }
@@ -55,6 +57,7 @@ export function rememberSkip(home: string, skip: readonly string[]): void {
 export interface Probe {
   platform: string;
   arch: string;
+  userOwned?: boolean;
   sandbox(): Promise<SandboxCheck[]>;
   page(): PageState;
   chromium(): boolean;
@@ -112,11 +115,15 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
     uv: "install uv (https://docs.astral.sh/uv/) and add its directory to PATH",
   };
   const lines: ReadinessLine[] = [];
+  if (probe.platform === "win32" && probe.userOwned === false) lines.push({ label: "Private file ownership", state: "missing",
+    action: "open a non-administrator PowerShell window that creates files owned by your account" });
   for (const check of checks) {
     const gondolin = GONDOLIN_IDS.has(check.id);
     if (gondolin && !supported) continue;
     const action = actions[check.id] ?? check.detail;
-    if (check.ok) lines.push({ label: check.label, state: "ready" });
+    if (check.id === "platform" && probe.platform === "win32") lines.push({ label: "Gondolin VM", state: "skipped",
+      action: "unavailable on Windows. Local subagents run with your account permissions, without isolation" });
+    else if (check.ok) lines.push({ label: check.label, state: "ready" });
     else if (check.id === "platform") lines.push({ label: check.label, state: "warning", action });
     else if (gondolin && !wanted.gondolin) lines.push({ label: check.label, state: "skipped", action: "--skip-gondolin" });
     else lines.push({ label: check.label, state: "missing", action });
@@ -125,15 +132,15 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
   // octave --gui la reconstruit au lancement.
   const page = "Web interface", state = probe.page();
   lines.push(state === "current" ? { label: page, state: "ready" }
-    : state === "stale" && built ? { label: page, state: "missing", action: `the build failed. Run octave --gui to rebuild and see the error, then rerun ${where}/scripts/install.sh` }
+    : state === "stale" && built ? { label: page, state: "missing", action: `the build failed. Run octave --gui to rebuild and see the error, then rerun ${where}/${installer}` }
     : state === "stale" ? { label: page, state: "warning", action: "outdated. Running octave --gui will rebuild it on startup" }
-    : { label: page, state: "missing", action: `run octave --gui to build on startup, or rerun ${where}/scripts/install.sh` });
+    : { label: page, state: "missing", action: `run octave --gui to build on startup, or rerun ${where}/${installer}` });
   // La fenêtre de bureau : nécessaire à octave --gui. L'app « Octave » attend ses dépendances : une
   // seule ligne à corriger quand elles manquent.
-  const window = "Desktop window (Electron)", app = "Octave app (name and icon in the Dock)", desktop = probe.desktop();
+  const window = "Desktop window (Electron)", app = probe.platform === "win32" ? "Octave app (Octave.exe)" : "Octave app (name and icon in the Dock)", desktop = probe.desktop();
   if (!wanted.desktop) lines.push({ label: window, state: "skipped", action: "--skip-desktop" });
   else if (!desktop.dependencies) lines.push({ label: window, state: "missing",
-    action: `run cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, or rerun ${where}/scripts/install.sh` });
+    action: `run cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, or rerun ${where}/${installer}` });
   else {
     lines.push({ label: window, state: "ready" });
     const repack = `run cd ${where} && npm --prefix desktop run package`;
@@ -255,33 +262,33 @@ export function chromiumReady(home: string, node: string, environment: NodeJS.Pr
 }
 
 export function defaultPrepareSteps(home: string, node: string, environment: NodeJS.ProcessEnv): PrepareSteps {
-  const env = withNode(node, environment), npm = npmFor(node);
-  const options = { cwd: home, env };
+  const env = withNode(node, environment);
+  const options = { cwd: home, env }, npm = npmFor(node, options);
   return {
     reinstallRunner: () => {
       // --no-save : ni package.json ni le verrou. S'ils changent quand même, ils sont remis tels quels : un fichier suivi
       // modifié ferait refuser chaque octave update suivant.
       const kept = ["package.json", "package-lock.json"].map(file => ({ file, content: readFileSync(join(home, file)) }));
       try {
-        run(npm, ["install", "--no-save", "--include=optional", "--no-audit", "--no-fund", `${RUNNER}@${runnerVersion(home)}`], options,
+        npm(["install", "--no-save", "--include=optional", "--no-audit", "--no-fund", `${RUNNER}@${runnerVersion(home)}`],
           `npm install ${RUNNER} failed`);
       } finally {
         for (const { file, content } of kept) if (!readFileSync(join(home, file)).equals(content)) writeFileSync(join(home, file), content);
       }
     },
     // -I : ni le dossier courant ni PYTHON* ne décident de quel dill est importé. Au passage, les sources qu'une mise à jour a changées sont recompilées.
-    pythonReady: () => spawnSync(join(home, ".venv/bin/python"), ["-I", "-c", "import compileall; compileall.compile_dir('python', quiet=2); import dill"], { cwd: home, stdio: "ignore" }).status === 0,
+    pythonReady: () => spawnSync(projectPython(home), ["-I", "-c", "import compileall; compileall.compile_dir('python', quiet=2); import dill"], { cwd: home, stdio: "ignore" }).status === 0,
     python: () => {
       // setup:python passe par uv : son absence se dit ici plutôt que par un « spawnSync uv ENOENT ».
       if (!findInPath("uv", env.PATH)) throw new Error("uv not found in PATH. Install it (https://docs.astral.sh/uv/) or add its directory to PATH and try again");
       run(node, [join(home, "scripts/setup-python.ts")], options, "Python setup failed");
     },
     page: () => run(node, [join(home, "bin/page.ts"), "--force"], options, "Web page build failed"),
-    gondolin: () => run(npm, ["run", "--silent", "setup:gondolin"], options, "npm run setup:gondolin failed"),
-    browser: () => run(npm, ["run", "--silent", "setup:browser"], options, "npm run setup:browser failed"),
+    gondolin: () => npm(["run", "--silent", "setup:gondolin"], "npm run setup:gondolin failed"),
+    browser: () => npm(["run", "--silent", "setup:browser"], "npm run setup:browser failed"),
     desktop: () => {
       // --include=dev : Electron est une dépendance de développement, qu'un NODE_ENV=production écarterait.
-      run(npm, ["--prefix", "desktop", "ci", "--no-audit", "--no-fund", "--include=dev"], options, "npm --prefix desktop ci failed");
+      npm(["--prefix", "desktop", "ci", "--no-audit", "--no-fund", "--include=dev"], "npm --prefix desktop ci failed");
       // npm ci pose le paquet electron sans son binaire, qu'il télécharge à son premier require : ici plutôt qu'au premier octave --gui.
       run(node, [join(home, "desktop/node_modules/electron/install.js")], options, "Electron download failed");
     },
@@ -292,7 +299,8 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
 export async function defaultProbe(home: string, node: string, environment: NodeJS.ProcessEnv): Promise<Probe> {
   const { createGondolinSetup } = await import("../src/infra/gondolin-setup.ts");
   const setup = createGondolinSetup();
-  return { platform: process.platform, arch: process.arch, sandbox: () => setup.status(), page: () => pageState(home),
+  const userOwned = createsUserOwnedFiles(home);
+  return { platform: process.platform, arch: process.arch, userOwned, sandbox: () => setup.status(), page: () => pageState(home),
     chromium: () => chromiumReady(home, node, environment),
     desktop: () => ({ dependencies: dependenciesReady(join(home, "desktop")), packaged: packagedApp(join(home, "desktop")).state }) };
 }
@@ -328,7 +336,7 @@ export async function runPrepare(args: readonly string[], home: string, run: Pre
   const given = args.filter(arg => (SKIP_OPTIONS as readonly string[]).includes(arg)), remember = args.includes("--retenir");
   if (remember) rememberSkip(home, given);
   const kept = remember ? [] : rememberedSkip(home), skip = [...new Set([...kept, ...given])];
-  if (kept.length > 0) run.say(`Saved installation options: ${kept.map(publicOption).join(" ")}. To clear them, rerun ${shellQuote(home)}/scripts/install.sh without those options.`);
+  if (kept.length > 0) run.say(`Saved installation options: ${kept.map(publicOption).join(" ")}. To clear them, rerun ${shellQuote(home)}/${installer} without those options.`);
   const wanted = wantedFrom(skip), probe = await run.probe();
   const lines = args.includes("--bilan") ? await readiness(home, wanted, probe) : await prepareOctave(home, wanted, run.steps(), probe, run.say);
   if (args.includes("--bilan")) {
@@ -345,13 +353,13 @@ export async function runPrepare(args: readonly string[], home: string, run: Pre
 }
 
 // Chemins réels : Node résout les liens symboliques dans import.meta.url, pas dans argv.
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  const home = dirname(import.meta.dirname);
   try {
     process.exitCode = await runPrepare(process.argv.slice(2), home, {
       // Après une installation --offline sans dépendances, ou un npm ci interrompu (npm écrit ce fichier en finissant) : le bilan ne peut pas charger Gondolin.
       missing: () => existsSync(join(home, "node_modules/.package-lock.json")) ? undefined
-        : `Missing dependencies (${join(home, "node_modules")}). Rerun ${shellQuote(home)}/scripts/install.sh.`,
+        : `Missing dependencies (${join(home, "node_modules")}). Rerun ${shellQuote(home)}/${installer}.`,
       probe: () => defaultProbe(home, process.execPath, process.env),
       steps: () => defaultPrepareSteps(home, process.execPath, process.env),
       say: line => console.log(line),

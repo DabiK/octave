@@ -1,3 +1,4 @@
+import { gitExecutable } from "./infra/platform.ts";
 import { execFile } from "node:child_process";
 import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,8 +11,8 @@ function git(cwd: string, args: string[], input?: Buffer, env: NodeJS.ProcessEnv
   return new Promise((done, fail) => {
     signal?.throwIfAborted();
     const stop = () => child.kill();
-    const child = execFile("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
-      cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024,
+    const child = execFile(gitExecutable(), ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
+      cwd, windowsHide: true, encoding: "buffer", maxBuffer: 64 * 1024 * 1024,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, SYSTEMROOT: process.env.SYSTEMROOT,
         GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...env },
     }, (error, stdout) => {
@@ -66,7 +67,7 @@ export class ForkWorkspace {
     const top = await git(source, ["rev-parse", "--show-toplevel"]).catch(() => {
       throw new AgentRunError("workspace='isolated' requires a local Git project.");
     });
-    const parent = await realpath(top.toString().replace(/\n$/, ""));
+    const parent = await realpath(top.toString().replace(/\r?\n$/, ""));
     const directory = await realpath(await mkdtemp(join(tmpdir(), "octave-branche-")));
     const workspace = new ForkWorkspace(directory, parent, source);
     try {
@@ -93,7 +94,7 @@ export class ForkWorkspace {
       await cp(metadata, join(childGit, "info"), { recursive: true });
       // Hors du système de fichiers hôte, un chemin absolu vers la référence est inutilisable.
       if (independent) await cp(join(workspace.metadata, "objects"), join(childGit, "objects"), { recursive: true });
-      else await writeFile(join(childGit, "objects", "info", "alternates"), join(workspace.metadata, "objects") + "\n");
+      else await writeFile(join(childGit, "objects", "info", "alternates"), join(workspace.metadata, "objects").split(sep).join("/") + "\n");
       await git(workspace.root, ["update-ref", "HEAD", commit.toString().trim()]);
       await git(workspace.root, ["read-tree", "HEAD"]);
       return workspace;
@@ -111,9 +112,9 @@ export class ForkWorkspace {
       const path = join(this.root, entry.slice(entry.indexOf("\t") + 1));
       const link = await readlink(path);
       // Après un maillon symbolique, « .. » peut remonter plus haut que le chemin lexical.
-      const components = link.split(sep).filter(part => part && part !== ".");
+      const components = link.split(process.platform === "win32" ? /[\\/]/ : sep).filter(part => part && part !== ".");
       const firstName = components.findIndex(part => part !== "..");
-      if (isAbsolute(link) || !inside(this.root, resolve(path, "..", link)) ||
+      if (isAbsolute(link) || (process.platform === "win32" && /^[a-z]:/i.test(link)) || !inside(this.root, resolve(path, "..", link)) ||
           (firstName >= 0 && components.includes("..", firstName))) {
         throw new AgentRunError("An isolated branch contains a symbolic link outside the project.");
       }

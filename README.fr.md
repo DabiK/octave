@@ -21,6 +21,11 @@
   <a href="#documentation">Documentation</a>
 </p>
 
+**Installation depuis le dépôt** · [Prérequis et premier démarrage](#démarrage)
+
+- **Windows x64 (PowerShell)** : `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1` (sans WSL ni micro-VM).
+- **macOS et Linux** : `./scripts/install.sh` ; ajoutez `--skip-gondolin` pour ignorer la micro-VM.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/app-dark.webp">
@@ -200,16 +205,31 @@ D’autres cas dans les [exemples](docs/exemples.md) : une usine logicielle du t
 
 ## Démarrage
 
+### Windows x64 (PowerShell)
+
+Depuis le dépôt, exécutez la commande ci-dessous. Sans Git, enregistrez [install.ps1](scripts/install.ps1) seul, vérifiez son contenu et remplacez `.\scripts\install.ps1` par `.\install.ps1` dans le dossier du téléchargement. Le script propose les outils manquants via WinGet (Git avec Bash, Node.js 24+ avec npm et uv).
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+Ouvrez **Octave** dans le menu Démarrer ou relancez le terminal puis tapez `octave doctor` et `octave --gui`. Les sous-agents sont actifs **sans isolation**, avec vos droits Windows. [Installation, mises à jour et limites](docs/installation.md#windows-natif).
+
+### macOS et Linux
+
 Il vous faut macOS ou Linux avec Git, Node.js 24 ou plus récent, npm, [uv](https://docs.astral.sh/uv/) et Bash. Hors Mac Apple Silicon, installez aussi QEMU pour la micro-VM, ou lancez l’installation avec `--skip-gondolin`.
 
 ```sh
 git clone https://github.com/DabiK/octave.git
 cd octave
 scripts/install.sh
+octave doctor
 octave
 ```
 
-Si le shell ne trouve pas `octave`, l’installateur a affiché la ligne à ajouter à votre PATH. La première fois, tapez `/login openai` pour utiliser votre compte ChatGPT et ouvrez le lien avec **Ctrl+O**, ou choisissez [un autre fournisseur](#modèles). Lancez ensuite `octave` depuis n’importe quel projet.
+### Première session (tous systèmes)
+
+Sous macOS ou Linux, si le shell ne trouve pas `octave`, l’installateur a affiché la ligne à ajouter à votre PATH. La première fois, tapez `/login openai` pour utiliser votre compte ChatGPT et ouvrez le lien avec **Ctrl+O**, ou choisissez [un autre fournisseur](#modèles). Lancez ensuite `octave` depuis n’importe quel projet.
 
 | Commande | Effet |
 | --- | --- |

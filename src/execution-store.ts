@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, rmSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { AgentRunError } from "./agent-run.ts";
 import { SESSION_ID_PATTERN, ownStart, sameProcess, sourceFolder } from "./session-log.ts";
-import { privateEntry } from "./private-entry.ts";
+import { privateEntry, publishPrivate } from "./private-entry.ts";
 import type { InboxEvent } from "./event-inbox.ts";
 import type { ResumeBase, ResumeSettings } from "./session-resume.ts";
 import type { TaskResult } from "./task-result.ts";
@@ -39,6 +39,8 @@ function read(path: string) {
 }
 
 export function syncDirectory(directory: string) {
+  // Windows does not support directory fsync. The corresponding moves use WRITE_THROUGH.
+  if (process.platform === "win32") return;
   const fd = openSync(directory, "r");
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
@@ -48,7 +50,7 @@ export function publish(path: string, value: unknown) {
   const temp = join(dirname(path), randomUUID() + ".tmp");
   try {
     writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx", flush: true });
-    renameSync(temp, path);
+    publishPrivate(temp, path, true);
     syncDirectory(dirname(path));
   } finally { rmSync(temp, { force: true }); }
 }

@@ -1751,7 +1751,12 @@ def _system32(*parts: str) -> str:
 
 
 def _helper_env() -> dict[str, str]:
-    return {**os.environ, "NoDefaultCurrentDirectoryInExePath": "1"}
+    env = {**os.environ, "NoDefaultCurrentDirectoryInExePath": "1"}
+    # Windows PowerShell writes StartupProfileData under USERPROFILE even with
+    # -NoProfile. Keep the helper's cache inside this kernel's disposable home.
+    if os.name == "nt" and env.get("LOCALAPPDATA"):
+        env["USERPROFILE"] = env["LOCALAPPDATA"]
+    return env
 
 
 def _persistent_home() -> str:

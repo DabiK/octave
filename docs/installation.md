@@ -4,6 +4,33 @@
 
 Les quatre commandes de départ sont dans le [README](../README.fr.md#démarrage). Cette page donne le détail.
 
+## Windows natif
+
+Windows 11 x64, PowerShell 5.1 ou ultérieur et un disque local NTFS. Ni WSL, ni QEMU, ni VM. Utilisez un terminal **non administrateur** et votre compte habituel. Prévoyez une connexion pour installer les outils, Python, Electron et Chromium. Le script et l’app ne sont pas signés : vérifiez leur provenance. `-ExecutionPolicy Bypass` ne vaut que pour ce processus, ne modifiez pas la politique de votre machine.
+
+1. Sans Git, ouvrez [le script PowerShell](../scripts/install.ps1), enregistrez le fichier brut seul sous `install.ps1`, lisez-le et ouvrez PowerShell dans son dossier. La commande suivante installe `main` dans `%LOCALAPPDATA%\Octave\app`. Vous pouvez ajouter `-InstallDir "C:\chemin avec espaces\Octave"` pour choisir un **nouveau** dossier de votre compte.
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+   Dans un clone Git existant, exécutez plutôt `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1` à sa racine. L’installation reste alors dans ce clone. N’en déplacez pas l’exécutable seul : Octave utilise le dépôt, son Python et son moteur Node.
+2. Si un outil manque, le script lance WinGet. Acceptez les éventuelles demandes d’installation. Sans WinGet, installez [Git for Windows](https://gitforwindows.org/) avec Git Bash, [Node.js](https://nodejs.org/) 24 ou plus récent avec npm, et [uv](https://docs.astral.sh/uv/). Si Node est trop ancien, mettez-le à jour. Rouvrez le terminal et relancez le même script. Pour Git à un emplacement personnalisé, indiquez le chemin absolu de `bin\bash.exe` dans `OCTAVE_GIT_BASH`.
+3. Ouvrez **Octave** dans le menu Démarrer et choisissez votre projet. Ou **rouvrez le terminal** dans le projet :
+
+   ```powershell
+   octave doctor
+   octave --gui
+   ```
+
+   Le bilan doit indiquer que les composants requis sont prêts ; `Gondolin VM` est ignoré. `octave` seul ouvre le terminal. Si ce nom désigne déjà GNU Octave, appelez directement `& "$env:LOCALAPPDATA\Octave\app\.harness-state\bin\octave.cmd" doctor` (adaptez le chemin en cas d’installation personnalisée).
+
+**Droits.** L’agent et les sous-agents locaux exécutent Python et Git Bash avec vos droits, sans isolation du système de fichiers ou du réseau. `--subagents off` reste facultatif. Une VM explicitement demandée échoue ; pour revenir volontairement au mode local, choisissez ce profil ou définissez `$env:OCTAVE_CHILD_SANDBOX = 'local'` et redémarrez le service. Pas de filtre `authorize=` en local. La reprise contrôle le propriétaire et les ACL : n’ouvrez pas le dossier privé aux autres utilisateurs. Les dossiers redirigés, jonctions, liens et fichiers à flux NTFS supplémentaires ou chiffrés peuvent empêcher la reprise ou l’édition dans l’app. Préférez un projet local hors synchronisation cloud.
+
+**Entretien.** Fermez les fenêtres et utilisez `octave service stop` avant une réinstallation ou `octave update`, pour libérer les fichiers utilisés. L’app propose aussi **Settings → Updates**. Le script peut être relancé pour réparer l’installation, sans réinitialiser le dépôt. `-SkipDesktop` et `-SkipChromium` permettent d’omettre la fenêtre ou le navigateur ; `-NoPath` et `-NoShortcut` évitent d’ajouter le dossier de la commande au PATH utilisateur ou de créer le raccourci. `octave service enable` inscrit le démarrage à la connexion de cet utilisateur ; `disable` le retire.
+
+**Essai d’une PR.** Dans [Actions → check](https://github.com/DabiK/octave/actions/workflows/check.yml), choisissez une exécution Windows réussie et décompressez son artefact `octave-windows-x64` dans un dossier neuf. Vérifiez `source.txt` et comparez `(Get-FileHash .\install.ps1).Hash` à `install.ps1.sha256`. C’est un installateur en ligne, pas une app autonome. Lancez-le avec `-InstallDir` dans un dossier de test distinct et `-NoPath -NoShortcut` pour ne pas changer le lancement de votre installation habituelle. Une version de PR épinglée hors de `main` ne se met pas à jour par `octave update` ; repartez d’une installation `main` pour suivre les versions stables.
+
 ## Commandes
 
 | Commande | Effet |

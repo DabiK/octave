@@ -1,8 +1,9 @@
 // Commande `octave`, écrite par scripts/install.sh : terminal, app, service d'arrière-plan, déplacement d'une session, mise à jour ou bilan, depuis n'importe quel dossier.
 // Le script installé fige Node et le dépôt ; ici, tout chemin vient de l'emplacement de ce fichier, jamais du PATH.
 // Le processus devient ensuite la commande lancée (execve) : Ctrl+C, signaux et code de sortie vont directement à elle.
+import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { removedGuiOption } from "../desktop/rules.mjs";
 import { windowAvailable } from "../desktop/state.mjs";
@@ -38,7 +39,7 @@ export const usage = `Usage: octave [--gui [options] | bot | move | service | up
   octave service            Show the background service and its open sessions
       stop [SESSION] [--force]   Save and close one session or all of them, then stop the service
       start, restart [--force]   Start it without a window, or restart it after an update
-      enable, disable       Start it automatically or not: at login on macOS, at boot on Linux with
+      enable, disable       Start it automatically or not: at login on macOS or Windows, at boot on Linux with
                             its open sessions (off by default)
       kill                  Last resort: end it now without saving
       --force interrupts running turns
@@ -237,7 +238,7 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
     if (window !== "ready") {
       say(window === "headless"
         ? "Electron requires a graphical display (DISPLAY or WAYLAND_DISPLAY). Run octave to use the terminal."
-        : `Electron window ${window === "skipped" ? "disabled" : "missing"}. Rerun ${shellQuote(home)}/scripts/install.sh without --skip-desktop.`);
+        : `Electron window ${window === "skipped" ? "disabled" : "missing"}. Rerun ${shellQuote(home)}/scripts/${process.platform === "win32" ? "install.ps1" : "install.sh"} without --skip-desktop.`);
       return 1;
     }
     runtime.ensurePage(home, say, node);
@@ -250,13 +251,19 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
 const say = (line: string) => { writeSync(1, `${line}\n`); };
 
 function handOver(launch: Launch): never {
+  if (process.platform === "win32") {
+    // Pas d'execve sous Windows. Console partagée : l'enfant reçoit Ctrl+C directement.
+    const child = spawnSync(launch.file, launch.args, { env: launch.env, stdio: "inherit" });
+    if (child.error) throw child.error;
+    process.exit(child.status ?? (child.signal === "SIGINT" ? 130 : 1));
+  }
   if (typeof process.execve !== "function") throw new Error("This version of Node.js lacks process.execve. Install Node.js 24 or later and rerun scripts/install.sh.");
   return process.execve(launch.file, [launch.file, ...launch.args], launch.env);
 }
 
 // Chemins réels : Node résout les liens symboliques dans import.meta.url, pas dans argv.
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  const home = dirname(import.meta.dirname);
   try {
     process.exitCode = runOctave(process.argv.slice(2), { home, node: process.execPath, environment: process.env, say, ensurePage, update: updateOctave,
       window: home => windowState(home, process.platform, process.env), terminal: !!(process.stdin.isTTY && process.stdout.isTTY), handOver });

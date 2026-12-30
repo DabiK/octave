@@ -74,13 +74,14 @@ export class FakeControl implements EngineControl {
   sandboxProfile?: SandboxProfile;
   /** Faux : la session suit les réglages, sans OCTAVE_CHILD_SANDBOX. */
   sandboxImposed = true;
+  vmSupported = true;
   imageReady = true;
   uvReady = true;
   /** Raison donnée par le prochain téléchargement, qui échoue alors. */
   prepareError?: string;
   startupError?: string;
   setup: GondolinSetup = {
-    status: async () => [
+    status: async () => !this.vmSupported ? [{ id: "platform", label: "Supported platform", ok: false }] : [
       { id: "guest", label: "Guest Linux Python", ok: true },
       { id: "image", label: "Alpine image", ok: this.imageReady },
       { id: "uv", label: "uv for setup", ok: this.uvReady, detail: "Install uv, then try again." },

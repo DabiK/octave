@@ -87,11 +87,12 @@ async function serve(options: { settings: string; directory: string; page: strin
   const { page: _unread, ...code } = options.release;
   let release: Release = code;
   /** La conversation d'un bot s'ouvre avec son bot, d'où qu'on la reprenne : une page, un terminal ou `--resume`. */
-  async function botEngine(session: string | undefined): Promise<string | undefined> {
+  async function botEngine(session: string | undefined, window: string | undefined): Promise<string | undefined> {
+    if (session !== undefined) engines!.checkSandbox(window);
     const known = session === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(session!);
     return bot && (await known!.request({ action: "open", bot }) as { engine: string }).engine;
   }
-  const start = async (request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string) => await botEngine(request.resume) ?? engines!.start(request, window);
+  const start = async (request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string) => await botEngine(request.resume, window) ?? engines!.start(request, window);
 
   const page = await startGuiServer({ root: options.page, port: options.port, keepPage: true, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
@@ -170,7 +171,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (stopping) { send({ type: "stopping" }); response.end(); return; }
     try {
       if (!terminal) release = { ...code, page: await appPage() };
-      const at = flags.indexOf("--resume"), bot = await botEngine(at >= 0 && !flags[at + 1]?.startsWith("--") ? flags[at + 1] : undefined);
+      const at = flags.indexOf("--resume"), bot = await botEngine(at >= 0 && !flags[at + 1]?.startsWith("--") ? flags[at + 1] : undefined, id);
       if (bot) {
         engines!.opened(bot, id);
         send(terminal ? { type: "session", session: engines!.openedSession(bot) } : { type: "link", link: page.mintLink(bot, undefined, id) });
@@ -339,7 +340,7 @@ export async function runService(options: ServiceOptions = {}): Promise<number> 
   } finally { if (process.connected) process.disconnect(); }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  process.exitCode = await runService({ ...parseGuiArgs(args.filter(arg => arg !== "--reopen")), reopen: args.includes("--reopen") });
+  process.exitCode = await runService({ ...parseGuiArgs(args.filter(arg => arg !== "--reopen")), reopen: process.platform === "win32" || args.includes("--reopen") });
 }

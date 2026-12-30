@@ -5,7 +5,7 @@ import type { EngineClient } from "../../protocol/client.ts";
 import type { SandboxProfile, Settings } from "../../protocol/frames.ts";
 import type { AppState } from "../../store/state.ts";
 import { Discover, type DiscoveryRequest } from "../settings/Discover.tsx";
-import { SANDBOX_LABEL, SandboxSetup, VM_REACH, missingForVm } from "../settings/Sandbox.tsx";
+import { SANDBOX_LABEL, SandboxSetup, VM_REACH, LOCAL_ACCESS, vmUnavailable, missingForVm } from "../settings/Sandbox.tsx";
 import { WizardStep } from "./WizardStep.tsx";
 
 const PROFILES: readonly [SandboxProfile, string][] = [["local", "With your account’s permissions."], ["gondolin", "In a small virtual machine."]];
@@ -74,11 +74,11 @@ export function Extras({ state, settings, choice, client, live, discoveryRequest
       {sandbox && (
         <section class="provider card-like" aria-labelledby="premier-sandbox">
           <div class="provider-head"><h2 class="provider-name" id="premier-sandbox">Subagent sandbox</h2><span class="pill">Experimental</span></div>
-          <p class="sub">Choose where workers run their code. The main agent stays on this machine.</p>
+          <p class="sub">{vmUnavailable(sandbox.checks) ? LOCAL_ACCESS : "Choose where workers run their code. The main agent stays on this machine."}</p>
           <div class="places" role="radiogroup" aria-label="Default sandbox">
             {PROFILES.map(([id, detail]) => (
               <label key={id} class="place">
-                <input type="radio" name="premier-sandbox" checked={profile === id} disabled={!live} onChange={() => choice.choose(id)} />
+                <input type="radio" name="premier-sandbox" checked={profile === id} disabled={!live || (id === "gondolin" && vmUnavailable(sandbox.checks))} onChange={() => choice.choose(id)} />
                 <span>{SANDBOX_LABEL[id]}<span class="sub">{detail}</span></span>
               </label>
             ))}

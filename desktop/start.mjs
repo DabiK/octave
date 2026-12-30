@@ -38,10 +38,16 @@ const env = { ...process.env, OCTAVE_DESKTOP_ENTRY: "1", OCTAVE_NODE: /[\\/]/.te
 delete env.ELECTRON_RUN_AS_NODE;
 // L'app a son propre groupe de processus : Ctrl+C n'atteint que ce point d'entrée, qui le relaie une fois.
 // Electron ne prend qu'un signal en douceur, comme Cmd+Q ; le suivant le tue.
+// Le shell de npm sous Windows ne développe pas $INIT_CWD. Lire le dossier sans passer par un shell.
+const args = process.argv.slice(2);
+if (args[0] === "--npm-cwd") args.splice(0, 1, "--cwd", process.env.INIT_CWD || process.cwd());
 const child = app
-  ? spawn(app, process.argv.slice(2), { stdio: "inherit", env, detached: true })
-  : spawn(development, [desktop, ...process.argv.slice(2)], { stdio: "inherit", env, detached: true });
+  ? spawn(app, args, { stdio: "inherit", env, detached: true })
+  : spawn(development, [desktop, ...args], { stdio: "inherit", env, detached: true });
 // Un signal à ce processus, ou Ctrl+C au terminal, ferme la fenêtre comme Cmd+Q : on attend sa sortie pour rendre son code.
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { child.kill(signal); });
+// Sous Windows, child.kill tuerait Electron sans préavis. Il surveille la sortie de ce processus.
+if (process.platform !== "win32") {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { child.kill(signal); });
+}
 child.once("error", error => { process.stderr.write(`[error] Could not open the window: ${error.message}\n`); process.exitCode = 1; });
 child.once("exit", (code, signal) => { process.exitCode = code ?? (signal === "SIGINT" ? 130 : 1); });

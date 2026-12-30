@@ -1,3 +1,4 @@
+import { windowsMove } from "./windows-private.ts";
 import { privateEntry, UnsafeEntry } from "./private-entry.ts";
 import { latestReceipt, priorRequests } from "./execution-store.ts";
 import type { Receipt } from "./execution-store.ts";
@@ -546,7 +547,11 @@ async function cleanVersions(directory: string, version: string, backup?: string
 }
 
 async function syncEntry(path: string): Promise<void> {
-  const file = await open(path, "r");
+  // FlushFileBuffers exige un accès en écriture et ne s'applique pas aux dossiers.
+  // Les pointeurs Windows sont publiés en write-through, après vidage de tous les fichiers.
+  const windows = process.platform === "win32";
+  if (windows && (await stat(path)).isDirectory()) return;
+  const file = await open(path, windows ? "r+" : "r");
   try { await file.sync(); }
   finally { await file.close(); }
 }
@@ -561,7 +566,8 @@ async function writeJson(path: string, data: unknown, flush = false): Promise<nu
 async function writePointer(resume: string, name: string, version: string): Promise<number> {
   const pending = join(resume, `current-${randomUUID()}.tmp`);
   const bytes = await writeJson(pending, { version }, true);
-  await rename(pending, join(resume, name));
+  if (process.platform === "win32") windowsMove(pending, join(resume, name), true);
+  else await rename(pending, join(resume, name));
   return bytes;
 }
 
