@@ -10,6 +10,7 @@ import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
 import { DEFAULT_MODEL, EFFORT_LEVELS, SUGGESTED_MODELS, createModelAccess } from "./models.ts";
+import { OLLAMA_CONTEXT } from "./ollama.ts";
 import { readPreferences } from "./preferences.ts";
 import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirectory } from "./model-auth.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
@@ -51,6 +52,7 @@ PI_MODEL=provider/model (default ${DEFAULT_MODEL}). An unprefixed ID selects Ope
 For openai, use /login openai (ChatGPT) or OPENAI_API_KEY. For openai-codex, use /login openai-codex. For github-copilot, use /login github-copilot.
 opencode-go uses OPENCODE_GO_API_KEY first, then OPENCODE_API_KEY.
 anthropic uses ANTHROPIC_API_KEY, openrouter OPENROUTER_API_KEY, google GEMINI_API_KEY, xai XAI_API_KEY and mistral MISTRAL_API_KEY. Logins are stored in HARNESS_AUTH_DIR (default ~/.harness).
+For local models, start Ollama and use /login ollama. OLLAMA_HOST sets its address (default 127.0.0.1:11434) and connects it without a login. OCTAVE_OLLAMA_CONTEXT sets the context window to load, in tokens (default ${OLLAMA_CONTEXT}).
 Chat starts without a key so you can use /login. Authentication is required before any call. Octave loads .env.local if present.
 In python_repl, use await task.models(), h = await task.spawn('task', name='analysis', model='provider/model'), await task.wait(h, timeout=1).
 By default, the main agent and all children request max reasoning. Use /effort in chat to adjust it. Effective effort depends on the model. At spawn, omit thinking to inherit it or set another level.
@@ -173,7 +175,12 @@ async function main(): Promise<void> {
       invalidModel = error.message;
       selector = DEFAULT_MODEL;
     }
-  } else access.resolve(selector, { requireAuth: !chat });
+  } else {
+    const model = access.resolve(selector, { requireAuth: !chat });
+    // Une demande ponctuelle n'a pas d'autre occasion d'attendre Ollama, donc de connaître la fenêtre et les niveaux d'effort du modèle.
+    const { note } = !chat && model.provider === "ollama" ? await access.verifyAccess(model, AbortSignal.timeout(10_000)) : {};
+    if (note) throw new AgentRunError(note);
+  }
   const controller = new AbortController();
   let signalExitCode = 0;
   let outcome: "finished" | "error" | "cancelled" = "finished";
@@ -291,8 +298,9 @@ async function main(): Promise<void> {
         : await access.verifyAccess(session.agent.state.model, controller.signal);
       diagnostic({ verified: "Ready", unverified: "Ready (access unverified)", denied: "Access denied", missing: "Access not configured" }[check.state]);
       if (check.note) diagnostic(engineLog.mask(check.note));
+      // Ollama connecté mais éteint : sa raison dit quoi faire, une nouvelle connexion n'y changerait rien.
       const unavailableReason = check.state === "missing" || check.state === "denied"
-        ? "Model access unavailable. Connect a provider with /login or in the web settings." : undefined;
+        ? selector.startsWith("ollama/") && check.note ? check.note : "Model access unavailable. Connect a provider with /login or in the web settings." : undefined;
       const { startEngineServer } = await import("./engine/server.ts");
       controller.signal.throwIfAborted();
       bot?.unavailable(unavailableReason && `${engineLog.mask(check.note ?? "Model access unavailable.")} Fix it in the settings, then restart this bot.`);

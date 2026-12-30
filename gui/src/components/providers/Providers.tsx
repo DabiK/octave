@@ -17,6 +17,7 @@ const presentation: Record<string, { hint: string; about: string }> = {
   google: { hint: "Google AI Studio", about: "Separate from a Gemini subscription." },
   xai: { hint: "xAI Console", about: "Billed by usage, separately from a Grok or X subscription." },
   mistral: { hint: "Mistral console", about: "Billed by usage." },
+  ollama: { hint: "Models on your computer", about: "Uses the models you installed with Ollama. No key, no billing." },
 };
 /** Nom d'usage de la clé, rappelé dans le champ où la coller, et page où la créer. */
 const keys: Record<string, { name: string; url: string }> = {
@@ -28,8 +29,9 @@ const keys: Record<string, { name: string; url: string }> = {
   mistral: { name: "MISTRAL_API_KEY", url: "https://console.mistral.ai/api-keys" },
 };
 const connectionLabel: Record<ProviderAccess["connection"], string> = {
-  oauth: "Connected", key: "Key saved", environment: "Key from environment", none: "Not connected",
+  oauth: "Connected", key: "Key saved", local: "Connected", environment: "Key from environment", none: "Not connected",
 };
+const stateLabel = ({ method, connection }: ProviderAccess) => method === "local" && connection === "environment" ? "Address from environment" : connectionLabel[connection];
 const methodLabel: Record<string, string> = { browser: "In your browser", device_code: "Enter a code" };
 /** Tous les niveaux d'effort, quel que soit le modèle : le moteur applique le plus proche que le modèle accepte. */
 export const EFFORT_CHOICES = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -48,7 +50,7 @@ export function Provider({ provider, step, client, place, card }: {
   const [key, setKey] = useState("");
   const [replacing, setReplacing] = useState(false);
   const [answer, setAnswer] = useState("");
-  const connected = provider.connection === "oauth" || provider.connection === "key";
+  const connected = provider.connection !== "none" && provider.connection !== "environment";
   // Une connexion aboutie reste « en cours » jusqu'aux réglages qui la montrent : la tuile ne repropose pas de se connecter entre les deux.
   const signingIn = step !== undefined && step.state !== "failed" && (step.state !== "done" || provider.connection === "none");
   const input = `cle-${provider.id}`;
@@ -94,23 +96,24 @@ export function Provider({ provider, step, client, place, card }: {
           {card && idle && <div class="sub">{hint}</div>}
           {/* « Not connected » sur chaque tuile n'apprend rien à l'œil ; il reste annoncé. */}
           <div class={card && idle ? "sr-only" : `provider-state ${signingIn || provider.connection === "none" ? "" : "good"}`} role="status">
-            {!signingIn && provider.connection !== "none" && <Check />}{signingIn ? "Connecting…" : connectionLabel[provider.connection]}
+            {!signingIn && provider.connection !== "none" && <Check />}{signingIn ? "Connecting…" : stateLabel(provider)}
           </div>
         </div>
         {!card && place && <span class="pill plain">Global · {place}</span>}
-        {provider.method === "oauth" && <button class="btn" ref={opener} disabled={signingIn ? step?.state === "done" : request.busy}
+        {/* Un Ollama donné par l'environnement ne se déconnecte pas ici. */}
+        {(provider.method === "oauth" || (provider.method === "local" && provider.connection !== "environment")) && <button class="btn" ref={opener} disabled={signingIn ? step?.state === "done" : request.busy}
           onClick={event => {
             // « Sign in » devient « Cancel » sous le pointeur : le second clic d'un double-clic n'annule pas ce que le premier a lancé.
             if (event.detail > 1) return;
             if (signingIn) void request.run({ type: "login_cancel" }); else change(connected ? "logout" : "login");
           }}>
-          {signingIn ? "Cancel" : connected ? "Disconnect" : step?.state === "failed" ? "Try again" : "Sign in"}
+          {signingIn ? "Cancel" : connected ? "Disconnect" : step?.state === "failed" ? "Try again" : provider.method === "local" ? "Connect" : "Sign in"}
         </button>}
         {/* Un seul bouton pour les deux états : l'accusé peut arriver avant la connexion, et le bouton garde alors le focus. */}
         {provider.method === "key" && !askKey && <button class="btn" ref={opener} onClick={() => setReplacing(true)}>{connected ? "Replace key" : "Add a key"}</button>}
         {provider.method === "key" && !askKey && connected && <button class="btn" disabled={request.busy} onClick={() => change("logout")}>Remove</button>}
       </div>
-      {card && about && (askKey || (provider.method === "oauth" && provider.connection === "none")) && <p class="sub provider-about">{about}</p>}
+      {card && about && (askKey || (provider.method !== "key" && provider.connection === "none")) && <p class="sub provider-about">{about}</p>}
       {askKey && (
         <div class="provider-form">
           <label class="sr-only" for={input}>API key {provider.name}</label>

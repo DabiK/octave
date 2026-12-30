@@ -58,6 +58,8 @@ export class EngineHub {
   private readonly log: SessionLog;
   private readonly options: HubOptions;
   private unavailableReason?: string;
+  /** Commandes reçues pendant une relecture de l'accès, dans leur ordre : un changement de modèle ou un arrêt ne double pas le message qui l'attend. */
+  private held?: [EnginePeer, string][];
   private readonly relay: EngineLiveRelay;
   private pending?: Promise<void>;
   /** Dernières corrections et réponses acceptées. */
@@ -220,8 +222,8 @@ export class EngineHub {
     const control = this.control;
     if (!control) return;
     const settings = await control.settings();
-    // Le refus déjà annoncé (avec sa marche à suivre) reste tant que l'accès manque ; il tombe dès qu'il revient.
-    this.unavailableReason = settings.available ? undefined : this.unavailableReason ?? settings.reason;
+    // Le refus déjà annoncé (avec sa marche à suivre) reste tant que l'accès manque ; il tombe dès qu'il revient. Celui d'Ollama suit son état : éteint, puis sans ce modèle.
+    this.unavailableReason = settings.available ? undefined : control.mayRecover?.() ? settings.reason : this.unavailableReason ?? settings.reason;
     const message = wireCopy({ type: "settings", settings }, text => this.log.mask(text)) as EngineMessage;
     if (!peer) this.broadcast(message);
     else if (this.peers.has(peer)) this.send(peer, message);
@@ -562,10 +564,20 @@ export class EngineHub {
 
   detach(peer: EnginePeer): void { this.peers.delete(peer); this.watchers.delete(peer); }
 
-  handle(peer: EnginePeer, text: string): void {
+  handle(peer: EnginePeer, text: string, rechecked = false): void {
     if (!this.peers.has(peer)) return;
+    if (this.held && !rechecked) { this.held.push([peer, text]); return; }
     const command = parseCommand(text);
     if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
+    // Ollama a pu démarrer depuis : l'accès se relit avant de refuser, puis la commande reprend, une seule fois.
+    if (!rechecked && this.unavailableReason && !this.pending && ["send", "send_files", "btw_open", "btw_send", "btw_forward"].includes(command.type) && this.control?.mayRecover?.()) {
+      const held: [EnginePeer, string][] = this.held = [[peer, text]];
+      void this.publishSettings().catch(() => {}).then(() => {
+        this.held = undefined;
+        for (const [sender, command] of held) this.handle(sender, command, true);
+      });
+      return;
+    }
     if (command.type === "background") {
       const ok = this.pending && this.session?.background?.(command.agentId, command.cellId);
       this.send(peer, ok ? { type: "ack", id: command.id, ok: true }

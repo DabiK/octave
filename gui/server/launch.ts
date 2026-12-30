@@ -122,17 +122,17 @@ export interface LaunchContext { environment: NodeJS.ProcessEnv; envFile: string
 export function launchSettings({ environment, envFile }: LaunchContext): string {
   let keys = "";
   try { keys = readFileSync(envFile, "utf8"); } catch { /* Aucun fichier de clés. */ }
-  const variables = Object.entries(environment).filter(([name]) => /_API_KEY$|^(PI|HARNESS|OCTAVE)_/.test(name) && !/^OCTAVE_(HOME|NODE|ENV_FILE|ASCII|THEME|DESKTOP_.*)$/.test(name));
+  const variables = Object.entries(environment).filter(([name]) => /_API_KEY$|^OLLAMA_HOST$|^(PI|HARNESS|OCTAVE)_/.test(name) && !/^OCTAVE_(HOME|NODE|ENV_FILE|ASCII|THEME|DESKTOP_.*)$/.test(name));
   return createHash("sha256").update(JSON.stringify([keys, variables.sort(([a], [b]) => a < b ? -1 : 1)])).digest("hex");
 }
 
 /**
- * Ce qu'une session garde de sa fenêtre pour être rouverte sans elle : où sont ses programmes, sa langue et les réglages d'Octave.
+ * Ce qu'une session garde de sa fenêtre pour être rouverte sans elle : où sont ses programmes et Ollama, sa langue et les réglages d'Octave.
  * Ni clé, ni variable d'un projet, ni `PI_MODEL` : une session rouverte garde son modèle.
  */
 export function reopenEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined
-    && /^(PATH|LANG|LANGUAGE|TZ|LC_[A-Z]+|(OCTAVE|HARNESS)_[A-Z_]+)$/.test(entry[0]) && !/KEY|TOKEN|SECRET|PASS|CREDENTIAL/.test(entry[0])));
+    && /^(PATH|LANG|LANGUAGE|TZ|LC_[A-Z]+|OLLAMA_HOST|(OCTAVE|HARNESS)_[A-Z_]+)$/.test(entry[0]) && !/KEY|TOKEN|SECRET|PASS|CREDENTIAL/.test(entry[0])));
 }
 
 /** Vrai si cette session a une sauvegarde, ou au moins un message accepté avant sa première. */

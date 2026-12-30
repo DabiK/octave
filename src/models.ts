@@ -18,6 +18,8 @@ import { ProviderUsageMeter, UsageEndpoint, meterStream } from "./provider-usage
 import type { ProviderUsage } from "./provider-usage.ts";
 import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import type { ProviderRetry } from "./model-retry.ts";
+import { createOllama } from "./ollama.ts";
+import type { OllamaEnvironment } from "./ollama.ts";
 import { shellFetch } from "./shell-headers.ts";
 
 export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
@@ -25,8 +27,9 @@ export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
 export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
 /** Modèle que `advise` interroge quand ni la session ni le lancement n'en choisissent un autre. */
 export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.3-astra";
-/** Modèle proposé à la première connexion d'un fournisseur. Une interface le montre et le laisse changer ; le moteur ne le choisit jamais seul. */
-export const SUGGESTED_MODELS: Readonly<Record<(typeof PROVIDERS)[number]["id"], string>> = {
+/** Modèle proposé à la première connexion d'un fournisseur. Une interface le montre et le laisse changer ; le moteur ne le choisit jamais seul.
+ *  Ollama n'en a pas : ses modèles sont ceux que la personne a installés. */
+export const SUGGESTED_MODELS: Readonly<Record<Exclude<(typeof PROVIDERS)[number]["id"], "ollama">, string>> = {
   openai: "openai/gpt-6.2-sol", anthropic: "anthropic/claude-opus-5-6", "opencode-go": DEFAULT_MODEL,
   openrouter: "openrouter/deepseek/deepseek-v4.1-flash", google: "google/gemini-4-argon", xai: "xai/grok-4.7", mistral: "mistral/mistral-large-4",
   "github-copilot": "github-copilot/gpt-6.2-sol",
@@ -73,7 +76,7 @@ export interface ModelAccess {
   credentialVersion?(provider: string): string;
 }
 
-type ModelEnvironment = Partial<Record<(typeof KEY_ACCESS)[keyof typeof KEY_ACCESS]["env"][number], string>>;
+type ModelEnvironment = Partial<Record<(typeof KEY_ACCESS)[keyof typeof KEY_ACCESS]["env"][number], string>> & OllamaEnvironment;
 
 export interface ModelAccessCheck {
   state: "verified" | "unverified" | "denied" | "missing";
@@ -108,16 +111,16 @@ export interface ProviderAccess {
   id: string;
   name: string;
   /** Moyen proposé pour se connecter depuis une interface. */
-  method: "oauth" | "key";
-  connection: "oauth" | "key" | "environment" | "none";
+  method: "oauth" | "key" | "local";
+  connection: "oauth" | "key" | "local" | "environment" | "none";
 }
 /** Fournisseurs proposés aux interfaces. ChatGPT n'a qu'une entrée, `openai` ; `openai-codex` reste résolu pour les sessions qui le nomment. */
 export const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "anthropic", name: "Claude", method: "key" },
   { id: "opencode-go", name: "OpenCode Go", method: "key" }, { id: "openrouter", name: "OpenRouter", method: "key" },
   { id: "google", name: "Gemini", method: "key" }, { id: "xai", name: "Grok", method: "key" }, { id: "mistral", name: "Mistral", method: "key" },
-  { id: "github-copilot", name: "GitHub Copilot", method: "oauth" }] as const;
-/** Connexions par abonnement que `/login` ouvre. Le mode ChatGPT ne garde que `CHATGPT_LOGINS`. */
-export const LOGIN_PROVIDERS: readonly string[] = [...CHATGPT_LOGINS, "github-copilot"];
+  { id: "github-copilot", name: "GitHub Copilot", method: "oauth" }, { id: "ollama", name: "Ollama", method: "local" }] as const;
+/** Connexions sans clé que `/login` ouvre : les abonnements, et Ollama. Le mode ChatGPT ne garde que `CHATGPT_LOGINS`. */
+export const LOGIN_PROVIDERS: readonly string[] = [...CHATGPT_LOGINS, "github-copilot", "ollama"];
 
 /**
  * « Vérifier » tient parole : une clé que le fournisseur refuse n'est pas enregistrée et ne remplace rien.
@@ -199,6 +202,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   models.setProvider(xaiProvider());
   models.setProvider(mistralProvider());
   models.setProvider(githubCopilotProvider());
+  const ollama = createOllama(options.oauthOnly ? {} : environment);
+  models.setProvider(ollama.provider);
   // Lu à chaque appel : la ligne de commande fixe ce réglage après la création de l'accès.
   const retry = (): ProviderRetry => ({ ...DEFAULT_PROVIDER_RETRY, ...options.retry });
   const meter = new ProviderUsageMeter(options.account
@@ -208,6 +213,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
   const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
   const configured = new Set<string>(environmentKeys.map(({ provider }) => provider));
+  if (environment.OLLAMA_HOST?.trim() && !options.oauthOnly) configured.add("ollama");
   const logins = options.oauthOnly ? CHATGPT_LOGINS : LOGIN_PROVIDERS;
   /** Modèles des fournisseurs connectés. Le compte Copilot n'en ouvre qu'une partie, que Pi range avec la connexion et relit à chaque renouvellement. */
   const reachable = (): ((model: Model<Api>) => boolean) => {
@@ -223,6 +229,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     if (options.oauthOnly) throw new AgentRunError(chatGPT ? `ChatGPT access is not configured. Use /login ${provider}.`
       : "ChatGPT mode. Use /login openai followed by /model.");
     if (provider === "github-copilot") throw new AgentRunError("GitHub Copilot is not connected. Use /login github-copilot in chat or sign in from the web settings.");
+    if (provider === "ollama") throw new AgentRunError("Ollama is not connected. Use /login ollama in chat or connect it from the web settings.");
     const variable = keyAccess(provider)?.env[0];
     const missing = provider === "opencode-go" ? "Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY for opencode-go."
       : provider === "openai" ? "OPENAI_API_KEY is missing and no ChatGPT account is connected for openai."
@@ -248,9 +255,14 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
         if (await models.checkAuth(provider.id, { signal })) configured.add(provider.id);
         else configured.delete(provider.id);
       }
+      if (configured.has("ollama")) await ollama.refreshSoon(signal);
     },
     async verifyAccess(model, signal) {
       const { provider } = model;
+      if (provider === "ollama") {
+        const note = configured.has(provider) ? await ollama.refresh(signal) ?? ollama.refusal(model.id) : "Ollama is not connected. Use /login ollama.";
+        return note ? { state: "missing", note } : { state: "verified" };
+      }
       const probe = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
       const unverified = { state: "unverified" } as const;
       let action = provider === "opencode-go" ? "Check OPENCODE_GO_API_KEY or OPENCODE_API_KEY."
@@ -285,6 +297,13 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     async login(provider, interaction) {
       if (!logins.includes(provider)) throw new AgentRunError(`Usage: /login [${logins.join("|")}]`);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
+      if (provider === "ollama") {
+        const problem = await ollama.refresh(interaction.signal) ?? ollama.empty();
+        if (problem) throw new AgentRunError(problem);
+        await models.login(provider, "api_key", interaction, options.login);
+        configured.add(provider);
+        return;
+      }
       // La seule saisie que Pi demande pour Copilot est un domaine GitHub Enterprise ; vide, il prend github.com.
       await models.login(provider, "oauth", provider === "github-copilot" ? { ...interaction, prompt: async () => "" } : interaction, options.login);
       meter.resetLimits(provider);
@@ -323,9 +342,11 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
     },
     async providers(signal) {
+      // Un modèle installé depuis la dernière lecture apparaît sans relancer Octave.
+      if (configured.has("ollama")) await ollama.refreshSoon(signal);
       return Promise.all(PROVIDERS.map(async provider => {
         const stored = await options.credentials?.read(provider.id, { signal });
-        const connection = stored?.type === "oauth" ? "oauth" : stored?.type === "api_key" ? "key" : configured.has(provider.id) ? "environment" : "none";
+        const connection = stored?.type === "oauth" ? "oauth" : stored?.type === "api_key" ? (provider.method === "local" ? "local" : "key") : configured.has(provider.id) ? "environment" : "none";
         return { ...provider, connection } as ProviderAccess;
       }));
     },
@@ -335,6 +356,14 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const provider = normalized.slice(0, slash);
       if (!models.getProvider(provider)) requireAuth(provider);
       const id = normalized.slice(slash + 1);
+      if (provider === "ollama") {
+        if (options?.requireAuth !== false) {
+          requireAuth(provider);
+          const refusal = ollama.refusal(id);
+          if (refusal) throw new AgentRunError(refusal);
+        }
+        return ollama.model(id);
+      }
       // Un même identifiant peut exister dans les deux catalogues : le modèle de chat passe d'abord.
       const model = models.getModel(provider, id);
       if (!model && models.getModelOfType("classifier", provider, id)) {

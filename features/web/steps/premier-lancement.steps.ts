@@ -7,7 +7,7 @@ import { expect } from "playwright/test";
 import { HomePanel } from "../pages/home.ts";
 import { OnboardingPage } from "../pages/onboarding.ts";
 import { SessionList } from "../pages/session-list.ts";
-import { AUTHORIZED, bindControl, controlOf } from "../support/fake-control.ts";
+import { AUTHORIZED, OLLAMA_OFF, bindControl, controlOf } from "../support/fake-control.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 const onboarding = (world: OctaveWorld) => new OnboardingPage(world.app.page);
@@ -70,6 +70,14 @@ Then("le premier lancement permet de continuer", async function (this: OctaveWor
 
 When(/^je me connecte à (ChatGPT|GitHub Copilot) depuis le premier lancement$/, async function (this: OctaveWorld, provider: string) {
   await onboarding(this).connectButton(provider).click();
+});
+
+When("je clique sur {texte} pour Ollama depuis le premier lancement", async function (this: OctaveWorld, button: string) {
+  await onboarding(this).provider("Ollama").getByRole("button", { name: button, exact: true }).click();
+});
+
+Then("le premier lancement dit qu'Ollama ne répond pas", async function (this: OctaveWorld) {
+  await expect(onboarding(this).provider("Ollama").getByRole("alert")).toHaveText(OLLAMA_OFF);
 });
 
 Then("le premier lancement donne le lien d'autorisation {texte}", async function (this: OctaveWorld, url: string) {
@@ -156,7 +164,7 @@ When("je colle une clé pour Claude et je la fais vérifier", async function (th
   await onboarding(this).saveKey("Claude", "cle-claude-d-essai");
 });
 
-Then(/^le premier lancement montre (ChatGPT|Claude|OpenCode Go|OpenRouter|GitHub Copilot) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
+Then(/^le premier lancement montre (ChatGPT|Claude|OpenCode Go|OpenRouter|GitHub Copilot|Ollama) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
   await expect(onboarding(this).providerState(provider)).toHaveText(state);
   await expect(onboarding(this).continueButton).toBeEnabled();
 });
@@ -203,7 +211,7 @@ Then("la liste n'a montré que {texte} après le clic", function (this: OctaveWo
   expect(shown.get(this)).toEqual([model]);
 });
 
-Then(/^le premier lancement dit avoir choisi « ([^»]*) » chez (ChatGPT|Claude|OpenRouter)$/, async function (this: OctaveWorld, name: string, provider: string) {
+Then(/^le premier lancement dit avoir choisi « ([^»]*) » chez (ChatGPT|Claude|OpenRouter|Ollama)$/, async function (this: OctaveWorld, name: string, provider: string) {
   await expect(onboarding(this).picked).toHaveText(`Octave picked ${name} from ${provider}, which you just connected.`);
 });
 

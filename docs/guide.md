@@ -42,7 +42,7 @@ Le résultat apparaît sous la cellule. **Ctrl+T** déplie le code et **Ctrl+O**
 
 ### Autres fournisseurs et clés API
 
-`npm run chat` conserve le lancement général. Il accepte aussi les connexions ChatGPT et GitHub Copilot. Pour utiliser une clé, copiez [`.env.example`](../.env.example) dans `.env.local` et renseignez le fournisseur choisi. Après `/logout`, une clé d’environnement peut redevenir active dans ce mode.
+`npm run chat` conserve le lancement général. Il accepte aussi les connexions ChatGPT et GitHub Copilot, et les [modèles locaux d’Ollama](#modèles-locaux-avec-ollama). Pour utiliser une clé, copiez [`.env.example`](../.env.example) dans `.env.local` et renseignez le fournisseur choisi. Après `/logout`, une clé d’environnement peut redevenir active dans ce mode.
 
 ```sh
 npm run chat
@@ -66,6 +66,7 @@ Avec `npm run chat` et `npm run serve`, `--model fournisseur/modèle` et `--effo
 | `openai/<modèle>` | Connexion `/login openai`, sinon `OPENAI_API_KEY` |
 | `openai-codex/<modèle>` | Connexion `/login openai-codex` |
 | `github-copilot/<modèle>` | Connexion `/login github-copilot`, ou depuis la page |
+| `ollama/<modèle>` | Connexion `/login ollama` ou depuis la page, sinon `OLLAMA_HOST` |
 
 ```sh
 # Catalogue local, sans appel fournisseur
@@ -83,6 +84,25 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage. Un spawn peut demander un autre niveau, par exemple `thinking='low'`, que Pi adapte de la même façon au modèle du worker.
 
 Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné, ou la description de la clé chez OpenRouter, dont le catalogue est public. Avec une connexion ChatGPT ou GitHub Copilot, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « ready ». En cas de refus, l’état « access denied » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « ready (access unverified) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
+
+### Modèles locaux avec Ollama
+
+Démarrez [Ollama](https://ollama.com), installez un modèle qui sait appeler des outils, puis connectez-le depuis le terminal ou depuis **Settings → Providers** :
+
+```sh
+ollama pull qwen3.8:27b
+npm run chat
+# puis /login ollama, et /model ollama/qwen3.8:27b
+```
+
+- **Modèles proposés** : ceux qu’Ollama déclare capables d’appeler des outils. Octave passe tout par `python_repl` : sans cette capacité, un modèle ne peut rien faire. Les autres restent cachés, et les choisir en donne la raison. Un modèle installé pendant une session apparaît à la prochaine lecture des réglages.
+- **Fenêtre de contexte** : Octave demande 65 536 jetons à Ollama, ou la limite du modèle si elle est plus basse. `OCTAVE_OLLAMA_CONTEXT` la change, à partir de 8 192. Une fenêtre plus grande occupe plus de mémoire. Si le modèle déborde de la carte graphique, `ollama ps` l’indique et les réponses ralentissent beaucoup : baissez cette valeur.
+- **Dépassement** : Ollama refuse une conversation trop longue au lieu d’en retirer le début, et Octave la compacte. Une réponse qui atteint la fin de la fenêtre s’arrête là, sans oublier ce qui précède. C’est la raison du passage par son API native : son API compatible OpenAI ignore la fenêtre demandée et coupe sans prévenir.
+- **Raisonnement** : `/effort` propose les niveaux que le modèle déclare. Le défaut `max` prend le plus élevé, souvent lent sur une machine personnelle.
+- **Adresse** : `OLLAMA_HOST` désigne un autre port ou une autre machine, et connecte Ollama sans `/login`. Une valeur d’écoute comme `0.0.0.0` désigne cette machine. Octave n’envoie aucune clé.
+- **Ollama éteint** : le modèle choisi reste choisi, et les messages sont refusés avec la raison. Octave ne passe jamais à un autre fournisseur. Démarrez Ollama, puis renvoyez le message. Un [bot](bots.md) lancé avant Ollama doit être redémarré.
+- **Workers** : ils héritent du modèle local. Ollama traite leurs appels en parallèle ou les met en file selon ses propres réglages. Le choix automatique du modèle d’un worker compare des prix : il ne propose pas un modèle local, qui n’en a pas. Nommez-le avec `model='ollama/…'` si le principal utilise un autre fournisseur.
+- **Modèles « cloud »** : Ollama peut servir un modèle qui s’exécute sur ses serveurs. Son nom porte alors « runs on ollama.com », et la conversation quitte la machine.
 
 ### Erreurs du fournisseur et nouveaux essais
 

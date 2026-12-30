@@ -12,7 +12,7 @@ import type { OctaveWorld } from "./world.ts";
 type Connection = ProviderAccess["connection"];
 
 /** Catalogue du faux moteur : deux modèles ChatGPT, deux modèles Claude dont le proposé n'est pas le premier, un modèle OpenCode Go,
- *  et un modèle OpenRouter, dont l'identifiant garde la marque et compte donc deux barres. */
+ *  un modèle OpenRouter, dont l'identifiant garde la marque et compte donc deux barres, et un modèle local, connu une fois Ollama connecté. */
 const MODELS: Omit<EngineSettings["models"][number], "connected">[] = [
   { id: "openai/gpt-essai", name: "Essai", provider: "openai", contextWindow: 400_000, suggested: true },
   { id: "openai/gpt-essai-pro", name: "Essai pro", provider: "openai", contextWindow: 400_000 },
@@ -20,11 +20,14 @@ const MODELS: Omit<EngineSettings["models"][number], "connected">[] = [
   { id: "anthropic/claude-essai", name: "Claude Essai", provider: "anthropic", contextWindow: 1_000_000, suggested: true },
   { id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek Flash", provider: "opencode-go", contextWindow: 128_000, suggested: true },
   { id: "openrouter/anthropic/claude-essai", name: "Anthropic: Claude Essai", provider: "openrouter", contextWindow: 1_000_000, suggested: true },
+  { id: "ollama/qwen-essai:27b", name: "qwen-essai:27b", provider: "ollama", contextWindow: 65_536 },
 ];
 /** Lien d'autorisation fictif, jamais ouvert par les scénarios. */
 export const AUTH_URL = "https://auth.exemple.test/autoriser";
 /** Point d'attente de la connexion à ChatGPT ou à GitHub Copilot, ouvert par l'étape qui la fait aboutir. */
 export const AUTHORIZED = "autorisation du fournisseur";
+/** Raison donnée par le moteur tant qu'Ollama ne répond pas. */
+export const OLLAMA_OFF = "Ollama does not answer at http://127.0.0.1:11434. Start it, then try again.";
 
 export class FakeControl implements EngineControl {
   private readonly world: OctaveWorld;
@@ -41,6 +44,8 @@ export class FakeControl implements EngineControl {
   slow?: { model: string; ms: number };
   /** Fournisseurs connectés dont le moteur refuse les identifiants. */
   readonly denied = new Set<string>();
+  /** Ollama éteint : il refuse la connexion, et une session réglée sur lui n'a pas d'accès. */
+  ollamaOff = false;
   /** Compactage automatique publié par le moteur ; absent, la page dit que le moteur ne le publie pas. */
   compaction?: EngineSettings["compaction"];
   workerFilter: Pick<NonNullable<EngineSettings["workerFilter"]>, "allow" | "crossProvider"> = { allow: null, crossProvider: false };
@@ -121,13 +126,13 @@ export class FakeControl implements EngineControl {
       this.slow = undefined;
       await new Promise(done => setTimeout(done, ms));
     }
-    const provider = this.model.slice(0, this.model.indexOf("/")), denied = this.denied.has(provider);
-    const available = (this.connections[provider] ?? "none") !== "none" && !denied;
+    const provider = this.model.slice(0, this.model.indexOf("/")), denied = this.denied.has(provider), off = provider === "ollama" && this.ollamaOff;
+    const available = (this.connections[provider] ?? "none") !== "none" && !denied && !off;
     return {
       model: this.model, effort: this.effort, advisor: this.advisor, originalAdvisor: this.originalAdvisor, effectiveEffort: this.effort, efforts: ["low", "medium", "high", "max"],
-      available, ...(available ? {} : { reason: denied ? `Access denied for ${provider}.` : "Accès non configuré : connecte un fournisseur." }),
+      available, ...(available ? {} : { reason: off ? OLLAMA_OFF : denied ? `Access denied for ${provider}.` : "Accès non configuré : connecte un fournisseur." }),
       providers: PROVIDERS.map(item => ({ ...item, connection: this.connections[item.id] ?? "none" })),
-      models: this.catalog.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
+      models: this.catalog.filter(item => item.provider !== "ollama" || (this.connections.ollama ?? "none") !== "none").map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
       workerFilter: { ...this.workerFilter, available: this.catalog.filter(m => (this.connections[m.provider] ?? "none") !== "none").map(m => m.id) },
       decisions: { model: "opencode-go/jev-essai", name: "Jev Essai", available: (this.connections["opencode-go"] ?? "none") !== "none" },
       discovery: { enabled: this.discoveryEnabled },
@@ -152,6 +157,12 @@ export class FakeControl implements EngineControl {
   }
 
   async login(provider: string, interaction: AuthInteraction): Promise<void> {
+    // Ollama répond ou non, sans page à ouvrir.
+    if (provider === "ollama") {
+      if (this.ollamaOff) throw new AgentRunError(OLLAMA_OFF);
+      this.connections.ollama = "local";
+      return;
+    }
     // Comme GitHub : un code à recopier, sans retour du navigateur.
     interaction.notify(provider === "github-copilot" ? { state: "code", url: AUTH_URL, code: "ABCD-1234" } : { state: "url", url: AUTH_URL });
     await this.world.engine.wait(AUTHORIZED);

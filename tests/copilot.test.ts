@@ -117,7 +117,7 @@ test("Copilot reste fermé au mode ChatGPT et n'accepte ni clé ni jeton d'envir
   const chatGPT = createModelAccess({}, await createModelAuth(directory, undefined, { oauthOnly: true }));
   await chatGPT.initialize();
   assert.deepEqual(chatGPT.list({ configuredOnly: true }), []);
-  assert.deepEqual([chatGPT.logins, createModelAccess({}).logins], [["openai", "openai-codex"], ["openai", "openai-codex", "github-copilot"]]);
+  assert.deepEqual([chatGPT.logins, createModelAccess({}).logins], [["openai", "openai-codex"], ["openai", "openai-codex", "github-copilot", "ollama"]]);
   assert.throws(() => chatGPT.resolve("github-copilot/gpt-6.2-sol"), /ChatGPT mode/);
   const count = state.requests.length;
   await assert.rejects(chatGPT.login("github-copilot", { signal: signal(), notify() {}, prompt: async () => "" }), /Usage: \/login \[openai\|openai-codex\]/);

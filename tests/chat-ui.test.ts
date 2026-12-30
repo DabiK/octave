@@ -8,6 +8,7 @@ import type { Agent, StreamFn } from "@earendil-works/pi-agent-core";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import type { Terminal } from "@earendil-works/pi-tui";
 import "./fixtures/terminal.ts";
+import { AgentRunError } from "../src/agent-run.ts";
 import { ChatUI, type ChatAgentEvent } from "../src/chat-ui.ts";
 import { ChatTheme } from "../src/chat-theme.ts";
 import { runChat } from "../src/chat.ts";
@@ -200,13 +201,85 @@ test("TUI /login github-copilot : le code et la page de GitHub, puis un message 
   terminal.input!("/login github-copilot"); terminal.input!("\r");
   await codeShown; authorize(new Error("refus d'essai")); await delay(30);
   terminal.input!("/login cohere"); terminal.input!("\r"); await delay(30);
-  assert.match(lines(), /Usage: \/login[^]*\[openai\|openai-codex\|github-copilot\|anthropic\|opencode-go/);
+  assert.match(lines(), /Usage: \/login[^]*\[openai\|openai-codex\|github-copilot\|ollama\|anthropic\|opencode-go/);
   // Le mode ChatGPT accepte moins de connexions : son message ne nomme pas les autres.
   Object.assign(modelAccess, { logins: ["openai", "openai-codex"] });
   terminal.input!("/login github-copilot"); terminal.input!("\r"); await delay(30);
   assert.match(lines(), /Usage: \/login[^]*\[openai\|openai-codex\]/);
   assert.match(screen(ui).replace(/\s+/g, " "), /your GitHub account has GitHub Copilot, then retry \/login github-copilot/);
   assert.deepEqual(asked, ["github-copilot", "github-copilot"]);
+  input.end(); await chat;
+});
+
+/** Attend qu'un texte paraisse à l'écran, deux secondes au plus. */
+const seen = (ui: ChatUI) => async (text: RegExp) => {
+  const lines = () => stripTerminalSequences(ui.screenLines().join("\n"));
+  for (let i = 0; i < 400 && !text.test(lines()); i++) await delay(5);
+  assert.match(lines(), text);
+};
+
+test("TUI /login ollama : sans clé ni page à ouvrir, puis le choix d'un modèle installé, et /logout", { timeout: 5000 }, async t => {
+  const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
+  input.resume();
+  const controller = new AbortController(), base = createModelAccess(), asked: string[] = [];
+  const ui = new ChatUI({ output, terminal: true, terminalAdapter: terminal, onInterrupt: () => controller.abort() });
+  const local = { ...base.resolve("ollama/qwen-essai:27b", { requireAuth: false }), reasoning: false };
+  let off = true, connected = false;
+  const modelAccess = { ...base,
+    async login(provider: string) { asked.push(provider); if (off) throw new AgentRunError("Ollama does not answer at http://127.0.0.1:11434. Start it, then try again."); connected = true; },
+    async forget(provider: string) { asked.push(`logout ${provider}`); connected = false; },
+    async providers() { return (await base.providers(controller.signal)).map(item => item.id === "ollama" && connected ? { ...item, connection: "local" as const } : item); },
+    list: () => connected ? [local] : [],
+    resolve(selector: string, options?: { requireAuth?: boolean }) {
+      if (selector === "ollama/qwen-essai:27b" && connected) return local;
+      return base.resolve(selector, options);
+    } };
+  const session = await AgentSession.start(modelAccess, selector, undefined, { allowUnconfiguredModel: true, onTrace: ui.trace, onAgent(agent, id, runtime) { ui.attach(agent, id, runtime); } });
+  t.after(async () => { controller.abort(); input.end(); ui.close(); await session.close(); });
+  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui, modelAccess });
+  chat.catch(() => {});
+  const shown = () => ui.screenLines().join("\n"), see = seen(ui);
+  // La liste nomme Ollama et dit ce qu'il demande.
+  terminal.input!("/login"); terminal.input!("\r");
+  await see(/Ollama[^\n]*use the models you installed, no key/);
+  terminal.input!("\x1b"); await delay(30);
+  terminal.input!("/login ollama"); terminal.input!("\r");
+  await see(/Ollama does not answer at http:\/\/127\.0\.0\.1:11434/);
+  assert.doesNotMatch(shown(), /subscription/);
+  off = false;
+  terminal.input!("/login ollama"); terminal.input!("\r");
+  await see(/Connected to Ollama \(ollama\)/);
+  await see(/Choose a model/);
+  terminal.input!("\r");
+  await see(/Model: ollama\/qwen-essai:27b/);
+  assert.equal(session.agent.state.model.id, "qwen-essai:27b");
+  terminal.input!("/logout ollama"); terminal.input!("\r");
+  await see(/Disconnected \(ollama\)/);
+  assert.deepEqual(asked, ["ollama", "ollama", "logout ollama"]);
+  input.end(); await chat;
+});
+
+test("TUI : un message écrit pendant qu'Ollama est éteint revient, puis part une fois Ollama démarré", { timeout: 5000 }, async t => {
+  const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
+  input.resume();
+  const controller = new AbortController();
+  const ui = new ChatUI({ output, terminal: true, terminalAdapter: terminal, onInterrupt: () => controller.abort() });
+  let off = true, calls = 0;
+  const verifyAccess = async () => off ? { state: "missing" as const, note: "Ollama does not answer." } : { state: "verified" as const };
+  const local = createModelAccess({ OLLAMA_HOST: "127.0.0.1:9" });
+  const session = await AgentSession.start({ ...local, stream: model => { calls++; return reply(model, [{ type: "text", text: "réponse" }], "stop"); } }, "ollama/qwen-essai:27b", undefined, { onTrace: ui.trace, onAgent(agent, id, runtime) { ui.attach(agent, id, runtime); } });
+  t.after(async () => { controller.abort(); input.end(); ui.close(); await session.close(); });
+  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui, modelAccess: local, verifyAccess });
+  chat.catch(() => {});
+  const see = seen(ui);
+  await see(/Ollama does not answer/);
+  terminal.input!("bonjour"); terminal.input!("\r");
+  await see(/│ +bonjour +│/);
+  assert.equal(calls, 0);
+  off = false;
+  terminal.input!("\r");
+  await see(/réponse/);
+  assert.equal(calls, 1);
   input.end(); await chat;
 });
 

@@ -47,12 +47,16 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
   }
   const note = (text: string) => options.ui ? options.ui.note(text) : options.output.write(`${terminalText(text)}\n`);
   const view = (title: string, text: string) => options.ui ? options.ui.showView(title, text) : note(`${title}\n${text}`);
-  const checkAccess = async () => {
+  /** Raison pour laquelle Ollama ne peut pas répondre, relue avant l'envoi suivant : il a pu démarrer entre-temps. */
+  let missing: string | undefined;
+  const checkAccess = async (sending = false) => {
     if (!options.ui || !options.verifyAccess) return;
     options.ui.setReadyStatus("Checking access…");
     const check = await options.verifyAccess(session.agent.state.model, options.signal);
     options.ui.setReadyStatus({ verified: "Ready", unverified: "Ready (access unverified)", denied: "Access denied", missing: "Access not configured" }[check.state]);
-    if (check.note) note(check.note);
+    missing = check.state === "missing" && session.agent.state.model.provider === "ollama" ? check.note : undefined;
+    // À l'envoi, la raison accompagne le message rendu.
+    if (check.note && !(sending && missing)) note(check.note);
   };
   const access = options.modelAccess;
   const connect: ConnectAccess | undefined = access && { get logins() { return access.logins ?? LOGIN_PROVIDERS; },
@@ -270,6 +274,8 @@ ${skill.path}`).join("\n\n")
             if (options.ui) options.ui.refused(line, reason); else note(reason);
             continue;
           }
+          if (missing) await checkAccess(true);
+          if (missing) { options.ui?.refused(line, missing); continue; }
         }
         options.ui?.beginTurn(line, () => session.interrupt());
         const deadline = new AbortController();

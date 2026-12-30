@@ -633,14 +633,18 @@ export class AgentSession {
     } catch (error) { throw new AgentRunError((error as Error).message); }
     const effort = settings.effort as ModelThinkingLevel ?? this.effort;
     const changed = model.provider !== this.model.provider || model.id !== this.model.id || effort !== this.effort || advisor !== this.advisor;
-    this.model = model;
     this.effort = effort;
     this.advisorChoice = advisor;
+    this.useModel(model);
+    if (changed) this.saver?.settingsChanged();
+    if (settings.model || settings.effort) this.options.extension?.configured({ ...(settings.model ? { model: `${model.provider}/${model.id}` } : {}), ...(settings.effort ? { effort } : {}) });
+  }
+
+  private useModel(model: Model<Api>): void {
+    this.model = model;
     this.agent.state.model = model;
     this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
-    if (changed) this.saver?.settingsChanged();
-    this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, advisor, ...this.thinking });
-    if (settings.model || settings.effort) this.options.extension?.configured({ ...(settings.model ? { model: `${model.provider}/${model.id}` } : {}), ...(settings.effort ? { effort } : {}) });
+    this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, advisor: this.advisor, ...this.thinking });
   }
 
   private resolveAdvisor(selector: unknown): string {
@@ -702,7 +706,12 @@ export class AgentSession {
         throw new AgentRunError("Python is unavailable. The conversation has ended.");
       }
       signal?.throwIfAborted();
-      this.access.resolve(`${this.model.provider}/${this.model.id}`);
+      const model = this.access.resolve(`${this.model.provider}/${this.model.id}`);
+      // Un modèle local n'est décrit qu'une fois Ollama joint : la fenêtre et les niveaux d'effort suivent, sans nouveau choix.
+      if (model !== this.model) {
+        try { this.compaction?.configureModel(model.contextWindow); } catch (error) { throw new AgentRunError((error as Error).message); }
+        this.useModel(model);
+      }
       if (event && !this.events?.waiting(event.id)) throw new AgentRunError("This event is no longer pending.");
       // L'identifiant vient de l'événement et du rang de l'essai : même après une coupure, un essai n'ouvre qu'un tour. Admis d'abord, retiré de la boîte à la première réponse.
       const admission = admitted ? { row: admitted, duplicate: false } : this.admit(event ? this.events!.requestId(event.id) : randomUUID(), prompt, false, event ? "event" : source as "btw" | undefined);

@@ -209,7 +209,7 @@ Le suivi commence au premier appel annoté, après l’écriture du code. Dans u
 
 Quand aucun fournisseur n’est connecté, la page s’ouvre sur la bienvenue, puis trois étapes :
 
-1. **Connect** : choisir un fournisseur parmi des tuiles à son logo. Les abonnements viennent d’abord (ChatGPT, GitHub Copilot), puis les clés d’API. Un clic sur une tuile à clé ouvre son champ, avec un lien vers la page où créer la clé. La colonne de droite montre ce qu’un seul message peut déclencher.
+1. **Connect** : choisir un fournisseur parmi des tuiles à son logo. Les abonnements viennent d’abord (ChatGPT, GitHub Copilot), puis les clés d’API et les modèles locaux (Ollama). Un clic sur une tuile à clé ouvre son champ, avec un lien vers la page où créer la clé. La colonne de droite montre ce qu’un seul message peut déclencher.
 2. **Model** : choisir le modèle et l’effort par défaut. Le moteur suggère un modèle par fournisseur connecté ; les autres suivent par numéro de version décroissant. La page indique aussi quel modèle sert aux workers, aux conseils et aux décisions typées.
 3. **Extras** : activer la recherche d’outils et choisir où tournent les workers. Cette étape n’apparaît que si le moteur propose l’un de ces réglages.
 
@@ -234,9 +234,10 @@ L’**introduction** explique le fonctionnement d’Octave en deux pages : la se
   - Pi active à la connexion les modèles Copilot que votre compte n’a encore ni acceptés ni refusés. Ce réglage reste sur votre compte GitHub.
   - Pi se présente à GitHub comme l’extension Copilot Chat de VS Code. La documentation de GitHub ne cite pas Octave parmi les outils pris en charge : vérifiez que cet usage convient à votre compte ou à votre organisation.
   - Seul github.com est pris en charge, pas GitHub Enterprise avec son propre domaine.
+- **Ollama** : « Connect » cherche Ollama sur cette machine, sans clé ni compte. S’il est éteint ou n’a aucun modèle capable d’appeler des outils, la tuile le dit et rien n’est enregistré. Avec `OLLAMA_HOST`, il apparaît comme « Address from environment » et ne se déconnecte pas depuis la page. [Fenêtre de contexte, raisonnement et workers](guide.md#modèles-locaux-avec-ollama).
 - **Clé d’environnement** : un fournisseur servi par une variable de [`.env.example`](../.env.example), comme `ANTHROPIC_API_KEY` ou `OPENROUTER_API_KEY`, apparaît comme « Clé lue dans l’environnement ». Elle se change dans `.env.local`, pas dans la page. Une session déjà utilisée garde l’ancienne : [créez-en une nouvelle](app-bureau.md#rouvrir).
 
-Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la page affiche la raison donnée par le moteur. Si un autre fournisseur est connecté, elle propose d’en utiliser le modèle pour cette session. Quand un fournisseur connecté refuse sa clé ou sa connexion, elle ne propose aucun autre de ses modèles et mène à ses réglages. Le modèle par défaut vaut pour les prochaines sessions de tous les projets ; `PI_MODEL` et la reprise d’une session passent avant lui.
+Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la page affiche la raison donnée par le moteur. Revenir sur la page relit cet accès : après avoir démarré Ollama, il n’y a rien d’autre à faire. Si un autre fournisseur est connecté, elle propose d’en utiliser le modèle pour cette session. Quand un fournisseur connecté refuse sa clé ou sa connexion, elle ne propose aucun autre de ses modèles et mène à ses réglages. Le modèle par défaut vaut pour les prochaines sessions de tous les projets ; `PI_MODEL` et la reprise d’une session passent avant lui.
 
 ## Limites connues
 

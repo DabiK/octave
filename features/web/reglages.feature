@@ -32,13 +32,13 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages des fournisseurs
     Alors les réglages rangent les fournisseurs, chacun avec son logo :
-      | Connected      | ChatGPT                                                                |
-      | Add a provider | GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral |
+      | Connected      | ChatGPT                                                                        |
+      | Add a provider | GitHub Copilot, Claude, OpenCode Go, OpenRouter, Gemini, Grok, Mistral, Ollama |
     Quand j'ajoute la clé de OpenCode Go dans les réglages
     Alors les réglages montrent OpenCode Go « Key saved »
     Et les réglages rangent les fournisseurs, chacun avec son logo :
-      | Connected      | ChatGPT, OpenCode Go                                      |
-      | Add a provider | GitHub Copilot, Claude, OpenRouter, Gemini, Grok, Mistral |
+      | Connected      | ChatGPT, OpenCode Go                                              |
+      | Add a provider | GitHub Copilot, Claude, OpenRouter, Gemini, Grok, Mistral, Ollama |
     # La ligne change de place : le focus clavier la suit.
     Et le bouton « Replace key » de OpenCode Go a le focus dans les réglages
     Quand je clique sur « Remove » pour OpenCode Go dans les réglages
@@ -59,6 +59,33 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
     Quand je clique sur « Disconnect » pour GitHub Copilot dans les réglages
     Alors les réglages montrent GitHub Copilot « Not connected »
     Et le bouton « Sign in » de GitHub Copilot a le focus dans les réglages
+
+  Scénario: Ollama se connecte et se déconnecte sans clé ni page à ouvrir
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter
+    Et un navigateur qui retire le focus à un élément déplacé
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages des fournisseurs
+    Et je clique sur « Connect » pour Ollama dans les réglages
+    Alors les réglages montrent Ollama « Connected »
+    Et le bouton « Disconnect » de Ollama a le focus dans les réglages
+    Quand je clique sur « Disconnect » pour Ollama dans les réglages
+    Alors les réglages montrent Ollama « Not connected »
+    Et le bouton « Connect » de Ollama a le focus dans les réglages
+
+  Scénario: un Ollama donné par l'environnement ne se déconnecte pas depuis la page
+    Étant donné un moteur réglé sur le modèle « ollama/qwen-essai:27b », avec Ollama donné par l'environnement
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages des fournisseurs
+    Alors les réglages montrent Ollama « Address from environment »
+    Et les réglages ne proposent ni de connecter ni de déconnecter Ollama
+
+  Scénario: démarrer Ollama rend la session utilisable au retour sur la page
+    Étant donné un moteur réglé sur le modèle « ollama/qwen-essai:27b », avec Ollama connecté mais éteint
+    Et l'interface ouverte sur la session
+    Alors la session dit qu'Ollama ne répond pas
+    Quand Ollama démarre
+    Et je reviens à la fenêtre d'Octave
+    Alors la session ne signale plus d'accès manquant
 
   Scénario: un double-clic lance la connexion sans l'annuler
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT connecté et OpenCode Go encore à connecter

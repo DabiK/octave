@@ -53,6 +53,8 @@ export interface AuthInteraction { signal: AbortSignal; notify(notice: AuthNotic
 /** Capacités de réglage que le moteur expose à ses clients. Chacune refuse avec `AgentRunError` et un message affichable. */
 export interface EngineControl {
   settings(): Promise<EngineSettings>;
+  /** Vrai si l'accès qui manque peut revenir sans réglage, parce qu'Ollama démarre : `settings` le relit alors à chaque appel. */
+  mayRecover?(): boolean;
   setup?: Pick<GondolinSetup, "prepare" | "test">;
   configure(change: { model?: string; effort?: string; compactAt?: number; advisor?: string }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
@@ -81,6 +83,8 @@ export function createEngineControl(options: {
   const setup = options.setup ?? createGondolinSetup();
   const sandbox = options.sandbox ?? { session: "local" };
   let check = options.check;
+  // Les autres accès manquants ne reviennent que par un réglage de ce moteur : une clé enregistrée ailleurs ne sert pas encore à ses tours.
+  const mayRecover = () => check?.state === "missing" && options.session()?.agent.state.model.provider === "ollama";
   // Chaque changement d'accès ou de sandbox périme les lectures en cours : une réponse lente ne doit pas réécrire l'état d'après.
   let generation = 0;
   const stale = () => { generation++; check = undefined; };
@@ -104,11 +108,12 @@ export function createEngineControl(options: {
     } catch { return undefined; }
   };
   return {
+    mayRecover,
     setup: { prepare: (stop, onProgress) => setup.prepare(stop, onProgress).finally(() => { generation++; }), test: (profile, stop) => setup.test(profile, stop) },
     async settings() {
       const started = generation;
       const current = session(), model = current.agent.state.model, policy = current.thinking, thresholds = current.compaction?.thresholds;
-      let verified = check;
+      let verified = mayRecover() ? undefined : check;
       if (!verified) {
         verified = await access.verifyAccess(model, signal);
         if (started === generation) check = verified;
