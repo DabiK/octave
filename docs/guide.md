@@ -277,6 +277,8 @@ octave move mon-serveur
 
 La commande poursuit la dernière session du dossier sur un serveur où Octave est [déjà installé](serveur.md), avec son code, sa conversation, ses variables Python, ses pièces jointes et ses échéances. Ajoutez le début d’un identifiant pour en choisir une autre : `octave move mon-serveur 2ec4d88b`.
 
+Dans l’app, le même déplacement part de la pastille **Local**, sous la zone de message : [continuer une session sur un serveur](interface-web.md#continuer-une-session-sur-un-serveur).
+
 `mon-serveur` est un raccourci de `~/.ssh/config`, ou `utilisateur@adresse`. Octave utilise votre `ssh`, avec ses clés et ses confirmations : il ne lit ni clé ni phrase secrète, et aucun port ne s’ouvre sur le serveur. Pour passer par Tailscale, donnez un raccourci dont l’adresse est celle du serveur sur Tailscale.
 
 Octave affiche d’abord ce qui part, les commandes qui se sont arrêtées avec la session et ce qui reste ici, puis attend votre accord.

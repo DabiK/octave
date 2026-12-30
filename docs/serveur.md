@@ -2,6 +2,8 @@
 
 Octave tourne sur un serveur Linux sans écran : tout se fait depuis le terminal, par SSH. Vos sessions continuent quand vous fermez la connexion, et reviennent d’elles-mêmes quand le serveur redémarre.
 
+L’app vous guide aussi pas à pas : dans **Settings → Servers**, elle lit l’état du serveur, dit ce qui manque et ouvre chaque commande dans votre terminal.
+
 ## Avant de commencer
 
 - **Système.** Linux avec systemd, comme Ubuntu ou Debian. Sans systemd, tout marche sauf le démarrage automatique.
@@ -77,7 +79,7 @@ cd mon-projet && octave
 
 `octave` retrouve la session encore ouverte de ce dossier. **Ctrl+D** quitte l’écran et la laisse travailler, comme une connexion qui tombe. `/sessions` montre toutes les autres, `/new` en crée une.
 
-Pour y poursuivre une session commencée sur votre ordinateur, lancez [`octave move`](guide.md#déplacer-une-session-sur-un-serveur) depuis celui-ci.
+Pour y poursuivre une session commencée sur votre ordinateur, ouvrez le menu **Local** de l’app ou lancez [`octave move`](guide.md#déplacer-une-session-sur-un-serveur), depuis cet ordinateur.
 
 ## Mettre à jour
 
