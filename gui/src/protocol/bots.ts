@@ -4,6 +4,9 @@ import type { AutomationTrigger, BotActivity, BotAutomation, BotChannel, BotConn
   BotRequest, BotSession, BotSettings, BotState, BotSummary, FactKind, FactStatus, GoalReview, GoalStatus, MemoryView, NotificationKind, OutboundStatus, PassKind,
   PassOperation, Trust } from "../../bot-contract.ts";
 
+import { text, flag, number, record, maybe, word, list, shape, either, only } from "./shape.ts";
+import type { Read } from "./shape.ts";
+
 export type * from "../../bot-contract.ts";
 
 export type Outbound = Extract<BotActivity, { type: "out" }>;
@@ -20,35 +23,6 @@ export type CallOf<A extends Action> = { action: A } & Of<A>;
 export type SettingsChange = CallOf<"update">["change"];
 
 // ------------------------------------------------------------ Lecture des réponses
-
-class Malformed extends Error {}
-type Read<T> = (value: unknown) => T;
-const refuse = (): never => { throw new Malformed("Invalid response from the bots service."); };
-const text: Read<string> = value => typeof value === "string" ? value : refuse();
-const flag: Read<boolean> = value => typeof value === "boolean" ? value : refuse();
-const number: Read<number> = value => typeof value === "number" && Number.isFinite(value) ? value : refuse();
-const record = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : refuse();
-const maybe = <T>(read: Read<T>): Read<T | undefined> => value => value === undefined || value === null ? undefined : read(value);
-/** Toutes les valeurs d'un type : en oublier une ne passe pas le contrôle de types. */
-const word = <T extends string>(all: Record<T, true>): Read<T> => value => typeof value === "string" && Object.hasOwn(all, value) ? value as T : refuse();
-/** Un élément mal formé est écarté, pas deviné. */
-const list = <T>(read: Read<T>): Read<T[]> => value => Array.isArray(value) ? value.flatMap(item => {
-  try { return [read(item)]; } catch (cause) { if (cause instanceof Malformed) return []; throw cause; }
-}) : refuse();
-const shape = <T>(fields: { [K in keyof T]-?: Read<T[K]> }): Read<T> => value => {
-  const source = record(value), out: Record<string, unknown> = {};
-  for (const key of Object.keys(fields) as (keyof T & string)[]) {
-    const read = fields[key](source[key]);
-    if (read !== undefined) out[key] = read;
-  }
-  return out as T;
-};
-/** Choix de la forme par un champ : `type` d'un déclencheur, `op` d'une opération. */
-const either = <T, K extends keyof T & string>(key: K, forms: Record<T[K] & string, Read<T>>): Read<T> => value => {
-  const name = record(value)[key];
-  return typeof name === "string" && Object.hasOwn(forms, name) ? forms[name as T[K] & string](value) : refuse();
-};
-const only = <T extends string | true>(value: T): Read<T> => found => found === value ? value : refuse();
 
 const state = word<BotState>({ stopped: true, starting: true, idle: true, working: true, error: true });
 const kindOfFact = word<FactKind>({ preference: true, decision: true, fact: true, lesson: true, person: true });

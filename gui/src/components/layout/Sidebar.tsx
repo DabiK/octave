@@ -3,11 +3,12 @@ import type { SessionAction, SessionCollection } from "../../../session-id.ts";
 import type { ConnectionStatus } from "../../protocol/client.ts";
 import { ago, folderName } from "../../lib/format.ts";
 import type { AppState } from "../../store/state.ts";
-import { ArchiveBox, Book, Check, ChevronDown, ChevronRight, Close, Gear, ListChecks, More, Pencil, Plus, Refresh, Search, Sliders, Trash } from "../content/icons.tsx";
+import { ArchiveBox, Book, Check, ChevronDown, ChevronRight, Close, Cloud, Gear, ListChecks, More, Pencil, Plus, Refresh, Search, Sliders, Trash } from "../content/icons.tsx";
 import type { Home, Launcher } from "../../protocol/launcher.ts";
 import { folderGroups, folderOpen, SESSION_STATUS } from "../../store/sessions.ts";
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { MoveTarget } from "../../hooks/use-servers.ts";
 import { Speck } from "../../particles/Particles.tsx";
 import type { BotsState } from "../../store/bots.ts";
 import { BotNav } from "../bots/BotNav.tsx";
@@ -48,7 +49,8 @@ function RenameSession({ draft, onChange, onCancel, onSave }: {
 const SORTS = { recent: "Most recent", title: "Title A–Z" } as const;
 const COLLECTIONS = { sessions: "Sessions", archived: "Archived", trashed: "Trash" } as const;
 
-export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, refreshError, onChanged, onHome, onSelect, onSettings, onIntroduction, pastOpen, onPast, bots, shownBot, creatingBot = false, onBot, onNewBot }: {
+export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, refreshError, onChanged, onHome, onSelect, onSettings, onIntroduction, pastOpen, onPast, bots, shownBot, creatingBot = false, onBot, onNewBot, onMove }: {
+  /** Continuer une session sur un serveur. */ onMove?(target: MoveTarget): void;
   state: AppState; connection: ConnectionStatus; selected: boolean; settingsOpen: boolean; collapsed: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher; refreshError?: string;
   onChanged(): void; onHome?(): void; onSelect(): void; onSettings(): void; onIntroduction(): void;
   pastOpen?: string; onPast?(sessionId: string): void;
@@ -231,6 +233,8 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
     } });
     // La session de cette page ne se ferme pas sous les yeux de la personne : elle en ouvre une autre d'abord.
     if (!selection && entry.kind === "live") items.push({ label: "Close session", icon: <Close />, run: () => { closeMenu(true); void end(entry.id); } });
+    if (!selection && onMove && collection === "sessions") items.push({ label: "Continue on a server", icon: <Cloud />, ...(entry.running ? { blocked: "Stop its turn first" } : {}),
+      run: () => { closeMenu(true); onMove({ session: entry.id, title: entry.title, open: entry.kind !== "past" }); } });
     const archive = collection === "sessions";
     items.push({ label: `${archive ? "Archive" : "Restore"}${plural}`, icon: archive ? <ArchiveBox /> : <Refresh />,
       separated: items.length > 0, run: () => { closeMenu(true); void apply(archive ? "archive" : "restore", targets); } });

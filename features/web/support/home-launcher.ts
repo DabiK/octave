@@ -12,6 +12,7 @@ import type { Supervisor } from "../../../gui/server/static.ts";
 import { SessionLog } from "../../../src/session-log.ts";
 import { FakeControl, connectionsOf } from "./fake-control.ts";
 import { FakeEngine } from "./fake-engine.ts";
+import type { FakeServers } from "./fake-servers.ts";
 import type { OctaveWorld } from "./world.ts";
 
 const MODEL = "openai/gpt-essai";
@@ -72,6 +73,9 @@ export class HomeLauncher implements Supervisor {
   readonly environment = { HARNESS_SESSION_LOG_DIR: join(this.root, "journaux") };
   /** Service des bots, quand le scénario branche le vrai (support/real-bots.ts). */
   bots?: Supervisor["bots"];
+  /** Serveurs où déplacer une session, quand le scénario en a (support/fake-servers.ts). */
+  servers?: Supervisor["servers"];
+  machines?: FakeServers;
   private readonly world: OctaveWorld;
   /** Journaux hors des dossiers retenus : seule leur ligne choisie les fait connaître du lanceur. */
   private readonly loose = join(this.root, "journaux-isoles");
@@ -170,7 +174,7 @@ export class HomeLauncher implements Supervisor {
     const { identity, directory } = engine.log;
     rememberFolder(this.settings, identity.cwd, new Date(identity.startedAt));
     const target = join(this.environment.HARNESS_SESSION_LOG_DIR, identity.sessionId);
-    mkdirSync(target, { recursive: true });
+    mkdirSync(target, { recursive: true, mode: 0o700 });
     for (const file of ["session.json", "events.jsonl", "presence.json"]) symlinkSync(join(directory, file), join(target, file));
     this.tracked.add(identity.sessionId);
   }
@@ -204,7 +208,7 @@ export class HomeLauncher implements Supervisor {
     if (engine === "principal" && this.world.withoutProject) return { ...real, folders, sessions, choosing: true, live: [], ...(this.defaults ? { defaults: this.defaults } : {}) };
     const folder = engine === "principal" ? this.world.engine.log.identity.cwd : this.served.get(engine)?.session.folder;
     return { ...real, folders, sessions, ...(folder ? { current: folder } : {}), ...(current ? { currentSession: current } : {}),
-      live: [this.world.engine.log.identity.sessionId, ...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
+      live: [...(this.world.engine.stopped ? [] : [this.world.engine.log.identity.sessionId]), ...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
       running: this.rows.filter(row => row.running).map(row => row.session.id), changes: this.changes(),
       ...(this.defaults ? { defaults: this.defaults } : {}) };
   }
@@ -263,15 +267,16 @@ export class HomeLauncher implements Supervisor {
 
   /**
    * Une session servie par un moteur de ce lanceur s'ouvre dans sa page. Une nouvelle session démarre un moteur simulé,
-   * réglé comme le ferait le vrai lanceur : le modèle et l'effort choisis, sinon ceux annoncés. Ce lanceur ne reprend aucune autre session.
+   * réglé comme le ferait le vrai lanceur : le modèle et l'effort choisis, sinon ceux annoncés. Une session suivie par `track` se reprend ainsi.
    */
   async start(request: StartRequest): Promise<string> {
     if (request.resume) {
       const id = this.world.engineForSession(request.resume);
       if (id) return id;
     }
-    if (request.resume !== undefined) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
-    const engine = new FakeEngine({ cwd: request.folder });
+    if (request.resume !== undefined && !this.tracked.has(request.resume)) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
+    const engine = new FakeEngine({ cwd: request.folder, ...(request.resume ? { resumedFrom: request.resume } : {}) });
+    if (request.resume) engine.trace(resumedTrace({ from: request.resume, turns: 1, messages: 2, restored: 0 }));
     const control = new FakeControl(this.world, request.model ?? this.defaults?.model ?? MODEL, { ...connectionsOf(this.world) ?? { openai: "oauth", "opencode-go": "key" } });
     control.effort = request.effort ?? this.defaults?.effort ?? control.effort;
     engine.hub.bindControl(control);

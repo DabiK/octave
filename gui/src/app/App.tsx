@@ -47,6 +47,10 @@ import { LogoBerth, Passage } from "../particles/Particles.tsx";
 import { NotFound } from "../pages/NotFound.tsx";
 import { navigate } from "./history.ts";
 import { useOtherSession, usePageRoute } from "./session-route.ts";
+import { useServers } from "../hooks/use-servers.ts";
+import type { ServersControl } from "../hooks/use-servers.ts";
+import { MoveDialog } from "../components/servers/MoveDialog.tsx";
+import { PlaceChip } from "../components/servers/PlaceChip.tsx";
 import type { BotPanel as Panel, Route, SessionRoute } from "./route.ts";
 import { botOf, doorRoute, talkRoute, useBotDoor } from "./bot-door.ts";
 import type { ComponentChildren } from "preact";
@@ -103,8 +107,8 @@ export function App(props: Props) {
   const [tip, setTip] = useState<TipNumber>();
   // L'introduction couvre la page ; la fermer rend celle qu'on a quittée.
   const introduction = route.page === "introduction";
-  const left = useRef<Route>({ page: "root" });
-  if (!introduction) left.current = route;
+  const before = useRef<Route>({ page: "root" });
+  if (!introduction) before.current = route;
   const openIntroduction = () => navigate({ page: "introduction" });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarAction = sidebarCollapsed ? "Expand conversations sidebar" : "Collapse conversations sidebar";
@@ -152,6 +156,15 @@ export function App(props: Props) {
   useEffect(() => { readHome(); }, [launcher, turn, lastUserMessageSeq]);
   useElsewhere(launcher, listing?.source === launcher ? listing?.data.changes : undefined, readHome);
   const openHome = () => { navigate({ page: "home" }); readHome(); };
+  const servers = useServers(launcher, readHome);
+  // Déplacée ou fermée par un déplacement, la session de la page n'a plus de moteur : la page relit son journal.
+  const [gone, setGone] = useState<string>();
+  const left = gone !== undefined && gone === sessionId && connection.phase !== "live";
+  const reopen = async (id: string) => {
+    const folder = home?.sessions.find(row => row.id === id)?.folder ?? state.session?.cwd;
+    if (!folder || !launcher) throw new Error("Open this session again from the list.");
+    await launcher.open(folder, { resume: id });
+  };
   // Sans projet, la page n'a pas de session à montrer : toute adresse qui y mène demande un dossier.
   const waiting = home?.choosing && (route.page === "root" || (route.page === "session" && route.sessionId === sessionId));
   useLayoutEffect(() => { if (waiting) navigate({ page: "home" }, { replace: true, automatic: true }); }, [waiting]);
@@ -196,7 +209,7 @@ export function App(props: Props) {
   const botTools = bot && <BotTitle bot={bot} bots={bots.state.bots} zone={bots.state.details[bot.id]?.settings.timezone} onOpen={id => openBot(id)} onNew={newBot} />;
   const botMenu = !bot && launcher && bots.state.phase === "ready" && <BotMenu bots={bots.state.bots} onOpen={id => openBot(id)} onNew={newBot} />;
   const botOpener = bot && !panel && <BotPanelButton refer={botButton} bot={bot} onOpen={() => openPanel({ view: botPanel.last() })} />;
-  const pastId = route.page === "session" && route.sessionId !== sessionId ? route.sessionId : undefined;
+  const pastId = route.page === "session" && (left || route.sessionId !== sessionId) ? route.sessionId : undefined;
   const selected = route.page === "root" || (route.page === "session" && !pastId);
   const botPage = route.page === "new-bot" && launcher && bots.state.phase !== "absent"
     ? <NewBot bots={bots} store={store} client={client} defaults={home?.defaults} onCreated={id => openBot(id)} />
@@ -213,7 +226,7 @@ export function App(props: Props) {
             homeOpen={route.page === "home"} recent={home} launcher={launcher} refreshError={homeError} onChanged={readHome} onHome={launcher ? openHome : undefined}
             pastOpen={pastId} onPast={id => openThread(undefined, id)}
             bots={launcher && bots.state} shownBot={bot?.id} creatingBot={route.page === "new-bot"} onBot={id => openBot(id)} onNewBot={newBot}
-            onSelect={returnToSession} onSettings={openSettings} onIntroduction={openIntroduction} />
+            onMove={launcher && servers.state ? servers.choose : undefined} onSelect={returnToSession} onSettings={openSettings} onIntroduction={openIntroduction} />
         </Boundary>
       </div>
       {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
@@ -222,7 +235,8 @@ export function App(props: Props) {
       <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} owner={owner} botPage={botPage} botTools={botTools} botOpener={botOpener || botMenu} botMenu={botMenu} route={route} home={home} homeError={homeError} readHome={readHome}
         onboarding={onboarding} setOnboarding={start => setSignIn(start && { generation, start })}
         offered={offered} justSetUp={justSetUp} onSetUp={() => { setJustSetUp(true); setTip(1); if (launcher) openHome(); }}
-        tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(left.current)} />
+        tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(before.current)}
+        servers={servers} left={left} onHome={openHome} />
       </WakeNames.Provider>
       {/* Au-dessus du moteur affiché : un bot qui redémarre garde son panneau ouvert. */}
       {bot && panel && launcher && !onboarding && <Boundary name="Bot panel" key={bot.id}>
@@ -231,12 +245,17 @@ export function App(props: Props) {
           onClose={() => openPanel(undefined)} onRemoved={() => leave(bot.id)} />
       </Boundary>}
       </div>
+      {launcher && !onboarding && <Boundary name="Move">
+        <MoveDialog servers={servers} onReopen={reopen} onTerminal={session => launcher.servers({ action: "terminal", session })}
+          onDone={({ session }) => { if (connection.phase === "stopped" && sessionId) { setGone(sessionId); openThread(undefined, session); } }} />
+      </Boundary>}
   </div>;
 }
 
 /** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
 function Workspace({ engine, initialSession, store, client, launcher, theme, detailWidth, widgetScale, route, home, homeError,
-  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener, botMenu }: Props & {
+  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener, botMenu, servers, left, onHome }: Props & {
+  servers: ServersControl; /** La session de la page a été fermée par un déplacement. */ left: boolean; onHome(): void;
   /** Bot à qui appartient la conversation du moteur affiché, quelle que soit la page montrée. */
   owner?: string;
   /** Bot dont l'adresse montre la conversation, avec de quoi remplir l'en-tête ; `botPage` tient sa place tant qu'elle n'est pas ouverte. */
@@ -252,7 +271,9 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const closeBtw = useRequest(client);
   const discoveryRequest = useRequest(client);
   const replaceModel = useRequest(client);
-  const past = useOtherSession(route, sessionId, launcher, home, homeError);
+  const past = useOtherSession(route, sessionId, launcher, home, homeError, left);
+  // Fermé par un déplacement, le moteur n'est pas en panne : le bandeau ne dit pas de relancer Octave.
+  const moving = connection.phase === "stopped" && (left || !!servers.move);
   // Chaque journal est relu une fois pour le fil et le panneau Agents.
   const pastState = useMemo(() => past?.journal ? replayJournal(past.journal.session.id, past.journal.session.model, past.journal.events) : undefined, [past?.journal]);
   const threadAgent = route.page === "session" ? (route.view === "agents" || route.view === "thread" ? route.agentId : route.threadId) : undefined;
@@ -337,6 +358,8 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   // Quitter les variables pendant le deuxième repère vaut « Next » : il ne parle que d'elles.
   useEffect(() => { if (tip === 2 && page === "session" && view !== "variables") setTip(3); }, [tip, page, view]);
   const endTips = () => setTip(undefined);
+  const place = servers.state && sessionId && live && !owner && <PlaceChip servers={servers} session={sessionId} title={title} onNew={onHome}
+    blocked={state.session?.activity === "turn" ? "Stop the turn first" : state.lastUserMessageSeq === undefined && !state.session?.resumedFrom ? "Send a message first" : undefined} />;
   return (<>
     {introduction && (
       <Boundary name="Introduction">
@@ -348,7 +371,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
     {onboarding && !introduction && (
       <div class="app column">
         <Boundary name="Sign in">
-          <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
+          {!moving && <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />}
         </Boundary>
         <Boundary name="Provider sign-in">
           <Onboarding start={onboarding} discoveryRequest={discoveryRequest} state={state} client={client} live={live}
@@ -362,10 +385,10 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
       {route.page === "settings" && (
         <main class="main">
           <Boundary name="Sign in">
-            <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
+            {!moving && <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />}
           </Boundary>
           <Boundary name="Settings">
-            <Settings discoveryRequest={discoveryRequest} section={route.section} state={state} client={client} live={live} theme={theme} onIntroduction={onIntroduction} />
+            <Settings discoveryRequest={discoveryRequest} section={route.section} state={state} client={client} live={live} theme={theme} servers={servers} launcher={launcher} onIntroduction={onIntroduction} />
           </Boundary>
         </main>
       )}
@@ -380,17 +403,17 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
       {page === "past" && launcher && past && (
         <main class="main" aria-label="Past session">
           <Boundary name="Past session">
-            {past.journal && pastState ? <Past name={pastName} collection={pastCollection} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent} agentsOpen={route.page === "session" && route.view === "agents"}
-              onAgents={openAgents} onCloseAgents={() => openThread(undefined, past.id)} onClose={returnToSession} />
+            {past.journal && pastState ? <Past name={pastName} collection={pastCollection} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent} agentsOpen={route.page === "session" && route.view === "agents"} terminal={servers.state?.terminal ?? false}
+              onAgents={openAgents} onCloseAgents={() => openThread(undefined, past.id)} onClose={left ? onHome : returnToSession} />
               : <div class="empty"><div>{past.error ?? "Reading log…"}</div>
-                {past.error && <button class="btn" onClick={returnToSession}>Close</button>}</div>}
+                {past.error && <button class="btn" onClick={left ? onHome : returnToSession}>Close</button>}</div>}
           </Boundary>
         </main>
       )}
       <WidgetHostContext.Provider value={widgetHost}>
       <main class="main" hidden={page !== "session"}>
         <Boundary name="Sign in">
-          <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
+          {!moving && <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />}
         </Boundary>
         <div class="session-workspace">
           <div ref={chat} class="session-chat">
@@ -450,7 +473,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                   {tip === 3 && <Tip number={3} onEnd={endTips} onNext={endTips} />}
                   <AgentCapsule key={sessionId} state={state} onOpen={() => openAgents()} />
                   <Composer key={sessionId} sessionId={sessionId} onBtw={() => openView("btw")} engine={engine} bot={owner} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
-                    takeDrafts={() => store.takeDrafts()} />
+                    takeDrafts={() => store.takeDrafts()} place={place} moving={moving && servers.move?.host} />
                 </Boundary>
               )}
             </div>

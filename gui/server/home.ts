@@ -10,6 +10,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "../../src/models.ts";
 import type { ModelAccess } from "../../src/models.ts";
+import { readMoved, resumeThere } from "../../src/move/mark.ts";
 import { readPreferences } from "../../src/preferences.ts";
 import { inspectSession, sessionLogRoot, sourceFolder } from "../../src/session-log.ts";
 
@@ -427,6 +428,9 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
     ...(currentCollection && currentCollection !== "sessions" ? { currentCollection } : {}), ...(currentName ? { currentName } : {}) };
 }
 
+/** `moved` : la session a été déplacée sur un serveur, et `command` l'y rouvre. */
+export interface PastJournal { session: RecentSession; events: unknown[]; truncated: boolean; moved?: { host: string; at: string; command: string } }
+
 /** Au-delà, seuls les derniers événements d'un journal sont relus : la page reste rapide sur une longue session. */
 export const JOURNAL_BYTES = 8 * 1024 * 1024;
 
@@ -434,13 +438,13 @@ export const JOURNAL_BYTES = 8 * 1024 * 1024;
  * Événements d'une session passée, retrouvée parmi les dossiers connus : l'identifiant ne sert de chemin qu'une fois sa forme vérifiée.
  * Le journal ne garde que des extraits bornés et masqués ; rien d'autre n'en sort.
  */
-export async function readJournal(directory: string, sessionId: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<{ session: RecentSession; events: unknown[]; truncated: boolean }> {
+export async function readJournal(directory: string, sessionId: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<PastJournal> {
   const session = await knownSession(directory, sessionId, environment);
   return readJournalIn(sessionLogRoot(session.folder, environment), session.id);
 }
 
 /** Journal lu dans son dossier de journaux : celui d'un bot n'est dans aucun projet connu. */
-export async function readJournalIn(root: string, id: string): Promise<{ session: RecentSession; events: unknown[]; truncated: boolean }> {
+export async function readJournalIn(root: string, id: string): Promise<PastJournal> {
   const session = await readSession(root, id), path = join(root, id, "events.jsonl");
   let text: string, start: number;
   try {
@@ -462,5 +466,6 @@ export async function readJournalIn(root: string, id: string): Promise<{ session
   if (start > 0) lines.shift(); // Première ligne coupée par la fenêtre de lecture.
   const events: unknown[] = [];
   for (const line of lines) { if (!line.trim()) continue; try { events.push(JSON.parse(line)); } catch { /* Ligne incomplète : ignorée. */ } }
-  return { session, events, truncated: start > 0 };
+  const moved = readMoved(join(root, id));
+  return { session, events, truncated: start > 0, ...(moved ? { moved: { host: moved.host, at: moved.at, command: resumeThere(moved, id) } } : {}) };
 }

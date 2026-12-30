@@ -142,12 +142,18 @@ export class FakeEngine {
     await this.server?.close("Panne du scénario.");
   }
 
-  async close(): Promise<void> {
+  stopped = false;
+  /** Le service enregistre et ferme la session : la page l'apprend, et son journal reste lisible. */
+  async stop(reason = "Engine shutting down."): Promise<void> {
+    if (this.stopped) return;
+    this.stopped = true;
     this.openAll();
     try { this.log.finish("finished"); }
-    finally {
-      try { await this.server?.close("Fin du scénario."); }
-      finally { rmSync(this.root, { recursive: true, force: true }); }
-    }
+    finally { await this.server?.close(reason); delete this.access; }
+  }
+
+  async close(): Promise<void> {
+    try { await this.stop("Fin du scénario."); }
+    finally { rmSync(this.root, { recursive: true, force: true }); }
   }
 }

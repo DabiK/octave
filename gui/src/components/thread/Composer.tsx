@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { takePending } from "../../protocol/launcher.ts";
 import type { FirstMessage } from "../../protocol/launcher.ts";
@@ -18,7 +19,7 @@ import { completeCommand, findCommand, parseSlash, suggestCommands } from "../..
 import type { SlashCommand } from "../../lib/commands.ts";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, arrête le tour et exécute les commandes « / ». */
-export function Composer({ engine, sessionId, bot, state, connection, client, onBtw, onSteered, takeReturnedSteers, takeDrafts }: { engine: string; /** Connue par l'adresse avant la réponse du moteur. */ sessionId?: string; /** Bot dont c'est la conversation. */ bot?: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
+export function Composer({ engine, sessionId, bot, state, connection, client, onBtw, onSteered, takeReturnedSteers, takeDrafts, place, moving }: { /** Serveur vers lequel la session part. */ moving?: string | false; /** Où tourne la session, et de quoi la déplacer. */ place?: ComponentChildren; engine: string; /** Connue par l'adresse avant la réponse du moteur. */ sessionId?: string; /** Bot dont c'est la conversation. */ bot?: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
   onBtw(): void; onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
   const session = state.session;
   const draft = useDraft(session?.id ?? sessionId, bot);
@@ -179,7 +180,8 @@ export function Composer({ engine, sessionId, bot, state, connection, client, on
       </div>
     </section>
   );
-  const placeholder = closed ? "Session closed. Run npm run gui again to continue"
+  const placeholder = moving ? `This session is moving to ${moving}`
+    : closed ? "Session closed. Run npm run gui again to continue"
     : stopped ? "Engine stopped"
     : !live ? "Offline. Write a message to send when you reconnect"
     : turn ? "Steer this turn. The agent will read your message at its next decision" : "Write a message";
@@ -234,6 +236,7 @@ export function Composer({ engine, sessionId, bot, state, connection, client, on
           }} />
         <div class="composer-bar">
           <AttachButton selection={attachments} />
+          {place}
           {settings ? (
             <>
               <ModelPicker id="saisie-modele" label="Session model" value={settings.model} settings={settings} client={client} disabled={!live || turn || changing.busy}

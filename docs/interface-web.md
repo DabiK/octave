@@ -179,6 +179,21 @@ Le bouton du modèle, dans la zone de saisie et à l’accueil, ouvre une popup 
 
 Le modèle ne change qu’entre deux tours et en direct : le bouton est inactif sinon, et la popup ouverte se ferme. Les réglages gardent un menu simple pour le modèle par défaut.
 
+### Continuer une session sur un serveur
+
+Sous la zone de message, la pastille **Local** dit que la session tourne sur cet ordinateur. Son menu la continue sur un serveur, avec les mêmes règles que [`octave move`](guide.md#déplacer-une-session-sur-un-serveur) :
+
+1. Choisissez **Continue on SERVEUR**. L’app enregistre la session et la ferme ici.
+2. Lisez ce qui part, ce qui repart à zéro et ce qui reste. Cochez les fichiers à ajouter, comme `.env`. Pour un dossier, l’app remontre d’abord ce qui part. Rien ne part avant votre accord.
+3. Suivez l’envoi, ou réduisez-le avec **Hide** : il continue. **Cancel move** l’arrête et nettoie le serveur. Si la liaison est coupée, l’app dit quel dossier provisoire a pu y rester.
+4. L’app donne la commande `ssh` qui ouvre la session là-bas. **Open in Terminal** la lance.
+
+Une session passée se déplace depuis son menu dans la barre latérale. Relue ici, une session déplacée dit où elle est et garde la commande. Un déplacement en cours, ou fini et pas encore lu, se retrouve en rouvrant une fenêtre. Sans fenêtre pour y répondre, l’app abandonne après cinq minutes un déplacement qui attend votre accord : la session redevient libre ici.
+
+**Settings → Servers** prépare un serveur. Donnez un raccourci de `~/.ssh/config` ou `utilisateur@adresse` : l’app lit son état par SSH, sans rien y changer, et montre six étapes, de la connexion au modèle. Chaque étape qui reste donne sa commande, à copier ou à ouvrir dans le terminal. Au retour dans l’app, elle vérifie de nouveau. Si le serveur se connecte en root et qu’un compte `octave` existe, elle propose de passer à ce compte.
+
+L’app n’a pas de terminal pour répondre à `ssh` : la clé doit être chargée et le serveur déjà connu. Sinon la première étape donne la commande à lancer une fois. **Open in Terminal** n’existe que sur macOS ; ailleurs, copiez la commande.
+
 ### Parcourir les fichiers du projet
 
 Cliquez sur l’icône de dossier en haut à droite du fil ou sur **Files** dans le panneau de session. Dépliez les dossiers à la demande. Un clic ouvre un fichier et la flèche de retour retrouve l’arborescence. Agrandissez le panneau pour garder les deux côte à côte quand la place le permet.
@@ -273,17 +288,18 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 - Le lien initial arrive à Electron par le canal local authentifié du service, puis par le canal privé du lanceur de la fenêtre. Il ne passe ni par le terminal ni par les arguments d’une commande. Seul le propriétaire du fichier `engine.json` peut le lire.
 - L’accueil, la fenêtre de choix de dossier et le lancement de moteurs (`/api/home`, `/api/pick-folder`, `/api/start`) demandent, en plus des contrôles `Host`, `Origin` et JSON, un secret propre à la page, remis avec le jeton du moteur et gardé comme lui dans la fenêtre. La relecture d’une session passée (`/api/journal`) demande le même secret : la page n’envoie qu’un identifiant de session, cherché dans les dossiers déjà ouverts, jamais un chemin. L’accueil et cette relecture donnent aussi, pour une reprise, l’identifiant de la session reprise (`resumedFrom`), vérifié comme identifiant de session. Pour rejoindre un moteur vivant, la page transmet son identifiant de session dans `live`. Le lanceur vérifie la correspondance exacte. Pour démarrer un moteur, la page envoie un chemin et, pour une reprise, un identifiant de session ; pour une nouvelle session, un modèle et un effort au plus : le lanceur vérifie que le dossier existe, que la session est connue de ce dossier, que le modèle a la forme `fournisseur/modèle` et que l’effort est un niveau connu, refuse un choix sur une reprise, et bâtit lui-même la commande (`--model`, `--effort`). La fenêtre de choix de dossier exécute un script fixe : la page n’y envoie aucun texte, et le dossier de départ lui arrive en argument.
 - Au chargement du document, le serveur résout l’adresse de session et limite `connect-src` à l’origine de la page et au seul port WebSocket de ce moteur. Pour une session passée, l’accueil ou les réglages, il utilise le moteur par défaut. Ouvert sans projet, l’accueil nomme son moteur (`/sessions/new?moteur=…`). Une fenêtre rechargée sur l’accueil ou les réglages reprend d’abord la dernière session qu’elle a montrée. Trois balises `meta` indiquent le moteur (`octave-moteur`), la session servie si elle est connue (`octave-session`) et la correspondance avec l’adresse (`octave-correspondance`, `vivante` ou `defaut`). Elles ne contiennent aucun secret. La page échange une nouvelle clé à usage unique pour chaque changement de moteur. Le script du worker est servi sans secret ni cache. Son URL contient uniquement l’identifiant public de session. Le worker reçoit l’adresse authentifiée par message privé.
+- Les serveurs et les déplacements (`/api/servers`) demandent le secret de la page. La page nomme une session, un serveur ou une étape, jamais une commande : le service écrit lui-même ce que le terminal lance. `serveurs.json`, privé, ne garde que le nom des serveurs et leur dernier état. L’app ne lit ni clé ni mot de passe SSH.
 - Les polices Geist sont embarquées. La page ne fait aucune requête hors de la machine.
 
 ## Architecture
 
 | Dossier | Rôle |
 | --- | --- |
-| `gui/src/protocol/` | Client du protocole, sans interface : validation des trames, connexion, reprise, file d’envoi, accusés. `bots.ts` valide les réponses de `/api/bots` selon `gui/bot-contract.ts`. |
+| `gui/src/protocol/` | Client du protocole, sans interface : validation des trames, connexion, reprise, file d’envoi, accusés. `bots.ts` valide les réponses de `/api/bots` selon `gui/bot-contract.ts`, `servers.ts` celles de `/api/servers` selon `gui/server-contract.ts`. |
 | `gui/src/store/` | Réducteur pur des trames vers l’état d’affichage, et store qui prévient les vues. `bots.ts` suit la liste des bots ; il vit aussi longtemps que la fenêtre, quel que soit le moteur affiché. |
 | `gui/src/app/` | Coquille de la page, barre latérale et zone principale. `route.ts` lit et compose les adresses. `history.ts` pilote l’historique et écoute `popstate`. `session-route.ts` rapproche la route du moteur de la page et ouvre le journal ou le moteur voulu. `bot-door.ts` passe de l’adresse d’un bot à sa conversation. |
 | `gui/src/pages/` | Pages Preact : accueil, choix du dossier, premier lancement (`onboarding/`), introduction (`introduction/`), réglages, session passée, et les vues de la session (`session/` : fil, cellules, variables, lots, branches) et d’un bot (`bot/`). Elles ne lisent que le store. |
-| `gui/src/components/` | Composants partagés : coquille (`layout/`), fil (`thread/`), contenu (`content/`), fournisseurs (`providers/`), bots (`bots/`). |
+| `gui/src/components/` | Composants partagés : coquille (`layout/`), fil (`thread/`), contenu (`content/`), fournisseurs (`providers/`), bots (`bots/`), serveurs (`servers/`). |
 | `gui/src/particles/` | Logo en points et grains. `motion.ts` calcule les positions sans navigateur, `particles.ts` dessine sur deux canvas fixes, `Particles.tsx` donne aux vues leurs repères : `LogoBerth` (place du logo), `Passage` (changement de vue), `Speck` (petit dessin animé). `memory.ts` pose les souvenirs d’un bot sur les bras du logo. |
 | `gui/src/hooks/`, `lib/`, `preferences/` | Hooks Preact, fonctions sans interface (format, Markdown, coloration, contexte), préférences gardées dans le navigateur (thème, largeurs). |
 | `gui/server/` | Lanceur interne à Electron et serveur local des fichiers construits. |

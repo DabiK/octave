@@ -1,6 +1,6 @@
 import { SESSION_ID } from "../../session-id.ts";
 
-export type Section = "setup" | "providers" | "model" | "workers" | "discovery" | "sandbox" | "appearance" | "updates";
+export type Section = "setup" | "providers" | "model" | "workers" | "discovery" | "sandbox" | "servers" | "appearance" | "updates";
 export type View = "thread" | "panel" | "btw" | "agents" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files" | "bot";
 /** Vues du panneau d'un bot, dans l'ordre des onglets. */
 export const BOT_VIEWS = ["memory", "passes", "goals", "sessions", "automations", "activity", "connections", "settings"] as const;
@@ -47,7 +47,7 @@ export function parseRoute(pathname: string, search: string): Route {
   }
   if (item !== undefined) return unknown;
   if (group === "settings" && view === undefined) {
-    if (id === undefined || id === "setup" || id === "providers" || id === "model" || id === "workers" || id === "discovery" || id === "sandbox" || id === "appearance" || id === "updates")
+    if (id === undefined || id === "setup" || id === "providers" || id === "model" || id === "workers" || id === "discovery" || id === "sandbox" || id === "servers" || id === "appearance" || id === "updates")
       return { page: "settings", section: id };
     return unknown;
   }

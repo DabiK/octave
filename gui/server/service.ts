@@ -21,6 +21,7 @@ import { logPath, openSessionsPath, privateServiceDirectory, publishService, rea
 import type { OpenedSession, ServiceStatus, WindowEvent, WindowRequest } from "./service-client.ts";
 import type { BotRequest } from "../bot-contract.ts";
 import type { Bots } from "./bots.ts";
+import type { Servers } from "./servers.ts";
 import { startGuiServer } from "./static.ts";
 
 /** Journal du service : des étapes, des identifiants et des codes, jamais le texte d'un moteur. */
@@ -78,6 +79,10 @@ async function serve(options: { settings: string; directory: string; page: strin
     await opened.start();
     return opened;
   })().catch(error => { bots = undefined; throw error; });
+  let servers: Promise<Servers> | undefined;
+  const openServers = () => stopping ? servers ?? Promise.reject(new Error("Octave is shutting down.")) : servers ??= import("./servers.ts").then(({ Servers }) => new Servers({ settings, service: directory,
+    locate: (session, window) => engines!.locate(session, window), environment: window => engines!.environment(window), model: window => engines!.defaultModel(window),
+    open: session => engines!.engineForSession(session) !== undefined }));
   // Sur un serveur, la page n'est peut-être jamais construite. Sa version ne compte qu'à partir de la première fenêtre d'app.
   const { page: _unread, ...code } = options.release;
   let release: Release = code;
@@ -99,7 +104,7 @@ async function serve(options: { settings: string; directory: string; page: strin
         const known = SESSION_ID.test(id) ? (await bots?.catch(() => undefined))?.conversation(id) : undefined;
         return known ? readJournalIn(known.root, id) : engines!.journal(id, window);
       }, pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window),
-      bots: async request => (await openBots()).request(request) } });
+      bots: async request => (await openBots()).request(request), servers: async (request, window) => (await openServers()).request(request, window) } });
   // Lue dès maintenant : après une mise à jour, le service sert encore la page de sa propre version.
   const early = await page.loadPage().then(() => true, () => false);
   /** La page de la première fenêtre d'app, relue si le code installé est encore celui du service : elle a pu être construite depuis. */
@@ -220,9 +225,10 @@ async function serve(options: { settings: string; directory: string; page: strin
       const { session, force, interrupt, unused, kill, reopen } = await read(request);
       if (kill === true) {
         keepOpenList(false);
-        const killed = engines!.kill();
-        note(`killed ${killed} engines`);
-        reply(response, 200, { killed });
+        const count = engines!.kill();
+        abandon();
+        note(`killed ${count} engines`);
+        reply(response, 200, { killed: count });
         void stop("kill");
         return;
       }
@@ -258,22 +264,28 @@ async function serve(options: { settings: string; directory: string; page: strin
   await listening;
   const { port } = control.address() as AddressInfo;
 
-  let ended!: () => void;
-  const stopped = new Promise<void>(done => { ended = done; });
+  let ended!: (killed: boolean) => void, killed = false;
+  /** `true` après `octave service kill` : le processus part sans attendre le nettoyage d'un serveur. */
+  const stopped = new Promise<boolean>(done => { ended = done; });
+  /** `octave service kill` laisse au nettoyage le temps de fermer ssh, sans attendre un serveur qui ne répond plus. */
+  let abandon!: () => void;
+  const abandoned = new Promise<void>(done => { abandon = () => { killed = true; setTimeout(done, 5000); }; });
   /** Arrêt propre : les fenêtres le savent d'abord, puis chaque moteur sauvegarde. Le fichier part en dernier : un nouveau service attend jusque-là. */
   function stop(reason: string): Promise<void> {
     return stopping ??= (async () => {
       note(`stopping (${reason}), ${engines!.sessions().length} sessions`);
       for (const send of windows.values()) send({ type: "stopping" });
+      // Un déplacement interrompu nettoie le serveur pendant que les moteurs sauvegardent : si la liaison est morte, ils ne l'attendent pas.
+      const cleaned = Promise.race([abandoned, servers?.then(held => held.close()).catch(() => { /* Rien à nettoyer. */ })]);
       const opened = await bots?.catch(() => undefined);
-      try { await opened?.close(); await engines!.stop(); await page.close(); }
+      try { await opened?.close(); await engines!.stop(); await cleaned; await page.close(); }
       finally {
         opened?.release();
         withdrawService(directory, instance);
         control.close();
         control.closeAllConnections();
         note("stopped");
-        ended();
+        ended(killed);
       }
     })();
   }
@@ -316,7 +328,7 @@ export async function runService(options: ServiceOptions = {}): Promise<number> 
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { void service.stop(signal); });
     await tell({ ready: true });
     if (process.connected) process.disconnect();
-    await service.stopped;
+    if (await service.stopped) process.exit(0);
     return 0;
   } catch (error) {
     // Les erreurs de Node nomment des fichiers de la personne : le dossier personnel n'a pas à rester dans le journal.

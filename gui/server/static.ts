@@ -12,6 +12,7 @@ import { ENGINE_WORKER } from "./engine-worker.ts";
 import { MAX_SESSION_SELECTION, SESSION_ID } from "../session-id.ts";
 import type { SessionAction } from "../session-id.ts";
 import type { BotRequest } from "../bot-contract.ts";
+import type { ServerRequest } from "../server-contract.ts";
 import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
 export interface EngineAccess { url: string; token: string; id?: string; sessionId?: string; /** Aucun projet choisi : la page n'a pas de session à montrer. */ waiting?: true }
@@ -33,6 +34,8 @@ export interface Supervisor {
   pickFolder?(engine: string, signal: AbortSignal, window?: string): Promise<string | undefined>;
   /** Bots persistants (`gui/bot-contract.ts`). `open` rend l'identifiant du moteur à ouvrir. */
   bots?(request: BotRequest): Promise<unknown>;
+  /** Serveurs de la personne et déplacement d'une session (`gui/server-contract.ts`). */
+  servers?(request: ServerRequest, window?: string): Promise<unknown>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
   journal(sessionId: string, window?: string): Promise<unknown>;
   /** Marque qui change quand une session s'ouvre, se ferme, travaille ou est rangée, d'où que vienne le geste. */
@@ -195,8 +198,8 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "changes" | "close" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick" | "bots"): Promise<void> {
-    const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "bots" ? MAX_BOT_BODY : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "changes" | "close" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick" | "bots" | "servers"): Promise<void> {
+    const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "bots" || action === "servers" ? MAX_BOT_BODY : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, secret = find(pages, fields.launcher), page = secret === undefined ? undefined : pages.get(secret);
     if (!supervisor || page === undefined) { refuse(response, 403, "This page cannot control the launcher."); return; }
@@ -219,6 +222,12 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
         const reply = await supervisor.bots(asked as unknown as BotRequest);
         const { engine } = asked.action === "open" ? reply as { engine: string } : {};
         json(response, engine === undefined ? reply : { engine, link: mint(engine, String(request.headers.origin), undefined, page.window) });
+        return;
+      }
+      if (action === "servers") {
+        if (!supervisor.servers) { refuse(response, 404, "Servers are unavailable."); return; }
+        const { launcher: _, ...asked } = fields;
+        json(response, await supervisor.servers(asked as unknown as ServerRequest, page.window));
         return;
       }
       if (action === "home") { json(response, await supervisor.home(page.engine, page.window)); return; }
@@ -363,6 +372,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       else if (pathname === "/api/manage-sessions") await supervise(request, response, "manage-sessions");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
       else if (pathname === "/api/bots") await supervise(request, response, "bots");
+      else if (pathname === "/api/servers") await supervise(request, response, "servers");
       else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
       else if (pathname === "/engine-worker.js") engineWorker(request, response, url);
       else if (pathname === "/widget-frame.html") widgetFrame(request, response);

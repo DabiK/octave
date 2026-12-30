@@ -1,7 +1,7 @@
 // Liaison avec le serveur : le ssh de la personne, avec ses raccourcis, ses clés et ses confirmations. Octave ne lit aucune clé
 // ni phrase secrète ; ssh pose lui-même ses questions dans le terminal.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transform } from "node:stream";
@@ -9,6 +9,8 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { AgentRunError } from "../agent-run.ts";
 
+/** La connexion ne s'est pas ouverte. */
+export class ConnectionRefused extends AgentRunError {}
 /** Le serveur n'a pas répondu : on ignore s'il a fini l'étape. */
 export class ConnectionLost extends AgentRunError {}
 
@@ -28,22 +30,56 @@ export function checkHost(host: string): string {
   return host;
 }
 
+export interface RemoteOptions {
+  /** Environnement de ssh, dont l'agent de clés de la personne. */ environment?: NodeJS.ProcessEnv;
+  /** Personne ne peut répondre à ssh : au lieu de demander une phrase secrète ou d'accepter un serveur inconnu, il échoue, et l'erreur dit quoi faire. */ unattended?: boolean;
+}
+
+/** Ce que ssh reproche, en une phrase qui dit quoi faire. `ssh` seul, dans un terminal, sait poser ses questions. */
+export function connectionProblem(host: string, log: string): string {
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED/.test(log)) return `${host} does not have the identity this computer remembers. If you did not reinstall it, someone may be intercepting the connection. Check it before you go on.`;
+  if (/Host key verification failed/.test(log)) return `This computer has never connected to ${host}. Connect once in a terminal and check the server’s key fingerprint.`;
+  if (/Permission denied|Too many authentication failures/.test(log)) return `${host} refused your SSH key. Add your public key to this account on the server. If your key has a passphrase, load it first with ssh-add.`;
+  if (/Could not resolve hostname/.test(log)) return `No server is called ${host}. Use an alias from ~/.ssh/config, or user@address.`;
+  if (/timed out|Connection refused|No route to host|Network is unreachable/.test(log)) return `${host} does not answer over SSH. Check that it is running and that its SSH port is reachable.`;
+  const last = log.trim().split("\n").at(-1)?.trim().slice(0, 300);
+  return `Could not connect to ${host}${last ? `: ${last}` : "."}`;
+}
+
 export class Remote {
   readonly host: string;
   private readonly directory = mkdtempSync(join(tmpdir(), "oct-"));
   private readonly signal?: AbortSignal;
-  constructor(host: string, signal?: AbortSignal) { this.host = checkHost(host); this.signal = signal; }
+  private readonly environment: NodeJS.ProcessEnv;
+  private readonly unattended: boolean;
+  constructor(host: string, signal?: AbortSignal, { environment = process.env, unattended = false }: RemoteOptions = {}) {
+    this.host = checkHost(host); this.signal = signal; this.environment = environment; this.unattended = unattended;
+  }
 
-  private get options() { return ["-S", join(this.directory, "s"), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]; }
+  private get options() { return ["-S", join(this.directory, "s"), ...(this.unattended ? ["-o", "BatchMode=yes"] : []), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]; }
 
   /** Ouvre la connexion que toutes les étapes partagent : une seule phrase secrète, une seule validation. */
   async connect(): Promise<void> {
+    // Un fichier et non un tuyau : la connexion passe en arrière-plan et garderait le tuyau ouvert.
+    const path = join(this.directory, "log"), log = this.unattended ? openSync(path, "wx", 0o600) : undefined;
     const code = await new Promise<number | null>((done, fail) => {
-      const child = spawn("ssh", ["-M", "-N", "-f", ...this.options, this.host], { stdio: ["inherit", "ignore", "inherit"], signal: this.signal });
+      const child = spawn("ssh", ["-M", "-N", "-f", ...this.options, this.host], { stdio: log === undefined ? ["inherit", "ignore", "inherit"] : ["ignore", "ignore", log], signal: this.signal, env: this.environment });
       child.once("error", fail);
       child.once("close", done);
-    }).catch(error => { throw (error as NodeJS.ErrnoException).code === "ENOENT" ? new AgentRunError("ssh is not installed.") : error; });
+    }).catch(error => { throw (error as NodeJS.ErrnoException).code === "ENOENT" ? new AgentRunError("ssh is not installed.") : error; })
+      .finally(() => { if (log !== undefined) closeSync(log); });
+    if (code !== 0 && log !== undefined) throw new ConnectionRefused(connectionProblem(this.host, readFileSync(path, "utf8").slice(-16_384)));
     if (code !== 0) throw new AgentRunError(`Could not connect to ${this.host}. Check that ssh ${this.host} works in this terminal.`);
+  }
+
+  /** Sortie d'un script sh lancé sur le serveur, sans rien lui envoyer. */
+  async read(script: string): Promise<string> {
+    const child = spawn("ssh", ["-T", ...this.options, this.host, `exec sh -c ${quote(script)}`], { stdio: ["ignore", "pipe", "ignore"], signal: this.signal, env: this.environment });
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => { out = (out + chunk.toString("utf8")).slice(-65_536); });
+    const code = await new Promise<number | null>((done, fail) => { child.once("error", fail); child.once("close", done); });
+    if (code !== 0) throw new ConnectionLost(`The connection to ${this.host} was lost.`);
+    return out;
   }
 
   /** Lance une étape de src/move/receive.ts et rend sa réponse. `input` est un objet JSON ou un flux brut. */
@@ -52,7 +88,7 @@ export class Remote {
     /** Garde l'entrée ouverte jusqu'à la réponse : sa fermeture dit au serveur que plus personne n'attend. */ hold?: boolean } = {}): Promise<T> {
     const script = PREPARE + (step === "hello" ? PROBE : "") + RUN;
     const command = ["exec sh -c", quote(script), "octave-move", ...[step, ...(staging ? [staging] : [])].map(quote)].join(" ");
-    const child = spawn("ssh", ["-T", ...this.options, this.host, command], { stdio: ["pipe", "pipe", "pipe"], ...(always ? { detached: true } : { signal: this.signal }) });
+    const child = spawn("ssh", ["-T", ...this.options, this.host, command], { stdio: ["pipe", "pipe", "pipe"], env: this.environment, ...(always ? { detached: true } : { signal: this.signal }) });
     let out = "", problem = "";
     child.stdout.on("data", (chunk: Buffer) => { out = (out + chunk.toString("utf8")).slice(-4 * 1024 * 1024); });
     child.stderr.on("data", (chunk: Buffer) => { problem = (problem + chunk.toString("utf8")).slice(-4096); });
@@ -76,6 +112,6 @@ export class Remote {
   }
 
   close(): void {
-    spawn("ssh", ["-S", join(this.directory, "s"), "-O", "exit", this.host], { stdio: "ignore" }).once("error", () => {}).once("close", () => rmSync(this.directory, { recursive: true, force: true }));
+    spawn("ssh", ["-S", join(this.directory, "s"), "-O", "exit", this.host], { stdio: "ignore", env: this.environment }).once("error", () => {}).once("close", () => rmSync(this.directory, { recursive: true, force: true }));
   }
 }

@@ -7,6 +7,8 @@ import { SESSION_ID } from "../../session-id.ts";
 import type { SessionAction, SessionCollection } from "../../session-id.ts";
 import { createBotsClient } from "./bots.ts";
 import type { BotsClient } from "./bots.ts";
+import { createServersClient } from "./servers.ts";
+import type { ServersClient } from "./servers.ts";
 import { parseWorkflows } from "./workflows.ts";
 import type { Workflows } from "./workflows.ts";
 
@@ -70,7 +72,7 @@ export function takePending(engine: string, session: string): FirstMessage | und
 }
 
 /** Journal d'une session passée, relu sans moteur. */
-export interface Journal { session: RecentSession; events: unknown[]; truncated: boolean }
+export interface Journal { session: RecentSession; events: unknown[]; truncated: boolean; /** Déplacée sur un serveur : `command` l'y rouvre. */ moved?: { host: string; at: string; command: string } }
 
 export type FileContent = { text: string; version: string } | { image: string };
 export interface Change { path: string; status: string; staged: boolean }
@@ -92,6 +94,8 @@ export interface Launcher {
   project: Project;
   /** Bots persistants, tenus par le même service. */
   bots: BotsClient;
+  /** Serveurs de la personne, et déplacement d'une session vers l'un d'eux. */
+  servers: ServersClient;
   /** Démarre le bot au besoin, puis remplace la page courante par sa conversation. */
   openBot(bot: string): Promise<void>;
   home(): Promise<Home>;
@@ -125,6 +129,7 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
   const project = <T>(op: string, params = {}) => post("/api/project", { op, ...params }) as Promise<T>;
   return {
     bots,
+    servers: createServersClient(post),
     async openBot(bot) {
       const signal = begin();
       const reply = await bots.call({ action: "open", bot }, signal).catch(cause => { if (!signal.aborted) throw cause; });
@@ -157,7 +162,9 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
       const reply = await post("/api/journal", { session: sessionId });
       const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
       if (!fields(reply) || !session || session.id !== sessionId || !Array.isArray(reply.events)) throw new Error("Invalid launcher response.");
-      return { session, events: reply.events, truncated: reply.truncated === true };
+      const { moved } = reply;
+      return { session, events: reply.events, truncated: reply.truncated === true,
+        ...(fields(moved) && text(moved.host) && text(moved.at) && text(moved.command) ? { moved: { host: moved.host, at: moved.at, command: moved.command } } : {}) };
     },
     async pickFolder(signal) {
       const reply = await post("/api/pick-folder", {}, signal);

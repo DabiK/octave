@@ -1,7 +1,7 @@
 // Faux serveur pour `octave move` : un `ssh` de remplacement lance la commande reçue sur cette machine, avec un autre dossier
 // personnel et un environnement vide, comme une vraie connexion. L'octave du serveur est celui de ce dépôt. Aucun réseau.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import type { TestContext } from "node:test";
@@ -55,22 +55,23 @@ export function server(t: TestContext) {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), "octave-serveur-"))), home = join(parent, "mac"), remote = join(parent, "vps"), bin = join(parent, "bin");
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   for (const folder of [home, remote, bin, join(remote, ".local/bin")]) mkdirSync(folder, { recursive: true });
-  const project = join(home, "projet"), hub = join(parent, "github.git"), calls = join(parent, "appels.txt"), fault = join(parent, "panne");
+  const project = join(home, "projet"), hub = join(parent, "github.git"), calls = join(parent, "appels.txt"), fault = join(parent, "panne"), orders = join(parent, "connexion.txt");
   const script = (path: string, text: string) => { writeFileSync(path, text); chmodSync(path, 0o755); };
   const install = (help = "") => script(join(remote, ".local/bin/octave"), help
     || `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(resolve("bin/octave.ts"))} "$@"\n`);
   install();
   // `panne` contient « avant ÉTAPE » (rien n'arrive), « après ÉTAPE » (l'étape a lieu, sa réponse se perd) ou « pendant ÉTAPE SECONDES »
-  // (la liaison tombe aussitôt, l'étape commence après ce délai et continue seule). Elle ne sert qu'une fois.
+  // (la liaison tombe aussitôt, l'étape commence après ce délai et continue seule) ou « lent ÉTAPE SECONDES » (elle tarde). Elle ne sert qu'une fois.
   script(join(bin, "ssh"), `#!/bin/sh
 control=
-while [ $# -gt 0 ]; do case $1 in -M|-N|-f|-T) [ "$1" = -N ] && control=1; shift ;; -O) control=1; shift 2 ;; -S|-o) shift 2 ;; *) break ;; esac; done
+while [ $# -gt 0 ]; do case $1 in -M|-N|-f|-T) [ "$1" = -N ] && control=1; shift ;; -O) control=1; echo "$2" >>${JSON.stringify(orders)}; shift 2 ;; -S|-o) shift 2 ;; *) break ;; esac; done
 [ "$1" = serveur ] || { echo "ssh: Could not resolve hostname $1" >&2; exit 255; }
 [ -n "$control" ] && exit 0
 step=$(printf '%s' "$2" | sed -n "s/.*octave-move '\\([a-z]*\\)'.*/\\1/p")
 echo "$step" >>${JSON.stringify(calls)}
 when= ; [ -f ${JSON.stringify(fault)} ] && read -r when at delay <${JSON.stringify(fault)}
 if [ "$when" ] && [ "$at" = "$step" ]; then rm ${JSON.stringify(fault)}; else when=; fi
+[ "$when" = lent ] && sleep "$delay"
 [ "$when" = avant ] && { echo "Connection reset by peer" >&2; exit 255; }
 cd ${JSON.stringify(remote)} || exit 1
 [ "$when" = pendant ] && { if [ "$step" = open ]; then head -n 1; else cat; fi >${JSON.stringify(join(parent, "entree"))}; (sleep "$delay"; exec env -i HOME=${JSON.stringify(remote)} PATH=/usr/bin:/bin:/usr/sbin:/sbin sh -c "$2") <${JSON.stringify(join(parent, "entree"))} >/dev/null 2>&1 & echo "Connection reset by peer" >&2; exit 255; }
@@ -87,7 +88,9 @@ exit $code
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Essai", "-c", "user.email=essai@exemple.fr", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return { parent, home, remote, project, hub, install, git,
     steps: () => { try { return readFileSync(calls, "utf8").trim().split("\n"); } catch { return []; } },
-    fail: (when: "avant" | "après" | "pendant", step: string, seconds = 0) => writeFileSync(fault, `${when} ${step} ${seconds}\n`),
+    /** La connexion partagée a été fermée. */
+    closed: () => existsSync(orders) && readFileSync(orders, "utf8").includes("exit"),
+    fail: (when: "avant" | "après" | "pendant" | "lent", step: string, seconds = 0) => writeFileSync(fault, `${when} ${step} ${seconds}\n`),
     /** Ce que contient le dossier personnel du serveur, hors installation. */
     received: () => readdirSync(remote).filter(name => name !== ".local" && name !== ".gitconfig").sort(),
     async move(args: string[], answers?: string[], place: Partial<MoveRuntime> = {}) {

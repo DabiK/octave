@@ -43,8 +43,8 @@ type Reading = { id: string; journal?: Journal; error?: string; unknown?: boolea
 
 /** Précédent peut viser une autre session après rechargement sur le moteur par défaut.
  * Ne jamais afficher les données de celui-ci sous l'adresse de l'autre session. */
-export function useOtherSession(route: Route, sessionId: string | undefined, launcher: Launcher | undefined, home: Home | undefined, homeError?: string) {
-  const id = route.page === "session" && route.sessionId !== sessionId ? route.sessionId : undefined;
+export function useOtherSession(route: Route, sessionId: string | undefined, launcher: Launcher | undefined, home: Home | undefined, homeError?: string, /** La session de la page est fermée : elle se relit comme les autres. */ left = false) {
+  const id = route.page === "session" && (left || route.sessionId !== sessionId) ? route.sessionId : undefined;
   const [reading, setReading] = useState<Reading>();
   const live = !!id && home?.live.includes(id);
   const address = id && (live || !launcher) ? formatRoute(route) : undefined;

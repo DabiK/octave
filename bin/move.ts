@@ -8,12 +8,13 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
+import type { MovePlan } from "../gui/server-contract.ts";
 import { sessionTitle } from "../gui/server/home.ts";
 import { readService, serviceDirectory, serviceStatus, stopSession } from "../gui/server/service-client.ts";
 import { AgentRunError } from "../src/agent-run.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { exited } from "../src/move/git.ts";
-import { markMoved } from "../src/move/mark.ts";
+import { markMoved, resumeThere } from "../src/move/mark.ts";
 import { include, packCode, readProject, secret } from "../src/move/project.ts";
 import type { Project } from "../src/move/project.ts";
 import { PREFIX, PROTOCOL, receive } from "../src/move/receive.ts";
@@ -21,20 +22,33 @@ import type { Aborted, AbortRequest, Hello, HelloRequest, Opened, OpenRequest, S
 import { readSaved } from "../src/move/saved.ts";
 import type { SavedSession } from "../src/move/saved.ts";
 import { ConnectionLost, REPLY, Remote } from "../src/move/ssh.ts";
+import type { RemoteOptions } from "../src/move/ssh.ts";
 import { pack } from "../src/move/tar.ts";
 import { sessionLogRoot } from "../src/session-log.ts";
 import { SessionOpen } from "../src/session-resume.ts";
 import { parseMoveArgs } from "./octave.ts";
 import type { MoveCommand } from "./octave.ts";
-import { shellQuote } from "./update.ts";
 
-export interface MoveRuntime {
+interface MoveContext {
   cwd: string; environment: NodeJS.ProcessEnv; say(line: string): void;
   /** Dossier du service d'arrière-plan, qui peut garder la session ouverte. */ service: string;
-  /** Absent hors d'un terminal : personne ne peut répondre. */ ask?(question: string): Promise<string>;
-  /** Avancement d'un envoi, sur une ligne réécrite. */ progress?(text: string): void;
   signal?: AbortSignal;
 }
+export interface MoveRuntime extends MoveContext {
+  /** Absent hors d'un terminal : personne ne peut répondre. */ ask?(question: string): Promise<string>;
+  /** Avancement d'un envoi, sur une ligne réécrite. */ progress?(text: string): void;
+}
+
+/** Ce que l'interface décide pendant un déplacement. */
+export interface MoveSteps extends MoveContext {
+  /** Sans terminal, ssh ne peut rien demander : voir `Remote`. */ ssh?: RemoteOptions;
+  /** Avancement d'un envoi. `total` absent : taille inconnue d'avance. */ sending?(label: string, sent: number, total?: number): void;
+  /** Un envoi est fini. */ sent?(): void;
+  /** Accord pour sauvegarder et fermer la session gardée ouverte par le service. */ close(session: string): Promise<boolean>;
+  /** Accord pour déplacer. `include` ajoute des fichiers laissés ici et rend le nouveau plan, ou lève la raison. */
+  review(plan: MovePlan, include: (paths: readonly string[]) => MovePlan): Promise<boolean>;
+}
+export interface MoveResult { host: string; /** Dossier là-bas, depuis le dossier personnel du serveur. */ shown: string; /** Commande locale qui ouvre la session là-bas. */ command: string }
 
 const count = (value: number, name: string) => `${value} ${name}${value === 1 ? "" : "s"}`;
 export const size = (bytes: number) => bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
@@ -45,12 +59,12 @@ const under = (path: string, home: string) => path === home ? "~" : path.startsW
 const yes = (answer: string) => /^\s*(y|yes|o|oui)\s*$/i.test(answer);
 
 /** Session que celle-ci reprend, ou `undefined`. */
-function resumedFrom(root: string, id: string): unknown {
+export function resumedFrom(root: string, id: string): unknown {
   try { return (JSON.parse(readFileSync(join(root, id, "session.json"), "utf8")) as { resumedFrom?: unknown }).resumedFrom; } catch { return undefined; }
 }
 
 /** Sauvegarde à déplacer. Si le service garde la session ouverte, propose de la fermer, une fois sûr que le projet peut partir et que le serveur peut le recevoir. */
-async function closed(command: MoveCommand, root: string, reach: () => Promise<unknown>, { cwd, service, say, ask }: MoveRuntime): Promise<SavedSession | undefined> {
+async function closed(command: Target, root: string, reach: () => Promise<unknown>, { cwd, service, say, close }: MoveSteps): Promise<SavedSession | undefined> {
   let saved: SavedSession | undefined, id: string;
   try { saved = await readSaved(root, cwd, command.session); id = saved.id; }
   catch (error) { if (!(error instanceof SessionOpen)) throw error; id = error.id; }
@@ -62,10 +76,10 @@ async function closed(command: MoveCommand, root: string, reach: () => Promise<u
   if (saved && open?.id && open.id !== id && existsSync(join(root, open.id, "resume/current.json")))
     throw new AgentRunError(`Session ${id.slice(0, 8)} continues in session ${open.id.slice(0, 8)}, which is open in Octave. Move ${open.id.slice(0, 8)} instead, or close it first.`);
   const short = (open?.id ?? id).slice(0, 8);
-  if (!info || !open?.id) throw new AgentRunError(`Session ${short} is still open in a terminal. Close it with /exit, then run this command again.`);
-  if (open.running) throw new AgentRunError(`Session ${short} is working. Wait until it finishes, then run this command again.`);
+  if (!info || !open?.id) throw new AgentRunError(`Session ${short} is still open in a terminal. Close it with /exit, then move it again.`);
+  if (open.running) throw new AgentRunError(`Session ${short} is working. Wait until it finishes, then move it again.`);
   await reach();
-  if (!command.yes && (!ask || !yes(await ask(`Session ${short} is open in Octave. Save and close it to continue? Its servers and background commands stop. [y/N] `)))) {
+  if (!await close(short)) {
     say("Nothing was closed or moved.");
     return;
   }
@@ -73,45 +87,51 @@ async function closed(command: MoveCommand, root: string, reach: () => Promise<u
   return readSaved(root, cwd, saved ? command.session : id);
 }
 
-/** Tout ce que la personne doit savoir avant d'accepter : ce qui part, ce qui s'arrête, ce qui reste. */
-function plan(host: string, saved: SavedSession, project: Project, target: Hello): string[] {
+function plan(host: string, saved: SavedSession, project: Project, target: Hello): MovePlan {
   const { base } = saved, { git } = project, title = [...saved.lineage].reverse().map(id => sessionTitle(saved.root, id)).find(Boolean);
   const variables = base.snapshot ? (JSON.parse(readFileSync(join(base.snapshot, "manifest.json"), "utf8")) as { savedNames: unknown[] }).savedNames.length : 0;
   const files = project.files.filter(path => !path.endsWith("/")), sent = new Set(files), deleted = project.replaced.filter(path => !sent.has(path));
-  const lines = ["", `Session  ${saved.id.slice(0, 8)}${title ? `  ${title}` : ""}`, `To       ${host}, ${under(target.folder, target.home)} (${target.platform}, ${size(target.free)} free)`, "", "Goes there",
-    `  Conversation  ${count(base.transcript.turns, "turn")}, with its history and attachments (${size(saved.bytes)})`,
-    `  Python        ${base.snapshot ? count(variables, "variable") : "no saved variables"}${base.skipped.length ? `. Cannot be saved: ${some(base.skipped)}` : ""}`];
-  if (saved.schedules) lines.push(`  Schedules     ${saved.schedules}. They run on the server while the session is open there`);
+  const goes = [
+    { name: "Conversation", text: `${count(base.transcript.turns, "turn")}, with its history and attachments (${size(saved.bytes)})` },
+    { name: "Python", text: `${base.snapshot ? count(variables, "variable") : "no saved variables"}${base.skipped.length ? `. Cannot be saved: ${some(base.skipped)}` : ""}` }];
+  if (saved.schedules) goes.push({ name: "Schedules", text: `${saved.schedules}. They run on the server while the session is open there` });
   if (git) {
     const at = git.head ? `${git.branch ?? "detached commit"} at ${git.head.slice(0, 8)}` : "no commit yet";
-    lines.push(`  Code          ${at}, ${git.origin?.clonable ? `cloned from ${git.origin.shown}${git.unpushed ? `, plus ${count(git.unpushed, "commit")} not pushed yet` : ""}` : "sent over SSH"}`);
-    if (files.length) lines.push(`  Changes       ${count(files.length, "modified or new file")} (${size(project.bytes)}): ${listed(files)}`);
-    if (git.staged.length) lines.push(`  Staged        ${count(git.staged.length, "file")}: ${listed(git.staged)}`);
-    if (deleted.length) lines.push(`  Deletions     ${count(deleted.length, "file")}: ${listed(deleted)}`);
-  } else lines.push(`  Folder        without Git, ${files.length ? `${count(files.length, "file")} (${size(project.bytes)}): ${listed(files)}` : "empty"}`);
-  lines.push("", "Starts again there", "  Python restarts with its saved variables.",
-    ...(!base.running ? ["  Servers and background commands stopped with the session. This save does not list them."] : base.running.length ? [`  Stopped with the session: ${base.running.join(", ")}`, "  The agent will know about them. Ask it to start the ones you need."]
-      : ["  No server or background command was running at the last save."]));
-  const stays = [...(project.left.length ? [`  Not sent unless you add them: ${listed(project.left)}`] : []),
-    ...(git && (git.branches || git.stashes || git.tags && !git.origin?.clonable) ? [`  ${[git.tags && !git.origin?.clonable ? count(git.tags, "tag") : "", git.branches ? count(git.branches, "other local branch").replace(/branchs$/, "branches") : "", git.stashes ? count(git.stashes, "stash").replace(/stashs$/, "stashes") : ""].filter(Boolean).join(", ")}`] : []),
-    ...project.notes.map(note => `  ${note}`)];
-  lines.push("", "Stays on this computer", ...stays, "  Installed packages, browser tabs and logins, model connections");
-  if (!target.model) lines.push("", `${base.transcript.model} is not connected on ${host} yet. After the move, connect it there with /login.`);
-  if (base.warning) lines.push("", base.warning);
-  return [...lines, ""];
+    goes.push({ name: "Code", text: `${at}, ${git.origin?.clonable ? `cloned from ${git.origin.shown}${git.unpushed ? `, plus ${count(git.unpushed, "commit")} not pushed yet` : ""}` : "sent over SSH"}` });
+    if (files.length) goes.push({ name: "Changes", text: `${count(files.length, "modified or new file")} (${size(project.bytes)}): ${listed(files)}` });
+    if (git.staged.length) goes.push({ name: "Staged", text: `${count(git.staged.length, "file")}: ${listed(git.staged)}` });
+    if (deleted.length) goes.push({ name: "Deletions", text: `${count(deleted.length, "file")}: ${listed(deleted)}` });
+  } else goes.push({ name: "Folder", text: `without Git, ${files.length ? `${count(files.length, "file")} (${size(project.bytes)}): ${listed(files)}` : "empty"}` });
+  const restarts = ["Python restarts with its saved variables.",
+    ...(!base.running ? ["Servers and background commands stopped with the session. This save does not list them."] : base.running.length ? [`Stopped with the session: ${base.running.join(", ")}`, "The agent will know about them. Ask it to start the ones you need."]
+      : ["No server or background command was running at the last save."])];
+  const stays = [...(git && (git.branches || git.stashes || git.tags && !git.origin?.clonable) ? [[git.tags && !git.origin?.clonable ? count(git.tags, "tag") : "", git.branches ? count(git.branches, "other local branch").replace(/branchs$/, "branches") : "", git.stashes ? count(git.stashes, "stash").replace(/stashs$/, "stashes") : ""].filter(Boolean).join(", ")] : []),
+    ...project.notes, "Installed packages, browser tabs and logins, model connections"];
+  const notices = [...(target.model ? [] : [`${base.transcript.model} is not connected on ${host} yet. After the move, connect it there with /login.`]), ...(base.warning ? [base.warning] : [])];
+  const left = project.left.map(path => ({ path, secret: secret(path) }));
+  return { session: saved.id, ...(title ? { title } : {}), host, folder: under(target.folder, target.home), platform: target.platform, free: target.free,
+    goes, restarts, left: [...left.filter(item => item.secret), ...left.filter(item => !item.secret)], stays, notices, bytes: project.bytes };
+}
+
+/** Le plan, tel que le terminal l'écrit. */
+function planLines({ session, title, host, folder, platform, free, goes, restarts, left, stays, notices }: MovePlan): string[] {
+  return ["", `Session  ${session.slice(0, 8)}${title ? `  ${title}` : ""}`, `To       ${host}, ${folder} (${platform}, ${size(free)} free)`,
+    "", "Goes there", ...goes.map(({ name, text }) => `  ${name.padEnd(14)}${text}`), "", "Starts again there", ...restarts.map(line => `  ${line}`),
+    "", "Stays on this computer", ...(left.length ? [`  Not sent unless you add them: ${listed(left.map(item => item.path))}`] : []), ...stays.map(line => `  ${line}`),
+    ...notices.flatMap(line => ["", line]), ""];
 }
 
 /** Envoie ce qu'un programme local produit. Les deux bouts doivent réussir. */
-async function send(remote: Remote, step: string, label: string, child: ChildProcessByStdio<Writable, Readable, Readable>, staging: string, progress?: MoveRuntime["progress"], total?: number): Promise<void> {
+async function send(remote: Remote, step: string, label: string, child: ChildProcessByStdio<Writable, Readable, Readable>, staging: string, { sending, sent: over }: MoveSteps, total?: number): Promise<void> {
   let shown = 0;
   // Dix fois par seconde au plus. L'archive pèse un peu plus que ses fichiers : l'avancement ne dépasse pas le total annoncé.
   const show = (bytes: number) => {
-    if (!progress || Date.now() - shown < 100) return;
+    if (!sending || Date.now() - shown < 100) return;
     shown = Date.now();
-    progress(`  ${label}  ${total ? `${size(Math.min(bytes, total))} of ${size(total)}` : size(bytes)}`);
+    sending(label, total ? Math.min(bytes, total) : bytes, total);
   };
   const [sent, received] = await Promise.allSettled([exited(label, child), remote.run(step, child.stdout, { staging, progress: show })]);
-  progress?.("");
+  over?.();
   // Un programme coupé avant d'avoir tout écrit n'est pas en cause : le serveur, ou la connexion, a cessé de lire.
   if (received.status === "rejected" && !child.stdout.readableEnded) throw received.reason;
   if (sent.status === "rejected") throw sent.reason;
@@ -132,11 +152,16 @@ async function settle(remote: Remote, staging: string, request: OpenRequest, abo
     throw new Uncertain(`${error.message} It broke during the last step: the session may already be in ${request.folder} on ${remote.host}. Look there before moving it again.`);
   }
 }
-class Uncertain extends AgentRunError {}
+/** On ignore si la session est arrivée : à vérifier sur le serveur avant de recommencer. */
+export class Uncertain extends AgentRunError {}
 
-export async function runMove(command: MoveCommand, runtime: MoveRuntime): Promise<number> {
-  const { cwd, environment, say, ask, progress, signal } = runtime, { host } = command, root = sessionLogRoot(cwd, environment);
-  const remote = new Remote(host, signal), temporary = mkdtempSync(join(tmpdir(), "octave-move-"));
+/** Ce qui part, et où. */
+type Target = Pick<MoveCommand, "host" | "session" | "to" | "with">;
+
+/** Déplace une session. Rend `undefined` si la personne a refusé. */
+export async function moveSession(command: Target, steps: MoveSteps): Promise<MoveResult | undefined> {
+  const { cwd, environment, say, review, signal } = steps, { host } = command, root = sessionLogRoot(cwd, environment);
+  const remote = new Remote(host, signal, steps.ssh), temporary = mkdtempSync(join(tmpdir(), "octave-move-"));
   let store: ExecutionStore | undefined;
   try {
     const greet = async (request: Omit<HelloRequest, "to">) => {
@@ -152,28 +177,19 @@ export async function runMove(command: MoveCommand, runtime: MoveRuntime): Promi
       for (const path of command.with) project = include(project, cwd, path);
       return project;
     };
-    const found = await closed(command, root, async () => { await inventory(); await connect(); await greet({ name: basename(cwd), model: "" }); }, runtime);
-    if (!found) return 1;
+    const found = await closed(command, root, async () => { await inventory(); await connect(); await greet({ name: basename(cwd), model: "" }); }, steps);
+    if (!found) return undefined;
     // Verrou de la lignée : personne ne reprend la session ici pendant qu'elle part.
     store = await ExecutionStore.open(found.directory);
     const saved = await readSaved(root, cwd, found.id);
     let project = await inventory();
     await connect();
     const target = await greet({ name: basename(project.root), model: saved.base.transcript.model });
-    for (const line of plan(host, saved, project, target)) say(line);
-    if (!command.yes) {
-      if (!ask) { say("Nothing was moved. Add --yes to move without a question."); return 1; }
-      while (project.left.length) {
-        const names = (await ask("Also send files that stay here? Type their paths separated by commas, or press Enter for none: ")).split(",").map(name => name.trim()).filter(Boolean);
-        if (!names.length) break;
-        try {
-          project = names.reduce((current, name) => include(current, project.root, name), project);
-          say(`Added ${some(names)}. ${size(project.bytes)} of files in total.`);
-          break;
-        } catch (error) { if (!(error instanceof AgentRunError)) throw error; say(error.message); }
-      }
-      if (!yes(await ask("Move this session? [y/N] "))) { say("Nothing was moved."); return 1; }
-    }
+    const add = (paths: readonly string[]) => {
+      project = paths.reduce((current, path) => include(current, project.root, path), project);
+      return plan(host, saved, project, target);
+    };
+    if (!await review(plan(host, saved, project, target), add)) return undefined;
     const need = saved.bytes + project.bytes + (project.git?.size ?? 0);
     if (need * 1.1 > target.free) throw new AgentRunError(`${host} has ${size(target.free)} free and the move needs about ${size(need)}. Free some space there, then try again.`);
     const { git } = project;
@@ -193,14 +209,14 @@ export async function runMove(command: MoveCommand, runtime: MoveRuntime): Promi
         if (!cloned && git.shallow) throw new AgentRunError(`This repository is a shallow clone and ${host} could not clone ${git.origin?.shown ?? "it"}. Run git fetch --unshallow, then try again.`);
         if (!cloned && git.origin?.clonable) say(`${host} could not clone it, for example because it has no access. Sending the repository over SSH instead${git.tags ? ", without its tags" : ""}.`);
         say("Sending the code…");
-        await send(remote, "code", "Code", packCode(git, have, signal), staging, progress);
+        await send(remote, "code", "Code", packCode(git, have, signal), staging, steps);
       }
       if (project.files.length) {
         say("Sending the files…");
-        await send(remote, "files", "Files", pack(project.root, project.files, signal), staging, progress, project.bytes);
+        await send(remote, "files", "Files", pack(project.root, project.files, signal), staging, steps, project.bytes);
       }
       say("Sending the session…");
-      await send(remote, "session", "Session", pack(saved.root, saved.files, signal), staging, progress, saved.bytes);
+      await send(remote, "session", "Session", pack(saved.root, saved.files, signal), staging, steps, saved.bytes);
       say("Checking the session on the server…");
       signal?.throwIfAborted();
       settled = await settle(remote, staging, request, abort);
@@ -209,16 +225,42 @@ export async function runMove(command: MoveCommand, runtime: MoveRuntime): Promi
       throw error;
     }
     if (settled.remains) say(`A temporary folder remains on ${host}: ${staging}`);
-    markMoved(saved.directory, { host, folder: settled.folder, at: new Date().toISOString() });
-    const resume = `cd ${shellQuote(settled.folder)} && ${shellQuote(target.command)} --resume ${saved.id.slice(0, 8)} --here`;
-    for (const line of ["", `The session is now on ${host}, in ${under(settled.folder, target.home)}. Continue it there with:`, `  ssh -t ${host} ${shellQuote(resume)}`,
-      "The copy on this computer is unchanged. Continue only one of them, or they will differ."]) say(line);
-    return 0;
+    markMoved(saved.directory, { host, folder: settled.folder, at: new Date().toISOString(), command: target.command });
+    return { host, shown: under(settled.folder, target.home), command: resumeThere({ host, folder: settled.folder, command: target.command }, saved.id) };
   } finally {
     remote.close();
     await store?.close();
     rmSync(temporary, { recursive: true, force: true });
   }
+}
+
+/** Le déplacement au terminal : des lignes, et des questions s'il y a quelqu'un pour répondre. */
+export async function runMove(command: MoveCommand, runtime: MoveRuntime): Promise<number> {
+  const { say, ask, progress, ...context } = runtime;
+  const moved = await moveSession(command, { ...context, say,
+    ...(progress ? { sending: (label, sent, total) => progress(`  ${label}  ${total ? `${size(sent)} of ${size(total)}` : size(sent)}`), sent: () => progress("") } : {}),
+    close: async session => command.yes || !!ask && yes(await ask(`Session ${session} is open in Octave. Save and close it to continue? Its servers and background commands stop. [y/N] `)),
+    async review(plan, include) {
+      for (const line of planLines(plan)) say(line);
+      if (command.yes) return true;
+      if (!ask) { say("Nothing was moved. Add --yes to move without a question."); return false; }
+      while (plan.left.length) {
+        const names = (await ask("Also send files that stay here? Type their paths separated by commas, or press Enter for none: ")).split(",").map(name => name.trim()).filter(Boolean);
+        if (!names.length) break;
+        try {
+          const { bytes } = include(names);
+          say(`Added ${some(names)}. ${size(bytes)} of files in total.`);
+          break;
+        } catch (error) { if (!(error instanceof AgentRunError)) throw error; say(error.message); }
+      }
+      if (yes(await ask("Move this session? [y/N] "))) return true;
+      say("Nothing was moved.");
+      return false;
+    } });
+  if (!moved) return 1;
+  for (const line of ["", `The session is now on ${moved.host}, in ${moved.shown}. Continue it there with:`, `  ${moved.command}`,
+    "The copy on this computer is unchanged. Continue only one of them, or they will differ."]) say(line);
+  return 0;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
