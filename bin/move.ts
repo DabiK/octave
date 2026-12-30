@@ -271,7 +271,7 @@ export async function moveSession(command: Target, steps: MoveSteps): Promise<Mo
     if (!reserved) markMoved(saved.directory, { host, folder: settled.folder, at, command: target.command });
     return { host, folder: settled.folder, resume: saved.id, shown: under(settled.folder, target.home), command: resumeThere({ host, folder: settled.folder, command: target.command }, saved.id) };
   } finally {
-    remote.close();
+    await remote.close();
     await store?.close();
     rmSync(temporary, { recursive: true, force: true });
   }

@@ -85,6 +85,12 @@ export class FakeServers {
   /** La liaison est tombée à la dernière étape, sans fenêtre ouverte pour le dire. */
   lose(host: string): void { this.move = { id: crypto.randomUUID(), session: crypto.randomUUID(), host, phase: "failed", reason: `The connection to ${host} was lost. The session may already be there.`, closed: true, unsure: true }; }
 
+  reviewReturn(source: string): void {
+    const session = crypto.randomUUID(), host = "", plan = this.plan(session, host);
+    plan.returnTo = { folder: "/project", changes: ["notes.txt"], conflicts: ["notes.txt"], worktree: "/project-back" };
+    this.move = { id: crypto.randomUUID(), session, source, host, phase: "review", plan };
+  }
+
   private base() { const { id, session, host } = this.move!; return { id, session, host }; }
   private state(): ServerState { return { servers: this.saved, aliases: [...this.machines.keys()], terminal: true, ...(this.move ? { move: this.move } : {}) }; }
 

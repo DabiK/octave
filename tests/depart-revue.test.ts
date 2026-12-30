@@ -12,6 +12,7 @@ test("un fichier suivi propre enregistré pendant la revue invalide le départ a
     say() {}, close: async () => true,
     review: async () => { writeFileSync(file, "local\n"); return true; },
   }), /source changed.*Review/);
+  assert.equal(box.closed(), true);
   assert.deepEqual(box.steps(), ["hello"]);
   assert.deepEqual(box.received(), []);
   assert.equal(readFileSync(file, "utf8"), "local\n");

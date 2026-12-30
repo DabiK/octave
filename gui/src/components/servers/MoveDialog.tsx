@@ -125,10 +125,12 @@ function Moving({ move, servers, onContinue, onReopen, onTerminal, onDone }: { m
         onClick={event => { if (event.detail < 2) void act(() => servers.confirm([], { overwriteConflicts: conflict && overwrite })); }}>
         {conflict ? "Overwrite conflicts" : "Bring back to Local"}</button>
     </>}>
-      <p>From <b>{move.source}</b> to <code>{back.folder}</code>. Only the files listed below change. Local Git history and staging stay as they are.</p>
+      <p>From <b>{move.source}</b> to <code>{back.folder}</code>. Applying the changes below leaves local Git history and staging untouched.</p>
+      <p>Remote commits and staging stay on <b>{move.source}</b>. The project copy on the server is kept. Only file contents and the session come back.</p>
+      {move.plan.notices.map(notice => <p key={notice} class="move-notice">{notice}</p>)}
       <h3>{plural(back.changes.length, "file change")}</h3>
       {back.changes.length > 0 && <ul class="move-paths">{(back.details ?? back.changes.map(path => ({ path, kind: "change" }))).map(({ path, kind }) => <li key={path}><b>{kind}</b> · <code>{path}</code>{back.conflicts.includes(path) && <b class="bad-text"> · Conflict</b>}</li>)}</ul>}
-      {back.worktree && <p>Keep both versions in a separate Git worktree at <code>{back.worktree}</code>. The original folder will not change.</p>}
+      {back.worktree && <p>Open the server’s files in a separate worktree at <code>{back.worktree}</code> based on your departure commit. Local edits stay in the original folder, which will not change.</p>}
       {conflict && <label class="move-notice"><input type="checkbox" checked={overwrite} onChange={event => setOverwrite(event.currentTarget.checked)} /> Replace my local edits in {plural(back.conflicts.length, "conflicting file")}, including deletions. This cannot be undone.</label>}
       {move.problem && <p class="bad-text" role="alert">{move.problem}</p>}{failure}
     </Modal>;

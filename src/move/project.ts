@@ -59,6 +59,18 @@ const canonical = (name: string) => name.normalize("NFKC").replace(/\p{Default_I
 export const reserved = (path: string) => path.split("/").some(name => PRIVATE.test(canonical(name)));
 export interface Locations { environment?: NodeJS.ProcessEnv; service?: string; temporary?: string }
 
+// L’environnement est l’objet commun au départ, au retour et à leurs vérifications. Ni
+// variable supplémentaire, ni propriété sérialisable ou transmise à un processus fils.
+const localPaths = new WeakMap<NodeJS.ProcessEnv, () => { paths: Set<string>; logs: Set<string> }>();
+export function withMovePaths(environment: NodeJS.ProcessEnv, collect: (paths: Set<string>, logs: Set<string>) => void) {
+  const paths = new Set<string>(), logs = new Set<string>();
+  // Le moteur peut se fermer avant l’inventaire. Une autre fenêtre peut aussi s’ouvrir
+  // pendant la revue : garder les premiers chemins et enrichir chaque nouvelle lecture.
+  collect(paths, logs);
+  localPaths.set(environment, () => { collect(paths, logs); return { paths, logs }; });
+  return environment;
+}
+
 /** Conserver aussi le chemin réel du parent si le fichier ou le profil n’existe pas encore. */
 function physical(path: string): string {
   let parent = path;
@@ -68,19 +80,33 @@ function physical(path: string): string {
 
 /** La machine locale décide des deux côtés du voyage. La base privée du départ reste valable
  * même si une autre fenêtre ou un autre profil récupère le projet. */
-export function exclusions(root: string, cwd: string, { environment, service, temporary }: Locations, prior: string[] = []) {
-  const locations = [service, temporary];
+export function exclusions(root: string, cwd: string, { environment, service, temporary }: Locations, prior: string[] = [], recordLogs = false) {
+  const local = environment && localPaths.get(environment)?.();
+  const locations = [service, temporary, ...(local?.paths ?? [])];
+  const logs = new Set(local?.logs);
   for (const env of [process.env, environment]) if (env) {
-    const keys = env.OCTAVE_ENV_FILE?.trim();
-    locations.push(env.HARNESS_AUTH_DIR?.trim(), resolve(cwd, env.HARNESS_SESSION_LOG_DIR || ".harness-state/sessions"),
-      keys && resolve(env === process.env ? process.cwd() : cwd, keys));
+    const keys = env.OCTAVE_ENV_FILE?.trim(), log = env.HARNESS_SESSION_LOG_DIR || ".harness-state/sessions";
+    logs.add(log);
+    locations.push(env.HARNESS_AUTH_DIR?.trim(), resolve(cwd, log), keys && resolve(env === process.env ? process.cwd() : cwd, keys));
+  }
+  // Un chemin relatif de journaux s’applique aussi aux fils fermés des autres
+  // sous-dossiers du dépôt. Comparer des composants entiers, y compris dans l’historique Git.
+  const relativeLogs = new Set<string>();
+  for (const log of logs) {
+    // Ne pas inventer une racine dans une nouvelle destination à partir du cwd d’une autre fenêtre.
+    if (isAbsolute(log)) { locations.push(log); continue; }
+    const suffix = canonical(resolve(sep, log));
+    if (suffix !== sep && !reserved(slashes(suffix))) relativeLogs.add(suffix);
   }
   const paths = new Set(prior.map(canonical));
-  for (const location of locations) if (location) {
+  for (const location of new Set(locations)) if (location) {
     const path = resolve(cwd, location);
     paths.add(canonical(path));
     paths.add(canonical(physical(path)));
   }
+  // Ne pas garder les chemins personnels extérieurs au projet, ni ceux déjà protégés par leur nom.
+  const prefix = canonical(root + sep);
+  const privatePaths = [...paths].filter(path => path.startsWith(prefix) && !reserved(path.slice(prefix.length)));
   const privatePath = (path: string, leaf = false) => {
     if (reserved(path)) return true;
     const file = canonical(resolve(root, path));
@@ -89,15 +115,25 @@ export function exclusions(root: string, cwd: string, { environment, service, te
       // Un fichier ou lien à la place d’un parent détournerait les futures écritures du profil.
       if (leaf && folder.startsWith(file + sep)) return true;
     }
+    if (relativeLogs.size && file.startsWith(prefix)) {
+      for (const suffix of relativeLogs) {
+        const at = (file + sep).indexOf(suffix + sep, prefix.length - 1);
+        if (at < 0) continue;
+        if (recordLogs) {
+          // Au départ seulement : mémoriser la racine trouvée dans la base locale du retour.
+          const folder = file.slice(0, at + suffix.length);
+          paths.add(folder);
+          privatePaths.push(folder);
+        }
+        return true;
+      }
+    }
     return false;
   };
   // Les worktrees créées par Claude vivent elles-mêmes sous .claude, sans inclure le profil.
   const location = slashes(root).replace(/\/\.claude\/worktrees\/(?=[^/]+)/gi, "/");
   if (reserved(location) || privatePath(slashes(relative(root, cwd)))) throw new AgentRunError("A private account or service folder cannot be moved as a project.");
-  // Ne pas garder les chemins personnels extérieurs au projet, ni ceux déjà protégés par leur nom.
-  const prefix = canonical(root + sep);
-  const privatePaths = [...paths].filter(path => path.startsWith(prefix) && !reserved(path.slice(prefix.length)));
-  return { privatePath, privatePaths };
+  return { privatePath, privatePaths, relativeLogs };
 }
 
 const outsideState = [".", `:(exclude,glob)**/${STATE}/**`];
@@ -237,7 +273,7 @@ async function repository(cwd: string): Promise<string | undefined> {
 /** Inventaire du projet. `temporary` reçoit le dépôt temporaire et reste à l'appelant. */
 export async function readProject(folder: string, temporary: string, locations: Locations = {}): Promise<Project> {
   const cwd = realpathSync(folder), top = await repository(cwd), root = top ? realpathSync(top) : cwd;
-  const { privatePath, privatePaths } = exclusions(root, cwd, locations, [resolve(temporary), physical(resolve(temporary))]);
+  const { privatePath, privatePaths } = exclusions(root, cwd, locations, [resolve(temporary), physical(resolve(temporary))], true);
   if (!top) {
     const left: string[] = [], files = walk(cwd, "", privatePath, (path, entry) => {
       const name = basename(path), folder = entry.isDirectory();

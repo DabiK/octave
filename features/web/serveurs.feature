@@ -131,3 +131,11 @@ Fonctionnalité: Continuer une session sur un serveur
     Quand je demande à continuer la session passée « Analyse du parseur » sur un serveur
     Et je demande à voir ce qui part
     Alors la fenêtre du déplacement dit « Save your file edits first. »
+
+  Scénario: comprendre ce qui reste sur le serveur avant de choisir un worktree
+    Étant donné le serveur « vps » prêt
+    Et un retour de « vps » avec un conflit Git
+    Et l'interface ouverte sur la session
+    Alors la fenêtre du déplacement dit « Remote commits and staging stay on vps »
+    Et la fenêtre du déplacement dit « The project copy on the server is kept »
+    Et je peux choisir un worktree mais pas encore écraser le conflit

@@ -161,5 +161,5 @@ export async function checkServer(host: string, model: string, ssh: RemoteOption
     }
     const steps = setupSteps(host, facts, model, admin);
     return { host, ready: steps.some(step => step.id === "octave" && step.state === "done"), ...(facts.root ? { root: true } : {}), steps, operations: operations(facts, steps), health: monitoring(output) };
-  } finally { remote.close(); }
+  } finally { await remote.close(); }
 }

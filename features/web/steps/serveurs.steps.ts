@@ -108,3 +108,9 @@ Then("le menu « Local » demande d’enregistrer les fichiers avant de continue
   await expect(item).toBeDisabled();
   await expect(item).toContainText("Save your file edits first");
 });
+
+Given("un retour de {texte} avec un conflit Git", function (this: OctaveWorld, host: string) { fakeServers(this).reviewReturn(host); });
+Then("je peux choisir un worktree mais pas encore écraser le conflit", async function (this: OctaveWorld) {
+  await expect(view(this).button("Use separate worktree")).toBeEnabled();
+  await expect(view(this).button("Overwrite conflicts")).toBeDisabled();
+});

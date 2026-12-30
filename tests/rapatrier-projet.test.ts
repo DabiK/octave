@@ -119,7 +119,8 @@ test("le worktree Git séparé restitue les fichiers suivis, modifiés, supprim�
   const run = (...args: string[]) => git(root, args);
   await run("init", "-q", "--template=", "-b", "main");
   write("a", "commit"); write("b", "commit"); write("c", "unchanged");
-  await run("add", "a", "b", "c");
+  write(".env", "fixture");
+  await run("add", "-f", "a", "b", "c", ".env");
   await run("-c", "user.name=Octave", "-c", "user.email=octave@localhost", "-c", "commit.gpgSign=false", "commit", "-qm", "first");
   write("a", "index"); await run("add", "a"); write("a", "before"); write("new", "untracked");
   await snapshot(root, metadata, await readProject(root, metadata));
@@ -127,8 +128,11 @@ test("le worktree Git séparé restitue les fichiers suivis, modifiés, supprim�
   const plan = await review();
   assert.deepEqual(plan.changes, ["a", "b"]); assert.deepEqual(plan.conflicts, ["a"]);
   assert.ok(plan.worktree);
+  assert.deepEqual(plan.excluded, [".env"]);
   const copy = await plan.apply(true);
   assert.equal(copy, plan.worktree);
+  assert.ok(!existsSync(join(copy, ".env")));
+  assert.equal(read(".env"), "fixture");
   assert.equal(await git(copy, ["rev-parse", "HEAD"]), await run("rev-parse", "HEAD"));
   assert.equal(await git(copy, ["show", ":a"]), "commit");
   assert.equal(readFileSync(join(copy, "a"), "utf8"), "remote");
@@ -137,4 +141,7 @@ test("le worktree Git séparé restitue les fichiers suivis, modifiés, supprim�
   assert.equal(read("a"), "local"); assert.equal(read("b"), "commit"); assert.equal(await run("show", ":a"), "index");
   await plan.apply(false, true);
   assert.equal(read("a"), "remote"); assert.equal(await run("show", ":a"), "index");
+  // Si le commit de départ n’est plus disponible, la revue dans le dossier d’origine reste utilisable.
+  renameSync(join(root, ".git"), join(metadata, "git-offline"));
+  assert.equal((await review()).worktree, undefined);
 });

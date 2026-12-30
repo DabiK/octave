@@ -312,7 +312,7 @@ export class Servers {
       return source ? moveFrom(source, name, session, steps) : moveSession({ host: name, session, with: [] }, steps);
     })();
     job.ended = moving.then((moved: MoveResult | undefined) => {
-      if (moved && !moved.host) try { rememberFolder(options.settings, moved.folder); }
+      if (moved && !moved.host) try { rememberFolder(options.settings, moved.folder, new Date(), moved.resume); }
       catch { notes.push("Could not add this project to recent folders. Keep the path below."); }
       job.view = moved ? { ...base, phase: "done", folder: moved.folder, resume: moved.resume, command: moved.command, notes } : { ...base, phase: "cancelled", reason: reason(nothing), ...recovery() };
     }, (error: unknown) => {

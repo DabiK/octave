@@ -10,9 +10,9 @@ import { createModelAuth, hasModelAuth, modelAuthDirectory } from "../model-auth
 import { createModelAccess } from "../models.ts";
 import { privateEntry } from "../private-entry.ts";
 import { PLATFORM } from "../resume-notice.ts";
-import { SESSION_ID_PATTERN, sessionLogRoot } from "../session-log.ts";
+import { SESSION_ID_PATTERN, sessionLogRoot, sourceFolder } from "../session-log.ts";
 import { loadResume } from "../session-resume.ts";
-import { attachSessions } from "./attachment.ts";
+import { attachSessions, readAttachment } from "./attachment.ts";
 import { git, gitMaybe, output } from "./git.ts";
 import type { GitState } from "./project.ts";
 import { copyPrivate, safePath } from "./parcels.ts";
@@ -240,7 +240,7 @@ async function settle(current: Stage): Promise<Settled> {
     // Avec des journaux hors du projet, aucune opération de renommage ne publie tout
     // d’un coup. Réserver chaque UUID avant le premier renommage, y compris les ancêtres.
     if (external) {
-      writeFileSync(join(current.directory, "publishing.json"), JSON.stringify({ target, ids }), { flag: "wx", mode: 0o600, flush: true });
+      writeFileSync(join(current.directory, "publishing.json"), JSON.stringify({ target, ids, managed: request.managed }), { flag: "wx", mode: 0o600, flush: true });
       for (const id of ids) writeFileSync(join(source, id, "pending-move"), basename(current.directory), { flag: "wx", mode: 0o600, flush: true });
     }
     for (const id of ids) {
@@ -254,17 +254,12 @@ async function settle(current: Stage): Promise<Settled> {
     if (source !== sessions) remove(source);
     throw error;
   }
-  // La session a pris sa place : un reste ne change rien à cette réponse.
+  // Une réservation restante interdit la reprise : ce n’est pas un simple reste de staging.
   const folder = join(request.folder, request.inside);
-  if (external) try {
-    for (const id of ids) rmSync(join(target, id, "pending-move"));
-  } catch { return { folder, remains: true }; }
+  if (external) completePublication(current, ids);
   // La connexion peut tomber entre la publication et l’ouverture du chat. Même sans moteur,
   // le projet doit figurer dans la liste du lanceur. Ne pas transformer une réussite en échec.
-  if (request.managed) try {
-    const { rememberFolder } = await import("../../gui/server/home.ts");
-    rememberFolder(modelAuthDirectory(), folder);
-  } catch { /* Une prochaine ouverture réessaiera. */ }
+  if (request.managed) await rememberImport(folder, request.session);
   try {
     if (source !== sessions) remove(source);
     remove(current.directory);
@@ -272,14 +267,51 @@ async function settle(current: Stage): Promise<Settled> {
   } catch { return { folder, remains: true }; }
 }
 
+async function rememberImport(folder: string, session: string) {
+  try {
+    const { rememberFolder } = await import("../../gui/server/home.ts");
+    rememberFolder(modelAuthDirectory(), folder, new Date(), session);
+  } catch { /* Une prochaine ouverture réessaiera. */ }
+}
+
+const interrupted = () => new AgentRunError("Interrupted session publication. Check the external session folder before continuing.");
+
+/** Vérifier toute la chaîne avant de lever la première réservation. Sans manifeste
+ * (réponse perdue après nettoyage), on peut constater le succès, jamais déverrouiller. */
+function completePublication({ directory, target, request }: Stage<AbortRequest>, ids?: string[]): void {
+  checkTarget(target);
+  const seen = new Set<string>(), pending: string[] = [], folder = join(request.folder, request.inside);
+  let cwd: unknown;
+  for (let id: unknown = request.session; id !== undefined;) {
+    if (typeof id !== "string" || !SESSION_ID_PATTERN.test(id) || seen.has(id)) throw interrupted();
+    seen.add(id);
+    const dir = join(target, id), file = join(dir, "session.json"), marker = join(dir, "pending-move");
+    privateEntry(dir, true);
+    privateEntry(file, false);
+    const identity = JSON.parse(readFileSync(file, "utf8"));
+    const attachment = readAttachment(dir);
+    if (identity?.schemaVersion !== 1 || identity.sessionId !== id || typeof identity.cwd !== "string" || (cwd !== undefined && identity.cwd !== cwd)
+      || attachment?.tip !== request.session || attachment.folder !== folder || present(join(dir, "moved.json"))) throw interrupted();
+    if (privateEntry(marker, false, true)) {
+      if (!ids || readFileSync(marker, "utf8") !== basename(directory)) throw interrupted();
+      pending.push(marker);
+    }
+    cwd = sourceFolder(identity);
+    id = identity.resumedFrom;
+  }
+  if (ids && (seen.size !== ids.length || ids.some(id => !seen.has(id)))) throw interrupted();
+  // La session à reprendre est libérée en dernier. Après une coupure, les marques déjà retirées restent absentes.
+  for (const marker of pending.reverse()) rmSync(marker);
+}
+
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 }
 
 /** Efface le déplacement, sauf si la dernière étape l'a déjà pris. Peut se répéter, et arriver avant ou après n'importe quelle étape. */
-function abort(directory: string | undefined, request: AbortRequest): Aborted {
+async function abort(directory: string | undefined, request: AbortRequest): Promise<Aborted> {
   const current = layout(checked(directory, request), request), { project } = current, { folder, inside, session: id } = request;
-  let state: Aborted["state"] = "gone";
+  let state: Aborted["state"] = "gone", proof = ABORTING;
   try { renameSync(join(current.directory, MANIFEST), join(current.directory, ABORTING)); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -287,19 +319,40 @@ function abort(directory: string | undefined, request: AbortRequest): Aborted {
     try { entries = readdirSync(current.directory); } catch { /* Déjà effacé. */ }
     const owner = entries.find(name => name.startsWith(FINISHING));
     if (owner && alive(Number(owner.slice(FINISHING.length)))) return { state: "running" };
-    if (!present(project)) {
-      const cwd = join(folder, inside), logs = join(sessionLogRoot(cwd), id);
-      checkDirectory(cwd);
-      checkDirectory(logs);
-      if (present(cwd) && present(logs)) state = "moved";
-    }
+    if (owner) proof = owner;
   }
-  if (state === "gone" && privateEntry(join(current.directory, "publishing.json"), false, true)) {
-    // Un processus mort peut déjà avoir publié certains UUID. Ne pas déverrouiller
-    // la source, ni effacer les preuves ou un dossier qui pourrait avoir été remplacé.
-    const { target, ids } = JSON.parse(readFileSync(join(current.directory, "publishing.json"), "utf8"));
-    if (target !== current.target || !Array.isArray(ids) || ids.some(id => typeof id !== "string" || !SESSION_ID_PATTERN.test(id) || present(join(target, id))))
-      throw new AgentRunError("Interrupted session publication. Check the external session folder before continuing.");
+  // Même après un échec de retrait, finish a rendu move.json à abort : le projet
+  // peut donc avoir pris sa place, que le renommage du manifeste ait réussi ou non.
+  const manifest = join(current.directory, "publishing.json"), external = outward(relative(project, current.target));
+  let ids: string[] | undefined, managed = false;
+  if (privateEntry(manifest, false, true)) {
+    const { target, ids: listed, managed: gui } = JSON.parse(readFileSync(manifest, "utf8"));
+    if (!external || target !== current.target || !Array.isArray(listed) || !listed.includes(id) || new Set(listed).size !== listed.length
+      || listed.some(item => typeof item !== "string" || !SESSION_ID_PATTERN.test(item))) throw interrupted();
+    ids = listed;
+    managed = gui === true;
+  }
+  if (!present(project)) {
+    const cwd = join(folder, inside), logs = join(sessionLogRoot(cwd), id);
+    checkDirectory(cwd);
+    checkDirectory(logs);
+    if (present(cwd) && present(logs)) {
+      if (external) completePublication(current, ids);
+      else if (privateEntry(join(current.directory, proof), false, true)) {
+        // Journaux internes : le manifeste de finish a survécu au renommage du projet.
+        const saved = JSON.parse(readFileSync(join(current.directory, proof), "utf8")) as OpenRequest;
+        if (saved.session !== id || saved.folder !== folder || saved.inside !== inside) throw interrupted();
+        if (saved.managed) {
+          completePublication({ ...current, target: sessionLogRoot(cwd) });
+          managed = true;
+        }
+      }
+      if (managed) await rememberImport(cwd, id);
+      state = "moved";
+    } else if (ids) throw interrupted();
+  } else if (ids) {
+    checkTarget(current.target);
+    if (ids.some(id => present(join(current.target, id)))) throw interrupted();
   }
   try { remove(current.directory); return { state }; }
   catch (error) { if (state === "gone") throw error; return { state, remains: true }; }

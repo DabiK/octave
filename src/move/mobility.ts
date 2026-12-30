@@ -15,7 +15,7 @@ import { lookup, remember } from "./origin.ts";
 import type { Origin } from "./origin.ts";
 import { PREFIX, PROTOCOL } from "./receive.ts";
 import type { Aborted, Hello } from "./receive.ts";
-import { checkDestination, reconcile, RollbackFailed } from "./reconcile.ts";
+import { checkDestination, reconcile, returnFilter, RollbackFailed } from "./reconcile.ts";
 import { ConnectionLost, Remote } from "./ssh.ts";
 import { pack } from "./tar.ts";
 
@@ -72,11 +72,12 @@ async function receiveHere(source: Remote, operation: ExportRequest, survey: Sur
   display: MovePlan, destination: string, origin?: Origin): Promise<MoveResult | undefined> {
   const { environment, signal, service, say } = steps, { project, saved } = received;
   const choice: ReturnChoice = {};
-  const review = origin && await reconcile(origin.root, origin.directory, project, display.left.map(item => item.path), { environment, service, inside: origin.inside });
+  const review = origin && await reconcile(origin.root, origin.directory, project, survey.plan.left.map(item => item.path), { environment, service, inside: origin.inside });
   if (origin && review) {
     const { changes, conflicts, worktree } = review;
     const returnTo = { folder: origin.root, changes, details: review.details, conflicts, ...(worktree ? { worktree } : {}) };
-    if (!await steps.review({ ...display, left: [], returnTo }, () => { throw new Error("Files have already been received."); }, choice)) return;
+    const notices = review.excluded.length ? [`Protected paths are excluded: ${review.excluded.join(", ")}. A tracked file left out of a separate worktree appears deleted there. The original stays intact.`] : [];
+    if (!await steps.review({ ...display, notices, left: [], returnTo }, () => { throw new Error("Files have already been received."); }, choice)) return;
     if (conflicts.length && !choice.worktree && !choice.overwriteConflicts) throw new Error("Choose how to resolve the conflicts first.");
     if (!lookup(service, source.host, operation.cwd, survey.lineage, environment)) throw new Error("The original session changed during the review.");
   }
@@ -122,16 +123,22 @@ export async function moveFrom(sourceHost: string, host: string, asked: string, 
       if (survey.bytes * 1.1 > Math.min(free, hello?.free ?? free)) throw new Error("There is not enough free space for this move.");
       const notices = [...plan.notices, "Only continue sessions from a server you trust. Restoring Python can run code from that server."];
       if (hello && !hello.model) notices.push(`${model} is not connected on ${host}.`);
-      if (origin && !target) notices.push("Next, review changes to the original project. Nothing there changes until you confirm.");
+      if (origin && !target) notices.push("Next, review file changes. Your original project stays untouched until you confirm. Remote commits and staging remain with the project on the server.");
       // Le serveur ne peut ni suggérer un chemin local, ni fournir son propre état de revue.
       display = { ...plan, session: survey.request.session, host, folder: hello?.folder ?? origin?.root ?? destination,
         free: hello?.free ?? free, platform: hello?.platform ?? PLATFORM, notices };
       delete display.returnTo;
+      if (origin && !target) {
+        const canReturn = returnFilter(origin.root, origin.directory, { environment, service });
+        const excluded = plan.left.filter(item => !canReturn(item.path));
+        if (excluded.length) notices.push(`Protected paths are excluded from the return: ${excluded.map(item => item.path).join(", ")}.`);
+        display.left = plan.left.filter(item => canReturn(item.path));
+      }
       if (!target && !origin && !destination) display.returnTo = { folder: "", changes: [], conflicts: [] };
       const choice: ReturnChoice = {}, selected = new Set<string>();
       if (!await steps.review(display, paths => {
         for (const path of paths) {
-          if (!plan.left.some(item => item.path === path)) throw new Error("Select a file from the review.");
+          if (!display.left.some(item => item.path === path)) throw new Error("Select a file from the review.");
           selected.add(path);
         }
         return display;
@@ -152,7 +159,7 @@ export async function moveFrom(sourceHost: string, host: string, asked: string, 
     if (target && hello) return await relay(source, target, hello, operation, survey, received, steps, origin);
     return await receiveHere(source, operation, survey, received, steps, display, destination, origin);
   } finally {
-    source.close(); target?.close();
+    await Promise.all([source.close(), target?.close()]);
     if (temporary) try { rmSync(temporary, { force: true, recursive: true }); }
     catch { say(`A temporary folder remains on this computer: ${temporary}`); }
   }

@@ -19,6 +19,7 @@ import type { Home, ResumePoint, SessionDefaults } from "./home.ts";
 import { sessionLogRoot } from "../../src/session-log.ts";
 import { readAttachment } from "../../src/move/attachment.ts";
 import { readMoved } from "../../src/move/mark.ts";
+import { withMovePaths } from "../../src/move/project.ts";
 import { NOTHING_SAVED } from "../../src/session-resume.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
@@ -192,7 +193,15 @@ export class Engines implements Supervisor {
   private readonly picker: FolderPicker;
   /** Contexte d'une demande qui ne vient d'aucune fenêtre ouverte. */
   private readonly base: LaunchContext;
-  /** Fenêtres ouvertes, et le moteur que chacune montre. Rien d'une fenêtre ne reste après sa fermeture. */
+  // Seuls les chemins privés restent protégés jusqu’à l’arrêt du lanceur, jamais les variables de la fenêtre.
+  private readonly protectedPaths = new Set<string>();
+  private readonly protectedLogs = new Set<string>();
+  private protect(context: Pick<LaunchContext, "envFile" | "environment">) {
+    this.protectedPaths.add(context.envFile);
+    const auth = context.environment.HARNESS_AUTH_DIR?.trim(), logs = context.environment.HARNESS_SESSION_LOG_DIR;
+    if (auth) this.protectedPaths.add(auth);
+    if (logs) this.protectedLogs.add(logs);
+  }
   private readonly windows = new Map<string, { context: LaunchContext; engine?: string }>();
 
   constructor(options: Engines["options"]) {
@@ -203,7 +212,7 @@ export class Engines implements Supervisor {
     this.picker = options.picker ?? createFolderPicker();
   }
 
-  addWindow(id: string, context: LaunchContext): void { this.windows.set(id, { context }); }
+  addWindow(id: string, context: LaunchContext): void { this.protect(context); this.windows.set(id, { context }); }
   removeWindow(id: string): void { this.windows.delete(id); }
   private context(window?: string): LaunchContext { return (window !== undefined ? this.windows.get(window)?.context : undefined) ?? this.base; }
 
@@ -268,6 +277,7 @@ export class Engines implements Supervisor {
     const engine: Engine = { id, folder, process: child, ready, exited, opened: ++this.openings, settings: launchSettings(context),
       context: { environment: reopenEnvironment(context.environment), envFile: context.envFile }, ...(resumed ? { resumed } : {}),
       ...(resumeAt >= 0 && !resumed && !flags[resumeAt + 1]?.startsWith("--") ? { resuming: flags[resumeAt + 1] } : {}) };
+    this.protect(engine.context);
     this.engines.set(id, engine);
     ready.catch(() => { /* Chaque demande lit ce refus ; sans demande, il ne doit pas arrêter le processus. */ });
     void exited.then(code => {
@@ -284,6 +294,7 @@ export class Engines implements Supervisor {
         const sessionDirectory = dirname(path);
         const sessionId = basename(sessionDirectory);
         engine.sessionsRoot = dirname(sessionDirectory);
+        this.protectedPaths.add(engine.sessionsRoot);
         if (SESSION_ID.test(sessionId)) engine.sessionId = sessionId;
         // Avec --resume sans identifiant, seul le journal sait quelle session le moteur a choisie.
         if (resumeAt >= 0 && !engine.resumed) {
@@ -489,7 +500,11 @@ export class Engines implements Supervisor {
   async locate(sessionId: string, window?: string): Promise<{ id: string; folder: string; environment: NodeJS.ProcessEnv }> {
     const environment = this.environment(window), engine = this.live.find(item => item.sessionId === sessionId);
     if (engine?.bot || engine?.waiting) throw new Error("This session cannot be moved.");
-    if (engine) return { id: sessionId, folder: engine.folder, environment: { ...environment, ...engine.context.environment, OCTAVE_ENV_FILE: engine.context.envFile } };
+    if (engine) {
+      // Garder l’objet local auquel sont rattachées les exclusions, pas une copie des seules variables.
+      Object.assign(environment, engine.context.environment, { OCTAVE_ENV_FILE: engine.context.envFile });
+      return { id: sessionId, folder: engine.folder, environment };
+    }
     const { id, folder } = await knownSession(this.options.settings, sessionId, environment);
     return { id, folder, environment };
   }
@@ -497,7 +512,18 @@ export class Engines implements Supervisor {
   environment(window?: string): NodeJS.ProcessEnv {
     // La fenêtre a déjà résolu le chemin du fichier passé à Node, parfois depuis un autre dossier.
     const { environment, envFile } = this.context(window);
-    return { ...environment, HARNESS_AUTH_DIR: environment.HARNESS_AUTH_DIR?.trim() || this.options.settings, OCTAVE_ENV_FILE: envFile };
+    const current = { ...environment, HARNESS_AUTH_DIR: environment.HARNESS_AUTH_DIR?.trim() || this.options.settings, OCTAVE_ENV_FILE: envFile };
+    return withMovePaths(current, (paths, logs) => {
+      this.protect(this.base);
+      paths.add(this.options.settings);
+      for (const path of this.protectedPaths) paths.add(path);
+      for (const log of this.protectedLogs) logs.add(log);
+      for (const engine of this.engines.values()) {
+        paths.add(engine.context.envFile);
+        paths.add(sessionLogRoot(engine.folder, engine.context.environment));
+        if (engine.sessionsRoot) paths.add(engine.sessionsRoot);
+      }
+    });
   }
   defaultModel(window?: string): string {
     const { environment, envFile, flags } = this.context(window);

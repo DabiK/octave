@@ -84,12 +84,18 @@ function readFolders(directory: string): { path: string; openedAt: string }[] {
 }
 
 /** Retient un dossier ouvert, en tête de liste. Écriture atomique, fichier 0600 dans un dossier 0700. */
-export function rememberFolder(directory: string, path: string, now = new Date()): void {
+export function rememberFolder(directory: string, path: string, now = new Date(), importedId?: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const folders = [{ path, openedAt: now.toISOString() }, ...readFolders(directory).filter(entry => entry.path !== path)].slice(0, MAX_FOLDERS);
   const target = join(directory, FOLDERS_FILE), temporary = `${target}.${process.pid}.tmp`;
   writeFileSync(temporary, JSON.stringify(folders, null, 2) + "\n", { mode: 0o600 });
   renameSync(temporary, target);
+  // Comme une restauration, un import reste retrouvable après éviction du dossier des récents.
+  if (importedId && SESSION_ID.test(importedId)) {
+    const collections = sessionCollections(directory), existing = collections.get(importedId);
+    collections.set(importedId, existing ? { ...existing, folder: path } : { folder: path, collection: "sessions", restoredAt: now.toISOString() });
+    saveCollections(directory, collections);
+  }
 }
 
 /** Session reprise par celle-ci, si son identité en nomme une valide. */
@@ -183,23 +189,49 @@ export async function folderSession(folder: string, id: string, environment: Nod
   return session?.folder === folder ? session : undefined;
 }
 
+/** Un retour dans un worktree conserve l’UUID et laisse le journal de départ en lecture seule.
+ * Le rattachement publié à l’import désigne le propriétaire, pas l’ordre d’ouverture des dossiers.
+ * Après plusieurs retours, préférer le rattachement non reparti, sinon le dernier départ connu. */
+function importedOwners(environment: NodeJS.ProcessEnv) {
+  const owners = new Map<string, RecentSession>();
+  const departure = (row: RecentSession) => {
+    try {
+      const moved = readMoved(join(sessionLogRoot(row.folder, environment), row.id), true);
+      return moved ? Date.parse(moved.at) : Infinity;
+    } catch { return -Infinity; }
+  };
+  function register(row: RecentSession) {
+    if (!row[imported]) return;
+    const previous = owners.get(row.id);
+    if (previous) {
+      const before = departure(previous), after = departure(row);
+      if (before > after || (before === after && previous.folder <= row.folder)) return;
+    }
+    owners.set(row.id, row);
+  }
+  return { register, get: (id: string) => owners.get(id), owns: (row: RecentSession) => (owners.get(row.id)?.folder ?? row.folder) === row.folder };
+}
+
 /** Une session retrouvée parmi les dossiers connus. */
 export async function knownSession(directory: string, id: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<RecentSession> {
   if (typeof id === "string" && SESSION_ID.test(id)) {
-    const recent = new Set(readFolders(directory).map(({ path }) => path));
-    for (const folder of recent) {
-      const session = await folderSession(folder, id, environment);
-      if (session) return session;
-    }
+    const folders = new Set(readFolders(directory).map(({ path }) => path));
     // A filed thread must remain readable with its full lineage, even outside recent folders.
-    const filed = new Set([...sessionCollections(directory).values()].map(({ folder }) => folder));
-    for (const folder of filed) {
-      if (recent.has(folder)) continue;
-      const session = await folderSession(folder, id, environment);
-      if (session) return session;
+    for (const { folder } of sessionCollections(directory).values()) folders.add(folder);
+    const owners = importedOwners(environment), checked = new Set<string>();
+    let first: RecentSession | undefined;
+    for (const folder of folders) {
+      const root = sessionLogRoot(folder, environment);
+      if (checked.has(root)) continue;
+      checked.add(root);
+      const row = await readSession(root, id).catch(() => undefined);
+      if (!row || !folders.has(row.folder) || sessionLogRoot(row.folder, environment) !== root) continue;
+      first ??= row;
+      owners.register(row);
     }
+    if (first) return owners.get(id) ?? first;
     const roots = new Map<string, RecentSession[]>();
-    for (const folder of new Set([...recent, ...filed])) {
+    for (const folder of folders) {
       const session = (await folderSessions(folder, environment, roots)).origins.find(row => row.id === id);
       if (session) return session;
     }
@@ -338,6 +370,10 @@ export async function manageSessions(directory: string, action: SessionAction, i
   } else {
     for (const { id, folder } of picked) collections.set(id, { folder, collection: action === "archive" ? "archived" : "trashed" });
   }
+  saveCollections(directory, collections);
+}
+
+function saveCollections(directory: string, collections: Map<string, CollectionRecord>): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const target = join(directory, COLLECTIONS_FILE), temporary = `${target}.${randomUUID()}.tmp`;
   try {
@@ -370,11 +406,40 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
     if (!recent.has(record.folder)) recent.set(record.folder, undefined);
   }
   const collect = (row: RecentSession, collection: StoredCollection) => (collection === "archived" ? archived : trashed).push(row);
-  for (const [path, openedAt] of recent) {
+  // Résoudre les imports avant de grouper les conversations : une reprise peut déjà masquer le journal importé.
+  const owners = importedOwners(environment), projects = new Map<string, Awaited<ReturnType<typeof folderSessions>>>();
+  for (const path of recent.keys()) {
     try { if (!statSync(path).isDirectory()) continue; } catch { continue; }
-    // Une reprise reste dans le dossier de la session qu'elle reprend : les conversations se regroupent par dossier.
-    const { sessions: rows, origins } = await folderSessions(path, environment, roots);
-    const namedRows = rows.map(named), namedOrigins = origins.map(named);
+    projects.set(path, await folderSessions(path, environment, roots));
+  }
+  for (const [root, rows] of roots) for (const row of rows) {
+    if (projects.get(row.folder)?.root === root) owners.register(row);
+  }
+  // Les archives et la corbeille survivent aux dossiers récents. Ne lire que les journaux classés et leurs ancêtres.
+  const filed: { row: RecentSession; collection: StoredCollection; byId: Map<string, RecentSession> }[] = [];
+  for (const [id, { folder, collection }] of collections) {
+    if (collection === "sessions" || recent.has(folder)) continue;
+    const row = await folderSession(folder, id, environment);
+    if (!row) continue;
+    owners.register(row);
+    const byId = new Map([[id, named(row)]]);
+    const root = sessionLogRoot(folder, environment);
+    let child = row, next = continues(row) ? row.resumedFrom : undefined;
+    while (next && !byId.has(next) && byId.size <= CONVERSATION_DEPTH) {
+      const parent = originOf(child, await readSession(root, next).catch(() => undefined));
+      if (!parent) break;
+      owners.register(parent);
+      byId.set(next, named(parent));
+      child = parent;
+      next = parent.resumedFrom;
+    }
+    filed.push({ row, collection, byId });
+  }
+  for (const [path, { sessions: rows, origins }] of projects) {
+    const openedAt = recent.get(path);
+    // Une copie de départ peut encore titrer une branche locale, mais n'a plus sa propre ligne.
+    const namedRows: RecentSession[] = [], namedOrigins = origins.map(named);
+    for (const row of rows) (owners.owns(row) ? namedRows : namedOrigins).push(named(row));
     const listed = conversations(namedRows, restorations, namedOrigins).filter(row => {
       const collection = collections.get(row.id)?.collection;
       return (collection === undefined || collection === "sessions") && (openedAt !== undefined || row[restoredAt] !== undefined);
@@ -403,22 +468,8 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
       active: listed.filter(item => item.status === "active").length });
     sessions.push(...listed);
   }
-  // Explicitly filed threads outlive the recent-project list. Read just their journals and the ancestors used for titles.
-  for (const [id, { folder, collection }] of collections) {
-    if (collection === "sessions" || recent.has(folder)) continue;
-    const row = await folderSession(folder, id, environment);
-    if (!row) continue;
-    const byId = new Map([[id, named(row)]]);
-    const root = sessionLogRoot(folder, environment);
-    let child = row, next = continues(row) ? row.resumedFrom : undefined;
-    while (next && !byId.has(next) && byId.size <= CONVERSATION_DEPTH) {
-      const parent = originOf(child, await readSession(root, next).catch(() => undefined));
-      if (!parent) break;
-      byId.set(next, named(parent));
-      child = parent;
-      next = parent.resumedFrom;
-    }
-    collect(conversationEntry(byId.get(id)!, byId), collection);
+  for (const { row, collection, byId } of filed) {
+    if (owners.owns(row)) collect(conversationEntry(byId.get(row.id)!, byId), collection);
   }
   sessions.sort(compareRecent);
   archived.sort((a, b) => b.startedAt.localeCompare(a.startedAt));

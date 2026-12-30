@@ -16,7 +16,7 @@ export class RollbackFailed extends AgentRunError {}
 export interface PreparedSessions { publish(): void; close(): Promise<void> }
 type Prepare = (root: string) => Promise<PreparedSessions>;
 export interface Reconciliation {
-  changes: string[]; conflicts: string[]; details: Change[]; worktree?: string;
+  changes: string[]; conflicts: string[]; excluded: string[]; details: Change[]; worktree?: string;
   apply(worktree: boolean, overwriteConflicts?: boolean, signal?: AbortSignal, prepare?: Prepare): Promise<string>;
 }
 
@@ -94,18 +94,32 @@ export async function snapshot(root: string, directory: string, project: Project
   writeFileSync(join(directory, "base.json"), JSON.stringify(base), { flag: "wx", mode: 0o600 });
 }
 
+/** La revue ne propose pas d’inclure un fichier que le retour refuserait ensuite. */
+export function returnFilter(root: string, directory: string, locations: Locations) {
+  const base = JSON.parse(readFileSync(join(directory, "base.json"), "utf8")) as Base;
+  const { privatePath } = exclusions(root, join(root, base.inside ?? ""), locations, base.privatePaths);
+  return (path: string) => {
+    const name = path.replace(/\/$/, "");
+    return allowed(name, privatePath) && !privatePath(name, true);
+  };
+}
+
 /** L’inventaire de retour est complet, à l’exception de `left` : un fichier ignoré n’est pas une suppression. */
-async function incoming(staged: string, omitted: Set<string>, privatePath: PrivatePath, signal?: AbortSignal) {
+async function incoming(staged: string, omitted: Set<string>, privatePath: PrivatePath, signal?: AbortSignal, excluded?: Set<string>) {
   const files = new Map<string, string>();
   async function walk(folder: string) {
     for (const name of readdirSync(join(staged, folder))) {
       signal?.throwIfAborted();
       const path = join(folder, name), file = join(staged, path);
-      if (omitted.has(path) || !allowed(path, privatePath)) continue;
+      if (omitted.has(path)) continue;
+      if (!allowed(path, privatePath)) {
+        if (!reserved(path)) excluded?.add(path);
+        continue;
+      }
       if (lstatSync(file).isDirectory()) {
         if (!stat(join(file, ".git"))) await walk(path);
       } else {
-        if (privatePath(path, true)) continue;
+        if (privatePath(path, true)) { excluded?.add(path); continue; }
         const value = await version(file, signal);
         if (!value || value === blocked) throw stale();
         files.set(path, value);
@@ -131,8 +145,17 @@ export async function reconcile(root: string, directory: string, staged: string,
   const stageId = identity(staged), omitted = new Set(left.map(path => path.replace(/\/$/, "")));
   const inside = base.inside ?? locations.inside ?? "";
   const protect = () => exclusions(root, join(root, inside), locations, base.privatePaths);
-  const { privatePath, privatePaths } = protect();
-  const original = new Map(base.files), remote = await incoming(staged, omitted, privatePath);
+  const { privatePath, privatePaths, relativeLogs } = protect();
+  const excluded = new Set<string>();
+  const original = new Map(base.files), remote = await incoming(staged, omitted, privatePath, undefined, excluded);
+  // L’index neuf provient du commit de départ, pas des fichiers reçus ni de l’index source.
+  const tracked = base.head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base.head) && stat(join(root, ".git"))
+    ? await git(root, ["ls-tree", "-rz", "--name-only", base.head]).catch(() => undefined) : undefined;
+  if (tracked !== undefined) {
+    for (const path of names(tracked)) {
+      if (!allowed(path, privatePath) || privatePath(path, true)) excluded.add(path);
+    }
+  }
   const local = new Map<string, string>(), same = new Map<string, string>();
   const details: Change[] = [], conflicts: string[] = [];
   for (const path of [...new Set([...original.keys(), ...remote.keys()])].sort()) {
@@ -147,13 +170,15 @@ export async function reconcile(root: string, directory: string, staged: string,
     details.push({ path, kind: !after ? "delete" : !current ? "add" : "modify" });
     if (current !== before) conflicts.push(path);
   }
-  const worktree = base.head ? nextWorktree(root) : undefined;
+  const worktree = tracked !== undefined ? nextWorktree(root) : undefined;
   const needsApproval = conflicts.length > 0;
-  return { changes: [...local.keys()], details, conflicts, worktree, async apply(separate, overwriteConflicts, signal, prepare) {
+  return { changes: [...local.keys()], details, conflicts, excluded: [...excluded].sort(), worktree, async apply(separate, overwriteConflicts, signal, prepare) {
     signal?.throwIfAborted();
     if (separate && !worktree) throw new AgentRunError("A separate worktree requires a Git commit at departure.");
     if (!separate && needsApproval && overwriteConflicts !== true) throw new AgentRunError("Confirm overwriting conflicts or choose a separate worktree.");
-    if (identity(root) !== base.identity || identity(staged) !== stageId || !isDeepStrictEqual(privatePaths, protect().privatePaths)
+    const current = protect();
+    if (identity(root) !== base.identity || identity(staged) !== stageId || !isDeepStrictEqual(privatePaths, current.privatePaths)
+      || !isDeepStrictEqual(relativeLogs, current.relativeLogs)
       || !isDeepStrictEqual(remote, await incoming(staged, omitted, privatePath, signal))) throw stale();
     if (!separate) {
       for (const [path, value] of same) if (!parents(root, path) || await version(join(root, path), signal) !== value) throw stale();

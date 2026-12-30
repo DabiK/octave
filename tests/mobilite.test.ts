@@ -59,7 +59,11 @@ test("aller-retour sans nouveau message : revue des conflits, annulation, repris
   writeFileSync(join(there.folder, ".env"), "test");
   const pull = () => move(next.id, "", "serveur", there.folder);
   const first = await pull();
-  assert.deepEqual((await wait(first, "review")).plan.left, [{ path: ".env", secret: true }]);
+  const preview = (await wait(first, "review")).plan;
+  assert.deepEqual(preview.left, []);
+  assert.match(preview.notices.join(" "), /excluded.*\.env/);
+  const refused = (await held.request({ action: "confirm", move: first, revision: (await wait(first, "review")).revision, include: [".env"] })).move;
+  assert.ok(refused.phase === "review" && refused.problem);
   box.fail("avant", "export");
   await confirm(first);
   await wait(first, "failed");

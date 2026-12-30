@@ -131,7 +131,13 @@ export class Remote {
     throw new ConnectionLost(`The connection to ${this.host} was lost${last ? ` (${last})` : ""}.`);
   }
 
-  close(): void {
-    spawn("ssh", ["-S", join(this.directory, "s"), "-O", "exit", this.host], { stdio: "ignore", env: this.environment }).once("error", () => {}).once("close", () => rmSync(this.directory, { recursive: true, force: true }));
+  async close(): Promise<void> {
+    // Attendre la fin de la commande de contrôle avant de libérer son dossier et de rendre la main.
+    await new Promise<void>(done => {
+      spawn("ssh", ["-S", join(this.directory, "s"), "-O", "exit", this.host], { stdio: "ignore", env: this.environment, timeout: 5000 })
+        .once("error", () => {}).once("close", () => done());
+    });
+    try { rmSync(this.directory, { recursive: true, force: true }); }
+    catch { /* Le nettoyage du socket ne doit pas invalider un transfert publié. */ }
   }
 }
