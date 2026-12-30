@@ -9,7 +9,8 @@ flowchart LR
   P[Page d'Octave] -->|/api/bots| S[Service]
   T[Terminal] -->|/bots| S
   H[Autre logiciel] -->|hook| S
-  S -->|échéances, hooks| B[(bot.db)]
+  G[Telegram] <-->|messages, commandes| S
+  S -->|échéances, hooks, messages| B[(bot.db)]
   S -->|"inbox/"| M[Moteur du bot]
   M -->|memory, goals, sessions, outbox| B
   S -->|lance, suit| O[Sessions du bot]
@@ -25,11 +26,14 @@ flowchart LR
 | Consolidation | Nuit, semaine, mois | `src/bot/consolidation.ts` |
 | Entrées | Crons, dates, hooks | `src/bot/inbound.ts` |
 | Envois | Canaux et accords | `src/bot/outbox.ts` |
+| Messageries | Contrat, commandes communes, Telegram | `src/connectors/` |
+| Messageries reliées | Compte, code d'association, choix proposés | `src/bot/links.ts` |
 | Objectifs | Étapes, revues, preuves | `src/bot/goals.ts` |
 | Sessions | Missions, messages, réveils | `src/bot/sessions.ts` |
 | Suivi des sessions | Moteurs lancés pour le bot, questions et réponses | `gui/server/bot-sessions.ts` |
 | Côté moteur | Consigne, rappel, façades Python | `src/bot/runtime.ts` |
 | Côté service | Démarrage, réveils, port des hooks, demandes de la page | `gui/server/bots.ts` |
+| Écoute | Messages reçus, commandes, envois vers les messageries | `gui/server/bot-links.ts` |
 | Terminal | `octave bot` et l'écran `/bots` | `bin/bot.ts`, `src/chat-bots.ts` |
 | Contrat | Types échangés avec la page et le terminal | `gui/bot-contract.ts` |
 
@@ -47,13 +51,77 @@ octave bot create Nova --folder ~/projets/site
 | `octave bot create NOM` | Crée le bot et le démarre. `--folder`, `--model` et `--effort` sont facultatifs. |
 | `octave bot open NOM` | Ouvre sa conversation dans ce terminal |
 | `octave bot start NOM` · `stop NOM` | Le démarre ou l'arrête. Arrêté, il garde sa mémoire et ne se réveille plus. |
+| `octave bot connect NOM telegram` | Le relie à une [messagerie](#écrire-au-bot-depuis-telegram) |
+| `octave bot disconnect NOM telegram` | L'en retire |
 | `octave bot remove NOM` | Le supprime, après une question. `--yes` répond d'avance. |
 
 Dans `octave`, `/bots` montre la même liste. **Entrée** ouvre la conversation, **Tab** gère le bot. **Waiting for you** réunit ce qui attend une décision : messages à envoyer, souvenirs à garder, objectifs à lancer ou à confirmer. Chaque demande se lit avant de répondre, avec ce qu'un objectif peut coûter entre deux revues.
 
 Sauf la liste, ces commandes lancent le service s'il est arrêté : les bots qui tournaient se réveillent aussi.
 
-Ce sont les bots de l'app : un changement fait d'un côté se voit de l'autre. L'identité, l'heure de consolidation, les hooks et les destinations se règlent encore dans l'app.
+Ce sont les bots de l'app : un changement fait d'un côté se voit de l'autre. L'identité, l'heure de consolidation, le nombre de sessions, les hooks et les webhooks de destination se règlent encore dans l'app.
+
+## Écrire au bot depuis Telegram
+
+1. Dans Telegram, ouvrez **@BotFather** et envoyez `/newbot`. Il donne un jeton.
+2. Donnez ce jeton à Octave : `octave bot connect Nova telegram`, `/bots` puis **Tab** et **Connections**, ou les réglages du bot dans l'app.
+3. Ouvrez le lien affiché et appuyez sur **Démarrer**. Il porte un code qui vous relie, vous seul.
+
+Écrivez ensuite comme dans Octave. C'est la même conversation : ce que vous écrivez depuis Telegram se lit aussi dans l'app et dans le terminal, et la réponse revient là où vous avez posé la question.
+
+| Commande | Effet |
+| --- | --- |
+| `/help` | Rappelle les commandes |
+| `/status` | État, modèle, contexte utilisé, sessions au travail, prochain réveil, ce qui vous attend, objectifs bloqués |
+| `/stop` | Arrête la réponse en cours, et retire les messages que le bot n'a pas encore lus |
+| `/model` · `/effort` | Montre ou change le modèle, l'effort de raisonnement |
+| `/compact` | Résume la conversation avant la prochaine réponse. Le texte qui suit dit quoi garder. |
+| `/new` | Commence une nouvelle conversation, après une question. La mémoire, les objectifs et les réveils restent. |
+| `/pending` | Ce qui attend votre accord, avec les deux réponses en boutons |
+| `/start` | Démarre le bot s'il est arrêté |
+
+Une commande agit sur Octave. Elle n'ouvre pas de tour et n'appelle pas le modèle ; `/compact` le fera au tour suivant. Si Octave s'arrête pendant une commande, retapez-la : contrairement aux messages, elle n'est pas gardée.
+
+- **Rien à ouvrir sur le réseau.** Octave demande les messages à Telegram. Ni port, ni adresse publique : un serveur derrière un pare-feu convient.
+- **Une seule personne.** Le code sert une fois et dure dix minutes. Cinq mauvais codes l'éteignent. Le bot reconnaît ensuite votre compte à son identifiant, jamais à son nom. Dès lors, les autres n'obtiennent plus de réponse. Les groupes sont ignorés. Un nouveau code relie quelqu'un d'autre à votre place : ce que l'ancien compte avait écrit et que le bot n'a pas lu est abandonné, comme après `disconnect`.
+- **Vos messages valent ceux de la page.** Le code le sait par la base du bot, pas par le modèle : un hook ou un texte lu ne peut pas se faire passer pour vous. Un message que vous transférez reste le texte de quelqu'un d'autre : le bot le lit et répond, sans vos droits.
+- **La réponse part sans accord**, puisque vous l'avez demandée. Les notifications du bot et le résultat des sessions arrivent aussi, sans son pendant les heures calmes. Un envoi vers une autre destination attend toujours votre accord : la demande arrive avec le message entier et ses deux boutons.
+- **Un travail confié à une session répond aussi là-bas.** Quand la session demandée depuis Telegram finit ou pose une question, la réponse du bot vous y est envoyée par le code, sans dépendre du modèle. Si vous en demandez la suite dans Octave, elle y reste. Un hook ou un réveil qui relance une session finie ne vous écrit pas là-bas.
+- **Vos messages se suivent.** Ceux que vous écrivez pendant une réponse attendent sa fin, puis n'ouvrent qu'un tour. Un long texte, que Telegram coupe en plusieurs messages, aussi, jusqu'à 32 768 caractères. Modifier un message déjà envoyé n'a pas d'effet.
+- **Texte seulement.** Une photo ou un message vocal est signalé, pas lu. Une question avec un formulaire ou un widget ne s'affiche pas là-bas : le bot écrit sa question. De même quand un réveil ou un hook l'a fait travailler et que vous êtes relié : `user.ask` est refusé, car il retiendrait vos messages sans que vous sachiez pourquoi.
+- **Un bot arrêté garde vos messages** et le dit, avec un bouton pour le démarrer. Quand Octave ne tourne pas, Telegram garde les messages 24 heures.
+- Un bot Telegram ne sert qu'à un bot d'Octave.
+
+Le jeton est écrit en clair dans `bot.db`, un fichier privé. Il n'est ni affiché, ni journalisé, ni donné au modèle. Les conversations passent par les serveurs de Telegram, sans chiffrement de bout en bout. Dans un script, `connect` lit le jeton sur l'entrée standard, jamais en argument. Pour couper l'accès : `octave bot disconnect`, qui l'efface aussi de la base, ou `/revoke` chez BotFather. Un jeton remplacé se donne de nouveau par `connect`, sans refaire l'association.
+
+| Panne | Ce qui se passe |
+| --- | --- |
+| Réseau coupé | L'écoute reprend seule, d'abord après 1 s, puis jusqu'à 1 min. Les messages en attente partent ensuite. |
+| Jeton refusé | L'écoute s'arrête et une notification le dit. Les envois attendent le nouveau jeton. |
+| Le même jeton sert ailleurs | Octave l'affiche et réessaie, d'abord après 30 s, puis toutes les minutes |
+| Le modèle ne répond pas | Le bot le dit une fois et réessaiera. Votre message suivant ouvre un tour sans attendre cet essai. |
+| Envoi coupé en route | `unknown` : le message est peut-être arrivé, il ne repart pas |
+| Long message coupé au milieu | Les morceaux déjà partis ne se répètent pas |
+
+### Ajouter une messagerie
+
+Un connecteur est un fichier dans `src/connectors/`, inscrit dans `src/connectors/index.ts`. Rien d'autre ne sait de quelle messagerie il s'agit, et un test le vérifie : les écrans se construisent à partir de `setup`, et l'association, les droits, les commandes, les accords et les reprises sont communs.
+
+| À écrire | Rôle |
+| --- | --- |
+| `type`, `label`, `style`, `prefix` | Nom, consigne pour le modèle sur ce que l'écran affiche, signe qui ouvre une commande |
+| `setup` | Étapes et champs demandés à la personne |
+| `check` | Vérifier les identifiants et rendre le compte, sans rien changer |
+| `listen` | Recevoir. `receive` écrit les messages et le curseur ensemble ; confirmer à la messagerie seulement après. `forwarded` marque un texte écrit par quelqu'un d'autre. |
+| `send`, `split` | Envoyer un morceau, couper un texte |
+| `invite`, `settle`, `typing`, `publish` | Facultatifs : lien d'association, bouton traité, « écrit… », liste des commandes |
+
+Une panne se dit avec `ConnectorError` : `credentials`, `conflict`, `refused`, `retry` ou `unknown`. Le commun décide de la suite. `unreached` dit si la connexion ne s'est jamais ouverte : c'est le seul cas de réseau où renvoyer ne risque pas de doubler un message.
+
+- **Slack** convient tel quel, par son mode Socket, sans adresse publique. Il réserve `/` à ses propres commandes : prendre un autre `prefix`, comme `!`.
+- **WhatsApp** demande plus. Meta appelle une adresse HTTPS publique, ce que le service n'offre pas encore, et n'autorise les messages libres que dans les 24 heures qui suivent un message de la personne.
+
+`tests/fixtures/messagerie.ts` est une messagerie complète en mémoire. `tests/bot-messageries.test.ts` y vérifie tout ce qui est commun.
 
 ## Mémoire
 
@@ -66,7 +134,7 @@ await memory.replace(f.id, "Les déploiements se font le jeudi")
 ```
 
 - **Remplacer garde l'ancien.** L'ancienne valeur reste dans l'historique, avec ses dates. Seule la nouvelle est rappelée.
-- **L'origine est écrite par le code, jamais par le modèle.** `owner` : écrit ou confirmé par la personne dans la page. `agent` : noté par le bot. `external` : noté pendant un tour qui a lu un texte venu de l'extérieur.
+- **L'origine est écrite par le code, jamais par le modèle.** `owner` : écrit ou confirmé par la personne, dans Octave. `agent` : noté par le bot. `external` : noté pendant un tour qui a lu un texte venu de l'extérieur.
 - **La confiance ne monte pas seule.** Un texte extérieur ne peut pas changer un fait du bot, et le bot ne peut pas changer un fait que la personne a confirmé. Une échéance ou une étape d'objectif prévue pendant un tour extérieur garde la confiance de ce tour quand elle sonne, quand une revue la reprend, ou quand son tour échoue.
 - **L'essentiel** est ce que le bot voit toujours, 2 000 jetons au plus. Il propose, la personne décide.
 - **Effacer** est définitif et retire aussi l'échange d'où venait le fait, ses copies dans les passages et leurs résumés. **Oublier** s'annule.
@@ -184,6 +252,7 @@ La session ne voit ni la conversation du bot, ni sa mémoire. Tout doit être da
 | --- | --- |
 | Elle finit son tour | Réveille le bot avec le début de la réponse. `sessions.get` donne la suite. |
 | Elle pose une question | Réveille le bot avec la question. Il y répond, ou la pose à la personne. |
+| Le travail venait d'une messagerie | La réponse du bot à ces réveils y repart |
 | Son moteur tombe ou le modèle refuse | Réveille le bot avec la raison, et lui dit si son dernier message n'est peut-être pas arrivé. Rien ne repart seul. |
 | La personne l'arrête, l'interrompt ou la ferme | Réveille le bot, avec la consigne de ne pas la relancer sans demande. |
 | Le bot l'arrête | Aucun réveil : il le sait déjà. |
@@ -216,7 +285,7 @@ Les conversations d'un bot n'apparaissent pas dans les sessions du projet où il
 
 Les sessions qu'un bot lance ne sont pas ses conversations : elles sont rangées avec celles de la personne, dans leur projet.
 
-Supprimer un bot efface son dossier, conversations comprises. Le projet dans lequel il travaillait n'est pas touché, et les sessions qu'il a lancées restent. `bot.db` contient le début des échanges, les missions et les réponses des sessions, et les adresses des canaux : c'est un fichier privé.
+Supprimer un bot efface son dossier, conversations comprises. Le projet dans lequel il travaillait n'est pas touché, et les sessions qu'il a lancées restent. `bot.db` contient le début des échanges, les missions et les réponses des sessions, les adresses des canaux et les jetons des messageries : c'est un fichier privé.
 
 Si `bot.db` ne se lit plus, le bot reste dans la liste, sans gêner les autres. La page propose de réessayer, par exemple après une restauration, ou de le supprimer.
 
@@ -247,6 +316,6 @@ Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il 
 - **La qualité des souvenirs est à peine mesurée.** Une seule histoire simulée d'un mois a été relue par de vrais modèles ([résultat](research/2026-12-29-agent-persistant.md#essai-dun-mois-simulé)). Les tests automatiques prouvent les règles, pas le jugement du modèle.
 - Une revue relit 7 200 faits au plus.
 - Un bot ouvert occupe environ 250 Mo de mémoire vive, Python compris.
-- Pas encore de connecteur Slack, Telegram ou Gmail.
+- Telegram est la seule messagerie. Slack et WhatsApp restent [à écrire](#ajouter-une-messagerie).
 - Rien n'efface l'historique ancien : échanges, événements, notifications et passages. Un bot très sollicité ajoute environ 1 Mo par jour.
 - Huit bots au plus, chacun avec son nom.

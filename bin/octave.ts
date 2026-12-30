@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { removedGuiOption } from "../desktop/rules.mjs";
 import { windowAvailable } from "../desktop/state.mjs";
+import { CONNECTORS } from "../src/connectors/index.ts";
 import { ensurePage } from "./page.ts";
 import { SKIP_LIST, SKIP_OPTIONS, internalOption, rememberedSkip } from "./prepare.ts";
 import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFallback } from "./update.ts";
@@ -26,6 +27,8 @@ export const usage = `Usage: octave [--gui [options] | bot | move | service | up
       create NAME           Create a bot and start it. Options: --folder PATH, --model provider/model, --effort level
       open NAME             Talk to it in this terminal. /bots does the same from any session
       start, stop NAME      A stopped bot keeps its memory and wakes up for nothing
+      connect NAME [APP]    Talk to it from ${CONNECTORS.map(({ label }) => label).join(" or ")}. Shows the steps, then a code to link your account
+      disconnect NAME [APP]
       remove NAME [--yes]   Delete it with its conversation, memory and goals
   octave move HOST [SESSION]   Move the latest saved session of this folder, or SESSION, to a server
                             HOST is an alias from ~/.ssh/config. Octave must be installed there.
@@ -74,12 +77,12 @@ export function parseServiceArgs(args: readonly string[]): ServiceCommand {
   return { action, force, ...(session === undefined ? {} : { session }) };
 }
 
-export interface BotCommand { action: "list" | "create" | "open" | "start" | "stop" | "remove"; /** Nom ou identifiant. */ name?: string; folder?: string; model?: string; effort?: string; yes: boolean }
+export interface BotCommand { action: "list" | "create" | "open" | "start" | "stop" | "remove" | "connect" | "disconnect"; /** Nom ou identifiant. */ name?: string; folder?: string; model?: string; effort?: string; yes: boolean }
 
 /** Lit les arguments de `octave bot`. Un nom en plusieurs mots se passe de guillemets. Rien d'inconnu ne part au moteur. */
 export function parseBotArgs(args: readonly string[]): BotCommand {
   const [action = "list", ...rest] = args, words: string[] = [], command: BotCommand = { action: "list", yes: false };
-  if (action !== "list" && action !== "create" && action !== "open" && action !== "start" && action !== "stop" && action !== "remove") throw new UsageError(`Unknown command "octave bot ${action}".`);
+  if (action !== "list" && action !== "create" && action !== "open" && action !== "start" && action !== "stop" && action !== "remove" && action !== "connect" && action !== "disconnect") throw new UsageError(`Unknown command "octave bot ${action}".`);
   command.action = action;
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index]!;

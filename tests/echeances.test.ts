@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { depositEvent, EVENT_TEXT_CHARS, eventFile, EventInbox, eventRequestId } from "../src/event-inbox.ts";
+import { CHANNEL_TEXT_CHARS, depositEvent, EVENT_TEXT_CHARS, eventFile, EventInbox, eventRequestId } from "../src/event-inbox.ts";
 import type { InboxEvent } from "../src/event-inbox.ts";
 import { SESSION_ID_PATTERN } from "../src/session-log.ts";
 import { MAX_SCHEDULES, MISSED_LIMIT, occurrenceId, occurrenceOf, ScheduleBook } from "../src/schedules.ts";
@@ -148,7 +148,7 @@ test("la boîte rend les événements par date et écarte sans bloquer ce qui ne
   put(eventFile("cassé"), "{");
   put(eventFile("autre"), JSON.stringify(event("pas-le-bon-nom")));
   put(eventFile("futur"), JSON.stringify({ ...event("futur"), schemaVersion: 2 }));
-  put(eventFile("gros"), JSON.stringify({ ...event("gros"), extra: "x".repeat(70_000) }));
+  put(eventFile("gros"), JSON.stringify({ ...event("gros"), extra: "x".repeat(270_000) }));
   put(eventFile("public"), JSON.stringify(event("public")), 0o644);
   put(eventFile("ajout"), JSON.stringify({ ...event("ajout", { at: "2026-12-24T11:00:00Z" }), nouveau: true }));
   put("en-cours.tmp", "{");
@@ -156,10 +156,11 @@ test("la boîte rend les événements par date et écarte sans bloquer ce qui ne
   assert.equal(inbox.pending()[1]!.at, "2026-12-24T09:00:00.000Z");
   assert.deepEqual(rejected.sort(), ["cassé", "autre", "futur", "gros", "public"].map(eventFile).sort());
   assert.deepEqual(readdirSync(join(root, "inbox", "rejected")).sort(), rejected);
-  for (const fields of [{ source: "a b" }, { source: "" }, { at: "hier" }, { text: " " }, { text: "x".repeat(EVENT_TEXT_CHARS + 1) }, { ifIdle: "plus tard" as "hold" }, { ifActive: "wake" as "hold" }])
+  for (const fields of [{ source: "a b" }, { source: "" }, { at: "hier" }, { text: " " }, { text: "x".repeat(EVENT_TEXT_CHARS + 1) }, { source: "channel.essai", text: "x".repeat(CHANNEL_TEXT_CHARS + 1) }, { ifIdle: "plus tard" as "hold" }, { ifActive: "wake" as "hold" }])
     assert.throws(() => depositEvent(root, event("refus", fields)));
   assert.equal(depositEvent(root, event("max", { text: "\u0001".repeat(EVENT_TEXT_CHARS) })), true, "le plus long texte tient dans la limite du fichier");
-  assert.ok(inbox.pending().some(row => row.id === "max"));
+  assert.equal(depositEvent(root, event("message", { source: "channel.essai", text: "\u0001".repeat(CHANNEL_TEXT_CHARS) })), true, "celui d'une messagerie aussi");
+  assert.deepEqual(inbox.pending().map(row => row.id).filter(id => id === "max" || id === "message").sort(), ["max", "message"]);
 });
 
 test("un dossier de lignée ou une boîte ouverts à d'autres comptes sont refusés", t => {

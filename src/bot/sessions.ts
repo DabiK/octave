@@ -29,7 +29,8 @@ export interface SessionRow { id: string; created_at: string; changed_at: string
   /** Ce que sa session d'Octave a reçu du bot, à redire si elle ne l'a pas gardé. */ owed: string | null;
   questions: string; reply: string | null; problem: string | null;
   /** La plus basse des confiances des tours qui lui ont écrit : ce qu'elle rapporte n'en vaut pas plus. */ trust: Trust;
-  /** Réveils déjà écrits, et le dernier. */ wakes: number; event: string | null }
+  /** Réveils déjà écrits, et le dernier. */ wakes: number; event: string | null;
+  /** Messagerie d'où la personne a demandé ce travail, et où y répondre. */ link: string | null; address: string | null }
 /** `id` : celui de la demande au moteur. Une demande renvoyée après une coupure n'ouvre pas un second tour. */
 export interface SessionOrder { seq: number; id: string; session: string; kind: "send" | "answer" | "stop"; text: string | null; question: string | null }
 
@@ -85,8 +86,11 @@ export class BotSessions {
     this.store.insert("session_orders", { id: randomUUID(), session, at: this.store.iso(), kind, text, question });
   }
 
-  /** `home` : dossier du bot, d'où partent les chemins relatifs. */
-  start(input: { mission: unknown; folder?: unknown; title?: unknown; model?: unknown; effort?: unknown }, home: string, trust: Trust): SessionRow {
+  /** Relue dans la base : la personne a pu être remplacée depuis le début du tour. */
+  private place(from?: string | null) { const row = from ? this.inbound.inbound(from) : undefined; return row && this.inbound.destination(row); }
+
+  /** `home` : dossier du bot, d'où partent les chemins relatifs. `from` : événement du tour qui la demande, `null` quand la personne parle dans Octave, absent hors d'un tour. Le résultat repart d'où il vient. */
+  start(input: { mission: unknown; folder?: unknown; title?: unknown; model?: unknown; effort?: unknown }, home: string, trust: Trust, from?: string | null): SessionRow {
     const mission = this.text(input.mission, "The mission"), given = input.folder ?? "";
     if (typeof given !== "string") return refuse("folder must be the path of an existing directory.");
     // Le dossier privé du bot disparaît avec lui : il ne sert que si le bot le demande.
@@ -100,24 +104,25 @@ export class BotSessions {
     const title = oneLine((typeof input.title === "string" && input.title.trim() ? this.text(input.title, "The title") : mission).replace(/[\x00-\x1f\x7f]+/g, " "), 80);
     return this.store.write(() => {
       this.room();
-      const id = shortId("s"), at = this.store.iso();
-      this.store.insert("sessions", { id, created_at: at, changed_at: at, title, mission, folder, model: model as string | null, effort: effort as string | null, status: "starting", trust });
+      const id = shortId("s"), at = this.store.iso(), to = this.place(from);
+      this.store.insert("sessions", { id, created_at: at, changed_at: at, title, mission, folder, model: model as string | null, effort: effort as string | null, status: "starting", trust, link: to?.link ?? null, address: to?.address ?? null });
       this.order(id, "send", mission);
       return this.row(id);
     });
   }
 
-  /** Répond à sa question s'il y en a une, la corrige si elle travaille, la poursuit sinon. */
-  send(id: unknown, message: unknown, question: unknown, trust: Trust): SessionRow {
+  /** Répond à sa question s'il y en a une, la corrige si elle travaille, la poursuit sinon. `from` : comme `start`. Un réveil, un hook ou une tâche qui a survécu à son tour laisse le résultat d'un travail en cours aller où il allait, mais ne ranime pas une vieille demande. */
+  send(id: unknown, message: unknown, question: unknown, trust: Trust, from?: string | null): SessionRow {
     const text = this.text(message, "The message");
     return this.store.write(() => {
       const row = this.row(id), asked = questions(row), target = question === undefined || question === null ? asked[0] : asked.find(item => item.id === question) ?? refuse("This question is no longer waiting.");
       if (target && text.length > ANSWER_ROOM) refuse(`An answer is at most ${ANSWER_ROOM} characters long. Put the rest in a file and give its path.`);
-      if (!OPEN.includes(row.status)) this.room();
+      const to = this.place(from), open = OPEN.includes(row.status);
+      if (!open) this.room();
       // Une option choisie se lit telle quelle, parfois par du code. Un texte libre dit d'où il vient.
       this.order(row.id, target ? "answer" : "send", target && trust === "external" && !chosen(target, text) ? `${text}\n\n[${OUTSIDE}]` : text, target?.id);
-      this.patch(row.id, { ...(target ? { questions: JSON.stringify(asked.filter(item => item !== target)) } : {}), ...(OPEN.includes(row.status) ? {} : { status: "starting", problem: null }),
-        ...(trust === "external" ? { trust } : {}) });
+      this.patch(row.id, { ...(target ? { questions: JSON.stringify(asked.filter(item => item !== target)) } : {}), ...(open ? {} : { status: "starting", problem: null }),
+        ...(trust === "external" ? { trust } : {}), ...(from !== null && !to && open ? {} : { link: to?.link ?? null, address: to?.address ?? null }) });
       return this.row(row.id);
     });
   }

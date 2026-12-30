@@ -38,7 +38,7 @@ Les workers, les branches et les sessions sans enregistrement n’ont pas `sched
 - **Un seul événement pour les occurrences manquées.** Après une veille, un arrêt ou un saut d’horloge, le texte donne leur nombre et leurs dates. Le compte s’arrête à 1 000.
 - **Heure d’été.** Pour un cron, une heure qui n’existe pas passe à la fin du saut : 2 h 30 devient 3 h. Pour une date unique, elle avance de la durée du saut : 2 h 30 devient 3 h 30. Une heure qui existe deux fois compte une fois. Un cron à intervalle, comme `*/30 * * * *`, suit le temps réel.
 - **Pas d’essai en boucle.** Sans accès au modèle, rien n’est consommé. Si un tour est refusé ou échoue, tous les réveils attendent une minute, puis le double à chaque nouvel échec, jusqu’à une heure. Un tour réussi remet ce délai commun à zéro. Un événement resté sans réponse a aussi son propre délai, qui suit la même progression. S’il échoue encore, seul ce délai s’allonge : les autres n’attendent qu’une minute et passent avant lui. Jusqu’à la relance du moteur, il n’est plus remis à un autre tour, même avec `if_active="deliver"`. Un événement que le fournisseur refuse toujours ne bloque donc pas la file, et fait échouer au plus un message de la personne par ouverture du moteur. Le nombre d’essais n’est pas limité. Pour y mettre fin, annulez l’échéance. L’événement d’un autre programme n’a pas encore de commande d’annulation.
-- **Une pause après une interruption.** Quand la personne arrête un tour, aucun événement n’ouvre de tour pendant une minute. Elle a le temps d’écrire, et la réponse à son message ne raccourcit pas la pause. Les événements en attente le restent. Ceux que ce tour avait déjà reçus sont rappelés au modèle au tour suivant.
+- **Une pause après une interruption.** Quand la personne arrête un tour, aucun événement n’ouvre de tour pendant une minute. Elle a le temps d’écrire, et la réponse à son message ne raccourcit pas la pause. Les événements en attente le restent. Ceux que ce tour avait déjà reçus sont rappelés au modèle au tour suivant. Un message que la personne envoie depuis une [messagerie](bots.md#écrire-au-bot-depuis-telegram) reliée à son bot n’attend pas.
 
 Chaque essai est un vrai tour : le journal et les pages en montrent un par essai, avec son échec. Dans la conversation envoyée au modèle, la demande d’un essai sans réponse est retirée, elle n’y figure donc qu’une fois. Un moteur arrêté ne se réveille pas seul : il traite ce qui l’attend à sa prochaine ouverture.
 
@@ -67,9 +67,9 @@ Les dossiers sont en `0700`, les fichiers en `0600`. Ils appartiennent au compte
 | Champ | Règle |
 | --- | --- |
 | `id` | 1 à 512 caractères, stable, choisi par la source. Il décide de l’unicité |
-| `source` | lettres, chiffres, `.`, `_`, `-`, 64 au plus. `schedule` est réservé au moteur |
+| `source` | lettres, chiffres, `.`, `_`, `-`, 64 au plus. `schedule` est réservé au moteur. `channel.` précède les [messageries d’un bot](bots.md#écrire-au-bot-depuis-telegram) : sans ligne correspondante dans la base du bot, un tel événement reste un texte extérieur |
 | `at` | date du fait, en ISO 8601. Elle classe les événements, elle ne les retarde pas |
-| `text` | 1 à 8 192 caractères |
+| `text` | 1 à 8 192 caractères, 32 768 pour une source `channel.` |
 | `ifActive`, `ifIdle` | `deliver`, `hold` ou `discard` ; `wake` ou `hold` |
 
 Tout programme du même compte peut déposer. Il écrit un fichier temporaire `*.tmp` dans `inbox/`, puis crée le nom définitif sans jamais remplacer un fichier existant (un lien dur, comme `depositEvent` dans `src/event-inbox.ts`). Déposer deux fois le même `id` est sans effet. **Seul le moteur propriétaire de la lignée lit, déplace ou supprime ces fichiers.** Le modèle est prévenu que le texte d’une autre source que `schedule` est une donnée externe.

@@ -3,8 +3,10 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { AutomationDraft, BotAutomation, BotActivity, Trust } from "../../gui/bot-contract.ts";
+import type { Address } from "../connectors/contract.ts";
+import { CONNECTORS } from "../connectors/index.ts";
 import { AgentRunError } from "../agent-run.ts";
-import { depositEvent, EVENT_TEXT_CHARS, EventInbox } from "../event-inbox.ts";
+import { CHANNEL_SOURCE, CHANNEL_TEXT_CHARS, depositedEvent, depositEvent, EVENT_TEXT_CHARS, EventInbox } from "../event-inbox.ts";
 import { UnsafeEntry } from "../private-entry.ts";
 import { cron, lateNote, SCHEDULE_SOURCE, SCHEDULE_TEXT_CHARS } from "../schedules.ts";
 import { maskCredentialPatterns } from "../secrets.ts";
@@ -15,6 +17,11 @@ export const MAX_AUTOMATIONS = 64;
 /** Source des événements venus d'un hook : l'agent lit leur texte comme une donnée extérieure. */
 export const HOOK_SOURCE = "hook";
 const EXCERPT_CHARS = 2000, SPENT_DAYS = 7;
+/** Réponse à un message reçu. Une messagerie n'est pas faite pour lire plus : la suite est dans Octave. */
+const REPLY_CHARS = 24_000;
+/** Un message aussi long est sans doute le début d'un texte que la messagerie a coupé : la suite a ce délai pour arriver. */
+const LONG_CHARS = 3500, REST_MS = 2000;
+const UNFINISHED = "I could not finish this request: the turn failed or was cut. It will not run again on its own. Check what was already done, then write again if you still need it.";
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
 
@@ -22,9 +29,13 @@ export interface AutomationRow { id: string; name: string; instruction: string; 
   secret: string | null; enabled: number; created_by: "owner" | "agent"; created_at: string; next_at: string | null; last_at: string | null; last_result: "delivered" | "failed" | null;
   /** Confiance du tour qui l'a créée : une consigne écrite sous l'influence d'un texte reçu ne gagne rien à être différée. */
   trust: Trust }
-export type InboundOrigin = "automation" | "hook" | "goal" | "session";
+/** `channel` : écrit par la personne dans une messagerie reliée. Seule cette ligne le prouve, jamais le nom de l'événement. */
+export type InboundOrigin = "automation" | "hook" | "goal" | "session" | "channel";
 export interface InboundRow { id: string; at: string; source: string; origin: InboundOrigin; ref: string | null; text: string; prompt: string;
-  status: "waiting" | "working" | "answered" | "failed"; deposited: number; trust: Trust }
+  status: "waiting" | "working" | "answered" | "failed"; deposited: number; trust: Trust; address: string | null; joined: string | null; tried: number }
+
+/** Une personne dans une messagerie. `address` : telle que la base la garde. */
+export interface Destination { link: string; address: string; name: string }
 
 /** Texte reçu, coupé visiblement s'il est trop long. */
 const bounded = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 40)}\n[${text.length - max + 40} characters cut]` : text;
@@ -112,10 +123,10 @@ export class Inbound {
   }
 
   /** Faux si cet identifiant a déjà été reçu. */
-  receive(input: { id: string; source: string; origin: InboundOrigin; ref: string; prompt: string; trust: Trust; /** Ce que la personne lit à la place de la consigne. */ shown?: string }): boolean {
-    const prompt = bounded(input.prompt.replaceAll("\0", "").trim() || "[Empty event]", EVENT_TEXT_CHARS);
-    return this.store.run("INSERT OR IGNORE INTO inbound (id, at, source, origin, ref, text, prompt, trust, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
-      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(input.shown ?? prompt), EXCERPT_CHARS), prompt, input.trust) > 0;
+  receive(input: { id: string; source: string; origin: InboundOrigin; ref: string; prompt: string; trust: Trust; /** Ce que la personne lit à la place de la consigne. */ shown?: string; address?: Address }): boolean {
+    const prompt = bounded(input.prompt.replaceAll("\0", "").trim() || "[Empty event]", input.origin === "channel" ? CHANNEL_TEXT_CHARS : EVENT_TEXT_CHARS);
+    return this.store.run("INSERT OR IGNORE INTO inbound (id, at, source, origin, ref, text, prompt, trust, address, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
+      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(input.shown ?? prompt), EXCERPT_CHARS), prompt, input.trust, input.address ? JSON.stringify(input.address) : null) > 0;
   }
 
   /** Appel reçu sur l'adresse d'un hook. `key` : identifiant donné par l'appelant, pour ne compter qu'une fois un envoi répété. */
@@ -142,11 +153,35 @@ export class Inbound {
     });
   }
 
+  /**
+   * Messages écrits à la suite dans une messagerie : ils attendent la fin du tour en cours, puis n'en font qu'un, dans l'ordre. Rend
+   * celui qui est prêt. Un message resté sans réponse attend son nouvel essai de son côté, sans retenir les suivants.
+   */
+  private gather(root: string): InboundRow | undefined {
+    const waiting = () => this.store.all<InboundRow>("SELECT * FROM inbound WHERE origin = 'channel' AND status = 'waiting' AND deposited = 0 AND joined IS NULL ORDER BY rowid"), last = waiting().at(-1);
+    if (!last || last.prompt.length >= LONG_CHARS && this.store.now() - Date.parse(last.at) < REST_MS) return undefined;
+    if (this.store.meta("busy") !== undefined || this.store.get("SELECT 1 FROM inbound WHERE origin = 'channel' AND joined IS NULL AND deposited = 1 AND (status = 'working' OR status = 'waiting' AND tried = 0) LIMIT 1")) return undefined;
+    return this.store.write(() => {
+      const [head, ...rest] = waiting();
+      // Son fichier est déjà écrit, sans que la base ait pu le noter : il ne changera plus, la suite aurait l'air lue.
+      for (const row of head && !depositedEvent(root, head.id) ? rest.filter(item => item.ref === head.ref && item.address === head.address) : []) {
+        const prompt = `${head!.prompt}\n\n${row.prompt}`;
+        // Trop long, même pour un seul tour : la suite viendra après, dans l'ordre.
+        if (prompt.length > CHANNEL_TEXT_CHARS) break;
+        // Réunis, ils n'ont que les droits du moins sûr.
+        if (row.trust === "external") head!.trust = "external";
+        this.store.run("UPDATE inbound SET prompt = ?, trust = ? WHERE id = ?", head!.prompt = prompt, head!.trust, head!.id);
+        this.store.run("UPDATE inbound SET joined = ? WHERE id = ?", head!.id, row.id);
+      }
+      return head;
+    });
+  }
+
   /** Dépose ce qui attend dans la boîte de la session. */
   deposit(root: string): number {
-    const rows = this.store.all<InboundRow>("SELECT * FROM inbound WHERE status = 'waiting' AND deposited = 0 ORDER BY at, id");
+    const message = this.gather(root), rows = [...this.store.all<InboundRow>("SELECT * FROM inbound WHERE status = 'waiting' AND deposited = 0 AND origin != 'channel' ORDER BY at, id"), ...(message ? [message] : [])];
     for (const row of rows) {
-      try { depositEvent(root, { schemaVersion: 1, id: row.id, source: row.origin === "hook" ? HOOK_SOURCE : SCHEDULE_SOURCE, at: row.at, text: row.prompt, ifActive: "hold", ifIdle: "wake" }); }
+      try { depositEvent(root, { schemaVersion: 1, id: row.id, source: this.event(row), at: row.at, text: row.prompt, ifActive: "hold", ifIdle: "wake" }); }
       catch (error) {
         // Refusé tel quel, il le serait toujours : il ne retient pas les suivants. Un disque plein ou un dossier aux droits trop larges, lui, se réessaie.
         if (!(error instanceof AgentRunError) || error instanceof UnsafeEntry) throw error;
@@ -164,19 +199,52 @@ export class Inbound {
     this.store.run("UPDATE inbound SET deposited = 0 WHERE status = 'waiting'");
   }
 
+  /** Rang du dernier message reçu : ce qui arrive ensuite en a un plus grand. */
+  mark(): number { return this.store.get<{ mark: number | null }>("SELECT max(rowid) AS mark FROM inbound")!.mark ?? 0; }
+  /** Retire les messages que le bot n'a pas encore lus, d'une messagerie ou de toutes, jusqu'à ce rang. Le moteur écarte leur événement en l'ouvrant. */
+  withdraw({ link, upTo }: { link?: string; upTo?: number }): number {
+    return this.store.run("UPDATE inbound SET status = 'failed' WHERE origin = 'channel' AND status = 'waiting' AND ref = coalesce(?, ref) AND rowid <= coalesce(?, rowid)", link ?? null, upTo ?? null);
+  }
+  /** Vrai pour un message retiré après son dépôt. */
+  withdrawn(id: string): boolean { return this.store.get("SELECT 1 FROM inbound WHERE id = ? AND origin = 'channel' AND status = 'failed'", id) !== undefined; }
+
+  /** Source de l'événement déposé pour cette ligne. */
+  event(row: InboundRow): string {
+    return row.origin === "hook" ? HOOK_SOURCE : row.origin === "channel" ? CHANNEL_SOURCE + (this.store.get<{ type: string }>("SELECT type FROM links WHERE id = ?", row.ref)?.type ?? "removed") : SCHEDULE_SOURCE;
+  }
   inbound(id: string): InboundRow | undefined { return this.store.get<InboundRow>("SELECT * FROM inbound WHERE id = ?", id); }
-  /** Personne ne lit ces tours en direct : un tour coupé ou en échec se signale. */
-  settle(id: string, status: InboundRow["status"]): void {
-    this.store.run("UPDATE inbound SET status = ? WHERE id = ?", status, id);
-    const row = status === "failed" ? this.inbound(id) : undefined;
-    if (row) this.store.notify("automation", `${row.source} did not finish`, "The turn was interrupted or failed. It will not run again on its own. Check what was already done.", { view: "activity", id });
+  /** Personne ne lit ces tours en direct : un tour coupé ou en échec se signale. `reply` part d'où la demande est venue. */
+  settle(id: string, status: InboundRow["status"], reply?: string): void {
+    const again = status === "waiting" && !!this.inbound(id)?.tried;
+    this.store.run("UPDATE inbound SET status = ?, tried = max(tried, ?) WHERE id = ? OR joined = ?", status, status === "waiting" ? 1 : 0, id, id);
+    const row = this.inbound(id);
+    if (row?.origin === "channel") {
+      // Un tour à refaire se dit une seule fois, puis la réponse arrive ou l'échec se dit.
+      if (!again && status !== "working") this.respond(row, reply?.trim() || (status === "failed" ? UNFINISHED : status === "answered" ? "Done." : ""));
+    }
+    else if (row && status === "failed") this.store.notify("automation", `${row.source} did not finish`, "The turn was interrupted or failed. It will not run again on its own. Check what was already done.", { view: "activity", id });
+    else if (row && status === "answered") this.respond(row, reply?.trim() ?? "");
+  }
+  /** Où part la réponse de ce tour : là où la personne a écrit, ou d'où elle a demandé le travail de cette session. Rien si elle n'y est plus reliée. */
+  destination({ origin, ref, address, source }: InboundRow): Destination | undefined {
+    const from = origin === "channel" ? { link: ref, address } : origin === "session" ? this.store.get<{ link: string | null; address: string | null }>("SELECT link, address FROM sessions WHERE id = ?", ref) : undefined;
+    const known = from?.link && from.address ? this.store.get<{ type: string }>("SELECT type FROM links WHERE id = ?", from.link) : undefined;
+    return known && { link: from!.link!, address: from!.address!, name: origin === "channel" ? source : CONNECTORS.find(item => item.type === known.type)?.label ?? known.type };
+  }
+  /** Écrite avec l'issue du tour, dans la même transaction : ni perdue, ni envoyée deux fois. L'adresse vient de la base, jamais du modèle. */
+  private respond(row: InboundRow, text: string): void {
+    const to = text ? this.destination(row) : undefined;
+    if (!to) return;
+    const at = this.store.iso();
+    this.store.insert("outbound", { id: shortId("o"), at, channel: to.link, channel_name: to.name, text: text.length > REPLY_CHARS ? `${text.slice(0, REPLY_CHARS)}\n\n[Cut here. Read the rest in Octave.]` : text,
+      status: "waiting", decided_at: at, changed_at: at, purpose: "reply", address: to.address, event: row.id });
   }
   /** Tours coupés par la mort du moteur, et événements lus sans lui : la conversation d'un bot peut être rouverte comme une session ordinaire. */
   cut(root: string): void {
     const inbox = new EventInbox(root, () => {});
     // Une boîte illisible ne prouve rien : l'événement attend toujours.
     const spent = (id: string) => { try { return inbox.spent(id); } catch { return false; } };
-    for (const { id, status } of this.store.all<InboundRow>("SELECT id, status FROM inbound WHERE status IN ('working', 'waiting')"))
+    for (const { id, status } of this.store.all<InboundRow>("SELECT id, status FROM inbound WHERE status IN ('working', 'waiting') AND joined IS NULL"))
       if (status === "working" || spent(id)) this.settle(id, "failed");
   }
 

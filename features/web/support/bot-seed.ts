@@ -122,7 +122,7 @@ export const defaults = (name: string): Bot["settings"] => ({ name, soul: "", fo
 
 export function emptyBot(id: string, name: string): Seed {
   return { facts: [], activity: [], notifications: [], bot: { id, name, state: "idle", model: "openai/gpt-essai", unread: 0, waiting: 0, started: [], settings: defaults(name), goals: [], sessions: [], automations: [],
-    channels: [{ id: "gui", type: "gui", name: "gui", enabled: true }], passes: [], proposals: [], outbox: [] } };
+    channels: [{ id: "gui", type: "gui", name: "gui", enabled: true }], links: [], passes: [], proposals: [], outbox: [] } };
 }
 
 export function seasonedBot(id: string, name: string): Seed {

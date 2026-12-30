@@ -7,8 +7,12 @@ import { privateEntry } from "./private-entry.ts";
 
 /** Texte d'un événement, en unités UTF-16. */
 export const EVENT_TEXT_CHARS = 8192;
+/** Début de la source d'un message reçu par une messagerie reliée : `channel.telegram`. */
+export const CHANNEL_SOURCE = "channel.";
+/** Texte d'un tel message : une personne y colle plus long qu'un programme n'en envoie. */
+export const CHANNEL_TEXT_CHARS = 32_768;
 /** Un fichier valide tient dessous, échappements JSON compris : au-delà, il n'est pas lu. */
-const EVENT_FILE_BYTES = 64 * 1024;
+const EVENT_FILE_BYTES = 256 * 1024;
 
 export interface EventPolicy {
   /** Pendant un tour : le remettre à ce tour, attendre la fin du tour, ou l'abandonner. */
@@ -48,7 +52,8 @@ function parseEvent(value: unknown): InboxEvent {
   if (typeof id !== "string" || !id || id.length > 512) throw new AgentRunError("Event id must be 1 to 512 characters long.");
   if (typeof source !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(source)) throw new AgentRunError("Invalid event source.");
   if (typeof at !== "string" || !Number.isFinite(Date.parse(at))) throw new AgentRunError("Event date must be ISO 8601.");
-  if (typeof text !== "string" || !text.trim() || text.length > EVENT_TEXT_CHARS) throw new AgentRunError(`Event text must be 1 to ${EVENT_TEXT_CHARS} characters long.`);
+  const most = source.startsWith(CHANNEL_SOURCE) ? CHANNEL_TEXT_CHARS : EVENT_TEXT_CHARS;
+  if (typeof text !== "string" || !text.trim() || text.length > most) throw new AgentRunError(`Event text must be 1 to ${most} characters long.`);
   // Les champs inconnus sont ignorés : une source plus récente reste lisible.
   return { schemaVersion: 1, id, source, at: new Date(at).toISOString(), text, ...parsePolicy(row.ifActive, row.ifIdle) };
 }
@@ -78,6 +83,12 @@ export function depositEvent(root: string, event: InboxEvent): boolean {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw error;
   } finally { rmSync(temp, { force: true }); }
+}
+
+/** Vrai si cet événement a déjà été déposé, qu'il attende encore ou non. */
+export function depositedEvent(root: string, id: string): boolean {
+  const inbox = join(root, "inbox"), name = eventFile(id);
+  return privateEntry(inbox, true, true) && (privateEntry(join(inbox, name), false, true) || privateEntry(join(inbox, "done"), true, true) && privateEntry(join(inbox, "done", name), false, true));
 }
 
 /** Lecture de la boîte par le seul moteur propriétaire de la lignée. */

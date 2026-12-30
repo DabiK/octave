@@ -180,6 +180,20 @@ When("j'active le réglage {texte}", async function (this: OctaveWorld, label: s
 Then("le réglage {texte} est coupé", async function (this: OctaveWorld, label: string) { await expect(panel(this).switch(label)).not.toBeChecked(); });
 Then("le réglage {texte} est actif", async function (this: OctaveWorld, label: string) { await expect(panel(this).switch(label)).toBeChecked(); });
 When("j'arrête le bot", async function (this: OctaveWorld) { await panel(this).button("Stop").click(); });
+When("je relie {texte} avec le jeton {texte}", async function (this: OctaveWorld, app: string, token: string) {
+  await panel(this).connection(app).getByRole("button", { name: "Connect", exact: true }).click();
+  const form = panel(this).form(`Connect ${app}`);
+  await form.getByLabel("Bot token").fill(token);
+  await form.getByRole("button", { name: "Connect", exact: true }).click();
+});
+Then("la messagerie {texte} dit {texte}", async function (this: OctaveWorld, app: string, text: string) { await expect(panel(this).connection(app)).toContainText(text); });
+Then("la messagerie {texte} ne montre plus {texte}", async function (this: OctaveWorld, app: string, text: string) { await expect(panel(this).connection(app)).not.toContainText(text); });
+Then("le jeton n'est affiché nulle part", async function (this: OctaveWorld) { await expect(panel(this).form("Connect Telegram")).toHaveCount(0); await expect(panel(this).root).not.toContainText("123456:"); });
+When("{texte} envoie le code de {texte}", async function (this: OctaveWorld, person: string, name: string) { fakeBots(this).pair(name, person); });
+When("je déconnecte {texte}", async function (this: OctaveWorld, app: string) {
+  await panel(this).connection(app).getByRole("button", { name: "Disconnect", exact: true }).click();
+  await panel(this).confirm("Disconnect it");
+});
 When("j'ajoute la destination {texte} à l'adresse {texte}", async function (this: OctaveWorld, name: string, url: string) {
   await panel(this).button("Add a webhook").click();
   const form = panel(this).form("New destination");

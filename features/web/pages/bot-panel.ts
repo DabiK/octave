@@ -112,5 +112,6 @@ export class BotPanelPage {
     await kept;
   }
   switch(label: string): Locator { return this.root.getByRole("switch", { name: label, exact }); }
+  connection(name: string): Locator { return this.root.getByRole("list", { name: "Connections" }).locator("> li").filter({ hasText: name }); }
   destination(name: string): Locator { return this.root.getByRole("list", { name: "Destinations" }).getByRole("listitem").filter({ hasText: name }); }
 }

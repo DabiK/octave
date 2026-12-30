@@ -494,7 +494,7 @@ test("un envoi attend l'accord, part une seule fois, et un refus ne part jamais"
 });
 
 test("un envoi coupé reste inconnu, un envoi refusé par la destination échoue, une redirection n'est pas suivie", limit, async t => {
-  const answers = [() => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }); }, () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); },
+  const answers = [() => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "EHOSTUNREACH", syscall: "read" } }); }, () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED", syscall: "connect" } }); },
     () => new Response(null, { status: 302, headers: { Location: "https://ailleurs.test" } }), () => new Response("non", { status: 404 })];
   const { ask, create } = await setup(t, { fetch: (async () => answers.shift()!()) as unknown as typeof fetch }), { id, store } = await create({ outbox: "allow" });
   await ask({ action: "channel", bot: id, name: "Équipe", url: "https://exemple.test/a?cle=privee", enabled: true });

@@ -21,16 +21,16 @@ export interface BotsState {
 }
 
 /** Demandes qui ne changent rien : les autres font relire la fiche du bot. */
-const READS = new Set<BotCall["action"]>(["list", "watch", "get", "memory", "page", "trace", "activity", "notifications", "open"]);
+const READS = new Set<BotCall["action"]>(["list", "watch", "get", "memory", "page", "trace", "activity", "notifications", "open", "connectors"]);
 const RETRY_MS = 1000, MAX_RETRY_MS = 30_000;
 /** Entre deux lectures d'un onglet masqué, ou d'une page sans aucun bot. */
 const REST_MS = 5000;
 
-/** Nom de ce qui a réveillé un bot. L'identifiant d'un événement commence par celui de son automatisation, de son objectif ou de la session qu'il a lancée. */
+/** Nom de ce qui a réveillé un bot. L'identifiant d'un événement commence par celui de son automatisation, de son objectif, de la session qu'il a lancée ou de sa messagerie. */
 export function wakeNamesOf(bot: Bot | undefined): (event: string) => string | undefined {
   return event => {
     const id = event.slice(0, Math.max(0, event.indexOf(":")));
-    return bot?.automations.find(item => item.id === id)?.name ?? bot?.goals.find(item => item.id === id)?.title ?? bot?.sessions.find(item => item.id === id)?.title;
+    return bot?.automations.find(item => item.id === id)?.name ?? bot?.goals.find(item => item.id === id)?.title ?? bot?.sessions.find(item => item.id === id)?.title ?? bot?.links.find(item => item.id === id)?.label;
   };
 }
 

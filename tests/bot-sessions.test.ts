@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -632,15 +632,13 @@ test("une longue réponse est coupée dans le réveil et se lit en entier avec g
 test("une base d'avant les sessions les reçoit sans perdre ce qu'elle contient", limit, t => {
   const directory = mkdtempSync(join(tmpdir(), "octave-bot-v1-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const first = new BotStore(directory, { create: true });
-  first.setMeta("session", "avant");
-  first.close();
   const raw = new DatabaseSync(join(directory, "bot.db"));
-  raw.exec("DROP TABLE session_orders; DROP TABLE sessions; PRAGMA user_version = 1");
+  raw.exec(readFileSync(new URL("fixtures/bot-v1.sql", import.meta.url), "utf8"));
+  raw.exec("INSERT INTO meta (key, value) VALUES ('session', 'avant'); PRAGMA user_version = 1");
   raw.close();
   const store = new BotStore(directory);
   assert.equal(store.meta("session"), "avant");
   assert.deepEqual(new BotSessions(store).rows(), []);
-  assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 2);
+  assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 3);
   store.close();
 });

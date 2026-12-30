@@ -456,7 +456,7 @@ export class AgentSession {
       session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
       if (options.resumeSave) {
         const opened = session, store = session.store = await ExecutionStore.open(options.resumeSave.directory);
-        session.sessionEvents = new SessionEvents(store, { now: options.now, trace: options.onTrace, onDeliverable: () => opened.turn.events.wake() });
+        session.sessionEvents = new SessionEvents(store, { now: options.now, trace: options.onTrace, onDeliverable: () => opened.turn.events.wake(), withdrawn: event => extension?.withdrawn?.(event) ?? false });
         session.profile.schedules = true;
         extension?.start({ root: store.root, sessionId: options.resumeSave.sessionId, resumed: options.resume !== undefined });
         if (extension) session.profile.hostFacades = extension.facades;
@@ -712,7 +712,7 @@ export class AgentSession {
       this.turn.begin(prompt, receipt);
       this.events?.begin(event, receipt);
     } catch (error) {
-      if (event) this.events?.defer(event.id);
+      if (event && this.events?.defer(event.id)) this.options.extension?.deferred?.(event);
       // Rien n'a commencé : le noter évite une « issue inconnue » si la demande est renvoyée ou la session reprise.
       const reason = error instanceof AgentRunError ? error.message : "Turn interrupted or failed.";
       if (admitted) try { this.store?.save(Object.assign(admitted, { result: { ok: false, reason }, unanswered: true })); } catch { /* La demande garde une issue inconnue. */ }
@@ -981,6 +981,8 @@ export class AgentSession {
     const parentId = owner?.id ?? "main";
     if (typeof data.type === "string" && data.type.startsWith("user.")) {
       if (owner || !this.turn.accepting || this.turn.request === undefined) throw new AgentRunError("Only the main agent can use dialogue during an active turn.");
+      const unasked = data.type === "user.ask" ? this.options.extension?.unasked?.() : undefined;
+      if (unasked) throw new AgentRunError(unasked);
       return this.user.handle(data, signal);
     }
     if (typeof data.type === "string" && data.type.startsWith("ui.")) {

@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { BotDetail, BotSummary } from "../gui/bot-contract.ts";
@@ -10,7 +11,7 @@ import { unitCommand, unitLauncher, userUnits } from "../gui/server/boot-unit.ts
 import type { Release } from "../gui/server/release.ts";
 import { askBots, ensureService, readService, serviceDirectory, serviceStatus } from "../gui/server/service-client.ts";
 import type { ServiceLauncher } from "../gui/server/service-client.ts";
-import { BOT_STATES, botNews } from "../src/chat-bots.ts";
+import { BOT_STATES, botNews, inviteText, linkState, paired } from "../src/chat-bots.ts";
 import { terminalText as clean } from "../src/chat-cells.ts";
 import { runChat } from "./chat.ts";
 import { shellQuote } from "./update.ts";
@@ -19,6 +20,7 @@ import { parseBotArgs } from "./octave.ts";
 export interface BotRuntime {
   home: string; cwd: string; environment: NodeJS.ProcessEnv; say(line: string): void;
   /** `true` : oui. Sans terminal, personne ne répond : non. */ ask(question: string): Promise<boolean>;
+  /** Lit une ligne sans l'afficher, ou la suivante de l'entrée si ce n'est pas un terminal. */ secret(label: string): Promise<string>;
   /** Dossier du service, dans les réglages de la personne. */ directory: string;
   /** L'entrée et la sortie sont un terminal. */ terminal: boolean;
   /** Lance le service par l'unité qui le démarre avec le serveur, s'il y en a une. */ launch?: ServiceLauncher;
@@ -64,9 +66,13 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     if (ready.state === "error") say(`${ready.name} is created.`);
     return report(ready, `${ready.name} is created${ready.state === "starting" ? " and starting" : " and ready"}.`);
   }
-  const { bots } = await askBots(info, { action: "list" });
-  const found = bots.find(bot => bot.id === command.name) ?? bots.find(bot => !bot.unreadable && bot.name.localeCompare(command.name!, undefined, { sensitivity: "accent" }) === 0);
-  if (!found) throw new Error(bots.length ? `No bot is named ${command.name}. Your bots: ${bots.map(bot => bot.unreadable ? bot.id : bot.name).join(", ")}.` : "No bots yet. Create one with octave bot create NAME.");
+  const { bots } = await askBots(info, { action: "list" }), linking = command.action === "connect" || command.action === "disconnect";
+  const { connectors } = linking ? await askBots(info, { action: "connectors" }) : { connectors: [] };
+  // `octave bot connect Nova telegram` : le dernier mot est une messagerie s'il en nomme une.
+  const [, before = command.name!, last] = /^(.+)\s+(\S+)$/.exec(command.name!) ?? [], chosen = connectors.find(({ type }) => type === last?.toLowerCase()), wanted = chosen ? before : command.name!;
+  const found = bots.find(bot => bot.id === wanted) ?? bots.find(bot => !bot.unreadable && bot.name.localeCompare(wanted, undefined, { sensitivity: "accent" }) === 0);
+  // Un secret tapé par erreur à la suite du nom ne se répète pas à l'écran.
+  if (!found) throw new Error(bots.length ? `${linking ? "No bot has this name" : `No bot is named ${wanted}`}. Your bots: ${bots.map(bot => bot.unreadable ? bot.id : bot.name).join(", ")}.` : "No bots yet. Create one with octave bot create NAME.");
   const { id: bot, name } = found;
   if (command.action === "open") {
     if (!runtime.terminal) throw new Error("octave bot open needs a terminal.");
@@ -79,18 +85,71 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     say(`${name} is stopped. Its memory is kept. Start it again with octave bot start ${quoted(name)}.`);
     return 0;
   }
+  if (linking) {
+    const read = async () => (await askBots(info, { action: "get", bot })).bot, { links } = await read(), connector = chosen ?? (connectors.length === 1 ? connectors[0]! : undefined);
+    if (!connector) throw new Error(`Say which app: ${connectors.map(({ type }) => type).join(", ")}. For example, octave bot ${command.action} ${quoted(name)} ${connectors[0]?.type ?? ""}.`);
+    const known = links.find(link => link.type === connector.type), { label } = connector;
+    if (command.action === "disconnect") {
+      if (!known) throw new Error(`${name} is not connected to ${label}.`);
+      await askBots(info, { action: "link-remove", bot, id: known.id });
+      say(`${name} is disconnected from ${label}. The account ${known.account} still exists there.`);
+      return 0;
+    }
+    if (known?.person && known.state !== "offline") { say(`${name} is already connected to ${label}, as ${known.account}. ${linkState(known)}. To link another account, first run octave bot disconnect ${quoted(name)} ${connector.type}.`); return 0; }
+    // Déjà vérifié : seul le code manque encore.
+    let link = known, invite = known && known.state !== "offline" ? (await askBots(info, { action: "link-invite", bot, id: known.id })).invite : undefined;
+    if (!invite) {
+      if (known?.problem) say(known.problem);
+      connector.steps.forEach((step, index) => say(`${index + 1}. ${step}`));
+      const credentials: Record<string, string> = {};
+      for (const field of connector.fields) { say(field.help); credentials[field.name] = await runtime.secret(field.label); }
+      ({ link, invite } = await askBots(info, { action: "link", bot, type: connector.type, credentials }));
+      say(`${name} is connected to ${label}, as ${link.account}.`);
+    }
+    if (!invite) return 0;
+    for (const line of inviteText(link!, invite).split("\n")) say(line);
+    if (!runtime.terminal) return 0;
+    say(`Waiting for you in ${label}. Ctrl+C stops waiting, the code keeps working.`);
+    if (!await paired(read, link!, invite)) { say(`This code no longer works, and nobody is linked. Run octave bot connect ${quoted(name)} ${connector.type} for a new one.`); return 1; }
+    say(`${name} now answers you in ${label}, as long as Octave runs on this computer.`);
+    return 0;
+  }
   if (!command.yes && !await runtime.ask(`Delete ${clean(name)}, with its conversation, memory, goals and automations? This cannot be undone.`)) { say("Nothing was deleted."); return 1; }
   await askBots(info, { action: "remove", bot });
   say(`${name} is deleted.`);
   return 0;
 }
 
+/** Jamais un argument : il resterait dans l'historique du terminal et dans la liste des processus. */
+export function secretReader(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, terminal: boolean): { read(label: string): Promise<string>; close(): void } {
+  // Entrée redirigée : un seul lecteur pour tous les secrets, un par ligne. Le premier emporterait les lignes des suivants.
+  let piped: ReturnType<typeof createInterface> | undefined, lines: AsyncIterator<string> | undefined;
+  return {
+    async read(label) {
+      if (!terminal) {
+        lines ??= (piped = createInterface({ input }))[Symbol.asyncIterator]();
+        const { value, done } = await lines.next();
+        if (done || !value.trim()) throw new Error(`${label} is missing. Give one line per answer on the standard input.`);
+        return value.trim();
+      }
+      // Ce que readline recopierait à l'écran est jeté.
+      const reader = createInterface({ input, output: new Writable({ write(_chunk, _encoding, done) { done(); } }), terminal });
+      output.write(`${label} (hidden while you type): `);
+      reader.once("SIGINT", () => { output.write("\n"); process.exit(130); });
+      try { return (await reader.question("")).trim(); }
+      finally { reader.close(); output.write("\n"); }
+    },
+    close: () => { piped?.close(); },
+  };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const terminal = !!(process.stdin.isTTY && process.stdout.isTTY), home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+  const terminal = !!(process.stdin.isTTY && process.stdout.isTTY), home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""), secrets = secretReader(process.stdin, process.stderr, !!process.stdin.isTTY);
   try {
     const directory = serviceDirectory();
     process.exitCode = await runBotCommand(process.argv.slice(2), { home, cwd: process.cwd(), environment: process.env, directory, terminal, launch: unitLauncher(userUnits(), unitCommand({ home, node: process.execPath, environment: process.env, directory })),
       say: line => { process.stdout.write(`${line}\n`); },
+      secret: secrets.read,
       async ask(question) {
         if (!terminal) return false;
         const reader = createInterface({ input: process.stdin, output: process.stderr });
@@ -99,5 +158,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } catch (error) {
     process.stderr.write(`[error] ${clean(error instanceof Error ? error.message : "Command failed.")}\n`);
     process.exitCode = 1;
-  }
+  } finally { secrets.close(); }
 }

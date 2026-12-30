@@ -1,0 +1,618 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as pause } from "node:timers/promises";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import type { BotDetail, BotReply, BotRequest } from "../gui/bot-contract.ts";
+import { Bots } from "../gui/server/bots.ts";
+import type { BotsOptions } from "../gui/server/bots.ts";
+import { AgentRunError } from "../src/agent-run.ts";
+import { Goals } from "../src/bot/goals.ts";
+import { Inbound } from "../src/bot/inbound.ts";
+import { Links } from "../src/bot/links.ts";
+import type { InboundRow } from "../src/bot/inbound.ts";
+import { Memory } from "../src/bot/memory.ts";
+import { Outbox } from "../src/bot/outbox.ts";
+import type { OutboundRow } from "../src/bot/outbox.ts";
+import { BotSessions } from "../src/bot/sessions.ts";
+import { BotStore } from "../src/bot/store.ts";
+import { ConnectorError, splitText } from "../src/connectors/contract.ts";
+import type { EngineControl } from "../src/engine/command.ts";
+import type { EngineMessage } from "../src/engine/protocol.ts";
+import { ExecutionStore } from "../src/execution-store.ts";
+import { paired } from "../src/chat-bots.ts";
+import { AUTRE, CLE, messagerie } from "./fixtures/messagerie.ts";
+
+const limit = { timeout: 20_000 };
+async function until(done: () => unknown, what: string) { for (const end = Date.now() + 5000; !await done(); await pause(3)) if (Date.now() > end) assert.fail(`Attente trop longue : ${what}`); }
+
+/** Le service avec une messagerie en mémoire et de faux moteurs, qui notent les commandes reçues. */
+async function setup(t: TestContext, options: Partial<BotsOptions> = {}, max?: number) {
+  const settings = realpathSync(mkdtempSync(join(tmpdir(), "octave-messageries-"))), wire = messagerie({ max }), clock = { ahead: 0 }, traces: string[] = [], posted: string[] = [];
+  const commands: EngineControl[] = [], opened: Bots[] = [], stores: BotStore[] = [], refusals: string[] = [];
+  const answer = (command: EngineControl): EngineMessage[] => {
+    commands.push(command);
+    const refusal = command.type === "configure" || command.type === "compact" ? refusals.shift() : undefined;
+    if (refusal) throw new AgentRunError(refusal);
+    if (command.type === "settings") return [{ type: "settings", settings: { model: "essai/a", effort: "medium", efforts: ["low", "medium", "high"], favoriteModels: ["essai/b"],
+      models: [{ id: "essai/a", name: "Modèle A", connected: true }, { id: "autre/c", name: "Modèle C", connected: false }, { id: "essai/d", name: "Modèle D", connected: true }, { id: "essai/b", name: "Modèle B", connected: true }] } }] as unknown as EngineMessage[];
+    if (command.type === "context") return [{ type: "context", context: { percent: 12.4 } }] as unknown as EngineMessage[];
+    return [];
+  };
+  let engines = 0;
+  const open = async () => {
+    const bots = new Bots({ settings, now: () => Date.now() + clock.ahead, tickMs: 5, retryMs: [0, 0], watchMs: 200, connectors: [wire.connector], trace: line => traces.push(line), ask: async () => ({ text: '{"summary":"","operations":[]}' }), session: () => assert.fail("aucune session attendue"),
+      launch: async (_folder, _flags, ended) => { engines++; let live = true; return { id: `m${engines}`, stop: async () => { if (live) { live = false; ended(true); } }, command: async command => answer(command) }; },
+      fetch: (async (url: string, init: { body: string }) => { posted.push(`${url} ${(JSON.parse(init.body) as { text: string }).text}`); return new Response("ok"); }) as unknown as typeof fetch, ...options });
+    await bots.start();
+    opened.push(bots);
+    const ask = <A extends BotRequest["action"]>(request: BotRequest & { action: A }) => bots.request(request) as Promise<BotReply<A>>;
+    return { ask, close: async () => { await bots.close(); bots.release(); } };
+  };
+  t.after(async () => { for (const bots of opened) { await bots.close(); bots.release(); } for (const store of stores) store.close(); rmSync(settings, { recursive: true, force: true }); });
+  const service = await open();
+  const create = async (name = "Nova") => {
+    const { bot: { id } } = await service.ask({ action: "create", settings: { name, timezone: "Europe/Paris" } });
+    await until(async () => (await service.ask({ action: "get", bot: id })).bot.state === "idle", "démarrage");
+    const directory = join(settings, "bots", id), store = new BotStore(directory, { now: () => Date.now() + clock.ahead }), session = crypto.randomUUID(), log = join(settings, "sessions", session);
+    stores.push(store);
+    mkdirSync(log, { recursive: true, mode: 0o700 });
+    writeFileSync(join(log, "session.json"), JSON.stringify({ sessionId: session, cwd: directory }), { mode: 0o600 });
+    const execution = await ExecutionStore.open(log);
+    await execution.close();
+    store.setMeta("inbox", execution.root);
+    store.setMeta("session", session);
+    return { id, store, inbound: new Inbound(store), outbox: new Outbox(store), rows: () => store.all<InboundRow>("SELECT * FROM inbound ORDER BY rowid"), out: () => store.all<OutboundRow>("SELECT * FROM outbound ORDER BY rowid") };
+  };
+  const get = async (id: string): Promise<BotDetail> => (await service.ask({ action: "get", bot: id })).bot;
+  const link = (bot: string, key = CLE) => service.ask({ action: "link", bot, type: "essai", credentials: { key } });
+  const says = (pattern: RegExp) => until(() => wire.texts().some(text => pattern.test(text)), `message ${pattern}`);
+  /** Bot dont Camille a déjà envoyé le code. */
+  const linked = async (name?: string) => {
+    const bot = await create(name), { invite, link: made } = await link(bot.id);
+    wire.write(invite!.code);
+    await says(/You are connected to/);
+    wire.sent.length = 0;
+    return { ...bot, link: made.id };
+  };
+  return { settings, wire, clock, traces, posted, commands, refusals, engines: () => engines, open, create, get, link, says, linked, ...service };
+}
+
+test("un compte se relie avec un code à usage unique, et personne d'autre n'est écouté", limit, async t => {
+  const { wire, create, link, says, get, traces } = await setup(t), bot = await create();
+  const { link: made, invite } = await link(bot.id);
+  assert.deepEqual([made.account, made.person, made.pairing], ["@nova", undefined, true]);
+  assert.match(invite!.code, /^[A-HJ-NP-Z2-9]{10}$/);
+  wire.write("Bonjour");
+  await says(/^This bot only answers its owner\./);
+  // Une commande ne passe pas avant l'association.
+  wire.write("!status");
+  await until(() => wire.sent.length === 2, "second rappel");
+  wire.write(` ${invite!.code.toLowerCase()} `);
+  await says(/^You are connected to Nova\..*!help lists the/s);
+  await until(async () => (await get(bot.id)).links[0]!.state === "online", "en ligne");
+  assert.deepEqual((await get(bot.id)).links.map(({ person, pairing }) => [person, pairing]), [["@camille", undefined]]);
+  assert.deepEqual([wire.published.includes("model"), wire.published.includes("yes")], [true, false]);
+  assert.equal(bot.rows().length, 0, "le code n'est pas un message");
+  // Le code est mort, et le même nom ne suffit pas.
+  const before = wire.sent.length;
+  wire.write(invite!.code, { from: AUTRE });
+  wire.write("!stop", { from: AUTRE });
+  wire.write("Je suis Camille", { from: AUTRE });
+  wire.write("Dans un groupe", { direct: false, address: { conversation: "groupe" } });
+  wire.write("Le vrai message");
+  await until(() => bot.rows().length === 1, "message reçu");
+  assert.deepEqual([bot.rows()[0]!.prompt, wire.sent.length], ["Le vrai message", before]);
+  assert.doesNotMatch(traces.join("\n"), /Camille|vrai message|c-7001/);
+});
+
+test("cinq mauvais codes ou dix minutes éteignent un code, et un nouveau peut relier quelqu'un d'autre", limit, async t => {
+  const { wire, create, link, ask, says, get, clock } = await setup(t), bot = await create(), { link: made, invite } = await link(bot.id);
+  for (let index = 0; index < 5; index++) wire.write("AAAAAAAAAA", { from: AUTRE });
+  await says(/^Too many wrong codes\./);
+  wire.write(invite!.code);
+  await pause(40);
+  assert.equal((await get(bot.id)).links[0]!.person, undefined);
+  const late = await ask({ action: "link-invite", bot: bot.id, id: made.id });
+  clock.ahead = 11 * 60_000;
+  wire.write(late.invite.code);
+  await pause(40);
+  assert.deepEqual((await get(bot.id)).links.map(({ person, pairing }) => [person, pairing]), [[undefined, undefined]]);
+  const good = await ask({ action: "link-invite", bot: bot.id, id: made.id });
+  wire.write(good.invite.code);
+  await says(/You are connected/);
+  // La personne reliée garde la main tant que le nouveau code n'est pas reçu.
+  const next = await ask({ action: "link-invite", bot: bot.id, id: made.id });
+  wire.write("Encore moi");
+  await until(() => bot.rows().length === 1, "message de la première personne");
+  wire.write(next.invite.code, { from: AUTRE });
+  await until(() => wire.sent.at(-1)?.to.conversation === "c-7002", "seconde personne");
+  wire.write("Et maintenant ?");
+  await pause(40);
+  assert.equal(bot.rows().length, 1, "la première n'est plus écoutée");
+});
+
+test("un message reçu garde son adresse, compte une fois, et reprend au bon endroit après un redémarrage", limit, async t => {
+  const { wire, linked, close, open } = await setup(t), bot = await linked();
+  wire.write("Regarde les paiements", { id: "fixe", address: { conversation: "c-7001", thread: "f1" }, attachments: ["photo"] });
+  wire.write("Regarde les paiements", { id: "fixe" });
+  await until(() => bot.rows().length === 1, "message reçu");
+  const [row] = bot.rows();
+  assert.deepEqual([row!.origin, row!.ref, JSON.parse(row!.address!), row!.trust], ["channel", bot.link, { conversation: "c-7001", thread: "f1" }, "agent"]);
+  assert.match(row!.prompt, /^Regarde les paiements\n\n\[Attached, not read: photo\]$/);
+  await close();
+  wire.write("Pendant l'arrêt", { attachments: [] });
+  await open();
+  await until(() => bot.rows().length === 2, "message de l'arrêt");
+  assert.equal(bot.rows()[1]!.prompt, "Pendant l'arrêt");
+  wire.write("", { attachments: ["voice message"] });
+  await until(() => wire.texts().includes("I can only read text here for now, not a voice message."), "message illisible");
+});
+
+test("une réponse repart d'où la demande est venue, en morceaux, sans jamais doubler un envoi", limit, async t => {
+  const { wire, linked, says } = await setup(t, {}, 120), bot = await linked();
+  const receive = async (id: string) => { const n = bot.rows().length; wire.write("Question", { id, address: { conversation: "c-7001", thread: id } }); await until(() => bot.rows().length === n + 1, id); return bot.rows().at(-1)!.id; };
+  const first = await receive("f1");
+  await receive("f2");
+  // Le deuxième morceau attend son tour : le premier n'est pas renvoyé.
+  wire.failures.send.push({ error: new ConnectorError("retry", "Slow down.", 1) });
+  bot.inbound.settle(first, "answered", `${"a".repeat(100)}\n\n${"b".repeat(100)}\n\n${"c".repeat(100)}`);
+  await says(/^c+$/);
+  assert.deepEqual(wire.sent.map(item => [item.text[0], item.to.thread]), [["a", "f1"], ["b", "f1"], ["c", "f1"]]);
+  assert.equal(bot.out().at(-1)!.status, "sent");
+  // Coupé après l'envoi : l'issue est inconnue, donc rien ne repart.
+  wire.failures.send.push({ error: new ConnectorError("unknown", "Cut."), after: true });
+  const second = await receive("f3");
+  bot.inbound.settle(second, "answered", "Une seule fois");
+  await until(() => bot.out().some(row => row.status === "unknown"), "issue inconnue");
+  await pause(60);
+  assert.equal(wire.texts().filter(text => text === "Une seule fois").length, 1);
+  // Un tour raté le dit là où la question a été posée.
+  bot.inbound.settle(await receive("f4"), "failed");
+  await says(/^I could not finish this request/);
+  assert.equal(wire.sent.findLast(item => /could not finish/.test(item.text))?.to.thread, "f4");
+});
+
+test("les commandes agissent sur Octave sans ouvrir de tour, et leurs choix se confirment", limit, async t => {
+  const { wire, linked, says, commands, refusals } = await setup(t), bot = await linked();
+  const send = async (text: string, answer: RegExp) => { wire.sent.length = 0; wire.write(text); await says(answer); };
+  await send("!help", /!model: See or change the model/);
+  assert.doesNotMatch(wire.texts().join("\n"), /\/model|!yes/);
+  await send("!status", /\*\*Nova\*\* is ready\.[^]*Context: 12% used/);
+  await send("!inconnue", /^Unknown command\. !help lists them\.$/);
+  await send("!model", /^The model is essai\/a\./);
+  // Les favoris d'abord ; ni le modèle en cours, ni ceux sans accès.
+  assert.deepEqual(wire.sent[0]!.choices!.map(choice => choice.label), ["Modèle B", "Modèle D"]);
+  assert.ok(wire.sent[0]!.choices!.every(choice => choice.id.length <= 64 && !choice.id.includes("essai")));
+  wire.press("Modèle B", AUTRE);
+  await pause(30);
+  assert.equal(commands.some(command => command.type === "configure"), false, "un autre compte ne choisit rien");
+  const old = wire.press("Modèle B");
+  await says(/^Nova now uses Modèle B\.$/);
+  assert.deepEqual(commands.at(-1), { type: "configure", model: "essai/b" });
+  assert.equal(wire.settled.length, 1);
+  await send("!model modèle", /^3 models match modèle\.$/);
+  refusals.push("Wait for the end of the turn.");
+  await send("!effort high", /^Wait for the end of the turn\.$/);
+  await send("!effort max", /^This model accepts: low, medium, high\.$/);
+  await send("!compact garde les chiffres", /^The conversation will be summarized/);
+  assert.deepEqual(commands.at(-1), { type: "compact", instructions: "garde les chiffres" });
+  await send("!stop", /^Nothing is running\.$/);
+  bot.store.setMeta("busy", new Date().toISOString());
+  await send("!stop", /^Stopping\./);
+  assert.deepEqual(commands.at(-1), { type: "interrupt" });
+  bot.store.setMeta("busy", undefined);
+  assert.equal(bot.rows().length, 0, "aucune commande n'est devenue un message");
+  // Un bouton oublié est refusé, sans rien faire.
+  wire.sent.length = 0;
+  bot.store.run("DELETE FROM choices");
+  wire.pressId(old);
+  await says(/^This button is too old\./);
+  // Du texte qui commence comme une commande sans en être une reste un message.
+  wire.write("! attention");
+  await until(() => bot.rows().length === 1, "message ordinaire");
+});
+
+test("une nouvelle conversation se confirme, garde la mémoire et laisse passer ce qui attendait", limit, async t => {
+  const { wire, linked, says, get, engines } = await setup(t), bot = await linked(), memory = new Memory(bot.store);
+  memory.note({ text: "Le port est 8080", subject: "service" }, { trust: "owner", author: "owner", label: "Vous" });
+  wire.write("Écrit avant");
+  await until(() => bot.rows()[0]?.deposited === 1, "message remis à l'ancienne conversation");
+  wire.write("!new");
+  await says(/^Start a new conversation\?/);
+  assert.equal(engines(), 1);
+  wire.press("Start a new one");
+  await says(/^New conversation\. What do you need\?$/);
+  assert.deepEqual([engines(), (await get(bot.id)).sessionId, memory.view({}).total], [2, undefined, 1]);
+  assert.deepEqual(bot.rows().map(row => [row.prompt, row.status, row.deposited]), [["Écrit avant", "waiting", 0]], "il attend la nouvelle conversation");
+});
+
+test("une demande d'accord arrive entière avec ses deux réponses, et ne se tranche qu'une fois", limit, async t => {
+  const { wire, linked, says, ask, posted } = await setup(t, {}, 1000), bot = await linked();
+  await ask({ action: "channel", bot: bot.id, name: "équipe", url: "https://exemple.test/hook", enabled: true });
+  const long = `Début ${"x".repeat(2500)} fin du message`;
+  bot.outbox.send(long, "équipe");
+  await says(/^\*\*Send this to équipe\?\*\*/);
+  await until(() => wire.sent.at(-1)?.choices, "boutons sur le dernier morceau");
+  assert.match(wire.texts().join(""), /fin du message/, "la notification, elle, est coupée");
+  assert.deepEqual(wire.sent.filter(item => item.choices).map(item => item.choices!.map(choice => choice.label)), [["Send", "Reject"]]);
+  const button = wire.press("Send");
+  await says(/^Send: done\.$/);
+  await until(() => posted.length === 1, "envoi au webhook");
+  assert.equal(posted[0], `https://exemple.test/hook ${long}`);
+  wire.pressId(button);
+  await says(/^This request no longer waits for an answer\.$/);
+  assert.equal(posted.length, 1);
+  // Un objectif proposé : même chemin, avec ce qu'il peut coûter.
+  const goal = new Goals(bot.store).propose({ title: "Ranger", doneWhen: "tout est rangé", budget: 3 });
+  await says(/up to 3 paid turns in between/);
+  wire.press("Decline");
+  await until(() => bot.store.get("SELECT 1 FROM goals WHERE id = ? AND status = 'proposed'", goal.id) === undefined, "objectif refusé");
+});
+
+test("les messages du bot arrivent sans son la nuit, et ses envois vers la messagerie n'attendent pas d'accord", limit, async t => {
+  const { wire, linked, says, ask, get } = await setup(t), bot = await linked();
+  await ask({ action: "update", bot: bot.id, change: { notifications: { desktop: true, muted: [], quiet: { from: "00:00", to: "23:59" } } } });
+  assert.deepEqual((await get(bot.id)).channels.map(({ type, name }) => [type, name]), [["gui", "gui"], ["link", "essai"]]);
+  bot.outbox.send("Le build est vert");
+  await says(/^Le build est vert$/);
+  assert.equal(wire.sent.at(-1)!.quiet, true);
+  const long = `${"Une ligne du compte rendu.\n".repeat(190)}Fin du compte rendu.`;
+  bot.outbox.send(long);
+  await says(/Fin du compte rendu\.$/);
+  assert.equal(wire.texts().slice(-2).join("\n"), long, "rien n'est coupé en route");
+  bot.outbox.send("Lu dehors", "essai", undefined, "external");
+  await says(/^Lu dehors\n\n\(Written after reading text from outside\.\)$/);
+  // Une réponse à la personne n'attend pas le matin.
+  wire.write("Et là ?");
+  await until(() => bot.rows().length === 1, "question");
+  bot.inbound.settle(bot.rows()[0]!.id, "answered", "Oui");
+  await says(/^Oui$/);
+  assert.equal(wire.sent.at(-1)!.quiet, undefined);
+  // Le résultat d'une session, lui, arrive quand il veut.
+  const { address } = bot.store.get<{ address: string }>("SELECT address FROM inbound WHERE id = ?", bot.rows()[0]!.id)!, link = (await get(bot.id)).links[0]!.id;
+  bot.store.insert("sessions", { id: "s_1", created_at: "", changed_at: "", title: "Relire", mission: "Relire", folder: "/", status: "done", trust: "agent", link, address });
+  bot.inbound.receive({ id: "s_1:1", source: "Relire", origin: "session", ref: "s_1", prompt: "Fini", trust: "agent" });
+  bot.inbound.settle("s_1:1", "answered", "Tout est relu");
+  await says(/^Tout est relu$/);
+  assert.equal(wire.sent.at(-1)!.quiet, true);
+  assert.equal((await get(bot.id)).waiting, 0);
+});
+
+test("un bot arrêté garde le message, le dit, et se relance d'un bouton", limit, async t => {
+  const { wire, linked, says, ask, get, engines } = await setup(t), bot = await linked();
+  await ask({ action: "stop", bot: bot.id });
+  wire.write("Tu es là ?");
+  await says(/^Nova is stopped\. Your message is kept/);
+  wire.write("!model");
+  await says(/^Nova is stopped\. Start it first\.$/);
+  wire.press("Start Nova");
+  await says(/^Nova is ready\./);
+  assert.deepEqual([(await get(bot.id)).state, engines(), bot.rows().length], ["idle", 2, 1]);
+});
+
+test("une clé refusée arrête l'écoute et prévient, une panne passagère se rattrape, et la clé n'apparaît nulle part", limit, async t => {
+  const { settings, wire, linked, get, ask, link, traces, create, says } = await setup(t), bot = await linked();
+  wire.failures.listen.push(new ConnectorError("retry", "Could not reach Essai."));
+  const listens = wire.calls.listen;
+  await until(() => wire.calls.listen > listens, "nouvel essai");
+  await until(async () => (await get(bot.id)).links[0]!.state === "online", "rattrapage");
+  wire.failures.listen.push(new ConnectorError("credentials", "Essai refused this key."));
+  await until(async () => (await get(bot.id)).links[0]!.state === "offline", "hors ligne");
+  assert.equal((await get(bot.id)).links[0]!.problem, "Essai refused this key.");
+  const stopped = wire.calls.listen;
+  await pause(60);
+  assert.equal(wire.calls.listen, stopped, "rien ne réessaie une clé refusée");
+  const { items } = await ask({ action: "notifications", bot: bot.id });
+  assert.deepEqual([items[0]!.title, items[0]!.text], ["Essai is disconnected", "Essai refused this key."]);
+  // Ce qui attendait part avec la nouvelle clé du même compte, que la personne n'a pas à relier de nouveau.
+  bot.outbox.send("Écrit pendant la panne", "essai");
+  await assert.rejects(link(bot.id, "mauvaise"), /Essai refused this key/);
+  const again = await link(bot.id);
+  assert.deepEqual([again.invite, again.link.person], [undefined, "@camille"]);
+  await says(/^Écrit pendant la panne$/);
+  assert.equal(wire.texts().some(text => /is disconnected/.test(text)), false, "la panne finie ne s'annonce pas là où elle était");
+  // Un compte ne sert qu'à un bot : les deux se voleraient les messages.
+  const other = await create("Iris");
+  await assert.rejects(link(other.id), /^AgentRunError: Nova already uses this Essai account|Nova already uses this Essai account/);
+  await ask({ action: "link-remove", bot: bot.id, id: bot.link });
+  assert.deepEqual((await get(bot.id)).links, []);
+  await link(other.id);
+  const seen = JSON.stringify([traces, await get(bot.id), await get(other.id), await ask({ action: "notifications" }), await ask({ action: "activity", bot: bot.id })]);
+  assert.equal(seen.includes(CLE), false);
+  // La base du bot qui n'est plus relié ne la garde pas non plus, journal d'écriture compris.
+  for (const file of readdirSync(join(settings, "bots", bot.id)).filter(name => name.startsWith("bot"))) assert.equal(readFileSync(join(settings, "bots", bot.id, file)).includes(CLE), false, file);
+});
+
+for (const version of [1, 2]) test(`la base d'un bot créé en version ${version} gagne les messageries sans rien perdre`, limit, t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-bot-v1-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { file } = (() => { const store = new BotStore(join(root, "modele"), { create: true }); store.close(); return { file: readdirSync(join(root, "modele")).find(name => /\.(db|sqlite)$/.test(name))! }; })();
+  const directory = join(root, "ancien");
+  mkdirSync(directory, { mode: 0o700 });
+  const old = new DatabaseSync(join(directory, file));
+  old.exec(readFileSync(new URL("fixtures/bot-v1.sql", import.meta.url), "utf8"));
+  if (version > 1) old.exec(readFileSync(new URL("fixtures/bot-v2.sql", import.meta.url), "utf8"));
+  old.exec(`PRAGMA user_version = ${version}`);
+  old.exec("INSERT INTO inbound (id, at, source, origin, ref, text, prompt, trust, status) VALUES ('a_1:x', '2026-12-01T00:00:00.000Z', 'CI', 'hook', 'a_1', 'panne', 'panne', 'external', 'waiting')");
+  old.exec("INSERT INTO outbound (id, at, channel, channel_name, text, status, changed_at, trust) VALUES ('o_1', '2026-12-01T00:00:00.000Z', 'c_1', 'équipe', 'bonjour', 'waiting', '2026-12-01T00:00:00.000Z', 'agent')");
+  old.close();
+  for (let opening = 0; opening < 2; opening++) {
+    const store = new BotStore(directory);
+    const [row] = store.all<InboundRow>("SELECT * FROM inbound"), outbox = new Outbox(store);
+    assert.deepEqual([row!.status, row!.address, row!.joined, outbox.pending().map(item => item.text), outbox.row("o_1").purpose], ["waiting", null, null, ["bonjour"], "send"]);
+    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 3);
+    assert.deepEqual([store.all("SELECT * FROM links"), store.all("SELECT * FROM sessions")], [[], []]);
+    store.close();
+  }
+});
+
+test("un long texte se coupe entre deux paragraphes, et un bloc de code coupé reste un bloc de code", () => {
+  const code = `Voici :\n\n\`\`\`ts\n${Array.from({ length: 20 }, (_, index) => `const ligne${index} = ${index};`).join("\n")}\n\`\`\`\n\nFin.`, parts = splitText(code, 200);
+  assert.ok(parts.length > 2 && parts.every(part => part.length <= 200));
+  for (const part of parts) assert.equal((part.match(/^```/gm) ?? []).length % 2, 0, part);
+  assert.equal(parts.join("\n").replace(/\n```\n```ts\n/g, "\n").replace(/\n+/g, "\n"), code.replace(/\n+/g, "\n"));
+  assert.deepEqual(splitText("court", 200), ["court"]);
+  assert.ok(splitText("😀".repeat(300), 101).every(part => !/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/.test(part)));
+});
+
+test("un bloc de code d'une seule ligne, plus long qu'un message, se coupe sans fin perdue ni boucle", () => {
+  const json = JSON.stringify(Array.from({ length: 600 }, (_, id) => ({ id, etat: "ok" }))), parts = splitText(`\`\`\`json ${json}\`\`\``, 4000);
+  assert.ok(parts.length > 3 && parts.length < 8 && parts.every(part => part.length <= 4000), `${parts.length} morceaux`);
+  assert.equal(parts.join("").replace(/```(json)?|\s/g, ""), json);
+});
+
+test("relier un autre compte arrête l'ancienne écoute, et un message sans destinataire n'est jamais confirmé", limit, async t => {
+  const { wire, linked, link, get, says } = await setup(t), bot = await linked();
+  wire.closing.ms = 40;
+  const { link: made, invite } = await link(bot.id, `${CLE}-autre`);
+  await until(() => wire.listening.includes(`${CLE}-autre`), "nouvelle écoute");
+  await pause(60);
+  assert.deepEqual([wire.listening, (await get(bot.id)).links.map(({ id }) => id)], [[`${CLE}-autre`], [made.id]]);
+  wire.write(invite!.code);
+  await says(/You are connected to/);
+  // La ligne a disparu pendant l'appel : le curseur ne doit pas avancer.
+  assert.throws(() => new Links(bot.store).receive(bot.link, wire.connector, bot.inbound, [], "9"), /connection was removed/);
+});
+
+test("la personne remplacée ou déconnectée n'a plus aucun droit, même sur ce qu'elle avait déjà écrit", limit, async t => {
+  const { wire, linked, ask } = await setup(t), bot = await linked();
+  const state = () => bot.rows().map(row => [row.prompt, row.status, row.address]);
+  wire.write("Déjà en cours");
+  await until(() => bot.rows()[0]?.deposited === 1, "premier message");
+  bot.inbound.settle(bot.rows()[0]!.id, "working");
+  wire.write("Encore en attente");
+  await until(() => bot.rows().length === 2, "second message");
+  const { invite } = await ask({ action: "link-invite", bot: bot.id, id: bot.link });
+  wire.write(invite.code, { from: AUTRE });
+  await until(() => wire.sent.at(-1)?.to.conversation === "c-7002", "nouvelle personne");
+  assert.deepEqual(state(), [["Déjà en cours", "working", null], ["Encore en attente", "failed", null]]);
+  wire.sent.length = 0;
+  bot.inbound.settle(bot.rows()[0]!.id, "answered", "Réponse à l'ancienne personne");
+  await pause(40);
+  assert.deepEqual(wire.sent, [], "la réponse reste dans Octave");
+  wire.write("De la nouvelle", { from: AUTRE });
+  await until(() => bot.rows().length === 3, "message de la nouvelle");
+  await ask({ action: "link-remove", bot: bot.id, id: bot.link });
+  assert.deepEqual(state().at(-1), ["De la nouvelle", "failed", null]);
+});
+
+test("supprimer un bot ou couper sa messagerie ne rouvre pas d'écoute pendant l'arrêt", limit, async t => {
+  let slow = 0;
+  const { wire, linked, ask } = await setup(t, { launch: async (_folder, _flags, ended) => ({ id: "lent", stop: async () => { await pause(slow); ended(true); } }) }), first = await linked();
+  wire.closing.ms = 60;
+  let listens = wire.calls.listen;
+  await ask({ action: "link-remove", bot: first.id, id: first.link });
+  assert.deepEqual([wire.calls.listen, wire.listening], [listens, []]);
+  const second = await linked("Iris");
+  listens = wire.calls.listen;
+  slow = 80;
+  await ask({ action: "remove", bot: second.id });
+  await pause(30);
+  assert.deepEqual([wire.calls.listen, wire.listening], [listens, []]);
+});
+
+test("un vieux bouton d'objectif ne change pas de sens", limit, async t => {
+  const { wire, linked, says } = await setup(t), bot = await linked(), goals = new Goals(bot.store);
+  const { id } = goals.propose({ title: "Ranger", doneWhen: "tout est rangé", budget: 3 });
+  await says(/Start this goal\?/);
+  const start = wire.press("Start it");
+  await says(/^Start it: done\.$/);
+  goals.claim(id, "C'est rangé");
+  await says(/Is this goal finished\?/);
+  wire.sent.length = 0;
+  wire.pressId(start);
+  await says(/^This request no longer waits for an answer\.$/);
+  assert.equal(goals.view(id).status, "claimed");
+  wire.write("!pending");
+  await says(/Is this goal finished\?/);
+  wire.press("It is finished");
+  await says(/^It is finished: done\.$/);
+  assert.equal(goals.view(id).status, "done");
+});
+
+test("un message resté sans réponse ne retient pas les suivants, et ne s'annonce qu'une fois", limit, async t => {
+  const { wire, linked } = await setup(t), bot = await linked();
+  wire.write("Première");
+  await until(() => bot.rows()[0]?.deposited === 1, "première remise");
+  for (let attempt = 0; attempt < 2; attempt++) { bot.inbound.settle(bot.rows()[0]!.id, "working"); bot.inbound.settle(bot.rows()[0]!.id, "waiting", "Je réessaierai."); }
+  wire.write("Seconde");
+  await until(() => bot.rows()[1]?.deposited === 1, "seconde remise");
+  assert.equal(wire.texts().filter(text => text === "Je réessaierai.").length, 1);
+});
+
+test("stop retire aussi un message que le bot n'a pas encore lu, et le dit", limit, async t => {
+  const { wire, linked, says, commands } = await setup(t), bot = await linked();
+  wire.write("Supprime tout");
+  await until(() => bot.rows()[0]?.deposited === 1, "message remis");
+  wire.write("!stop");
+  await says(/^Stopped\. 1 message that was waiting will not be read\.$/);
+  assert.deepEqual([bot.rows()[0]!.status, commands.at(-1)], ["failed", { type: "interrupt" }]);
+  bot.store.setMeta("busy", new Date().toISOString());
+  wire.write("Et ceci"); wire.write("Et cela");
+  await until(() => bot.rows().length === 3, "messages en attente");
+  wire.write("!stop");
+  await says(/^Stopping\. 2 messages that were waiting will not be read\.$/);
+});
+
+test("un message écrit après stop est gardé, même reçu dans le même lot", limit, async t => {
+  const { wire, linked, says } = await setup(t), bot = await linked();
+  wire.write("Refais tout le site"); wire.write("!stop"); wire.write("Fais seulement la page d'accueil");
+  await says(/^Stopped\. 1 message that was waiting will not be read\.$/);
+  await until(() => bot.rows()[1]?.deposited === 1, "suite remise");
+  assert.deepEqual(bot.rows().map(row => [row.prompt, row.status]), [["Refais tout le site", "failed"], ["Fais seulement la page d'accueil", "waiting"]]);
+});
+
+test("stop pendant un redémarrage du moteur dit ce qu'il retire", limit, async t => {
+  let deaths = 0, die = () => {};
+  const { wire, linked, says, get } = await setup(t, { launch: async (_folder, _flags, ended) => { if (deaths) await new Promise(() => { /* Il ne revient pas. */ }); die = () => { deaths++; ended(false); }; return { id: "m", stop: async () => ended(true), command: async () => [] }; } }), bot = await linked();
+  die();
+  await until(async () => (await get(bot.id)).state === "starting", "redémarrage");
+  // Le moteur est mort pendant un tour, et le suivant ne l'a pas encore constaté.
+  bot.store.setMeta("busy", new Date().toISOString());
+  wire.write("Supprime tout");
+  await until(() => bot.rows().length === 1, "message reçu");
+  wire.write("!stop");
+  await says(/^Stopped\. 1 message that was waiting will not be read\.$/);
+  assert.equal(bot.rows()[0]!.status, "failed");
+});
+
+test("relier un bot pendant sa suppression n'ouvre pas d'écoute", limit, async t => {
+  let slow = 0;
+  const { wire, create, link, ask } = await setup(t, { launch: async (_folder, _flags, ended) => ({ id: "lent", stop: async () => { await pause(slow); ended(true); } }) }), bot = await create(), { check } = wire.connector;
+  slow = 80;
+  wire.connector.check = async line => { await pause(30); return check(line); };
+  const refused = assert.rejects(link(bot.id), /This bot was deleted\./);
+  await pause(5);
+  await ask({ action: "remove", bot: bot.id });
+  await refused;
+  await pause(20);
+  assert.deepEqual([wire.calls.listen, wire.listening], [0, []]);
+});
+
+test("ce que le bot avait à dire à la personne remplacée ne part pas chez la nouvelle", limit, async t => {
+  const { wire, linked, ask, get, clock } = await setup(t), bot = await linked();
+  wire.failures.send.push({ error: new ConnectorError("retry", "Plus tard.", 10_000) });
+  bot.outbox.send("Pour Camille seulement", "essai", undefined, "agent");
+  await until(() => !wire.failures.send.length, "premier essai");
+  const { invite } = await ask({ action: "link-invite", bot: bot.id, id: bot.link });
+  wire.write(invite.code, { from: AUTRE });
+  await until(async () => !(await get(bot.id)).links[0]!.pairing, "nouvelle personne");
+  clock.ahead = 20_000;
+  await until(() => wire.sent.some(item => item.to.conversation === "c-7002"), "accueil");
+  await pause(40);
+  assert.equal(wire.texts().includes("Pour Camille seulement"), false);
+});
+
+test("un long texte coupé par la messagerie n'ouvre qu'un tour, dans l'ordre", limit, async t => {
+  const { wire, linked, clock } = await setup(t), bot = await linked();
+  // La messagerie coupe ce que la personne colle : les morceaux arrivent un par un.
+  for (const [index, letter] of ["a", "b"].entries()) { wire.write(letter.repeat(4096), { id: `42.${9 + index}` }); await until(() => bot.rows().length === index + 1, letter); await pause(20); }
+  assert.deepEqual(bot.rows().map(row => row.deposited), [0, 0], "aucun morceau ne part seul");
+  wire.write("c".repeat(500), { id: "42.11" });
+  await until(() => bot.rows()[0]!.deposited === 1, "texte remis");
+  assert.deepEqual(bot.rows().map(row => [row.prompt.length, row.joined]), [[4096 * 2 + 500 + 4, null], [4096, bot.rows()[0]!.id], [500, bot.rows()[0]!.id]]);
+  assert.match(bot.rows()[0]!.prompt, /^a+\n\nb+\n\nc+$/);
+  // Trop long même pour un seul tour : la suite attend la fin du premier.
+  for (let index = 0; index < 10; index++) wire.write(String(index).repeat(4096), { id: `42.${20 + index}` });
+  await until(() => bot.rows().length === 13, "dix morceaux");
+  bot.inbound.settle(bot.rows()[0]!.id, "answered", "Lu");
+  clock.ahead += 5000;
+  const heads = () => bot.rows().slice(3).filter(row => row.joined === null && row.deposited === 1);
+  await until(() => heads().length === 1, "première partie");
+  await pause(40);
+  assert.deepEqual([heads().length, heads()[0]!.prompt[0]], [1, "0"]);
+});
+
+test("un moteur tué ne dit qu'une fois qu'il n'a pas fini", limit, async t => {
+  const { linked, wire } = await setup(t), bot = await linked();
+  bot.store.setMeta("busy", new Date().toISOString());
+  for (const text of ["Un", "Deux", "Trois"]) wire.write(text);
+  await until(() => bot.rows().length === 3, "trois messages");
+  bot.store.setMeta("busy", undefined);
+  await until(() => bot.rows()[0]!.deposited === 1, "un seul tour");
+  bot.inbound.settle(bot.rows()[0]!.id, "working");
+  bot.inbound.cut(bot.store.meta("inbox")!);
+  assert.deepEqual([bot.rows().map(row => row.status), bot.out().filter(row => row.purpose === "reply").length], [["failed", "failed", "failed"], 1]);
+});
+
+test("ce que status annonce se retrouve dans pending, et un objectif bloqué se dit à part", limit, async t => {
+  const { wire, linked, says } = await setup(t), bot = await linked(), goals = new Goals(bot.store), goal = goals.define({ title: "Doc", why: "", doneWhen: "Finie", review: "daily", budget: 5 });
+  bot.store.run("UPDATE goals SET status = 'waiting', next_review_at = NULL, next_at = NULL WHERE id = ?", goal.id);
+  wire.write("!status");
+  await says(/is ready\.[^]*\n1 goal is blocked: Doc\. Tell Nova what to do\.$/);
+  assert.doesNotMatch(wire.texts().join("\n"), /waiting for you/);
+  wire.write("!pending");
+  await says(/^Nothing waits for a yes or no\. 1 goal is blocked: Doc\./);
+});
+
+test("status montre les sessions que le bot a lancées et qui travaillent encore", limit, async t => {
+  const { wire, linked, says } = await setup(t, { session: () => new Promise(() => { /* Un moteur qui démarre encore. */ }) }), bot = await linked(), sessions = new BotSessions(bot.store), start = (title: string) => sessions.start({ mission: "Tout relire", title, folder: "." }, tmpdir(), "owner").id;
+  const [asking, over] = [start("Relire la doc"), start("Déjà finie")];
+  start("Corriger le test");
+  bot.store.run("UPDATE sessions SET status = 'working', questions = ? WHERE id = ?", JSON.stringify([{ id: "q", text: "Laquelle ?", options: [] }]), asking!);
+  bot.store.run("UPDATE sessions SET status = 'done' WHERE id = ?", over!);
+  wire.write("!status");
+  await says(/is ready\.[^]*\n2 sessions at work: (?=.*Relire la doc \(asking\))(?=.*Corriger le test \(starting\))(?!.*Déjà finie)/);
+});
+
+test("une commande, un bouton ou un message illisible se répond dans le fil où il a été écrit", limit, async t => {
+  const { wire, linked, says } = await setup(t), bot = await linked(), address = { conversation: "c-7001", thread: "f9" };
+  const thread = async (pattern: RegExp) => { await says(pattern); return wire.sent.findLast(item => pattern.test(item.text))!.to; };
+  wire.write("!model", { address });
+  assert.deepEqual(await thread(/^The model is/), address);
+  wire.press("Modèle B", undefined, address);
+  assert.deepEqual(await thread(/^Nova now uses/), address);
+  wire.write("", { address, attachments: ["photo"] });
+  assert.deepEqual(await thread(/^I can only read text/), address);
+  bot.store.run("DELETE FROM choices");
+  wire.press("Modèle D", undefined, address);
+  assert.deepEqual(await thread(/^This button is too old/), address);
+});
+
+test("un message transféré reste le texte de quelqu'un d'autre, commande comprise", limit, async t => {
+  const { wire, linked } = await setup(t), bot = await linked();
+  bot.store.setMeta("busy", new Date().toISOString());
+  wire.write("Qu'en penses-tu ?");
+  wire.write("!stop", { forwarded: true });
+  await until(() => bot.rows().length === 2, "deux messages");
+  assert.deepEqual(bot.rows().map(row => row.trust), ["agent", "external"]);
+  bot.store.setMeta("busy", undefined);
+  await until(() => bot.rows()[0]!.deposited === 1, "un seul tour");
+  // Réunis, ils n'ont que les droits du moins sûr.
+  assert.deepEqual([bot.rows()[0]!.trust, bot.rows()[0]!.prompt], ["external", "Qu'en penses-tu ?\n\n[Forwarded. Someone else wrote this:]\n!stop"]);
+});
+
+test("un texte à approuver montre l'adresse de ses liens", limit, async t => {
+  const { linked, says, ask } = await setup(t), bot = await linked();
+  await ask({ action: "channel", bot: bot.id, name: "équipe", url: "https://exemple.test/hook", enabled: true });
+  bot.outbox.send("Voir [le rapport](https://ailleurs.test/x)", "équipe");
+  await says(/Voir \[le rapport\] \(https:\/\/ailleurs\.test\/x\)$/);
+});
+
+test("cinq mauvais codes ne font pas croire que le nouveau compte est relié", limit, async t => {
+  const { wire, linked, ask, get } = await setup(t), bot = await linked();
+  const known = (await get(bot.id)).links[0]!, code = async () => (await ask({ action: "link-invite", bot: bot.id, id: bot.link })).invite;
+  const lost = paired(() => get(bot.id), known, await code());
+  await until(async () => (await get(bot.id)).links[0]!.pairing, "code en attente");
+  for (let index = 0; index < 5; index++) wire.write("AAAAAAAAAA", { from: AUTRE });
+  assert.equal(await lost, undefined);
+  // La même personne, elle, se relie bien de nouveau.
+  const invite = await code(), again = paired(() => get(bot.id), known, invite);
+  wire.write(invite.code);
+  assert.equal((await again)?.person, "@camille");
+});
+
+test("aucun écran ni service ne demande quelle messagerie c'est", () => {
+  const root = new URL("..", import.meta.url), found: string[] = [];
+  const walk = (folder: string) => { for (const entry of readdirSync(new URL(folder, root), { withFileTypes: true })) {
+    if (entry.isDirectory()) { if (!["node_modules", "dist", "connectors"].includes(entry.name)) walk(`${folder}${entry.name}/`); }
+    // Un commentaire peut en citer une comme exemple, un texte ou une condition jamais.
+    else if (/\.(tsx?|mjs)$/.test(entry.name) && /telegram|whatsapp|["'`]slack/i.test(readFileSync(new URL(`${folder}${entry.name}`, root), "utf8").replace(/\/\*[^]*?\*\/|(?<!:)\/\/.*$/gm, ""))) found.push(folder + entry.name);
+  } };
+  for (const folder of ["src/", "gui/", "bin/"]) walk(folder);
+  assert.deepEqual(found, []);
+});
