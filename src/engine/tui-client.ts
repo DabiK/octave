@@ -71,8 +71,8 @@ interface TuiOptions {
   /** Dossier et nom de la première session ; le dossier de ce processus par défaut. */ folder?: string; name?: string;
   /** Sessions du service d'arrière-plan. Sans elles, l'écran suit un seul moteur. */ sessions?: Sessions;
 }
-/** Ce que la personne laisse dans une session en passant à une autre, et retrouve en y revenant. */
-interface Kept { title?: string; draft: string; unconfirmed?: { id: string; text: string }; unanswered: { question: string; text: string }[]; /** Ce qui a échoué en y venant. */ notice?: string }
+/** Ce que la personne laisse dans une session, ou chez un bot, en passant à une autre, et retrouve en y revenant. */
+interface Kept { title?: string; draft: string; unconfirmed?: { id: string; text: string }; unanswered: { question: string; text: string }[]; /** Ce qui a échoué ou n'est pas arrivé en y venant. */ missed: string[] }
 
 /** Suit un moteur, puis chaque session que la personne ouvre depuis cet écran, jusqu'à ce qu'elle parte. */
 export async function runEngineTui(info: EngineInfo, options: TuiOptions = {}): Promise<number> {
@@ -97,7 +97,7 @@ export async function runEngineTui(info: EngineInfo, options: TuiOptions = {}): 
   } finally { options.sessions?.listen(undefined); }
 }
 
-async function followEngine({ engine: info, folder, name }: AttachedSession, options: TuiOptions, theme: ChatTheme, kept: Map<string, Kept>): Promise<number | AttachedSession> {
+async function followEngine({ engine: info, folder, name, bot }: AttachedSession, options: TuiOptions, theme: ChatTheme, kept: Map<string, Kept>): Promise<number | AttachedSession> {
   const { sessions } = options;
   const input = options.input ?? process.stdin;
   const signals = options.signals ?? process;
@@ -117,17 +117,19 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   /** Questions redonnées par le moteur depuis la dernière attache. */
   let reopened = new Set<string>();
   let connection: ReturnType<typeof openEngineConnection> | undefined;
-  const earlier = kept.get(info.sessionId);
-  kept.delete(info.sessionId);
+  /** Bot dont l'écran montre la conversation. Il change de session en redémarrant : ce qu'on y laisse est rangé à son nom. */
+  let shownBot = bot;
+  const earlier = kept.get(bot ?? info.sessionId);
+  kept.delete(bot ?? info.sessionId);
   let unconfirmed = earlier?.unconfirmed, unanswered = earlier?.unanswered ?? [];
   /** La session choisie pour prendre la place de celle-ci, si celle-ci a déjà reçu un message, et celle qu'elle reprend. */
   let next: AttachedSession | undefined, opening = false, spoken = false, resumedFrom: string | undefined;
   /** Nom du bot affiché, supprimé depuis cet écran : sa conversation ne se reprend plus. */
   let deleted: string | undefined;
-  /** Bot dont l'écran montre la conversation. */
-  let shownBot: string | undefined;
-  /** Commandes en cours, avec les fenêtres qu'elles ouvrent, et le dernier échec d'une d'elles après la fermeture du moteur. */
-  let menus: Promise<unknown> = Promise.resolve(), lost: string | undefined;
+  /** Commandes en cours, avec les fenêtres qu'elles ouvrent. */
+  let menus: Promise<unknown> = Promise.resolve();
+  /** Ce qui a échoué ou n'est pas arrivé à la fermeture du moteur : l'écran qui suit le bot le redit. */
+  const missed: string[] = [];
   const widgets = new Set<string>();
   /** Commandes envoyées dont l'accusé n'est pas revenu. La trame qui répond porte le même identifiant et arrive avant lui. */
   const requests = new Map<string, { frame?: EngineMessage; resolve(frame?: EngineMessage): void; reject(error: Error): void }>();
@@ -193,8 +195,8 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
     menus = Promise.allSettled([menus, work]);
     void work.catch(error => {
       const reason = error instanceof Error ? error.message : "Command failed.";
-      // Demandé à un moteur qui n'est plus là : l'écran qui le suit le redit, sinon une clé collée passerait pour gardée.
-      if (closed) lost = reason;
+      // Demandé à un moteur qui n'est plus là : sans ce rappel, une clé collée passerait pour gardée.
+      if (closed) missed.push(reason);
       if (!finished) ui.note(reason, "failed");
     });
   }
@@ -340,7 +342,7 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
     },
     ...(sessions ? {
       "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title) }),
-      "/bots": () => browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, shown: shownBot, models: async () => { await currentSettings(); return connectedModels(); }, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id), `Opening ${name}`, name, id === shownBot), deleting: name => { deleted = name; } }),
+      "/bots": () => browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, shown: shownBot, models: async () => { await currentSettings(); return connectedModels(); }, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id), `Opening ${name}`, name, id), deleting: name => { deleted = name; } }),
       async "/new"(args) {
         if (!args && !spoken && !resumedFrom && activity !== "turn") { ui.note("This session is already new. Type your first message."); return; }
         await switchTo(sessions, () => sessions.open({ folder: args ? folderFrom(folder, args) : folder }), "Starting a new session");
@@ -361,11 +363,13 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   async function leave(): Promise<void> {
     closed = true;
     if (!shownBot || !joined) return finish(0);
-    const from = sessions!, id = shownBot, signing = login !== undefined;
+    const from = sessions!, id = shownBot, signing = login !== undefined, asked = [...steers.values()];
     connection?.close();
     cut();
+    // Une consigne rendue à la saisie suit avec elle. Les autres, et les réponses à des questions d'avant, n'ont plus de place.
+    missed.push(...[...asked.filter(text => text !== ui.draft()), ...unanswered.map(({ text }) => text)].map(text => `Not confirmed by the engine: ${text}`));
     // Un code collé trop tard tombe dans cette fenêtre, pas dans la conversation.
-    if (signing) { await menus; await ui.choose({ title: "The sign-in stopped", about: "The bot restarted before it finished. Use /login to start again.", items: [{ value: "ok", label: "Continue" }] }); }
+    if (signing) { await menus; await ui.choose({ title: "The sign-in stopped", about: "The engine closed before it finished. Use /login to start again.", items: [{ value: "ok", label: "Continue" }] }); }
     for (let said = false; ;) {
       await quiet();
       const before = menus, bot = finished ? undefined : await from.bots.ask({ action: "get", bot: id }).then(reply => reply.bot, () => undefined);
@@ -375,27 +379,27 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
       if (!said) ui.note(`Opening ${bot.name} again`);
       said = true;
       let opened: AttachedSession;
-      try { opened = await from.bots.open(id); }
+      try { opened = await from.bots.open(id, stop.signal); }
       catch (error) { ui.note(error instanceof Error ? error.message : "The bot did not start again.", "failed"); return finish(0); }
       // Une liste ouverte entre-temps passe d'abord : elle peut encore renommer, arrêter ou supprimer le bot.
-      if (menus === before && !ui.occupied) return pass(from, opened, bot.name, true);
+      if (menus === before && !ui.occupied) { pass(from, opened, bot.name, id); return finish(0); }
     }
   }
   /** Passe à une autre session. Celle-ci continue, et garde ce qui y était commencé. */
-  async function switchTo(from: Sessions, open: () => Promise<AttachedSession>, saying: string, title?: string, follow = false): Promise<void> {
+  async function switchTo(from: Sessions, open: () => Promise<AttachedSession>, saying: string, title?: string, bot?: string): Promise<void> {
     if (opening) { ui.note("Another session is already opening."); return; }
     if (!joined) { ui.note("Still connecting to this session. Try again in a moment."); return; }
     opening = true;
     ui.note(saying);
-    try { pass(from, await open(), title, follow); } finally { opening = false; }
+    try { pass(from, await open(), title, bot); } finally { opening = false; }
   }
-  /** `follow` : l'autre est la suite de celle-ci, et reçoit ce qui y était commencé. */
-  function pass(from: Sessions, opened: AttachedSession, title?: string, follow = false): void {
+  /** Le bot affiché, sous sa nouvelle session, reçoit aussitôt ce qui y était commencé. */
+  function pass(from: Sessions, opened: AttachedSession, title?: string, bot?: string): void {
     if (finished || opened.engine.sessionId === info.sessionId) return;
-    const draft = ui.draft(), heading = ui.heading(), pending = [...unanswered, ...answers.values()], notice = follow ? lost : undefined;
-    if (draft || unconfirmed || pending.length || notice) kept.set(follow ? opened.engine.sessionId : info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending, ...(notice ? { notice } : {}) });
-    else if (!follow && blank()) void from.leaveBlank(info.sessionId).catch(() => { /* Déjà fermée. */ });
-    next = { ...(title ? { name: title } : {}), ...opened };
+    const draft = ui.draft(), heading = ui.heading(), same = bot !== undefined && bot === shownBot, pending = same ? [] : [...unanswered, ...answers.values()];
+    if (draft || unconfirmed || pending.length || missed.length) kept.set(shownBot ?? info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending, missed });
+    else if (!same && blank()) void from.leaveBlank(info.sessionId).catch(() => { /* Déjà fermée. */ });
+    next = { ...(title ? { name: title } : {}), ...(bot ? { bot } : {}), ...opened };
     finish(0);
   }
 
@@ -630,9 +634,9 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   ui.start("");
   if (name) ui.setTitle(name);
   if (earlier?.draft) ui.setDraft(earlier.draft);
-  if (earlier?.notice) ui.note(earlier.notice, "failed");
+  if (earlier?.missed.length) ui.note(earlier.missed.join("\n"), "failed");
   sessions?.listen(line => ui.note(line));
-  void sessions?.bots?.ask({ action: "list" }).then(({ bots }) => { shownBot = bots.find(bot => bot.sessionId === info.sessionId)?.id; }, () => { /* Un service trop ancien n'a pas de bots. */ });
+  void sessions?.bots?.ask({ action: "list" }).then(({ bots }) => { shownBot ??= bots.find(bot => bot.sessionId === info.sessionId)?.id; }, () => { /* Un service trop ancien n'a pas de bots. */ });
   signals.on("SIGINT", signalInterrupt);
   signals.on("SIGTERM", signalTerminate);
   signals.on("SIGHUP", signalHangup);
@@ -657,6 +661,8 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
         if (!connection.send({ type: "send", ...unconfirmed })) ui.refused(line, "Engine connection unavailable.");
       }
     }
+    // Ctrl+D ou l'entrée fermée finissent la saisie seule : rien ne doit continuer derrière, ni une attente, ni une réouverture.
+    finish(exitCode);
   } finally {
     connection?.close();
     signals.off("SIGINT", signalInterrupt);

@@ -1255,23 +1255,25 @@ test("une connexion annulée puis relancée aussitôt repart de zéro", timeout,
 });
 
 /** L'écran d'un bot dont le moteur se ferme, puis repart sous une autre session. `open` tient la réouverture jusqu'à `release`. */
-async function restarting(t: TestContext, hold = false) {
+async function restarting(t: TestContext, hold = false, other?: Awaited<ReturnType<typeof engine>>) {
   const before = await engine(t, model => response(model, [text("avant")])), after = await engine(t, model => response(model, [text("après")]));
   for (const { hub } of [before, after]) controlled(hub, { async login(_provider, { prompt }) { await prompt("Paste the final redirect URL here:"); } });
   const bot = { id: "b_1", name: "Nova", state: "idle", model: "essai/m", sessionId: before.log.identity.sessionId, unread: 0, waiting: 0, outbox: [], proposals: [], goals: [], links: [], channels: [],
     settings: { name: "Nova", soul: "", folder: "", model: "", effort: "", timezone: "UTC", recall: 5, sessions: 3, outbox: "ask", consolidation: { model: "", time: "03:00", nightly: true, weekly: true, monthly: true }, notifications: { desktop: true, muted: [] } } };
-  const known: { bot?: typeof bot } = { bot }, opened: string[] = [];
+  const known: { bot?: typeof bot; /** Le service ne répond plus, ou refuse de rouvrir. */ gone?: boolean; refused?: string; signal?: AbortSignal } = { bot }, opened: string[] = [];
   let release = () => {};
   const held = hold ? new Promise<void>(done => { release = done; }) : undefined;
-  const port = (url: URL) => url.port === "49153" ? after.hub : before.hub;
-  const client = before.tui(port, undefined, { leaveBlank: async () => false, listen() {}, bots: {
+  const port = (url: URL) => url.port === "49153" ? after.hub : url.port === "49154" ? other!.hub : before.hub;
+  const client = before.tui(port, undefined, { leaveBlank: async () => false, listen() {},
+    open: async () => ({ engine: { ...other!.log.identity, url: "ws://127.0.0.1:49154/", token: secret }, folder: "/ailleurs" }), bots: {
     async ask(request: { action: string; change?: object }) {
+      if (known.gone) throw new Error("fetch failed");
       if (request.action === "list") return { bots: known.bot ? [known.bot] : [] };
       if (!known.bot) throw new Error("This bot no longer exists.");
       if (request.action === "remove") { delete known.bot; return {}; }
       return { bot: known.bot };
     },
-    async open(id: string) { opened.push(id); await held; return { engine: { ...after.log.identity, url: "ws://127.0.0.1:49153/", token: secret }, folder: "/projet" }; },
+    async open(id: string, signal?: AbortSignal) { opened.push(id); known.signal = signal; if (known.refused) throw new Error(known.refused); await held; return { engine: { ...after.log.identity, url: "ws://127.0.0.1:49153/", token: secret }, folder: "/projet" }; },
   } } as unknown as Sessions);
   await client.ready();
   await delay(20);
@@ -1360,15 +1362,70 @@ test("le brouillon et le message sans accusé suivent le bot qui redémarre", ti
 });
 
 test("l'écran d'un bot se ferme quand le bot est arrêté, supprimé, ou que le service s'en va", timeout, async t => {
-  for (const end of ["arrêté", "supprimé", "service"] as const) {
+  for (const end of ["arrêté", "supprimé", "service", "panne"] as const) {
     const { client, bot, known, opened, first } = await restarting(t);
     // Le moteur prévient avant d'avoir fini : le bot paraît encore au repos.
     first.deliver({ type: "closing", reason: "Session saved." });
     await delay(end === "arrêté" ? 300 : 0);
-    if (end === "arrêté") bot.state = "stopped"; else delete known.bot;
+    if (end === "arrêté") bot.state = "stopped"; else if (end === "supprimé") delete known.bot; else if (end === "service") known.gone = true;
+    else { bot.state = "error"; known.refused = "The bot could not start: no model."; }
     assert.equal(await client.done, 0, end);
-    assert.deepEqual(opened, [], `${end} : rien ne le relance`);
+    // En panne, le rouvrir est le geste de l'app : un refus se lit avant que le terminal soit rendu.
+    assert.deepEqual(opened, end === "panne" ? ["b_1"] : [], end);
+    if (end === "panne") assert.match(client.screen.output, /could not start: no model/);
   }
+});
+
+test("partir pendant que le bot redémarre rend le terminal aussitôt, sans rien relancer", timeout, async t => {
+  for (const leaves of ["\x04", "/exit\r"]) {
+    // Pendant la réouverture : le service n'a pas encore répondu, et on ne l'attend plus.
+    const { client, restart, opened, known } = await restarting(t, true);
+    restart();
+    await until(() => opened.length === 1, "réouverture demandée");
+    for (const key of leaves) client.screen.input!(key);
+    assert.equal(await Promise.race([client.done, delay(1000, "encore là")]), 0, JSON.stringify(leaves));
+    assert.ok(known.signal?.aborted, "la demande en cours est abandonnée");
+  }
+  // Avant : le moteur n'a pas fini, le bot paraît encore au repos.
+  const { client, first, opened, bot } = await restarting(t);
+  first.deliver({ type: "closing", reason: "Session saved." });
+  await delay(50);
+  client.screen.input!("\x04");
+  assert.equal(await Promise.race([client.done, delay(1000, "encore là")]), 0);
+  bot.sessionId = "autre";
+  await delay(500);
+  assert.deepEqual(opened, []);
+});
+
+test("une consigne et une réponse sans accusé se redisent quand le bot affiché redémarre", timeout, async t => {
+  const { client: { screen }, first, restart, follows } = await restarting(t);
+  let gone = 0;
+  first.send = json => { if (["steer", "answer"].includes((JSON.parse(json) as EngineCommand).type)) gone++; };
+  screen.type("/steer consigne perdue");
+  screen.type("/answer q1 réponse perdue");
+  await until(() => gone === 2, "parties, sans accusé");
+  screen.input!("brouillon");
+  const from = screen.output.length;
+  restart();
+  await follows();
+  await until(() => /Not confirmed by the engine: consigne perdue[^]*Not confirmed by the engine: réponse perdue[^]*│ brouillon/.test(screen.output.slice(from)), "redites, avec le brouillon");
+});
+
+test("un brouillon laissé chez un bot l'attend, même s'il a redémarré entre-temps", timeout, async t => {
+  const { client: { screen, sockets }, first, bot, follows, see } = await restarting(t, false, await engine(t, () => assert.fail("aucun appel modèle")));
+  const go = async (command: string) => { screen.input!("\x07"); await delay(50); for (const key of command) screen.input!(key); await delay(50); screen.input!("\r"); };
+  screen.type("bonjour");
+  await until(() => first.frames.some(frame => frame.type === "result"), "réponse reçue");
+  screen.input!("brouillon chez Nova");
+  await go("/new");
+  await until(() => sockets.at(-1)!.url.port === "49154" && sockets.at(-1)!.socket.frames.some(frame => frame.type === "live"), "autre session ouverte");
+  bot.sessionId = "redémarré";
+  const from = screen.output.length;
+  await go("/bots");
+  await see(/New bot/);
+  screen.input!("\r");
+  await follows();
+  await until(() => screen.output.slice(from).includes("│ brouillon chez Nova"), "brouillon rendu");
 });
 
 test("un bot supprimé après son redémarrage, dans la même liste, ne propose pas de reprise", timeout, async t => {

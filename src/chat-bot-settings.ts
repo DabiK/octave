@@ -1,6 +1,7 @@
 import type { BotDetail, BotSettingsChange, NotificationKind } from "../gui/bot-contract.ts";
 import type { BotHost } from "./chat-bots.ts";
 import type { ChatUI } from "./chat-ui.ts";
+import { AgentRunError } from "./agent-run.ts";
 import { EFFORT_LEVELS } from "./models.ts";
 
 export type ModelChoice = { provider: string; id: string; name: string };
@@ -151,6 +152,7 @@ async function webhooks({ ui, bots }: Pick<BotHost, "ui" | "bots">, id: string):
   /** Un webhook part entier : ce qui n'est pas changé ici est relu juste avant. */
   const write = async (known: string | undefined, change: { name?: string; url?: string; enabled?: boolean }) => {
     const now = known === undefined ? undefined : (await read()).find(item => item.id === known);
+    if (known !== undefined && !now) throw new AgentRunError("This webhook no longer exists.");
     await bots.ask({ action: "channel", bot: id, ...(known === undefined ? {} : { id: known }), name: now?.name ?? "", url: now?.url ?? "", enabled: now?.enabled ?? true, ...change });
   };
   let selected: string | undefined;

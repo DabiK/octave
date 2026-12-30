@@ -1,8 +1,8 @@
 import type { BotReply, BotRequest } from "../../gui/bot-contract.ts";
 import type { EngineInfo } from "./discovery.ts";
 
-/** Une session ouverte pour cet écran : son moteur, le dossier où elle travaille, et le nom que la personne lui a donné. */
-export interface AttachedSession { engine: EngineInfo; folder: string; name?: string }
+/** Une session ouverte pour cet écran : son moteur, son dossier, le nom que la personne lui a donné, et le bot qui y parle. */
+export interface AttachedSession { engine: EngineInfo; folder: string; name?: string; bot?: string }
 /** `state` : un tour en cours, ouverte au repos, ou seulement sauvegardée. */
 export interface SessionRow { id: string; title?: string; folder: string; state: "running" | "open" | "saved"; at: string }
 export interface SessionList { sessions: SessionRow[]; archived: SessionRow[]; trashed: SessionRow[] }
@@ -10,8 +10,8 @@ export interface SessionList { sessions: SessionRow[]; archived: SessionRow[]; t
 /** Les bots du service : les demandes de l'app, donc les mêmes bots. */
 export interface BotDesk {
   ask<A extends Exclude<BotRequest["action"], "watch" | "open">>(request: BotRequest & { action: A }): Promise<BotReply<A>>;
-  /** Démarre le bot au besoin et rend sa conversation. */
-  open(bot: string): Promise<AttachedSession>;
+  /** Démarre le bot au besoin et rend sa conversation. `signal` : l'écran n'attend plus la réponse. */
+  open(bot: string, signal?: AbortSignal): Promise<AttachedSession>;
 }
 
 /**
