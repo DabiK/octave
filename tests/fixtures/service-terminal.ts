@@ -21,7 +21,11 @@ export function terminal(t: TestContext, box: Box, extra: Partial<ChatOptions> =
   done.catch(() => { /* Rendu à l'essai qui l'attend. */ });
   t.after(async () => { signals.emit("SIGTERM"); await done.catch(() => {}); });
   let from = 0;
-  return { screen, signals, said, questions, done, attached: () => attached,
+  /** Attend que le moteur ait répondu à cet écran, qui dit « connecting » jusque-là : avant, il refuse de changer de session. */
+  const connected = () => until(() => { const text = screen.output.slice(from); return / ready +\S/.test(text.slice(text.lastIndexOf("connecting to engine") + 1)); }, "session connectée", 15_000);
+  return { screen, signals, said, questions, done, attached: () => attached, connected,
+    /** Attend l'accueil d'une session neuve, connectée. */
+    async welcome() { await this.see(/\/sessions to open another session/); await connected(); },
     /** Attend un texte écrit depuis le dernier geste. */
     async see(pattern: RegExp) {
       try { await until(() => pattern.test(screen.output.slice(from)), "écran", 15_000); }
