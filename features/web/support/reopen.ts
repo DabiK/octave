@@ -2,11 +2,9 @@
 // profil, moteur remplacé, lanceur redémarré sur le même port. Le nouvel onglet devient la page du scénario.
 import { After } from "@cucumber/cucumber";
 import type { BrowserContext, Page } from "playwright";
-import { startGuiServer } from "../../../gui/server/static.ts";
 import type { GuiServer } from "../../../gui/server/static.ts";
 import { OctavePage } from "../pages/octave-page.ts";
 import { FakeEngine } from "./fake-engine.ts";
-import { builtPageRoot } from "./world.ts";
 import type { OctaveWorld } from "./world.ts";
 
 const cleanups = new WeakMap<OctaveWorld, (() => Promise<void>)[]>();
@@ -67,12 +65,9 @@ export async function replacePageEngine(world: OctaveWorld): Promise<void> {
   world.engines.set("principal", engine);
 }
 
-/** Arrête le serveur de la page puis le relance sur le même port, avec les mêmes moteurs : sa clé de signature est neuve. */
-export async function restartLauncher(world: OctaveWorld): Promise<void> {
-  const old = gui(world), root = builtPageRoot();
-  await old.close();
-  world.gui = await startGuiServer({ root, port: old.port, engine: id => world.resolveEngine(id),
-    engineForSession: session => world.engineForSession(session), supervisor: world.supervisor });
+/** Le lanceur repart à neuf, mais l'origine du navigateur et les moteurs restent identiques. */
+export function restartLauncher(world: OctaveWorld): void {
+  gui(world).restart();
 }
 
 /** Navigateur qui refuse le stockage local à chaque page du profil, comme un réglage de confidentialité strict. */

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { request, Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -285,9 +285,8 @@ test("Le même navigateur rouvre une adresse simple tant que le lanceur et le mo
   const root = temporary(t);
   const principal = { url: "ws://127.0.0.1:4999/", token: "a".repeat(64) };
   const engines: Record<string, EngineAccess> = { principal, m1: { url: "ws://127.0.0.1:5000/", token: "b".repeat(64) } };
-  const start = (port?: number) => startGuiServer({ root, port, engine: id => engines[id ?? "principal"],
+  const server = await startGuiServer({ root, engine: id => engines[id ?? "principal"],
     supervisor: { async home(engine) { return { engine }; }, async journal() { return {}; }, async start() { return "m1"; } } });
-  let server = await start();
   t.after(() => server.close());
   const origin = server.origins[0]!;
   const post = (body: unknown, from = origin, path = "/api/session") => http(server.port, path,
@@ -315,9 +314,18 @@ test("Le même navigateur rouvre une adresse simple tant que le lanceur et le mo
   engines.principal = { ...principal, token: "c".repeat(64) };
   assert.equal((await post(request)).status, 403);
   engines.principal = principal;
-  await server.close();
-  server = await start(server.port);
+  assert.equal((await post(request)).status, 200);
+  const pending = new URL(server.mintLink("principal")).hash.slice(5);
+  const close = t.mock.method(Server.prototype, "close");
+  server.restart();
+  assert.equal(close.mock.callCount(), 0, "le redémarrage ne doit pas libérer le port, même brièvement");
+  close.mock.restore();
+  assert.equal(server.origins[0], origin);
   assert.equal((await post(request)).status, 403);
+  assert.equal((await post({ engine: "principal", key: pending })).status, 403);
+  assert.equal((await post({ launcher: second.launcher }, origin, "/api/home")).status, 403);
+  const fresh = new URL(server.mintLink("principal")).hash.slice(5);
+  assert.equal((await post({ engine: "principal", key: fresh })).status, 200);
 });
 
 test("Le navigateur isole les droits de réouverture des moteurs et des profils", async () => {
