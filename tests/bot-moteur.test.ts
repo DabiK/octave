@@ -598,7 +598,7 @@ test("les façades du bot n'existent pas ailleurs, et une variable de l'agent ga
 });
 
 test("seul le bot voit les sessions, dans sa consigne comme dans son aide", limit, async t => {
-  const { start, store } = setup(t), look = "print(sessions)\nhelp(sessions.start)\nprint([r.title for r in await sessions.list()])";
+  const { start, store, root } = setup(t), look = "print(sessions)\nhelp(sessions.start)\nprint([r.title for r in await sessions.list()])";
   const bot = await start([{ code: look }, "ok"]);
   bot.say("Que sais-tu faire ?");
   await bot.turn(1);
@@ -625,6 +625,14 @@ test("seul le bot voit les sessions, dans sa consigne comme dans son aide", limi
   assert.doesNotMatch(alone.prompts[0]!, /sessions\.start|coordinator/);
   assert.match(JSON.stringify(alone.inputs[1]!.at(-1)), /name 'sessions' is not defined/);
   assert.doesNotMatch(alone.prompts[0]!, /open sessions/);
+  // Il en restait une au travail : il doit pouvoir lui répondre et l'arrêter, pas en ouvrir d'autres.
+  store.saveSettings({ ...store.settings, sessions: 1 });
+  const left = new BotSessions(store).start({ mission: "Corrige", folder: root }, root, "agent");
+  store.saveSettings({ ...store.settings, sessions: 0 });
+  const last = await start([{ code: `print((await sessions.stop('${left.id}')).status)\ntry:\n    await sessions.start('x', folder='.')\nexcept Exception as error:\n    print(error)` }, "ok"]);
+  last.say("Arrête tout");
+  await last.turn(1);
+  assert.match(JSON.stringify(last.inputs[1]!.at(-1)), /stopped[^]*The person turned off the sessions you start/);
 });
 
 test("le bot lance une session en Python, et son réveil arrive avec l'état du moment", limit, async t => {
@@ -664,7 +672,7 @@ test("le suivi d'une session parle le protocole du vrai moteur : mission, questi
   const work = await start([{ code: "q = await user.ask('Quelle base ?', options=['SQLite', 'Postgres'])\nprint('réponse', await q.wait())" },
     { code: "import asyncio\nawait asyncio.sleep(0.4)" }, "Corrigé avec SQLite.", "Délai ajouté."], { extension: undefined });
   const follower = new SessionFollower({ sessions, name: () => "Nova", guard: (_step, run) => run(), changed: () => {},
-    open: async () => ({ session: work.id, access: { url: "ws://127.0.0.1:1/", token: "" }, leave: () => false }),
+    open: async () => ({ session: work.id, access: { url: "ws://127.0.0.1:1/", token: "" }, kept: "nothing" as const, leave: () => false }),
     connect: (_info, options) => {
       const peer = { send(json: string) { options.receive(JSON.parse(json) as EngineMessage); }, close() {}, buffered: () => 0 };
       setImmediate(() => work.hub.attach(peer));

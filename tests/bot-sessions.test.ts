@@ -68,13 +68,18 @@ async function setup(t: TestContext) {
       launch: async (_folder, _flags, ended) => ({ id: "b1", stop: async () => ended(true) }),
       session: async (request, ended) => {
         if (state.refusal) throw new Error(state.refusal);
-        if (request.resume && state.unsaved?.includes(request.resume)) throw new Error("Engine stopped: No saved session found to resume.");
+        // Comme le lanceur : une session sans rien d'enregistré laisse la place à celle d'où elle vient.
+        let from = request.resume;
+        while (from && state.unsaved?.includes(from)) from = engines.find(item => item.session === from)?.request.resume;
+        if (request.resume && !from) throw new Error("No saved session found to resume.");
+        const kept = !from ? "nothing" : from === request.resume ? "all" : "before";
+        request = { ...request, ...(from ? { resume: from } : {}) };
         // Comme le lanceur : une session déjà ouverte est servie par son moteur.
-        let engine = engines.find(item => item.alive && !item.closing && item.session === request.resume);
+        let engine = engines.find(item => item.alive && !item.closing && from && (item.session === from || item.request.resume === from));
         if (!engine) engines.push(engine = new FakeSession(request));
         engine.watch(ended);
         await state.gate;
-        return { session: engine.session, access: { url: "ws://127.0.0.1:1/", token: engine.session }, leave: () => engine.leave() };
+        return { session: engine.session, access: { url: "ws://127.0.0.1:1/", token: engine.session }, kept, leave: () => engine.leave() };
       },
       connect: (info, options) => {
         const engine = engines.find(item => item.session === info.token)!;
@@ -231,11 +236,13 @@ test("une session qui tombe, que la personne ferme ou qui ne démarre pas le dit
   assert.deepEqual([wakes()[1]!.text, agent.row(closed.id).problem], ["You closed this session.", "You closed this session."]);
   const stopped = start(), third = await engine(3);
   await until(() => agent.row(stopped.id).status === "working", "mission partie");
+  third.silent = true;
+  agent.send(stopped.id, "Garde l'ancien format.", undefined, "agent");
   assert.equal((await ask({ action: "session-stop", bot, id: stopped.id })).session.status, "stopped");
   await until(() => !third.alive, "arrêt");
   assert.equal(third.received.at(-1)!.type, "interrupt");
   await until(() => wakes().length === 3, "arrêt dit au bot");
-  assert.match(wakes()[2]!.prompt, /was stopped by the person\. Do not start it again unless they ask\./);
+  assert.match(wakes()[2]!.prompt, /was stopped by the person\. Do not start it again unless they ask\. Your last message may not have reached it\.$/);
   await assert.rejects(ask({ action: "session-stop", bot, id: stopped.id }), /not working/);
   state.refusal = "Octave already has 8 sessions open.";
   const refused = start();
@@ -314,6 +321,44 @@ test("une session dont le premier tour n'a rien enregistré repart avec sa missi
   assert.equal(fifth.texts()[0], "[From Nova.]\n\nAjoute un délai\n\n[From Nova.]\n\nRéessaie", "le message du tour manqué est redit");
 });
 
+test("un tour manqué garde sa conversation : aucune mission ni aucun message n'y est redit", limit, async t => {
+  const { start, engine, wakes, agent, state, close, open } = await setup(t);
+  const { id } = start("Publie la version 2"), first = await engine();
+  await until(() => agent.row(id).status === "working", "mission partie");
+  // Le travail a commencé, puis le modèle a refusé : le journal garde ce qui est fait.
+  first.fail("Request failed.");
+  await until(() => wakes().length === 1, "échec");
+  agent.send(id, "Continue", undefined, "agent");
+  const second = await engine(2);
+  assert.equal(second.request.resume, first.session);
+  // Le service tombe avant que le message ne parte : la reprise n'a rien gardé, la première conversation si.
+  second.silent = true;
+  await until(() => agent.row(id).session === second.session, "reprise ouverte");
+  await close();
+  state.unsaved = [second.session];
+  second.alive = false;
+  await open();
+  const third = await engine(3);
+  assert.equal(third.request.resume, first.session);
+  await until(() => third.texts().length === 1, "message");
+  assert.equal(third.texts()[0], "[From Nova.]\n\nContinue");
+  // Ce message-là est dans la conversation : la reprise suivante ne le redit pas, même après une reprise vide.
+  await until(() => agent.row(id).status === "working", "suite");
+  third.fail("Request failed.");
+  await until(() => wakes().length === 2, "second échec");
+  agent.send(id, "Et maintenant ?", undefined, "agent");
+  const fourth = await engine(4);
+  await until(() => agent.row(id).status === "working", "seconde reprise");
+  state.unsaved.push(fourth.session);
+  fourth.fail("Model access unavailable.");
+  await until(() => wakes().length === 3, "troisième échec");
+  agent.send(id, "Réessaie", undefined, "agent");
+  const fifth = await engine(5);
+  assert.equal(fifth.request.resume, third.session);
+  await until(() => fifth.texts().length === 1, "dernier message");
+  assert.equal(fifth.texts()[0], "[From Nova.]\n\nEt maintenant ?\n\n[From Nova.]\n\nRéessaie", "seul le message perdu est redit");
+});
+
 test("une réponse que le moteur refuserait n'est pas écrite, et une réponse arrivée trop tard part comme un message", limit, async t => {
   const { start, engine, wakes, agent } = await setup(t);
   const { id } = start(), session = await engine();
@@ -372,6 +417,59 @@ test("un accusé perdu avec la connexion ne laisse pas le bot attendre", limit, 
   await until(() => wakes().length === 3, "fin");
   await pause(30);
   assert.deepEqual([wakes().length, engines.length], [3, 2]);
+});
+
+test("une correction ou une réponse dont l'accusé s'est perdu n'ouvre pas un second tour", limit, async t => {
+  const { start, engine, wakes, agent, engines } = await setup(t);
+  for (const [index, kind] of (["steer", "answer"] as const).entries()) for (const arrived of [true, false]) {
+    const before = wakes().length, { id } = start(), session = await engine(2 * index + (arrived ? 1 : 2));
+    await until(() => agent.row(id).status === "working", "mission partie");
+    if (kind === "answer") { session.ask("q1", "Quelle base ?"); await until(() => agent.view(agent.row(id)).status === "asking", "question"); }
+    session.silent = true;
+    agent.send(id, "SQLite", undefined, "agent");
+    await until(() => session.received.length === 2, "envoi");
+    assert.equal(session.received[1]!.type, kind);
+    session.lost!();
+    // Le tour finit pendant la coupure : au retour, le moteur en redit l'issue.
+    for (const message of [{ type: "hello", activity: "idle" }, { type: "result", turnId: "seul", ok: true, text: "Fait." }, { type: "live", seq: 1 }]) session.say(message as EngineMessage);
+    await until(() => session.received.length === 3, "demande renvoyée");
+    assert.deepEqual(session.received[2], session.received[1], "la même demande, telle quelle");
+    session.silent = false;
+    if (arrived) {
+      session.say({ type: "ack", id: session.received[2]!.id, ok: true });
+      await until(() => agent.row(id).status === "done" && !session.alive, "repos");
+      assert.equal(session.received.length, 3);
+    } else {
+      session.say({ type: "ack", id: session.received[2]!.id, ok: false, reason: "No active turn to steer. Send a new message." });
+      await until(() => session.received.at(-1)!.type === "send", "message");
+      assert.match(session.texts().at(-1)!, kind === "answer" ? /Late answer to your question: SQLite$/ : /SQLite$/);
+      session.reply("Fait aussi.");
+      await until(() => agent.row(id).status === "done", "fin");
+    }
+    // Une fin par tour, plus la question.
+    assert.equal(wakes().length, before + (arrived ? 1 : 2) + (kind === "answer" ? 1 : 0));
+  }
+  assert.equal(engines.length, 4);
+});
+
+test("une session arrêtée pendant son démarrage, puis montrée par la personne, reçoit les messages suivants", limit, async t => {
+  const { start, engine, agent, state, engines } = await setup(t);
+  const { id } = start(), first = await engine();
+  await until(() => agent.row(id).status === "working", "mission partie");
+  first.reply("Fait.");
+  await until(() => !first.alive, "fermeture");
+  let ready = () => {};
+  state.gate = new Promise(done => { ready = done; });
+  agent.send(id, "Continue", undefined, "agent");
+  const second = await engine(2);
+  agent.halt(id);
+  second.shown = true;
+  await pause(20);
+  ready();
+  await until(() => !agent.orders().length, "arrêt lu");
+  agent.send(id, "Reprends", undefined, "agent");
+  await until(() => agent.row(id).status === "working", "message reçu");
+  assert.deepEqual([second.texts(), engines.length], [["[From Nova.]\n\nReprends"], 2]);
 });
 
 test("supprimer un bot ferme aussi la session qui démarrait", limit, async t => {

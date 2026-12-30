@@ -26,8 +26,7 @@ const OPEN: readonly SessionState[] = ["starting", "working"];
 interface Question { id: string; text: string; options: string[] }
 export interface SessionRow { id: string; created_at: string; changed_at: string; title: string; mission: string; folder: string; model: string | null; effort: string | null; status: SessionState;
   /** Session d'Octave, la dernière reprise. Absente tant qu'elle n'a pas démarré. */ session: string | null;
-  /** La dernière dont un tour a fini : sa conversation est enregistrée. */ saved: string | null;
-  /** Ce qu'elle a reçu depuis : à redire si rien n'en a été enregistré. */ owed: string | null;
+  /** Ce que sa session d'Octave a reçu du bot, à redire si elle ne l'a pas gardé. */ owed: string | null;
   questions: string; reply: string | null; problem: string | null;
   /** La plus basse des confiances des tours qui lui ont écrit : ce qu'elle rapporte n'en vaut pas plus. */ trust: Trust;
   /** Réveils déjà écrits, et le dernier. */ wakes: number; event: string | null }
@@ -140,9 +139,9 @@ export class BotSessions {
     return this.store.write(() => {
       const row = this.row(id);
       if (!OPEN.includes(row.status)) refuse("This session is not working.");
-      this.store.run("DELETE FROM session_orders WHERE session = ?", row.id);
+      const lost = this.drop(row);
       this.order(row.id, "stop");
-      this.wake(row, { status: "stopped", questions: "[]", problem: "You stopped it." }, "was stopped by the person. Do not start it again unless they ask.", "Stopped by you.");
+      this.wake(row, { status: "stopped", questions: "[]", problem: "You stopped it." }, `was stopped by the person. Do not start it again unless they ask.${lost}`, "Stopped by you.");
       return this.row(row.id);
     });
   }
@@ -154,12 +153,14 @@ export class BotSessions {
   /** La première demande en attente de chaque session. */
   orders(): SessionOrder[] { return this.store.all<SessionOrder>("SELECT * FROM session_orders WHERE seq IN (SELECT min(seq) FROM session_orders GROUP BY session) ORDER BY seq"); }
   /** Son moteur la sert sous cet identifiant : écrit avant l'envoi, une coupure reprend la bonne conversation. */
-  opened(id: string, session: string): void { this.store.write(() => this.patch(id, { session })); }
-  carried(order: SessionOrder): void {
+  opened(id: string, session: string, owed: string | null): void { this.store.write(() => this.patch(id, { session, owed })); }
+  /** `over` : elle l'a reçu dans un tour déjà fini. */
+  carried(order: SessionOrder, over = false): void {
     this.store.write(() => {
       this.store.run("DELETE FROM session_orders WHERE seq = ?", order.seq);
-      if (order.kind !== "send") return;
-      this.store.run("UPDATE sessions SET owed = CASE WHEN owed IS NULL THEN ?2 ELSE owed || char(10, 10) || ?2 END WHERE id = ?1", order.session, order.text);
+      if (over) this.store.run("UPDATE sessions SET status = ? WHERE id = ? AND status = 'starting'", this.next(order.session), order.session);
+      if (over || order.kind !== "send") return;
+      this.store.run("UPDATE sessions SET owed = CASE WHEN owed IS NULL OR owed = ?2 THEN ?2 ELSE owed || char(10, 10) || ?2 END WHERE id = ?1", order.session, order.text);
       this.store.run("UPDATE sessions SET status = 'working' WHERE id = ? AND status = 'starting'", order.session);
     });
   }
@@ -193,12 +194,12 @@ export class BotSessions {
   finished(id: string, reply: string): void {
     this.during(id, row => {
       this.convert("session = ?", row.id);
-      this.wake(row, { status: this.next(row), questions: "[]", problem: null, reply: reply.slice(0, REPLY_CHARS), saved: row.session, owed: null },
+      this.wake(row, { status: this.next(row.id), questions: "[]", problem: null, reply: reply.slice(0, REPLY_CHARS), owed: null },
       `finished its turn. Its answer:\n${cut(reply.trim() || "[Empty answer]", TOLD_CHARS, `(await sessions.get('${row.id}')).reply has them`)}`, reply.trim() || "Finished.");
     });
   }
   /** Un message écrit pendant la fin de son tour attend encore : elle n'a pas fini. */
-  private next(row: SessionRow): SessionState { return this.store.get("SELECT 1 FROM session_orders WHERE session = ? AND kind = 'send'", row.id) ? "starting" : "done"; }
+  private next(id: string): SessionState { return this.store.get("SELECT 1 FROM session_orders WHERE session = ? AND kind = 'send'", id) ? "starting" : "done"; }
   /** `stopped` : son moteur n'est plus là. */
   failed(id: string, reason: string, status: "failed" | "stopped" = "failed"): void {
     this.during(id, row => {
@@ -220,7 +221,7 @@ export class BotSessions {
     return left ? " Your last message may not have reached it." : "";
   }
   /** La personne a parlé elle-même à cette session, après la fin du travail demandé. */
-  heard(id: string, reply: string): void { this.store.write(() => this.store.run("UPDATE sessions SET reply = ?, saved = session, owed = NULL WHERE id = ? AND status NOT IN ('starting', 'working')", reply.slice(0, REPLY_CHARS), id)); }
+  heard(id: string, reply: string): void { this.store.write(() => this.store.run("UPDATE sessions SET reply = ? WHERE id = ? AND status NOT IN ('starting', 'working')", reply.slice(0, REPLY_CHARS), id)); }
   /** Au démarrage du service : aucun moteur n'a survécu. Une session dont la demande n'est pas partie sera simplement lancée. */
   recover(): void {
     for (const row of this.open()) if (row.status === "working") this.failed(row.id, "Octave restarted during its turn.", "stopped");

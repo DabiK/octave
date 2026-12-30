@@ -413,9 +413,11 @@ test("--attach choisit le plus récent des moteurs vivants, malgré un fichier p
 test("Une correction du moteur précède la remise sans ouvrir un deuxième tour", async t => {
   const peer = new Peer();
   let calls = 0;
+  // Renvoyée après une coupure qui a emporté l'accusé, la même correction n'est lue qu'une fois.
+  const id = crypto.randomUUID(), steer = () => command(hub, peer, { type: "steer", id, text: "Donne le nouveau total" }), acks = () => peer.frames.filter(f => f.type === "ack" && f.id === id && f.ok).length;
   const { hub, events } = await engine(t, (model, context) => {
     if (++calls === 1) {
-      command(hub, peer, { type: "steer", id: "s", text: "Donne le nouveau total" });
+      steer(); steer();
       return cell(model, "await task.finish(dict(status='done', artifact=1, checks=[], remaining=[]))", "old");
     }
     assert.equal(calls, 2);
@@ -429,6 +431,9 @@ test("Une correction du moteur précède la remise sans ouvrir un deuxième tour
   assert.ok(peer.frames.some(f => f.type === "result" && f.ok && f.task?.artifact === 2));
   assert.equal(events().filter(e => e.type === "turn_started").length, 1);
   assert.equal(events().filter(e => e.type === "user_message").length, 2);
+  // Même après son tour, le moteur sait qu'il l'a reçue. Une autre arrive trop tard.
+  steer();
+  assert.equal(acks(), 3);
   command(hub, peer, { type: "steer", id: "late", text: "trop tard" });
   assert.ok(peer.frames.some(f => f.type === "ack" && f.id === "late" && !f.ok));
 });

@@ -37,7 +37,7 @@ A turn opened by a schedule, a hook, a goal or a session has nobody reading it l
 const SESSIONS = `s = await sessions.start('complete mission', folder='/path/to/project', title='Short title') opens an Octave session: a separate agent with its own conversation, which the person can open and take over. It returns at once. Pass the project as folder=. It sees neither this conversation nor your memory. await sessions.send(s.id, 'text') answers its question, corrects it while it works, or continues it after it finishes, even days later. Prefer that to a new session on the same subject. r = await sessions.get(s.id) has r.status, r.questions, r.reply and r.problem. await sessions.list() and await sessions.stop(s.id). The number of sessions open at once is limited by the person.`;
 
 export class BotRuntime implements SessionExtension {
-  /** À zéro session, l'agent n'en voit pas la fonction : le service relance le bot quand la personne change d'avis. */
+  /** À zéro session, l'agent n'en voit pas la fonction, sauf s'il en reste une à qui répondre. Le service relance le bot quand la personne change d'avis. */
   readonly facades: { module: string; names: readonly string[] };
   private readonly store: BotStore;
   private readonly memory: Memory;
@@ -72,7 +72,7 @@ export class BotRuntime implements SessionExtension {
     this.inbound = new Inbound(this.store);
     this.outbox = new Outbox(this.store, this.mask);
     this.sessions = new BotSessions(this.store, this.mask);
-    this.facades = { module: "harness_bot", names: ["memory", "goals", ...(this.store.settings.sessions ? ["sessions"] : []), "outbox"] };
+    this.facades = { module: "harness_bot", names: ["memory", "goals", ...(this.store.settings.sessions || this.sessions.open().length ? ["sessions"] : []), "outbox"] };
   }
 
   start({ root, sessionId, resumed }: { root: string; sessionId: string; resumed: boolean }): void {

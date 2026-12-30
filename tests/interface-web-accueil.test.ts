@@ -180,10 +180,13 @@ test("la session d'un bot est une session ordinaire : nommée, comptée, et gard
   assert.equal(home.sessions.find(item => item.id === first.session)?.name, "Test de connexion");
   // Une fenêtre qui s'ouvre ne tombe pas sur elle : la personne n'a rien demandé.
   assert.equal(engines.access(), undefined);
+  // Au prochain démarrage de la machine, le bot décidera de la sienne. Celle que la personne a montrée est à elle.
+  assert.deepEqual([first.kept, engines.openList()], ["nothing", []]);
   const second = await engines.startFor({ folder: project, name: "Vue par la personne" }, requested => ended.push(requested));
   await assert.rejects(engines.startFor({ folder: project, name: "De trop" }, () => {}), /already has 2 sessions open/);
   engines.opened(engines.engineForSession(second.session)!, "fenetre");
   assert.equal(second.leave(), false);
+  assert.deepEqual(engines.openList().map(item => item.id), [second.session]);
   assert.equal(first.leave(), true);
   await until(() => ended.length === 1);
   assert.deepEqual(ended, [true]);
@@ -201,16 +204,23 @@ test("un bot poursuit la suite que la personne a donnée à sa session, ou la pr
     log.finish("finished");
     return log.identity.sessionId;
   };
+  const save = (id: string) => { mkdirSync(join(root, "sessions", id, "resume"), { recursive: true }); writeFileSync(join(root, "sessions", id, "resume", "current.json"), "{}"); };
   const first = session("Mission du bot"), second = session("Message de la personne", first);
   const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "auth"), environment, envFile: join(root, "absent.env"), max: 2 }), tried: (string | undefined)[] = [];
-  const reasons = ["Engine stopped: No saved session found to resume.", "Engine stopped: Access not configured."];
-  engines.start = async ({ resume }) => { tried.push(resume); throw new Error(reasons[tried.length - 1]); };
-  await assert.rejects(engines.startFor({ folder: project, resume: first, name: "Session" }, () => {}), /Access not configured/);
-  assert.deepEqual(tried, [second, first]);
-  // Une autre raison ne fait pas revenir en arrière : la conversation est bien là.
-  reasons.unshift("", "", "Engine stopped: Access not configured.");
-  await assert.rejects(engines.startFor({ folder: project, resume: first, name: "Session" }, () => {}), /Access not configured/);
-  assert.deepEqual(tried.slice(2), [second]);
+  engines.start = async ({ resume }) => { tried.push(resume); throw new Error("Engine stopped: Access not configured."); };
+  const ask = () => engines.startFor({ folder: project, resume: first, name: "Session" }, () => {});
+  // Aucune n'a de sauvegarde : rien à reprendre, et le service relancera la mission.
+  await assert.rejects(ask(), /No saved session found to resume/);
+  save(first);
+  await assert.rejects(ask(), /Access not configured/);
+  save(second);
+  await assert.rejects(ask(), /Access not configured/);
+  assert.deepEqual(tried, [first, second]);
+  // Archivée, elle attend la personne : le bot sait à qui le demander.
+  rememberFolder(join(root, "auth"), project);
+  await engines.manageSessions("archive", [second]);
+  await assert.rejects(ask(), /The person archived or deleted this session\. Only they can restore it/);
+  assert.equal(tried.length, 2);
 });
 
 test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec lui", { timeout: 120_000 }, async t => {

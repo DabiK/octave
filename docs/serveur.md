@@ -53,7 +53,7 @@ Au redémarrage du serveur :
 
 - **Sessions.** Celles qui étaient ouvertes se rouvrent avec leur conversation et leurs variables Python, même après une coupure de courant. Celles que vous aviez fermées restent fermées.
 - **Tour en cours.** Il est interrompu et signalé, jamais rejoué. Relancez-le par un message.
-- **Bots.** Vos [bots](bots.md) reviennent aussi, avec leurs réveils et leurs hooks. Ils se créent dans la page d’Octave, pas encore depuis le terminal.
+- **Bots.** Vos [bots](bots.md) reviennent aussi, avec leurs réveils et leurs hooks. Ils se créent dans la page d’Octave, pas encore depuis le terminal. Une session lancée par un bot et que vous n’avez jamais ouverte ne se rouvre pas : le bot apprend qu’elle a été coupée, et décide.
 - **Réveils programmés.** Les [échéances](evenements.md) d’une session rouverte reprennent, et celles qui sont passées entre-temps se déclenchent. L’agent appelle alors le modèle sans vous attendre.
 - **Commandes en arrière-plan.** Ce qu’un agent avait lancé, un serveur de développement par exemple, ne repart pas.
 

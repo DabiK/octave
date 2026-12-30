@@ -164,12 +164,12 @@ La session ne voit ni la conversation du bot, ni sa mémoire. Tout doit être da
 | La personne l'arrête, l'interrompt ou la ferme | Réveille le bot, avec la consigne de ne pas la relancer sans demande. |
 | Le bot l'arrête | Aucun réveil : il le sait déjà. |
 
-`sessions.send` sur une session finie ou arrêtée rouvre sa conversation, même des jours plus tard. Si la personne l'a continuée entre-temps, le bot reprend cette suite. Si un tour manqué n'a rien enregistré, ce que le bot y avait écrit est redit avant le nouveau message.
+`sessions.send` sur une session finie ou arrêtée rouvre sa conversation, même des jours plus tard. Le service choisit d'après ce qui est enregistré sur le disque : la suite la plus récente, y compris celle de la personne, sinon la conversation d'avant. Un tour manqué garde sa conversation, donc rien n'y est redit. Un moteur qui n'a rien enregistré n'a rien fait : ce que le bot y avait écrit, mission comprise, précède alors le nouveau message.
 
-Une réponse qui arrive après la question part comme un message. Si la connexion au moteur est coupée à l'instant d'un envoi, la demande repart avec le même identifiant : une mission n'est jamais faite deux fois, mais une correction envoyée en plein tour peut être lue deux fois.
+Une réponse qui arrive après la question part comme un message. Si la connexion au moteur est coupée à l'instant d'un envoi, la demande repart avec le même identifiant, et le moteur reconnaît celle qu'il a déjà reçue.
 
 - **Dossier.** Celui du projet du bot, sinon le bot doit le donner. Son dossier privé disparaît avec lui : il ne sert que s'il écrit `folder="."`.
-- **Nombre.** Trois sessions ouvertes à la fois par bot. La personne règle de 0 à 8. À 0, le bot n'a plus la fonction ni la consigne. Passer à 0 ou en revenir relance son moteur, à la fin de son tour. Chaque moteur ouvert compte aussi dans la limite du service, partagée avec les sessions de la personne.
+- **Nombre.** Trois sessions ouvertes à la fois par bot. La personne règle de 0 à 8. À 0, le bot n'a plus la fonction ni la consigne. S'il reste une session au travail, il garde de quoi lui répondre et l'arrêter, sans pouvoir en ouvrir. Passer à 0 ou en revenir relance son moteur, à la fin de son tour. Chaque moteur ouvert compte aussi dans la limite du service, partagée avec les sessions de la personne.
 - **Fermeture.** Le moteur se ferme à la fin du tour, pour rendre la mémoire. Si la personne a ouvert la session dans une fenêtre, il reste.
 - **Origine.** Une session demandée ou corrigée pendant un tour venu de l'extérieur le dit dans la page. Le bot reçoit alors sa réponse comme un texte extérieur.
 - **Modèle.** Celui des réglages d'Octave, sauf si le bot en choisit un.

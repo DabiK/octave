@@ -249,14 +249,25 @@ export function conversations(sessions: RecentSession[], restorations?: Readonly
   return sessions.filter(session => !continued.has(session.id)).map(session => conversationEntry(session, byId, restorations));
 }
 
+/** Ce que garde la conversation à rouvrir : tout ce qu'a reçu la session demandée, seulement ce qui la précède, ou rien. */
+export interface ResumePoint { id: string; kept: "all" | "before" | "nothing" }
 /**
- * La suite la plus récente d'une session, puis celles d'où elle vient, jusqu'à `id`. La personne a pu la reprendre elle-même :
- * repartir de `id` perdrait ce qu'elles se sont dit.
+ * Où reprendre la conversation de `id`, d'après ce qui est enregistré. D'abord la suite la plus récente : la personne a pu continuer
+ * elle-même, et repartir de `id` perdrait ce qui s'est dit. Puis `id`, puis de la même façon les sessions d'où il vient : une
+ * reprise coupée avant son premier tour n'a rien gardé. `open` : un moteur la sert encore, elle ne s'ouvre pas deux fois.
  */
-export async function continuations(folder: string, id: string, environment: NodeJS.ProcessEnv = process.env): Promise<string[]> {
-  const { sessions, origins } = await folderSessions(folder, environment);
-  const next = conversations(sessions, undefined, origins).filter(row => row.lineage?.includes(id)).sort(newestFirst)[0];
-  return next ? [next.id, ...next.lineage!.slice(0, next.lineage!.indexOf(id) + 1)] : [id];
+export async function resumePoint(folder: string, id: string, state: { saved(directory: string): boolean; open(id: string): boolean }, environment: NodeJS.ProcessEnv = process.env): Promise<ResumePoint | undefined> {
+  const { root, sessions, origins } = await folderSessions(folder, environment), byId = new Map([...sessions, ...origins].map(row => [row.id, row]));
+  const rows = conversations(sessions, undefined, origins).sort(newestFirst), saved = (item: string) => state.saved(join(root, item)), seen = new Set<string>();
+  const here = !saved(id) && state.open(id);
+  for (let at: string | undefined = id; at !== undefined && !seen.has(at); at = byId.get(at)?.resumedFrom) {
+    seen.add(at);
+    const later = rows.flatMap(row => { const depth = row.lineage?.indexOf(at!) ?? -1; return depth < 0 ? [] : [row.id, ...row.lineage!.slice(0, depth)]; });
+    // Une origine introuvable n'est pas une conversation vide : le lanceur dira ce qui manque.
+    const found = [...later, at].find(item => saved(item) || !byId.has(item));
+    if (found) return here ? { id, kept: "before" } : { id: found, kept: at === id ? "all" : "before" };
+  }
+  return here ? { id, kept: "nothing" } : undefined;
 }
 
 /** Un fichier privé par identifiant : deux lanceurs peuvent renommer des sessions différentes sans conflit. */

@@ -11,8 +11,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { EFFORT_LEVELS } from "../../src/models.ts";
-import { SESSION_ID, continuations, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
-import type { Home, SessionDefaults } from "./home.ts";
+import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, resumePoint, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
+import type { Home, ResumePoint, SessionDefaults } from "./home.ts";
 import { NOTHING_SAVED } from "../../src/session-resume.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
@@ -138,11 +138,13 @@ function resumable(directory: string): boolean {
   catch { return true; /* Reçu illisible : la reprise dira elle-même ce qui manque. */ }
 }
 
+const unanswered = (directory: string): boolean => { try { return latestReceipt(directory)?.unanswered === true; } catch { return false; } };
+
 /** Ce que l'accueil reçoit : `live`, les sessions ouvertes ; `running`, celles qui ont un tour en cours ; `changes`, la marque du moment. */
 export interface LauncherHome extends Home { changes: string; choosing?: true; current?: string; currentSession?: string; live: string[]; running: string[]; defaults: SessionDefaults }
 
-/** Session d'un bot vue du service qui la suit. `leave` rend `true` si elle se ferme. */
-export interface BotSessionEngine { session: string; access: EngineAccess; leave(): boolean }
+/** Session d'un bot vue du service qui la suit. `leave` rend `true` si elle se ferme. `kept` : ce que la conversation a gardé de ce que le bot y a écrit. */
+export interface BotSessionEngine { session: string; access: EngineAccess; kept: ResumePoint["kept"]; leave(): boolean }
 
 /** Au-delà, une page doit d'abord faire fermer une session : chaque moteur garde son Python jusqu'à l'arrêt. */
 export const MAX_ENGINES = 8;
@@ -202,7 +204,8 @@ export class Engines implements Supervisor {
   /** La page d'une fenêtre vient d'ouvrir ce moteur. */
   opened(id: string, window?: string): void {
     const engine = this.engines.get(id), shown = window === undefined ? undefined : this.windows.get(window);
-    if (engine) { engine.opened = ++this.openings; delete engine.errand; }
+    if (engine) engine.opened = ++this.openings;
+    if (engine?.errand) { delete engine.errand; this.changed(); }
     if (engine && engine.creator !== window) delete engine.creator;
     if (shown) shown.engine = id;
   }
@@ -306,9 +309,10 @@ export class Engines implements Supervisor {
   /** Pendant l'arrêt, la liste reste celle des sessions qui étaient ouvertes. */
   private changed(): void { if (!this.stopping) this.options.changed?.(); }
 
-  /** Sessions ouvertes et de quoi les rouvrir, de la moins à la plus récemment montrée. Celle qui se ferme n'en est plus ; un bot revient avec le service. */
+  /** Sessions ouvertes et de quoi les rouvrir, de la moins à la plus récemment montrée. Celle qui se ferme n'en est plus. Un bot revient avec le service, et décide
+   * lui-même de ce que deviennent celles qu'il a lancées, sauf si une fenêtre les a montrées. */
   openList(): OpenSession[] {
-    return this.live.filter(item => !item.closing && !item.waiting && !item.bot).sort((a, b) => a.opened - b.opened).flatMap(item => item.sessionId && item.sessionsRoot
+    return this.live.filter(item => !item.closing && !item.waiting && !item.bot && !item.errand).sort((a, b) => a.opened - b.opened).flatMap(item => item.sessionId && item.sessionsRoot
       ? [{ id: item.sessionId, ...(item.resumed ? { resumed: item.resumed } : {}), folder: item.folder, root: item.sessionsRoot, ...item.context }] : item.reopening ?? []);
   }
 
@@ -460,18 +464,18 @@ export class Engines implements Supervisor {
    */
   async startFor(request: { folder: string; resume?: string; model?: string; effort?: string; name: string }, ended: (requested: boolean) => void): Promise<BotSessionEngine> {
     const { name, resume, ...wanted } = request, folder = await resolveFolder(request.folder);
-    const from = resume === undefined ? [undefined] : await continuations(folder, resume, this.base.environment);
-    let id: string | undefined;
-    // Une reprise dont aucun tour n'a fini n'a rien enregistré : celle d'avant garde la conversation.
-    while (!id) try { id = await this.start({ ...wanted, folder, ...(from[0] ? { resume: from[0] } : {}) }, undefined, true); }
-      catch (error) { from.shift(); if (!from.length || !(error instanceof Error) || !error.message.includes(NOTHING_SAVED)) throw error; }
-    const engine = this.engines.get(id);
+    const from = resume === undefined ? undefined : await resumePoint(folder, resume, { saved: resumable, open: id => this.serving(id) !== undefined }, this.base.environment);
+    if (resume !== undefined && !from) throw new Error(`${NOTHING_SAVED}.`);
+    if (from && sessionCollection(this.options.settings, from.id)) throw new Error("The person archived or deleted this session. Only they can restore it, from the session list.");
+    const engine = this.engines.get(await this.start({ ...wanted, folder, ...(from ? { resume: from.id } : {}) }, undefined, true));
     if (!engine?.access || !engine.sessionId || !engine.sessionsRoot) throw new Error("The engine stopped before it was ready.");
     const { sessionId } = engine;
     // Le nom que la personne lui a donné reste.
     if (!conversationChain(engine.sessionsRoot, sessionId).some(id => sessionName(this.options.settings, id))) try { saveSessionName(this.options.settings, sessionId, name); } catch { /* Elle garde le début de sa mission pour titre. */ }
     void engine.exited.then(() => ended(engine.closing === true));
-    return { session: sessionId, access: engine.access, leave: () => { if (engine.errand && !engine.closing) this.close(engine); return !!engine.closing; } };
+    // Un message refusé avant tout travail est noté dans son reçu, mais il a quitté la conversation.
+    const kept = from?.kept === "all" && unanswered(join(engine.sessionsRoot, from.id)) ? "before" : from?.kept ?? "nothing";
+    return { session: sessionId, access: engine.access, kept, leave: () => { if (engine.errand && !engine.closing) this.close(engine); return !!engine.closing; } };
   }
 
   projectFolder(engine: string) { return this.engines.get(engine)?.folder; }
