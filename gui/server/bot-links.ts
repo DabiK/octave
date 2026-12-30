@@ -157,7 +157,7 @@ export class BotLinks {
         const failure = error instanceof ConnectorError ? error : new ConnectorError("retry", `${connector.label} stopped answering.`);
         this.host.trace(`${bot.id} ${connector.type} ${reason(failure)}`);
         // Une seule demande perdue en route n'est pas une panne : la suivante le dira.
-        if (live.state !== "online" || slips++ || failure.kind !== "retry" && failure.kind !== "unknown") this.turn(live, "offline", failure.message);
+        if (live.state !== "online" || slips++ || failure.retryMs !== undefined || failure.kind !== "retry" && failure.kind !== "unknown") this.turn(live, "offline", failure.message);
         if (failure.kind === "credentials") {
           bot.store.notify("error", `${connector.label} is disconnected`, failure.message, { view: "connections", id });
           this.host.moved();

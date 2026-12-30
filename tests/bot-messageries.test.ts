@@ -205,6 +205,10 @@ test("une réponse qui n'est pas partie repart aussitôt, puis au rythme d'une v
   assert.deepEqual([...new Set(seen)], ["online"]);
   await watch(40);
   assert.ok(seen.includes("offline"));
+  // La messagerie demande d'attendre : rien n'est écouté pendant ce temps, et cela se voit dès la première fois.
+  await until(async () => (await get(bot.id)).links[0]!.state === "online", "rattrapage");
+  wire.failures.listen.push(new ConnectorError("retry", "Slow down.", 400));
+  await until(async () => (await get(bot.id)).links[0]!.state === "offline", "écoute freinée");
 });
 
 test("une bulle montre que le bot réfléchit, et la réponse attend celle qui est en route, ou l'annule", limit, async t => {
