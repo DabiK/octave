@@ -45,7 +45,7 @@ test("environnement réel : HOME privé, cwd, tmp/cache et secrets absents jusqu
     const result = await runtime.execute(`${boot}
 import os, json, pathlib, subprocess, tempfile
 assert os.environ['HOME'] == ${JSON.stringify(home)}
-assert os.getcwd() == os.path.realpath(${JSON.stringify(cwd)})
+assert os.path.samefile(os.getcwd(), ${JSON.stringify(cwd)})
 assert os.path.expanduser('~') == os.environ['HOME']
 for key in ('HARNESS_TEST_SECRET', 'HARNESS_TEST_ARBITRARY', 'OPENAI_API_KEY', 'OPENCODE_GO_API_KEY', 'NODE_OPTIONS', 'OCTAVE_SESSION_ID'):
     assert key not in os.environ

@@ -1,6 +1,9 @@
 // Comportements Windows vérifiables hors ligne, sans toucher au registre de la personne ni ouvrir de dialogue.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { runBotCommand } from "../bin/bot.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,7 +11,7 @@ import { runServiceCommand, type ServiceRuntime } from "../bin/service.ts";
 import { nodeCommand, parentRunning } from "../desktop/rules.mjs";
 import { Engines, reopenEnvironment } from "../gui/server/launch.ts";
 import { createFolderPicker } from "../gui/server/pick-folder.ts";
-import { serviceEnvironment } from "../gui/server/service-client.ts";
+import { privateServiceDirectory, publishService, serviceEnvironment } from "../gui/server/service-client.ts";
 
 test("Windows : Node du PATH, jamais le node.exe du projet ; le service ne garde ni PATH du projet ni clés", () => {
   const node = String.raw`C:\Program Files\nodejs\node.exe`;
@@ -92,4 +95,33 @@ test("arrêter une session laisse au moteur le temps de clore son journal et de 
   assert.equal(await engine.exited, 143);
   assert.equal(existsSync(join(session, "engine.json")), false);
   assert.equal(JSON.parse(readFileSync(join(session, "presence.json"), "utf8")).status, "cancelled");
+});
+
+// Un arrêt ne doit pas lancer le service et réveiller les autres bots pour l’effectuer.
+test("Windows : arrêter un bot malgré une demande de VM, sans jamais lancer le service", { skip: process.platform !== "win32" }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave bot ")), directory = privateServiceDirectory(join(root, "service"));
+  let stopping = true;
+  const actions: string[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.url === "/status") return void res.end(JSON.stringify({ instance: "offline", stopping }));
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { action } = JSON.parse(body);
+    actions.push(action);
+    res.end(JSON.stringify({ bots: [{ name: "Test", id: "offline" }] }));
+  });
+  t.after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
+  const run = (action: string) => runBotCommand([action, "Test"], { home: root, cwd: root, directory, terminal: false, say() {},
+    ask: async () => false, secret: async () => assert.fail(), environment: { OCTAVE_CHILD_SANDBOX: "gondolin" } });
+  await assert.rejects(run("disconnect"), /No active background service/);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  publishService(directory, { version: 1, token: "b".repeat(64), pid: process.pid, startedAt: new Date().toISOString(),
+    url: `http://127.0.0.1:${address.port}/`, instance: "offline", release: { home: root, fingerprint: "offline" } });
+  await assert.rejects(run("stop"), /No active background service/);
+  stopping = false;
+  assert.equal(await run("stop"), 0);
+  assert.deepEqual(actions, ["list", "stop"]);
 });

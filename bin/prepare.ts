@@ -57,6 +57,7 @@ export function rememberSkip(home: string, skip: readonly string[]): void {
 export interface Probe {
   platform: string;
   arch: string;
+  userOwned?: boolean;
   sandbox(): Promise<SandboxCheck[]>;
   page(): PageState;
   chromium(): boolean;
@@ -114,6 +115,8 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
     uv: "install uv (https://docs.astral.sh/uv/) and add its directory to PATH",
   };
   const lines: ReadinessLine[] = [];
+  if (probe.platform === "win32" && probe.userOwned === false) lines.push({ label: "Private file ownership", state: "missing",
+    action: "open a non-administrator PowerShell window that creates files owned by your account" });
   for (const check of checks) {
     const gondolin = GONDOLIN_IDS.has(check.id);
     if (gondolin && !supported) continue;
@@ -296,7 +299,10 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
 export async function defaultProbe(home: string, node: string, environment: NodeJS.ProcessEnv): Promise<Probe> {
   const { createGondolinSetup } = await import("../src/infra/gondolin-setup.ts");
   const setup = createGondolinSetup();
-  return { platform: process.platform, arch: process.arch, sandbox: () => setup.status(), page: () => pageState(home),
+  const userOwned = process.platform !== "win32" || spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-Command", "$id = [Security.Principal.WindowsIdentity]::GetCurrent(); if (-not $id.User.Equals($id.Owner)) { exit 1 }"],
+    { cwd: home, windowsHide: true, stdio: "ignore" }).status === 0;
+  return { platform: process.platform, arch: process.arch, userOwned, sandbox: () => setup.status(), page: () => pageState(home),
     chromium: () => chromiumReady(home, node, environment),
     desktop: () => ({ dependencies: dependenciesReady(join(home, "desktop")), packaged: packagedApp(join(home, "desktop")).state }) };
 }

@@ -16,6 +16,11 @@ if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
     throw 'Use 64-bit Windows or run scripts/install.sh on macOS/Linux.'
 }
 
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $identity.User.Equals($identity.Owner)) {
+    throw 'This shell creates files owned by a group. Open a non-administrator PowerShell window and try again.'
+}
+
 function Check([string]$Step) {
     if ($LASTEXITCODE -ne 0) { throw "$Step failed (exit $LASTEXITCODE). Close Octave and retry." }
 }

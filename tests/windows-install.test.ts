@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { readiness } from "../bin/prepare.ts";
 import { APP_FILES, packagedApp } from "../desktop/state.mjs";
 import { createGondolinSetup } from "../src/infra/gondolin-setup.ts";
 import { childSandbox } from "../src/child-sandbox.ts";
@@ -13,6 +14,11 @@ test("Windows vérifie le Python local sans sonder le SDK, QEMU ni le Python inv
     exists: file => file.endsWith(join(".venv", "Lib", "site-packages", "dill")),
     executable: name => { calls.push(name); return name; }, image: async () => { calls.push("image"); return undefined; } });
   const checks = await host.status();
+  const report = await readiness(process.cwd(), { gondolin: false, desktop: true, chromium: true }, {
+    platform: "win32", arch: "x64", userOwned: false, sandbox: async () => checks, page: () => "current",
+    desktop: () => ({ dependencies: true, packaged: "current" }), chromium: () => true,
+  });
+  assert.ok(report.some(row => row.state === "missing" && row.action?.includes("non-administrator")));
   assert.deepEqual(calls, ["uv.exe"]);
   assert.deepEqual(checks.map(c => [c.id, c.ok]), [["platform", false], ["project", true], ["uv", true]]);
   assert.equal(await childSandbox("local"), undefined);

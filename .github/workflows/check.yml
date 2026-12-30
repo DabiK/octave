@@ -63,6 +63,7 @@ jobs:
           "APP_ROOT=$env:RUNNER_TEMP\Octave CI" >> $env:GITHUB_ENV
       - name: Install twice with Windows PowerShell, then start the real CLI
         run: |
+          . ./scripts/ci-windows-owner.ps1
           1..2 | ForEach-Object {
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File distribution/install.ps1 -InstallDir "$env:APP_ROOT"
             if ($LASTEXITCODE) { throw 'Installation failed' }
@@ -77,16 +78,19 @@ jobs:
           if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Octave.lnk'))) { throw 'No shortcut' }
       - name: Native unit, security and integration tests (offline providers)
         run: |
+          . ./scripts/ci-windows-owner.ps1
           Set-Location -LiteralPath $env:APP_ROOT
           node --test --test-concurrency=1 tests/windows-*.test.ts tests/native-project.test.ts tests/private-stores.test.ts tests/service-windows.test.ts tests/kernel-environment.test.ts tests/task-result.test.ts tests/python-authorizer.test.ts tests/discovery.test.ts tests/discovery-settings.test.ts tests/playwright-cli.test.ts tests/browser/playwright.test.ts
       - name: Launch the installed Electron app and reconnect
         if: ${{ !cancelled() && env.APP_ROOT != '' }}
         run: |
+          . ./scripts/ci-windows-owner.ps1
           Set-Location -LiteralPath $env:APP_ROOT
           $env:OCTAVE_TEST_APP = "$env:APP_ROOT\desktop\out\Octave-win32-x64\Octave.exe"
           node --test desktop/test/windows-smoke.test.mjs
       - name: Exercise octave update against a disposable local upstream
         run: |
+          . ./scripts/ci-windows-owner.ps1
           Set-Location -LiteralPath $env:APP_ROOT
           $remote = Join-Path $env:RUNNER_TEMP 'Test upstream'
           git switch -C main
