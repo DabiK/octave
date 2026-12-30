@@ -102,7 +102,8 @@ Le jeton est écrit en clair dans `bot.db`, un fichier privé. Il n'est ni affic
 | Jeton refusé | L'écoute s'arrête et une notification le dit. Les envois attendent le nouveau jeton. |
 | Le même jeton sert ailleurs | Octave l'affiche et réessaie, d'abord après 30 s, puis toutes les minutes |
 | Le modèle ne répond pas | Le bot le dit une fois et réessaiera. Votre message suivant ouvre un tour sans attendre cet essai. |
-| Envoi coupé en route | `unknown` : le message est peut-être arrivé, il ne repart pas |
+| Envoi coupé avant de partir | Il repart seul, d'abord après une demi-seconde, puis toutes les 5 s |
+| Envoi coupé en route | `unknown` : le message est peut-être arrivé, il ne repart pas. Il reste lisible dans Octave, et une notification le dit. |
 | Long message coupé au milieu | Les morceaux déjà partis ne se répètent pas |
 
 ### Ajouter une messagerie
@@ -118,7 +119,7 @@ Un connecteur est un fichier dans `src/connectors/`, inscrit dans `src/connector
 | `send`, `split` | Envoyer un morceau, couper un texte |
 | `invite`, `settle`, `typing`, `publish` | Facultatifs : lien d'association, bouton traité, « écrit… », liste des commandes |
 
-Une panne se dit avec `ConnectorError` : `credentials`, `conflict`, `refused`, `retry` ou `unknown`. Le commun décide de la suite. `unreached` dit si la connexion ne s'est jamais ouverte : c'est le seul cas de réseau où renvoyer ne risque pas de doubler un message.
+Une panne se dit avec `ConnectorError` : `credentials`, `conflict`, `refused`, `retry` ou `unknown`. Le commun décide de la suite. `unreached` dit si la demande n'est pas partie : c'est le seul cas de réseau où renvoyer ne risque pas de doubler un message. Le code de l'erreur n'y suffit pas, car une connexion coupée avant l'envoi et une autre coupée après donnent le même. `line.fetch` le sait, parce que Node annonce le moment où il écrit la demande.
 
 - **Slack** convient tel quel, par son mode Socket, sans adresse publique. Il réserve `/` à ses propres commandes : prendre un autre `prefix`, comme `!`.
 - **WhatsApp** demande plus. Meta appelle une adresse HTTPS publique, ce que le service n'offre pas encore, et n'autorise les messages libres que dans les 24 heures qui suivent un message de la personne.

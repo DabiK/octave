@@ -4,7 +4,7 @@ import type { BotActivity, BotChannel, OutboundStatus, Trust } from "../../gui/b
 import { AgentRunError } from "../agent-run.ts";
 import type { Reply } from "../connectors/commands.ts";
 import type { Address } from "../connectors/contract.ts";
-import { ConnectorError, CONNECTORS, unreached } from "../connectors/index.ts";
+import { ConnectorError, CONNECTORS, trackedFetch, unreached } from "../connectors/index.ts";
 import { maskCredentialPatterns } from "../secrets.ts";
 import { Inbound } from "./inbound.ts";
 import type { InboundRow } from "./inbound.ts";
@@ -125,7 +125,7 @@ export class Outbox {
   }
 
   /** Envoie les messages acceptés, un par un. `request` : remplacé dans les tests. */
-  async flush(request: typeof fetch = fetch, signal?: AbortSignal): Promise<void> {
+  async flush(request: typeof fetch = trackedFetch, signal?: AbortSignal): Promise<void> {
     // Arrêté, il laisse les suivants en attente : ils n'ont pas été tentés.
     this.settle();
     const first = () => this.store.get<OutboundRow & { url: string | null }>(`SELECT outbound.*, channels.url AS url FROM outbound LEFT JOIN channels ON channels.id = outbound.channel AND channels.enabled = 1

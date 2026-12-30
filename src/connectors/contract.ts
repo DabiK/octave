@@ -1,6 +1,8 @@
 // Ce qu'une messagerie doit savoir faire pour qu'un bot y parle. Rien ici ne dépend de l'une d'elles, et rien ailleurs ne doit
 // regarder laquelle c'est : en ajouter une, c'est écrire un fichier et l'inscrire dans index.ts.
 
+import { Unsent } from "./request.ts";
+
 /** Où répondre. `thread` : fil de discussion, pour les messageries qui en ont. */
 export interface Address { conversation: string; thread?: string }
 /** `id` : identifiant stable de la messagerie. Un nom se change et s'imite, il ne sert qu'à l'affichage. */
@@ -59,10 +61,11 @@ export interface Connector {
  */
 export type ConnectorFailure = "credentials" | "conflict" | "refused" | "retry" | "unknown";
 /**
- * Code de la panne si aucune connexion ne s'est ouverte : rien n'est parti, l'envoi peut recommencer. Le même code pendant une lecture ne
- * prouve rien, le message a pu arriver avant. Node rend une erreur par adresse quand aucune n'a répondu.
+ * Code de la panne si rien n'est parti : l'envoi peut recommencer. `trackedFetch` le sait. Sans lui, il faut qu'aucune connexion ne se soit
+ * ouverte : le même code pendant une lecture ne prouve rien, le message a pu arriver avant. Node rend une erreur par adresse quand aucune n'a répondu.
  */
 export function unreached(error: unknown): string | undefined {
+  if (error instanceof Unsent) return error.code;
   const { code, syscall, errors } = ((error as { cause?: unknown } | undefined)?.cause ?? {}) as { code?: unknown; syscall?: unknown; errors?: unknown };
   const tried = Array.isArray(errors) && errors.length ? errors as { syscall?: unknown }[] : [{ syscall }];
   return typeof code === "string" && (code === "UND_ERR_CONNECT_TIMEOUT" || tried.every(item => item?.syscall === "connect" || item?.syscall === "getaddrinfo")) ? code : undefined;
@@ -73,7 +76,9 @@ export class ConnectorError extends Error {
   readonly kind: ConnectorFailure;
   /** Attente demandée par la messagerie. */
   readonly retryMs?: number;
-  constructor(kind: ConnectorFailure, message: string, retryMs?: number) { super(message); this.kind = kind; if (retryMs !== undefined) this.retryMs = retryMs; }
+  /** Code de la panne de réseau, pour le journal. */
+  readonly code?: string;
+  constructor(kind: ConnectorFailure, message: string, retryMs?: number, code?: string) { super(message); this.kind = kind; if (retryMs !== undefined) this.retryMs = retryMs; if (code !== undefined) this.code = code; }
 }
 
 /** Coupe entre deux paragraphes, sinon deux lignes, sinon deux mots. Un bloc de code coupé est refermé, puis rouvert. */

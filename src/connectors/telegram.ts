@@ -1,6 +1,7 @@
 // Telegram, par l'API des bots : Octave demande les messages, Telegram ne l'appelle jamais. Aucun port à ouvrir, ni adresse publique.
 import type { Account, Address, Choice, Connector, Incoming, Line, Outgoing, Person } from "./contract.ts";
 import { ConnectorError, splitText, unreached } from "./contract.ts";
+import { failureCode } from "./request.ts";
 
 const API = "https://api.telegram.org", TOKEN = /^\d{3,20}:[A-Za-z0-9_-]{30,100}$/;
 /** Telegram accepte 4096 caractères, mise en forme comprise dans le texte lu, pas dans ses balises. */
@@ -24,7 +25,7 @@ async function call(line: Omit<Line, "account">, method: string, body: Fields, w
     reply = fields(await response.json());
   } catch (error) {
     const code = unreached(error);
-    throw code ? new ConnectorError("retry", `Could not reach Telegram (${code}).`) : new ConnectorError("unknown", "The connection to Telegram was cut.");
+    throw code ? new ConnectorError("retry", `Could not reach Telegram (${code}).`, undefined, code) : new ConnectorError("unknown", "The connection to Telegram was cut.", undefined, failureCode(error));
   }
   if (reply.ok === true) return reply.result;
   const reason = text(reply.description).replace(/^(Bad Request|Forbidden|Conflict|Unauthorized): /, "").slice(0, 200) || `HTTP ${status}`, wait = fields(reply.parameters).retry_after;

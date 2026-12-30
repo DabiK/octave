@@ -176,6 +176,32 @@ test("une réponse repart d'où la demande est venue, en morceaux, sans jamais d
   assert.equal(wire.sent.findLast(item => /could not finish/.test(item.text))?.to.thread, "f4");
 });
 
+test("une réponse qui n'est pas partie repart aussitôt, puis au rythme d'une vraie panne", limit, async t => {
+  const { wire, linked, says, traces, clock, get } = await setup(t), bot = await linked();
+  const lost = () => ({ error: new ConnectorError("retry", "Could not reach Essai (ECONNRESET).", undefined, "ECONNRESET") });
+  const answer = async (text: string) => { const n = bot.rows().length; wire.write("Question"); await until(() => bot.rows().length === n + 1, "question"); bot.inbound.settle(bot.rows().at(-1)!.id, "answered", text); };
+  wire.failures.send.push(lost());
+  await answer("Première");
+  await until(() => wire.texts().includes("Première"), "réponse repartie sans attendre");
+  assert.deepEqual([wire.texts().filter(text => text === "Première").length, bot.out().at(-1)!.status], [1, "sent"]);
+  assert.ok(traces.some(line => line.endsWith("essai send retry (ECONNRESET)")), "le journal dit quelle panne");
+  // Rien n'est annoncé comme perdu.
+  assert.equal(bot.store.get("SELECT 1 FROM notifications WHERE kind = 'error'"), undefined);
+  wire.failures.send.push(lost(), lost());
+  await answer("Seconde");
+  await until(() => !wire.failures.send.length, "deux essais perdus");
+  await pause(700);
+  assert.equal(wire.texts().includes("Seconde"), false);
+  clock.ahead += 5000;
+  await says(/^Seconde$/);
+  // Une demande d'écoute perdue ne fait pas passer la messagerie pour coupée ; deux de suite, si.
+  const seen: string[] = [], watch = async (failures: number) => { seen.length = 0; const n = wire.calls.listen; for (let i = 0; i < failures; i++) wire.failures.listen.push(lost().error); while (wire.calls.listen < n + failures) { seen.push((await get(bot.id)).links[0]!.state); await pause(1); } };
+  await watch(1);
+  assert.deepEqual([...new Set(seen)], ["online"]);
+  await watch(40);
+  assert.ok(seen.includes("offline"));
+});
+
 test("les commandes agissent sur Octave sans ouvrir de tour, et leurs choix se confirment", limit, async t => {
   const { wire, linked, says, commands, refusals } = await setup(t), bot = await linked();
   const send = async (text: string, answer: RegExp) => { wire.sent.length = 0; wire.write(text); await says(answer); };
