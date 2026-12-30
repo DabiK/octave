@@ -273,6 +273,22 @@ test("un dossier absent un moment ne fait pas oublier la conversation, une sessi
   void engines;
 });
 
+test("des redémarrages sans un mot ne font pas perdre la conversation", limit, async t => {
+  const { settings, engines, ask, create } = await setup(t), { id, store } = await create(), spoken = store.meta("session")!, logs = join(settings, "sessions");
+  mkdirSync(join(logs, spoken, "resume"), { mode: 0o700 });
+  writeFileSync(join(logs, spoken, "resume", "current.json"), "{}", { mode: 0o600 });
+  // Deux reprises où personne n'a parlé : elles n'ont rien enregistré.
+  for (let silent = 0, from = spoken; silent < 2; silent++) {
+    const next = crypto.randomUUID();
+    mkdirSync(join(logs, next), { mode: 0o700 });
+    writeFileSync(join(logs, next, "session.json"), JSON.stringify({ sessionId: next, cwd: join(settings, "bots", id), resumedFrom: from }), { mode: 0o600 });
+    store.setMeta("session", from = next);
+  }
+  await ask({ action: "stop", bot: id });
+  await ask({ action: "start", bot: id });
+  assert.deepEqual(engines.at(-1)!.flags.slice(-2), ["--resume", spoken]);
+});
+
 test("une conversation impossible à reprendre laisse sa place à une nouvelle, la mémoire reste", limit, async t => {
   const { engines, failures, ask, create } = await setup(t), { id, store } = await create();
   await ask({ action: "remember", bot: id, text: "Aime le thé", subject: "personne", kind: "preference" });

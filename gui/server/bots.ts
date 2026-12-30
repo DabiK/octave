@@ -31,7 +31,7 @@ import { BotLinks } from "./bot-links.ts";
 import { resolveFolder, sessionDefaults } from "./home.ts";
 import { SessionFollower } from "./bot-sessions.ts";
 import type { FollowerOptions } from "./bot-sessions.ts";
-import { choiceFlags, MAX_ENGINES } from "./launch.ts";
+import { choiceFlags, conversationChain, MAX_ENGINES, resumable } from "./launch.ts";
 
 export const MAX_BOTS = 8;
 const TICK_MS = 1000, WATCH_MS = 25_000, SOUL_CHARS = 8000, NOTIFICATIONS = 50, RECENT = 200;
@@ -236,7 +236,7 @@ export class Bots {
     try {
       const settings = bot.store.settings, own = join(bot.directory, "home");
       if (!settings.folder) mkdirSync(own, { recursive: true, mode: 0o700 });
-      const folder = await resolveFolder(settings.folder || own), session = bot.store.meta("session");
+      const folder = await resolveFolder(settings.folder || own), session = this.spoken(bot);
       const flags = ["--bot", bot.directory, ...choiceFlags([], this.choice(bot))];
       try { await this.engine(bot, folder, [...flags, ...(session ? ["--resume", session] : [])]); }
       catch (error) {
@@ -254,6 +254,12 @@ export class Bots {
       this.trace(`${bot.id} did not start`);
       throw error;
     }
+  }
+
+  /** Conversation à rouvrir. Une reprise où personne n'a parlé n'a rien enregistré : tout est encore dans celle qu'elle reprenait. */
+  private spoken(bot: Bot): string | undefined {
+    const session = bot.store.meta("session"), inbox = bot.store.meta("inbox"), root = inbox && dirname(inbox);
+    return root ? conversationChain(root, session).find(id => resumable(join(root, id))) ?? session : session;
   }
 
   private async engine(bot: Bot, folder: string, flags: readonly string[]): Promise<void> {
