@@ -264,10 +264,10 @@ export async function askSessions<T>(info: ServiceInfo, window: string, path: "/
 
 type BotAction = Exclude<BotRequest["action"], "watch">;
 /** Demande d'un terminal sur les bots, la même que celle d'une page. `open` rend la session à rejoindre au lieu d'un lien. */
-export async function askBots<A extends BotAction>(info: ServiceInfo, request: BotRequest & { action: A }): Promise<A extends "open" ? OpenedSession : BotReply<A>> {
+export async function askBots<A extends BotAction>(info: ServiceInfo, request: BotRequest & { action: A }, window?: string): Promise<A extends "open" ? OpenedSession : BotReply<A>> {
   // Un moteur qui démarre, ou qui finit sa sauvegarde, prend plus que le délai d'une lecture.
   const wait = ({ open: START_MS + PREVIOUS_MS, start: START_MS + PREVIOUS_MS, stop: STOP_MS, update: STOP_MS, remove: STOP_MS } as Partial<Record<BotAction, number>>)[request.action] ?? PROBE_MS * 3;
-  try { return await json(info, "POST", "/bots", request, wait); }
+  try { return await json(info, "POST", "/bots", window === undefined ? request : { ...request, window }, wait); }
   catch (error) {
     throw error instanceof Refused && error.status === 404 ? new Error("The background service still runs a version of Octave that keeps bots in the app only. Run octave service restart.") : error;
   }

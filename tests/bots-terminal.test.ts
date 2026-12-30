@@ -15,7 +15,8 @@ import { runChat } from "../bin/chat.ts";
 import { UsageError, parseBotArgs, parseOctaveArgs, runOctave } from "../bin/octave.ts";
 import type { Launch } from "../bin/octave.ts";
 import type { BotReply, BotRequest } from "../gui/bot-contract.ts";
-import { askBots, readService } from "../gui/server/service-client.ts";
+import { askBots, openWindow, readService } from "../gui/server/service-client.ts";
+import { browseBots } from "../src/chat-bots.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { Goals } from "../src/bot/goals.ts";
 import { Outbox } from "../src/bot/outbox.ts";
@@ -75,7 +76,7 @@ test("un bot se crée, s'ouvre, s'arrête et se supprime au terminal, et l'app v
   assert.match((await octave("list")).text, /not running in the background/);
   assert.deepEqual(services(place), [], "regarder ne lance rien");
   const made = await octave("create", "Mon", "bot", "--folder", ".");
-  assert.deepEqual([made.code, made.text], [0, 'Mon bot is created and ready. Talk to it with octave bot open "Mon bot".']);
+  assert.deepEqual([made.code, made.text], [0, 'Mon bot is created and ready. Talk to it with octave bot open \'Mon bot\'.']);
   assert.match((await octave()).text, /^Mon bot +ready +opencode-go\/deepseek-v4\.1-flash$/m);
   await assert.rejects(octave("create", "mon bot"), /already named/);
   await assert.rejects(octave("open", "Nova"), /No bot is named Nova\. Your bots: Mon bot\./);
@@ -193,4 +194,126 @@ test("octave bot lance le service comme octave le fait, par l'unité de démarra
   const place = box(t);
   await assert.rejects(commands(place, { launch: async () => "lancé par l'unité" })("create", "Nova"), /lancé par l'unité/);
   assert.equal(readService(place.directory), undefined, "aucun autre service n'a démarré");
+});
+
+/** Une liste ouverte dans un terminal simulé, et de quoi cliquer sur l'une de ses lignes. */
+async function list(t: TestContext, columns: number, options: Parameters<ChatUI["choose"]>[0]) {
+  const screen = new Screen();
+  [screen.columns, screen.rows] = [columns, 24];
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: screen, theme: new ChatTheme(), onInterrupt() {} });
+  ui.start("");
+  t.after(() => ui.close());
+  const picked = ui.choose(options), shown = ui as unknown as { tui: { renderedOverlayLayouts: { row: number; col: number; width: number }[]; overlayStack: { component: { render(width: number): string[] } }[] } };
+  await until(() => shown.tui.renderedOverlayLayouts.length, "liste affichée");
+  const place = () => { const { row, col, width } = shown.tui.renderedOverlayLayouts.at(-1)!; return { row, col, lines: shown.tui.overlayStack.at(-1)!.component.render(width) }; };
+  return { screen, picked, lines: () => place().lines.join("\n"),
+    mouse(button: number, label: string) { const { row, col, lines } = place(), y = row + lines.findIndex(line => line.includes(label)) + 1; for (const end of button === 0 ? ["M", "m"] : ["M"]) screen.input!(`\x1b[<${button};${col + 6};${y}${end}`); } };
+}
+const ANSWERS = [{ value: "later", label: "Later" }, { value: "yes", label: "Send" }, { value: "no", label: "Reject" }];
+
+test("un clic choisit la ligne visée, même sous un titre de plusieurs lignes", async t => {
+  const { mouse, picked, lines } = await list(t, 60, { title: "Send this to the operations and on-call channel for the west region?", about: "Bonjour", items: ANSWERS });
+  assert.doesNotMatch(lines().split("\n")[0]!, /region/, "le titre passe à la ligne");
+  mouse(0, "Later");
+  assert.equal(await picked, "later");
+});
+
+test("la molette fait lire un long message, sans changer la réponse choisie", async t => {
+  const { screen, mouse, picked, lines } = await list(t, 80, { title: "Send this?", about: Array.from({ length: 40 }, (_, index) => `ligne ${index + 1}`).join("\n"), items: ANSWERS });
+  assert.match(lines(), /Lines 1 to/);
+  mouse(65, "ligne 2");
+  await until(() => /Lines 4 to/.test(lines()), "texte défilé");
+  screen.input!(ENTER);
+  assert.equal(await picked, "later");
+});
+
+test("une séquence de terminal dans un nom ou un message ne s'exécute pas", async t => {
+  const { screen, picked } = await list(t, 80, { title: "Waiting", items: [{ value: "0", label: "Envoi\x1b]0;piégé\x07", description: "texte\x1b]52;c;cGllZ2U=\x07 \x1b[2Jsuite" }] });
+  assert.match(screen.output, /Envoi.*texte/);
+  // La sortie brute : `output` retire déjà ces séquences.
+  assert.doesNotMatch(screen.raw, /\x1b\]52;|\x1b\]0;piégé/);
+  screen.input!("\x1b");
+  await picked;
+});
+
+/** Le service vu de l'écran /bots, sans processus : chaque demande est notée. */
+function desk(answers: (request: BotRequest) => unknown) {
+  const asked: BotRequest[] = [];
+  return { asked, bots: { ask: async (request: BotRequest) => { asked.push(request); return answers(request); }, open: async () => assert.fail("rien à ouvrir") } as never };
+}
+const NOVA = { id: "b_1", name: "Nova", state: "idle" as const, model: "essai/m", unread: 60, waiting: 1 };
+
+test("les notifications montrées sont lues, les autres non, et un objectif dit ce qu'il coûte", async t => {
+  const screen = new Screen(), theme = new ChatTheme(), ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: screen, theme, onInterrupt() {} });
+  ui.start("");
+  t.after(() => ui.close());
+  const items = Array.from({ length: 50 }, (_, index) => ({ id: `n_${index}`, bot: "b_1", at: new Date().toISOString(), kind: "message", title: `Avis ${index}`, text: "…", read: false }));
+  const goal = { id: "g_1", status: "claimed", title: "Ranger", why: "", doneWhen: "tout est rangé", review: "daily", budget: 40, log: Array.from({ length: 12 }, (_, index) => ({ at: "", kind: "evidence", text: `preuve ${index}` })) };
+  const { asked, bots } = desk(request => request.action === "list" ? { bots: [NOVA] } : request.action === "get" ? { bot: { ...NOVA, outbox: [], proposals: [], goals: [goal] } } : request.action === "notifications" ? { items, more: true } : {});
+  const done = browseBots({ ui, theme, bots, current: "", open: async () => {}, deleting() {} });
+  const see = (pattern: RegExp) => until(() => pattern.test(screen.output), String(pattern), 5000);
+  await see(/New bot/);
+  screen.input!(TAB);
+  await see(/Waiting for you/);
+  screen.input!(ENTER);
+  await see(/Review: daily, up to 40 paid turns in between/);
+  screen.input!(PAGE_DOWN); screen.input!(PAGE_DOWN);
+  await see(/2 earlier pieces of evidence are not shown/);
+  screen.input!("\x1b");
+  await until(() => asked.filter(item => item.action === "get").length === 2, "retour au menu");
+  for (const key of [DOWN, DOWN, ENTER]) screen.input!(key);
+  await done;
+  assert.deepEqual(asked.at(-1), { action: "read", bot: "b_1", ids: items.map(item => item.id) });
+});
+
+test("un bot illisible, une fois restauré, se gère de nouveau depuis /bots", async t => {
+  const screen = new Screen(), theme = new ChatTheme(), ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: screen, theme, onInterrupt() {} });
+  ui.start("");
+  t.after(() => ui.close());
+  let restored = false;
+  const { bots } = desk(request => {
+    if (request.action === "list") return { bots: [{ ...NOVA, state: "error", unreadable: true }] };
+    if (!restored) throw new Error("This bot's data cannot be read.");
+    return { bot: { ...NOVA, outbox: [], proposals: [], goals: [] } };
+  });
+  const see = (pattern: RegExp) => until(() => pattern.test(screen.output), String(pattern), 5000);
+  const done = browseBots({ ui, theme, bots, current: "", open: async () => {}, deleting() {} });
+  await see(/New bot/);
+  screen.input!(ENTER);
+  await see(/Its data cannot be read/);
+  restored = true;
+  screen.input!("\x1b");
+  await until(() => (screen.output.match(/New bot/g) ?? []).length > 1, "liste rouverte", 5000);
+  screen.input!(ENTER);
+  await see(/Nova · ready/);
+  screen.input!("\x1b");
+  await until(() => (screen.output.match(/New bot/g) ?? []).length > 2, "liste rouverte", 5000);
+  screen.input!("\x1b");
+  await done;
+});
+
+test("sans compte, le bot créé existe et le terminal dit comment en connecter un ; l'ouvrir libère la session quittée", timeout, async t => {
+  const place = sandbox(t), octave = commands(place);
+  writeFileSync(join(place.root, ".env.local"), `PI_MODEL=opencode-go/deepseek-v4.1-flash\nNODE_OPTIONS=--import=${join(place.root, "modele.mjs")}\nESSAI_TRACES=${place.traces}\n`);
+  const made = await octave("create", "$(touch x)");
+  assert.equal(made.code, 0);
+  assert.match(made.text, /is created, but cannot answer yet\.[^]*open it with octave bot open '\$\(touch x\)', then type \/login\./);
+  await assert.rejects(octave("create", "$(touch x)"), /already named/);
+
+  const info = readService(place.directory)!, stop = new AbortController(), [bot] = (await askBots(info, { action: "list" })).bots;
+  t.after(() => stop.abort());
+  const window = async () => {
+    let id = "";
+    for await (const event of openWindow(info, { terminal: true, folder: place.project, flags: [], environment: place.environment, envFile: join(place.root, "absent.env") }, stop.signal)) {
+      if (event.type === "opened") id = event.window;
+      if (event.type === "session") return { id, session: event.session.id };
+      if (event.type === "error") assert.fail(event.message);
+    }
+    return assert.fail("fenêtre fermée");
+  };
+  const held = openWindow(info, { terminal: true, folder: place.project, flags: [], environment: place.environment, envFile: join(place.root, "absent.env") }, stop.signal);
+  let left = "", first = "";
+  while (!left) { const { value } = await held.next(); if (value?.type === "opened") first = value.window; if (value?.type === "session") left = value.session.id; if (value?.type === "error") assert.fail(value.message); }
+  await askBots(info, { action: "open", bot: bot!.id }, first);
+  assert.equal((await window()).session, left, "une autre fenêtre reprend la session quittée");
 });

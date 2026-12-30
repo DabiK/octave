@@ -21,6 +21,8 @@ export function botNews({ waiting, unread }: Pick<BotSummary, "waiting" | "unrea
   return [...(waiting ? [`${waiting} waiting for you`] : []), ...(unread ? [`${unread} unread`] : [])];
 }
 
+/** Preuves montrées avant de confirmer un objectif, les plus récentes. */
+const EVIDENCE = 10;
 const NEW = "new", OUTSIDE = "Written during a turn that read text from outside. Check it before you accept.";
 /** Une demande du bot : ce qu'elle dit en entier, et les deux réponses. */
 interface Decision { label: string; title: string; about: string; yes: string; no: string; answer(accept: boolean): Promise<unknown> }
@@ -33,9 +35,10 @@ function decisions({ id: bot, outbox, proposals, goals }: BotDetail, { ask }: Bo
     ...proposals.map((fact): Decision => ({ label: "Always remember", title: "Keep this in every conversation?", about: outside(fact.text, fact.trust === "external"), yes: "Keep", no: "Decline",
       answer: accept => ask({ action: "fact", bot, id: fact.id, do: accept ? "accept" : "decline" }) })),
     ...goals.filter(goal => goal.status === "proposed" || goal.status === "claimed").map((goal): Decision => {
-      const proposed = goal.status === "proposed", evidence = proposed ? [] : goal.log.filter(item => item.kind === "evidence").slice(0, 3).map(item => `Evidence: ${item.text}`);
+      const proposed = goal.status === "proposed", proofs = proposed ? [] : goal.log.filter(item => item.kind === "evidence").map(item => `Evidence: ${item.text}${item.source ? ` (${item.source})` : ""}`),
+        evidence = proofs.length > EVIDENCE ? [...proofs.slice(0, EVIDENCE), `${proofs.length - EVIDENCE} earlier pieces of evidence are not shown here.`] : proofs;
       return { label: proposed ? "New goal" : "Goal finished", title: proposed ? "Start this goal?" : "Is this goal finished?", yes: proposed ? "Start it" : "It is finished", no: proposed ? "Decline" : "Not yet",
-        about: outside([goal.title, ...(goal.why ? [`Why: ${goal.why}`] : []), `Done when: ${goal.doneWhen}`, ...(goal.deadline ? [`Deadline: ${goal.deadline}`] : []), ...(goal.limits ? [`Limits: ${goal.limits}`] : []), ...evidence].join("\n"), goal.fromOutside),
+        about: outside([goal.title, ...(goal.why ? [`Why: ${goal.why}`] : []), `Done when: ${goal.doneWhen}`, ...(goal.deadline ? [`Deadline: ${goal.deadline}`] : []), ...(goal.limits ? [`Limits: ${goal.limits}`] : []), `Review: ${goal.review}, up to ${count(goal.budget, "paid turn")} in between`, ...evidence].join("\n"), goal.fromOutside),
         answer: accept => ask({ action: "goal-status", bot, id: goal.id, do: accept ? "accept" : "decline" }) };
     }),
   ];
@@ -67,8 +70,8 @@ export async function browseBots(host: BotHost): Promise<void> {
 /** Les gestes sur un bot. Rend `true` si l'écran passe à sa conversation, montre un texte, ou perd la session affichée. */
 async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name, unreadable }: BotSummary): Promise<boolean> {
   for (;;) {
-    // Des données illisibles ne laissent qu'un geste.
-    const bot = unreadable ? undefined : (await bots.ask({ action: "get", bot: id })).bot, shown = !!bot && bot.sessionId === current, waiting = bot ? decisions(bot, bots) : [];
+    // Des données illisibles ne laissent qu'un geste. Le service les relit à chaque demande : la personne a pu les restaurer.
+    const read = bots.ask({ action: "get", bot: id }), { bot } = unreadable ? await read.catch(() => ({ bot: undefined })) : await read, shown = !!bot && bot.sessionId === current, waiting = bot ? decisions(bot, bots) : [];
     // Un objectif au point mort attend aussi : il se règle en parlant au bot.
     const talk = bot ? bot.waiting - waiting.length : 0;
     const action = await ui.choose({ title: bot ? `${bot.name} · ${BOT_STATES[bot.state]}` : name, ...(bot?.problem ? { about: bot.problem } : bot ? {} : { about: "Its data cannot be read. Restore its folder, or delete it." }), items: [
@@ -82,9 +85,10 @@ async function manage({ ui, bots, current, open, deleting }: BotHost, { id, name
     if (action === "open") { await open(bot!); return true; }
     if (action === "decide") await decide(ui, waiting);
     else if (action === "notifications") {
-      const { items } = await bots.ask({ action: "notifications", bot: id });
-      await bots.ask({ action: "read", bot: id });
-      ui.showView(`Notifications · ${bot!.name}`, items.map(item => `${item.read ? "" : "New · "}${item.title} · ${formatAgo(item.at)}\n${item.text}`).join("\n\n") || "Nothing yet.");
+      const { items, more } = await bots.ask({ action: "notifications", bot: id });
+      // Seulement celles qui s'affichent : les autres n'ont pas été lues.
+      if (items.length) await bots.ask({ action: "read", bot: id, ids: items.map(item => item.id) });
+      ui.showView(`Notifications · ${bot!.name}`, items.map(item => `${item.read ? "" : "New · "}${item.title} · ${formatAgo(item.at)}\n${item.text}`).join("\n\n") + (more ? "\n\nOlder ones are in the app." : "") || "Nothing yet.");
       return true;
     } else if (action === "start" || action === "stop") {
       ui.note(action === "start" ? `Starting ${bot!.name}` : `Saving and stopping ${bot!.name}`);

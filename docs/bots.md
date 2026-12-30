@@ -49,7 +49,9 @@ octave bot create Nova --folder ~/projets/site
 | `octave bot start NOM` · `stop NOM` | Le démarre ou l'arrête. Arrêté, il garde sa mémoire et ne se réveille plus. |
 | `octave bot remove NOM` | Le supprime, après une question. `--yes` répond d'avance. |
 
-Dans `octave`, `/bots` montre la même liste. **Entrée** ouvre la conversation, **Tab** gère le bot. **Waiting for you** réunit ce qui attend une décision : messages à envoyer, souvenirs à garder, objectifs à lancer ou à confirmer. Chaque demande se lit en entier avant de répondre.
+Dans `octave`, `/bots` montre la même liste. **Entrée** ouvre la conversation, **Tab** gère le bot. **Waiting for you** réunit ce qui attend une décision : messages à envoyer, souvenirs à garder, objectifs à lancer ou à confirmer. Chaque demande se lit avant de répondre, avec ce qu'un objectif peut coûter entre deux revues.
+
+Sauf la liste, ces commandes lancent le service s'il est arrêté : les bots qui tournaient se réveillent aussi.
 
 Ce sont les bots de l'app : un changement fait d'un côté se voit de l'autre. L'identité, l'heure de consolidation, les hooks et les destinations se règlent encore dans l'app.
 

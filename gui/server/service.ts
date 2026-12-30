@@ -138,9 +138,12 @@ async function serve(options: { settings: string; directory: string; page: strin
   }
 
   /** Les bots, pour un terminal : les demandes d'une page. Ouvrir rend la session à rejoindre, sans lien ni fenêtre. */
-  async function botRequest(request: BotRequest): Promise<unknown> {
-    const answer = await (await openBots()).request(request);
-    return "engine" in answer ? engines!.openedSession(answer.engine) : answer;
+  async function botRequest({ window, ...request }: BotRequest & { window?: unknown }): Promise<unknown> {
+    const answer = await (await openBots()).request(request as BotRequest);
+    if (!("engine" in answer)) return answer;
+    // La fenêtre quitte la session qu'elle montrait : une autre peut la reprendre.
+    if (typeof window === "string" && windows.has(window)) engines!.opened(answer.engine, window);
+    return engines!.openedSession(answer.engine);
   }
 
   /** La réponse reste ouverte autant que la fenêtre. Sa fermeture oublie la fenêtre et son environnement, pas ses moteurs. */

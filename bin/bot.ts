@@ -13,6 +13,7 @@ import type { ServiceLauncher } from "../gui/server/service-client.ts";
 import { BOT_STATES, botNews } from "../src/chat-bots.ts";
 import { terminalText as clean } from "../src/chat-cells.ts";
 import { runChat } from "./chat.ts";
+import { shellQuote } from "./update.ts";
 import { parseBotArgs } from "./octave.ts";
 
 export interface BotRuntime {
@@ -24,7 +25,8 @@ export interface BotRuntime {
   release?: Release; entry?: string; chat?: typeof runChat; /** Attente la plus longue du démarrage d'un nouveau bot. */ startMs?: number;
 }
 const START_MS = 60_000, POLL_MS = 200;
-const quoted = (name: string) => /^[\w.-]+$/.test(name) ? name : `"${name}"`;
+/** La commande affichée se recopie : un nom ne doit rien y ajouter. */
+const quoted = (name: string) => /^[\w.-]+$/.test(name) ? name : shellQuote(name);
 const row = (bot: BotSummary, wide: number) => [`${bot.name.padEnd(wide)}  ${BOT_STATES[bot.state].padEnd(15)}  ${[...(bot.unreadable ? [bot.id] : []), bot.model, ...botNews(bot),
   ...(bot.nextAt ? [`wakes up ${new Date(bot.nextAt).toLocaleString()}`] : [])].filter(Boolean).join(" · ")}`.trimEnd(), ...(bot.problem ? [`  ${bot.problem}`] : [])];
 
@@ -56,6 +58,8 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     const { bot } = await askBots(info, { action: "create", settings: { name: name!, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
       ...(folder ? { folder: folder === "~" || folder.startsWith(`~${sep}`) ? `${homedir()}${folder.slice(1)}` : isAbsolute(folder) ? folder : resolve(runtime.cwd, folder) } : {}) } });
     const ready = await settled(bot);
+    // Le bot existe : seul son départ a échoué, souvent faute de compte sur un serveur neuf.
+    if (ready.state === "error") { say(`${ready.name} is created, but cannot answer yet. ${ready.problem ?? ""}`.trimEnd()); say(`To connect a provider, open it with octave bot open ${quoted(ready.name)}, then type /login.`); return 0; }
     return report(ready, `${ready.name} is created${ready.state === "starting" ? " and starting" : " and ready"}.`);
   }
   const { bots } = await askBots(info, { action: "list" });

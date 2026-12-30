@@ -43,7 +43,7 @@ export function serviceSessions(info: ServiceInfo, window: string): Sessions & {
       catch (error) { throw error instanceof ServiceBusy ? new AgentRunError("This session is running a turn. Open it and press Ctrl+C first.") : error; }
     },
     async file(session, action) { await askSessions(info, window, "/manage", { action, sessions: [session] }); },
-    bots: { ask: request => askBots(info, request as never) as Promise<never>, async open(bot) { return attached(await askBots(info, { action: "open", bot })); } },
+    bots: { ask: request => askBots(info, request as never) as Promise<never>, async open(bot) { return attached(await askBots(info, { action: "open", bot }, window)); } },
     listen(next) { listener = next; },
     tell(line) { listener?.(line); },
   };
