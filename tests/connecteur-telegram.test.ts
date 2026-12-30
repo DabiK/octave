@@ -107,6 +107,13 @@ test("Telegram : un message porte ses boutons, son fil et sa mise en forme, ou r
   assert.equal(telegram.invite!(account, "ABCDE23456"), "https://t.me/nova_bot?start=ABCDE23456");
 });
 
+test("Telegram : la bulle et « écrit… » se passent l'une de l'autre, sauf si Telegram demande de ralentir", async () => {
+  const waiting = { bubble: 1, step: 0 }, to = { conversation: "42" };
+  await telegram.typing!(api({ ok: true, result: true }, failed(400, "Bad Request: method is not available")).line, to, waiting);
+  await telegram.typing!(api(cut("ECONNRESET", "read"), { ok: true, result: true }).line, to, waiting);
+  await assert.rejects(telegram.typing!(api({ ok: true, result: true }, failed(429, "Too Many Requests: retry after 60", { retry_after: 60 })).line, to, waiting), { retryMs: 60_000 });
+});
+
 test("Telegram : le Markdown courant devient ses balises, et rien d'autre ne passe pour une balise", () => {
   assert.equal(html("# Titre\n- un\n- `a<b`\n**gras** et [lien](https://exemple.test/?a=1&b=2)"), '<b>Titre</b>\n• un\n• <code>a&lt;b</code>\n<b>gras</b> et <a href="https://exemple.test/?a=1&amp;b=2">lien</a>');
   assert.equal(html("avant\n```ts\nif (a < b) **x**\n```\naprès <script>"), "avant\n<pre>if (a &lt; b) **x**</pre>\naprès &lt;script&gt;");

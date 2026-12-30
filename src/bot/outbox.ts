@@ -111,6 +111,9 @@ export class Outbox {
     if ((status === "failed" || status === "unknown") && !["notice", "command"].includes(this.row(id).purpose)) this.store.notify("error", status === "failed" ? "A message was not sent" : "A message may not have been sent", error ?? "", { view: "activity", id });
   }
 
+  /** Il repartira plus tard, sans les morceaux déjà partis. */
+  private hold(id: string, parts: number): void { this.store.run("UPDATE outbound SET status = 'waiting', parts = ?, changed_at = ? WHERE id = ? AND status = 'sending'", parts, this.store.iso(), id); }
+
   /** Au démarrage du service : un envoi coupé a pu partir. Il n'est pas renvoyé. */
   recover(): void {
     this.store.write(() => {
@@ -158,6 +161,9 @@ export class Outbox {
     }
   }
 
+  private next(link: string): OutboundRow | undefined { return this.store.get<OutboundRow>("SELECT * FROM outbound WHERE channel = ? AND status = 'waiting' AND decided_at IS NOT NULL ORDER BY rowid LIMIT 1", link); }
+  /** `carry` a quelque chose à faire. */
+  due(link: string): boolean { return this.late.size > 0 || this.next(link) !== undefined; }
   /**
    * Envoie ce qui attend dans une messagerie, dans l'ordre. Rend l'attente avant de réessayer, quand rien n'est parti ; un message
    * coupé en route devient `unknown` et ne repart pas, même s'il lui restait des morceaux. Si la personne est remplacée pendant ce temps,
@@ -165,7 +171,7 @@ export class Outbox {
    */
   async carry(link: string, { split, send }: Carrier, signal?: AbortSignal): Promise<{ retryMs?: number; failure: ConnectorError } | undefined> {
     this.settle();
-    const first = () => this.store.get<OutboundRow>("SELECT * FROM outbound WHERE channel = ? AND status = 'waiting' AND decided_at IS NOT NULL ORDER BY rowid LIMIT 1", link);
+    const first = () => this.next(link);
     while (!signal?.aborted && first()) {
       const next = this.store.write(() => { const row = first(); if (row) this.store.run("UPDATE outbound SET status = 'sending', changed_at = ? WHERE id = ?", this.store.iso(), row.id); return row; });
       if (!next) return undefined;
@@ -176,7 +182,7 @@ export class Outbox {
       // Identifiants refusés ou compte déjà pris : la personne va le régler, et ce message l'attend.
       const status = !failure ? "sent" : failure.kind === "unknown" ? "unknown" : failure.kind === "refused" ? "failed" : "waiting";
       this.late.set(next.id, () => {
-        if (status === "waiting") this.store.run("UPDATE outbound SET status = 'waiting', parts = ?, changed_at = ? WHERE id = ? AND status = 'sending'", done, this.store.iso(), next.id);
+        if (status === "waiting") this.hold(next.id, done);
         else this.finish(next.id, status, failure && (status === "unknown" ? `${failure.message} Part of the message may have arrived.` : failure.message));
       });
       this.settle();

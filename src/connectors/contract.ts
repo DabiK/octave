@@ -49,7 +49,7 @@ export interface Connector {
   invite?(account: Account, code: string): string;
   /** Un choix a été traité : la messagerie arrête de le montrer en attente. */
   settle?(line: Line, arrival: string): Promise<void>;
-  /** Montre que le bot réfléchit, jusqu'à son prochain message. Rappelé toutes les quelques secondes, avec un `step` de plus à chaque fois. `bubble` : entier différent pour chaque attente. */
+  /** Montre que le bot réfléchit, jusqu'à son prochain message. Rappelé toutes les quelques secondes, avec un `step` de plus à chaque fois. `bubble` : entier différent pour chaque attente. Son échec ne se voit pas. `line.signal` l'annule : sa bulle suivrait la réponse. */
   typing?(line: Line, to: Address, waiting: { bubble: number; step: number }): Promise<void>;
   /** Propose les commandes dans l'interface de la messagerie. */
   publish?(line: Line, commands: { name: string; description: string }[]): Promise<void>;

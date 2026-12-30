@@ -25,6 +25,7 @@ export function failureCode(error: unknown): string | undefined {
 
 /** `fetch`, qui lève `Unsent` quand la demande n'a pas quitté la machine, même coupée par un délai ou un arrêt. */
 export const trackedFetch: typeof fetch = async (input, init) => {
+  if (init?.signal?.aborted) throw new Unsent("ABORTED");
   const attempt: Attempt = { seen: false, sent: false };
   try { return await attempts.run(attempt, () => fetch(input, init)); }
   catch (error) {

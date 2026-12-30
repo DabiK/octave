@@ -33,9 +33,11 @@ test("une demande coupée avant de partir se distingue d'une demande coupée apr
   await new Promise(done => gone.close(done));
   assert.equal(unreached(await failure(closed)), "ECONNREFUSED");
   // Un délai dépassé avant l'envoi ne laisse pas de doute non plus ; après, si.
-  const deaf = await listen(t, createServer(socket => { socket.on("error", () => {}); t.after(() => socket.destroy()); }), "https"), mute = await listen(t, createServer(socket => { socket.on("error", () => {}); t.after(() => socket.destroy()); }));
-  assert.equal(unreached(await failure(deaf, { ...post, signal: AbortSignal.timeout(100) })), "TIMEOUT");
-  assert.equal(unreached(await failure(mute, { ...post, signal: AbortSignal.timeout(100) })), undefined);
+  const deaf = await listen(t, createServer(socket => { socket.on("error", () => {}); t.after(() => socket.destroy()); }), "https"), heard = new AbortController();
+  const mute = await listen(t, createServer(socket => { socket.on("error", () => {}); socket.once("data", () => heard.abort()); t.after(() => socket.destroy()); }));
+  assert.equal(unreached(await failure(deaf, { ...post, signal: AbortSignal.timeout(500) })), "TIMEOUT");
+  assert.equal(unreached(await failure(mute, { ...post, signal: heard.signal })), undefined);
+  assert.equal(unreached(await failure(healthy, { ...post, signal: AbortSignal.abort() })), "ABORTED");
 });
 
 test("Telegram : un message qui n'est pas parti peut repartir, un message peut-être arrivé non", limit, async t => {

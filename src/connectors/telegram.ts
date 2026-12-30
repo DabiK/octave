@@ -128,8 +128,10 @@ export const telegram: Connector = {
   async typing(line, to, { bubble, step }) {
     // « écrit… » se voit aussi dans la liste des conversations. La bulle est un brouillon : Telegram la retire au message suivant, ou seul après
     // 30 s. Il en a une toute faite pour un texte vide, que ses applications d'avant mai 2026 ne montrent pas.
-    await Promise.allSettled([call(line, "sendChatAction", { ...target(to), action: "typing" }),
+    const signs = await Promise.allSettled([call(line, "sendChatAction", { ...target(to), action: "typing" }),
       call(line, "sendMessageDraft", { ...target(to), draft_id: bubble, text: `💭 Thinking${".".repeat(step % 3 + 1)}` })]);
+    // L'un sans l'autre suffit. Seule une demande de ralentir compte.
+    for (const sign of signs) if (sign.status === "rejected" && sign.reason instanceof ConnectorError && sign.reason.retryMs !== undefined) throw sign.reason;
   },
   async publish(line, commands) { await call(line, "setMyCommands", { commands: commands.map(({ name, description }) => ({ command: name, description })) }); },
 };

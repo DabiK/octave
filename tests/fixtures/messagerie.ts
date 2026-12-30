@@ -8,7 +8,7 @@ export const CLE = "cle-secrete-de-la-messagerie";
 
 export interface Sent extends Outgoing { to: Address }
 export function messagerie({ type = "essai", max = 4000 }: { type?: string; max?: number } = {}) {
-  const waiting: { cursor: number; arrival: Incoming }[] = [], sent: Sent[] = [], settled: string[] = [], published: string[] = [], calls = { listen: 0 }, /** Signes « je réfléchis » reçus, puis de quoi en retenir un en route. */ waits: { to: Address; bubble: number; step: number }[] = [], slow: { typing?: Promise<void> } = {}, /** Comptes écoutés en ce moment. */ listening: string[] = [], /** Temps que met une écoute à se fermer. */ closing = { ms: 0 };
+  const waiting: { cursor: number; arrival: Incoming }[] = [], sent: Sent[] = [], settled: string[] = [], published: string[] = [], calls = { listen: 0 }, /** Signes « je réfléchis » reçus, puis de quoi en retenir un en route. */ waits: { to: Address; bubble: number; step: number; signal: AbortSignal }[] = [], slow: { typing?: Promise<void>; refusal?: ConnectorError } = {}, /** Comptes écoutés en ce moment. */ listening: string[] = [], /** Temps que met une écoute à se fermer. */ closing = { ms: 0 };
   /** Pannes à venir, dans l'ordre. `after` : l'envoi est arrivé, puis la réponse s'est perdue. */
   const failures: { listen: ConnectorError[]; send: { error: ConnectorError; after?: true }[] } = { listen: [], send: [] };
   let cursor = 0, message = 0;
@@ -43,7 +43,11 @@ export function messagerie({ type = "essai", max = 4000 }: { type?: string; max?
     },
     split: text => splitText(text, max),
     async settle(_line, arrival) { settled.push(arrival); },
-    async typing(_line, to, waiting) { waits.push({ to, ...waiting }); await slow.typing; },
+    async typing({ signal }, to, waiting) {
+      waits.push({ to, signal, ...waiting });
+      if (slow.refusal) throw slow.refusal;
+      if (slow.typing) await Promise.race([slow.typing, new Promise<void>((_done, fail) => signal.addEventListener("abort", () => fail(new Error("Arrêté."))))]);
+    },
     async publish(_line, commands) { published.push(...commands.map(({ name }) => name)); },
   };
   const arrive = (arrival: Incoming) => { waiting.push({ cursor: ++cursor, arrival }); };
