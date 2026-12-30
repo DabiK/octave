@@ -118,13 +118,15 @@ de reprise que le chat.
 
 ## Travailler sur un serveur
 
+Pour installer Octave sur un serveur et l’y faire démarrer, suivez le [guide du serveur](serveur.md).
+
 Tout passe par le terminal : aucun navigateur ni port ouvert n’est nécessaire sur le
 serveur, ni Electron ni page construite non plus. Installez avec `scripts/install.sh --sans-bureau
 --sans-chromium`, puis lancez `octave` depuis le projet. Pour y poursuivre une session commencée ici, voyez
 [`octave move`](guide.md#déplacer-une-session-sur-un-serveur). Une connexion SSH qui tombe ferme la TUI et laisse les
 sessions travailler : relancez `octave`, puis `/sessions`. `octave service` montre ce qui tourne sans ouvrir l’écran.
-Le service ne redémarre pas de lui-même après un redémarrage du serveur ; `octave --resume` reprend alors la dernière
-sauvegarde.
+Après `octave service enable`, le service démarre avec le serveur et rouvre les sessions qui étaient ouvertes. Sans cela,
+`octave --resume` reprend la dernière sauvegarde.
 
 - **Se connecter.** `/login` affiche l’adresse à ouvrir sur votre propre appareil, et le
   code à y saisir si le fournisseur en demande un. Pour ChatGPT, la dernière page ne se

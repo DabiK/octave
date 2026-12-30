@@ -82,6 +82,8 @@ Tout programme du même compte peut déposer. Il écrit un fichier temporaire `*
 
 Une échéance unique porte `at` à la place de `cron` et `tz`. `next` est la prochaine occurrence, en UTC. Une fois passée, elle attend d’être traitée. Son événement a pour identifiant `<id>:<next>`. Seul le moteur propriétaire écrit ce fichier. S’il est illisible, il n’est jamais remplacé et `schedule` l’indique.
 
+Sur un serveur, `octave service enable` [rouvre au démarrage](serveur.md#démarrer-avec-le-serveur) les sessions qui étaient ouvertes, donc leurs échéances. Une session fermée ne se réveille pas.
+
 Un service qui veut savoir quand relancer un moteur lit donc le plus petit `next` des échéances en `ifIdle: "wake"` et cherche un fichier `inbox/*.json` avec la même règle.
 
 ## Voir et annuler

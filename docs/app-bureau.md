@@ -125,7 +125,7 @@ Dans la fenêtre, le menu **Octave** (**File** sous Linux) contient **Background
 | `octave service stop` | Sauvegarde et ferme toutes les sessions, puis arrête le service et ferme ses fenêtres |
 | `octave service stop ID` | Sauvegarde et ferme une seule session. Les premiers caractères de l’identifiant suffisent. |
 | `octave service start` | Démarre le service sans fenêtre |
-| `octave service restart` | Arrêt puis démarrage, par exemple après une mise à jour |
+| `octave service restart` | Arrêt puis démarrage, par exemple après une mise à jour. Les sessions se rouvrent si le service [démarre avec la machine](#démarrer-avec-la-machine-sous-linux). |
 | `octave service kill` | Dernier recours si l’arrêt ne finit jamais : tue les moteurs sans attendre leur sauvegarde |
 
 Si un tour est en cours, `stop` et `restart` ne font rien et le disent. `--force` interrompt le tour. Une session fermée ainsi se reprend comme les autres. Après `kill`, elle repart de sa dernière sauvegarde.
@@ -140,14 +140,14 @@ Dans **Settings → Updates**, le numéro de version et les dix premiers caract�
 
 **Check for updates** récupère `main` de `github.com/DabiK/octave` sans modifier les fichiers de travail. Comme pour `octave update`, la copie doit être sur `main`, sans modification suivie, et pouvoir avancer sans fusion. Le bureau exige que `main` suive `origin/main` sur ce dépôt GitHub. Fermez les autres fenêtres et les sessions du terminal, puis choisissez **Update and restart**. Une boîte du système vous demande de confirmer le commit. Le service refuse de s’arrêter si un tour est en cours ou si une autre fenêtre est ouverte.
 
-Le service sauvegarde et ferme les sessions. Le lanceur attend la sortie de l’app, applique le commit confirmé avec les étapes de `octave update`, puis rouvre Octave. Reprenez les sessions dans la barre latérale. Si l’installation échoue après la fermeture, lancez `octave update` dans un terminal pour voir le diagnostic et réessayer.
+Le service sauvegarde et ferme les sessions. Le lanceur attend la sortie de l’app, applique le commit confirmé avec les étapes de `octave update`, puis rouvre Octave. Les sessions reviennent si le service [démarre avec la machine](#démarrer-avec-la-machine-sous-linux) ; sinon, reprenez-les dans la barre latérale. Si l’installation échoue après la fermeture, lancez `octave update` dans un terminal pour voir le diagnostic et réessayer.
 
 ### Après une mise à jour
 
 Un service démarré avant `octave update` garde son ancien code et son ancienne page (si elle était construite à son démarrage), mais ses nouvelles sessions lancent le moteur mis à jour : redémarrez-le dès que ses sessions peuvent se fermer. `octave update` le signale sans l’arrêter. À l’ouverture, la fenêtre compare le code du service à celui du dépôt :
 
 - sans session ni fenêtre ouverte, elle remplace le service sans rien demander ;
-- sinon, elle demande : redémarrer (les sessions sont sauvegardées et fermées), redémarrer plus tard, ou annuler. Si un tour est en cours, le choix par défaut est de redémarrer plus tard.
+- sinon, elle demande : redémarrer (les sessions sont sauvegardées et fermées, puis rouvertes si le service [démarre avec la machine](#démarrer-avec-la-machine-sous-linux)), redémarrer plus tard, ou annuler. Si un tour est en cours, le choix par défaut est de redémarrer plus tard.
 
 La même question se pose si le service vient d’un autre dépôt d’Octave. Une app empaquetée plus ancienne, qui ne sait pas la poser, garde le service en cours et l’écrit au terminal.
 
@@ -165,13 +165,26 @@ octave service disable
 
 La première commande écrit `~/Library/LaunchAgents/local.octave.service.plist` et le charge : le service démarre aussitôt, puis à chaque ouverture de session. La seconde le retire et laisse tourner un service en cours. L’agent lance `octave service start`, qui détache le service puis se termine : launchd ne peut donc ni arrêter ni relancer vos sessions. Les erreurs de démarrage vont dans `~/.harness/service/login.log`. Après un changement de Node ou de dépôt, relancez `octave service enable`.
 
-macOS peut demander l’accès au dossier Documents, Bureau ou Téléchargements pour `node` quand le service est lancé ainsi. Sous Linux, le service démarre avec la fenêtre ; aucun démarrage automatique n’est prévu.
+macOS peut demander l’accès au dossier Documents, Bureau ou Téléchargements pour `node` quand le service est lancé ainsi.
+
+### Démarrer avec la machine sous Linux
+
+Les mêmes commandes, `octave service enable` et `disable`, posent et retirent une unité systemd de votre compte, `~/.config/systemd/user/octave.service`. Le [guide du serveur](serveur.md) en montre l’usage. Contrairement à macOS :
+
+- **systemd tient le service lui-même.** `octave` et la fenêtre le lancent alors par son unité, sauf avec `--port`. Il ne dépend plus de la connexion SSH ou de la session du bureau qui l’a démarré.
+- **Les sessions ouvertes reviennent.** Le service note chaque ouverture et chaque fermeture dans `~/.harness/service/open-sessions.json`. À son démarrage, il rouvre celles qui restaient : après un redémarrage, une coupure de courant ou `octave service restart`. Celles que vous fermez, ou que `octave service stop` ferme, n’y sont plus.
+- **Il démarre sans que vous ouvriez de session.** `enable` demande pour cela que les programmes du compte tournent sans connexion (`loginctl enable-linger`). Si le système le refuse, rien ne change et la commande à lancer s’affiche. `disable` laisse ce réglage en place.
+- **L’arrêt laisse le temps de sauvegarder.** À l’arrêt de la machine, systemd prévient le service seul et lui laisse 110 secondes. Il ne le relance pas de lui-même après une panne : `octave` le fait, et les sessions reviennent, sauf si vous lancez d’abord `octave service stop`.
+- **L’unité suit Octave.** Après un changement de Node, de dossier ou de version, le lancement suivant la réécrit. Celle d’une autre copie encore présente, ou d’autres réglages (`HARNESS_AUTH_DIR`), ne change que par `enable`. Mettez vos propres réglages systemd dans `systemctl --user edit octave`, qui garde un fichier à part.
+
+`disable` laisse le fichier de l’unité, sans effet : systemd en a besoin pour arrêter proprement un service encore ouvert.
 
 ### Environnement et sécurité
 
 - Le service démarre avec un environnement réduit (compte, langue, affichage, `HARNESS_AUTH_DIR`, `PATH` du système) : ni clé, ni variable d’un projet. Chaque fenêtre lui envoie son environnement et ses options. Ils ne servent qu’aux sessions lancées depuis cette fenêtre et sont oubliés à sa fermeture.
 - Le dossier `~/.harness/service` (ou `HARNESS_AUTH_DIR/service`) est privé (0700). `service.json` (0600) contient l’adresse et le jeton du service. `service.log` (0600) contient les démarrages et les arrêts, avec des identifiants et des codes, jamais de jeton ni de texte d’une session.
 - La commande et la fenêtre parlent au service par un canal local distinct de la page : `127.0.0.1`, jeton en en-tête, `Host` exact. Toute requête venue d’un navigateur (en-tête `Origin`) y est refusée.
+- Sous Linux, `open-sessions.json` (0600) garde le dossier de chaque session ouverte, avec le PATH, la langue et les réglages `OCTAVE_…` et `HARNESS_…` de sa fenêtre. Une variable dont le nom annonce une clé, un jeton ou un mot de passe n’y entre pas, ni aucune autre variable du projet. Une session rouverte lit ses clés dans `/login` ou dans le `.env.local` d’Octave.
 - Le service garde la page en mémoire : `octave update` peut la reconstruire sans changer celle des fenêtres ouvertes.
 - Une page n’atteint que le moteur pour lequel elle a été ouverte. Si ce moteur s’arrête, elle n’en rejoint pas un autre. Le service oublie les droits remis aux pages d’une fenêtre quand elle se ferme.
 - Un moteur mort n’est pas relancé tout seul : reprenez sa session depuis la barre latérale.
@@ -215,13 +228,13 @@ Les règles sont des fonctions pures, `desktop/rules.mjs`, testées par `tests/a
 - Un Cmd+Q pendant une sortie commencée depuis plus d’une seconde et demie quitte sans attendre un lanceur qui tarde (`[error] The launcher is still closing…`).
 - Si le lanceur échoue, la fenêtre se ferme. L’erreur reste dans le terminal qui a lancé l’app ; sans terminal, une boîte du système la montre. Un lanceur tué fait quitter l’app en échec (`[error] Launcher stopped by …`), sans toucher aux sessions.
 - Si la page ne se charge pas ou si le premier moteur refuse de démarrer, l’app quitte en échec. Le service qu’elle venait de démarrer s’arrête, sauf si une autre fenêtre l’utilise.
-- Un service arrêté proprement attend que chaque moteur ait sauvegardé sa session et fermé son Python. Si un moteur est bloqué, `octave service kill` met fin à cette attente. Un service tué (`kill -9`) ferme l’entrée de ses moteurs, qui s’arrêtent alors d’eux-mêmes proprement (`--stop-with-stdin`) ; la fenêtre le dit et se ferme.
+- Un service arrêté proprement attend que chaque moteur ait sauvegardé sa session et fermé son Python. Si un moteur est bloqué, `octave service kill` met fin à cette attente. Un service tué (`kill -9`) ferme l’entrée de ses moteurs, qui s’arrêtent alors d’eux-mêmes proprement (`--stop-with-stdin`) ; la fenêtre le dit et se ferme. Si systemd tient le service, il tue aussi les moteurs : les sessions reprennent à leur dernière sauvegarde.
 - Deux fenêtres donnent deux apps et deux lanceurs, reliés au même service.
-- Le service s’arrête avec la machine et, sous macOS, à la fermeture de la session du système. Sous Linux, il peut lui survivre selon le réglage de systemd (`KillUserProcesses`) : utilisez `octave service stop` avant de vous déconnecter.
+- Le service s’arrête avec la machine et, sous macOS, à la fermeture de la session du système. Sous Linux, il survit à la déconnexion si `octave service enable` l’a confié à systemd ; sinon, cela dépend du réglage `KillUserProcesses` du système.
 
 ## Tests
 
-`tests/app-bureau.test.ts` vérifie le canal machine du lanceur, les règles et les textes de la fenêtre, sans Electron. `tests/service-arriere-plan.test.ts`, `tests/service-fenetres.test.ts`, `tests/service-commande.test.ts` et `tests/service-version.test.ts` vérifient le service avec de vrais processus, un modèle simulé et des dossiers jetables ; `launchctl` y est toujours simulé. Les tests de `desktop/` vérifient l’icône (jeu `.icns` complet, app empaquetée qui le porte) et lancent la vraie app contre le vrai lanceur et un vrai moteur, sans message au modèle :
+`tests/app-bureau.test.ts` vérifie le canal machine du lanceur, les règles et les textes de la fenêtre, sans Electron. `tests/service-arriere-plan.test.ts`, `tests/service-fenetres.test.ts`, `tests/service-commande.test.ts`, `tests/service-version.test.ts` et `tests/service-demarrage.test.ts` vérifient le service avec de vrais processus, un modèle simulé et des dossiers jetables ; `launchctl` et systemd y sont toujours simulés. Les tests de `desktop/` vérifient l’icône (jeu `.icns` complet, app empaquetée qui le porte) et lancent la vraie app contre le vrai lanceur et un vrai moteur, sans message au modèle :
 
 ```bash
 npm --prefix desktop test

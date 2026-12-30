@@ -185,7 +185,7 @@ ipcMain.handle("octave:updates", async (event, action) => {
     }
     if (action !== "install" || !checked) return { error: "Check for updates first." };
     const choice = await ask({ type: "question", message: `Install Octave ${checked.target.slice(0, 10)} and restart?`,
-      detail: "Octave will save and close idle sessions, quit, install from GitHub main and reopen. You can resume saved sessions from the sidebar. Close other windows and terminal sessions first. The update may take several minutes.",
+      detail: "Octave will save and close idle sessions, quit, install from GitHub main and reopen. Sessions that do not reopen can be resumed from the sidebar. Close other windows and terminal sessions first. The update may take several minutes.",
       buttons: ["Update and restart", "Cancel"], defaultId: 1, cancelId: 1 });
     if (choice !== 0 || quitting || !launcher?.connected) return { cancelled: true };
     return await new Promise(done => {

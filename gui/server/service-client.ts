@@ -9,14 +9,16 @@ import type { IncomingMessage } from "node:http";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { publish } from "../../src/execution-store.ts";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
+import { SESSION_ID } from "../session-id.ts";
 import type { Release } from "./release.ts";
 
 export interface ServiceInfo { version: 1; instance: string; pid: number; url: string; token: string; startedAt: string; release: Release }
 /** `waiting` : moteur d'attente, sans projet ; `running` : un tour est en cours. */
-export interface ServiceSession { id?: string; folder: string; pid: number; running: boolean; /** Arrêt demandé, sauvegarde en cours. */ closing?: true; waiting?: true }
+export interface ServiceSession { id?: string; folder: string; pid: number; running: boolean; /** Arrêt demandé, sauvegarde en cours. */ closing?: true; waiting?: true; /** Un bot : il revient avec le service, sans qu'on le rouvre. */ bot?: true }
 export interface ServiceStatus { instance: string; pid: number; startedAt: string; release: Release; /** Port de la page. */ port: number;
-  stopping: boolean; windows: number; sessions: ServiceSession[] }
+  stopping: boolean; windows: number; sessions: ServiceSession[]; /** Ce service sait garder la liste de ses sessions pour le suivant. */ reopens?: true }
 
 /** Session ouverte pour un terminal. `directory` : le dossier privé de son journal, où le moteur publie son accès. */
 export interface OpenedSession { id: string; folder: string; directory: string; name?: string }
@@ -26,7 +28,7 @@ export interface WindowRequest { /** Un terminal : il rejoint le moteur lui-mêm
 /** Ce que le service répond à une fenêtre, une ligne JSON par événement, tant qu'elle reste ouverte. */
 export type WindowEvent = { type: "opened"; window: string } | { type: "log"; line: string } | { type: "link"; link: string } | { type: "session"; session: OpenedSession } | { type: "error"; message: string } | { type: "stopping" };
 
-const INFO_FILE = "service.json", LOG_FILE = "service.log";
+const INFO_FILE = "service.json", LOG_FILE = "service.log", OPEN_FILE = "open-sessions.json";
 const PROBE_MS = 10_000, START_MS = 60_000, STOP_MS = 10 * 60_000, PREVIOUS_MS = 2 * 60_000, POLL_MS = 100;
 export const SERVICE_ENTRY = fileURLToPath(new URL("./service.ts", import.meta.url));
 
@@ -71,6 +73,33 @@ export function readService(directory: string): ServiceInfo | undefined {
 /** Retire le fichier de connexion, seulement s'il est encore celui de ce service. */
 export function withdrawService(directory: string, instance: string | undefined): void {
   if (readService(directory)?.instance === instance) rmSync(join(directory, INFO_FILE), { force: true });
+}
+
+/**
+ * Une session ouverte, avec de quoi la rouvrir après un redémarrage de la machine. `resumed` : celle qu'elle continue, à reprendre
+ * si elle-même n'a rien enregistré. `environment` : le PATH et les réglages de sa fenêtre, sans clé.
+ */
+export interface OpenSession { id: string; resumed?: string; folder: string; root: string; environment: Record<string, string>; envFile: string }
+
+export const openSessionsPath = (directory: string) => join(directory, OPEN_FILE);
+
+/** Remplace la liste des sessions à rouvrir, de la moins à la plus récemment montrée. Vide, elle disparaît. */
+export function writeOpenSessions(directory: string, sessions: readonly OpenSession[]): void {
+  const path = openSessionsPath(directory);
+  // Écrite jusqu'au disque : une coupure de courant peut suivre aussitôt.
+  if (sessions.length) publish(path, { version: 1, sessions }); else rmSync(path, { force: true });
+}
+
+/** Une liste illisible vaut vide : ses sessions restent à reprendre à la main. */
+export function readOpenSessions(directory: string): OpenSession[] {
+  const texts = (...values: unknown[]) => values.every(value => typeof value === "string" && !value.includes("\0"));
+  try {
+    const file = JSON.parse(readFileSync(openSessionsPath(directory), "utf8")) as { version?: unknown; sessions?: unknown } | null;
+    if (file?.version !== 1 || !Array.isArray(file.sessions)) return [];
+    return (file.sessions as (Partial<OpenSession> | null)[]).filter((item): item is OpenSession => !!item && texts(item.id, item.folder, item.root, item.envFile)
+      && [item.id, ...(item.resumed === undefined ? [] : [item.resumed])].every(id => SESSION_ID.test(id!))
+      && !!item.environment && typeof item.environment === "object" && texts(...Object.values(item.environment)));
+  } catch { return []; }
 }
 
 export const logPath = (directory: string) => join(directory, LOG_FILE);
@@ -134,8 +163,11 @@ export async function serviceStatus(info: ServiceInfo | undefined): Promise<Serv
   }
 }
 
-export interface Joined { info: ServiceInfo; status: ServiceStatus; /** Lancé par cet appel : il n'a encore servi personne d'autre. */ started: boolean }
-export interface StartOptions { directory: string; environment: NodeJS.ProcessEnv; port?: number; entry?: string; signal?: AbortSignal }
+export interface Joined { info: ServiceInfo; status: ServiceStatus; /** Lancé par cet appel : il n'a encore servi personne d'autre. Faux par systemd, où il peut rouvrir des sessions. */ started: boolean }
+/** Lance le service autrement qu'en processus détaché. Rend la raison d'un échec, et cesse de le suivre quand `signal` se ferme. */
+export type ServiceLauncher = (signal: AbortSignal) => Promise<string | undefined>;
+export interface StartOptions { directory: string; environment: NodeJS.ProcessEnv; port?: number; entry?: string; signal?: AbortSignal;
+  /** Lancement par systemd, s'il démarre avec la machine. Un port demandé ne vaut que pour un service détaché. */ launch?: ServiceLauncher }
 
 /** Processus détaché : il survit à la fenêtre, au terminal et à ce processus. Il dit par IPC s'il est prêt ou pourquoi il a échoué. */
 function launchService({ directory, environment, port, entry = SERVICE_ENTRY }: StartOptions): { child: ChildProcess; ended: Promise<string | undefined> } {
@@ -163,12 +195,18 @@ function launchService({ directory, environment, port, entry = SERVICE_ENTRY }: 
  * vivre qu'un, et les deux appels rejoignent celui qui a publié son fichier.
  */
 export async function ensureService(options: StartOptions): Promise<Joined> {
-  let launched: ReturnType<typeof launchService> | undefined, failure: string | undefined, settled = false;
+  const joined = new AbortController();
+  try { return await joinOrStart(options, joined.signal); } finally { joined.abort(); }
+}
+
+async function joinOrStart(options: StartOptions, joined: AbortSignal): Promise<Joined> {
+  const launch = options.port === undefined ? options.launch : undefined;
+  let launched: { child?: ChildProcess; ended: Promise<string | undefined> } | undefined, failure: string | undefined, settled = false;
   let deadline = Date.now() + START_MS, stopping: number | undefined;
   for (;;) {
     options.signal?.throwIfAborted();
     const info = readService(options.directory), status = await serviceStatus(info);
-    if (info && status && !status.stopping) return { info, status, started: launched?.child.pid === info.pid };
+    if (info && status && !status.stopping) return { info, status, started: launched?.child?.pid === info.pid };
     // Un service qui s'arrête sauvegarde ses sessions : le suivant attend, il ne doit pas les reprendre en même temps.
     if (info && status) {
       deadline = Date.now() + START_MS;
@@ -177,7 +215,7 @@ export async function ensureService(options: StartOptions): Promise<Joined> {
     else if (failure !== undefined) throw new Error(failure);
     else if (!launched || settled) {
       settled = false;
-      launched = launchService(options);
+      launched = launch ? { ended: launch(joined) } : launchService(options);
       void launched.ended.then(reason => { failure = reason; settled = true; });
     }
     if (Date.now() > deadline) throw new Error(`The background service did not start. See ${logPath(options.directory)}.`);
@@ -187,8 +225,9 @@ export async function ensureService(options: StartOptions): Promise<Joined> {
 
 export class ServiceBusy extends Error {}
 
-/** `force` : interrompre tout tour en cours ; `interrupt` : seulement ceux de ces sessions ; `kill` : ne pas attendre les sauvegardes. */
-export interface StopOptions { force?: boolean; interrupt?: string[]; unused?: string; kill?: boolean; timeoutMs?: number }
+/** `force` : interrompre tout tour en cours ; `interrupt` : seulement ceux de ces sessions ; `kill` : ne pas attendre les sauvegardes ;
+ * `reopen` : garder la liste des sessions, que rouvre un service lancé par systemd. */
+export interface StopOptions { force?: boolean; interrupt?: string[]; unused?: string; kill?: boolean; reopen?: boolean; timeoutMs?: number }
 
 /**
  * Demande l'arrêt. Le service refuse si un tour non accepté est en cours. `unused` : l'arrêter seulement si aucune autre fenêtre

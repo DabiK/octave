@@ -1,13 +1,15 @@
 // `octave service` : voir, lancer et arrêter le service d'arrière-plan qui garde les sessions ouvertes, et l'inscrire à
-// l'ouverture de session de macOS. bin/octave.ts lit les arguments et cède la place à ce fichier.
+// l'ouverture de session de macOS ou au démarrage de Linux. bin/octave.ts lit les arguments et cède la place à ce fichier.
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentRelease, sameRelease } from "../gui/server/release.ts";
 import type { Release } from "../gui/server/release.ts";
-import { ServiceBusy, ensureService, privateServiceDirectory, readService, serviceDirectory, serviceStatus, stopService, stopSession } from "../gui/server/service-client.ts";
-import type { ServiceInfo, ServiceStatus } from "../gui/server/service-client.ts";
+import { disableUnit, enableUnit, heldByUnit, lingerNote, unitCommand, unitLauncher, unitState, userUnits } from "../gui/server/boot-unit.ts";
+import type { BootUnits } from "../gui/server/boot-unit.ts";
+import { SERVICE_ENTRY, ServiceBusy, ensureService, privateServiceDirectory, readOpenSessions, readService, serviceDirectory, serviceEnvironment, serviceStatus, stopService, stopSession, writeOpenSessions } from "../gui/server/service-client.ts";
+import type { ServiceInfo, ServiceSession, ServiceStatus } from "../gui/server/service-client.ts";
 import { agentState, disableAgent, enableAgent } from "./login-agent.ts";
 import type { AgentCommand, LoginAgents } from "./login-agent.ts";
 import { parseServiceArgs } from "./octave.ts";
@@ -16,13 +18,16 @@ export interface ServiceRuntime {
   home: string; node: string; environment: NodeJS.ProcessEnv; say(line: string): void;
   /** Dossier du service, dans les réglages de la personne. */ directory: string;
   /** Absent hors de macOS. */ agents?: LoginAgents;
+  /** Absent hors de Linux. */ units?: BootUnits;
   release?: Release; entry?: string;
 }
 
 const count = (value: number, name: string) => `${value} ${name}${value === 1 ? "" : "s"}`;
 const short = (path: string) => path === homedir() || path.startsWith(homedir() + sep) ? `~${path.slice(homedir().length)}` : path;
 const NOT_RUNNING = "Octave is not running in the background.";
+const STALE = "on, as set up before Octave or Node.js changed. Run octave service enable to update it";
 const PREVIOUS = "The background service still runs the previous version of Octave.";
+const DETACHED = "The service running now was started another way: a reboot would not reopen its sessions. Run octave service restart once to change that.";
 
 /** Ce que lance l'ouverture de session : ce Node et ce dépôt, avec le dossier de réglages s'il a été choisi. */
 function agentCommand({ home, node, environment, directory }: ServiceRuntime): AgentCommand {
@@ -30,7 +35,7 @@ function agentCommand({ home, node, environment, directory }: ServiceRuntime): A
   return { program: [node, join(home, "bin/octave.ts"), "service", "start"], environment: settings ? { HARNESS_AUTH_DIR: settings } : {}, log: join(directory, "login.log") };
 }
 
-function describe(runtime: ServiceRuntime, status: ServiceStatus | undefined): string[] {
+async function describe(runtime: ServiceRuntime, status: ServiceStatus | undefined): Promise<string[]> {
   const lines: string[] = [];
   if (!status) lines.push(`${NOT_RUNNING} It starts with octave, with the app, or with octave service start.`);
   else {
@@ -45,6 +50,12 @@ function describe(runtime: ServiceRuntime, status: ServiceStatus | undefined): s
   }
   if (runtime.agents) lines.push(`Start at login: ${{ on: "on. Turn it off with octave service disable", other: "on, for another copy of Octave. Run octave service enable to use this one",
     off: "off. Turn it on with octave service enable" }[agentState(runtime.agents, agentCommand(runtime))]}`);
+  if (runtime.units) {
+    const state = unitState(runtime.units, unitCommand(runtime)), on = state === "on" || state === "stale", note = on ? lingerNote(runtime.units) : undefined;
+    lines.push(`Start at boot: ${{ on: "on. Turn it off with octave service disable", stale: STALE, other: "on, for another copy of Octave. Run octave service enable to use this one",
+      off: "off. Turn it on with octave service enable" }[state]}`, ...(note ? [note] : []),
+    ...(on && status && !await heldByUnit(runtime.units, status.pid) ? [DETACHED] : []));
+  }
   return lines;
 }
 
@@ -58,12 +69,18 @@ async function current(directory: string): Promise<{ info: ServiceInfo; status: 
 
 export async function runServiceCommand(args: readonly string[], runtime: ServiceRuntime): Promise<number> {
   const command = parseServiceArgs(args), { say, directory, environment, entry } = runtime;
-  const start = () => ensureService({ directory, environment, entry });
+  const start = () => ensureService({ directory, environment, entry, launch: unitLauncher(runtime.units, unitCommand(runtime)) });
+  /** Un service tombé en panne laisse sa liste au suivant. L'arrêter, c'est aussi y renoncer. `false` s'il n'y en avait pas. */
+  const forget = () => {
+    if (!readOpenSessions(directory).length) return false;
+    writeOpenSessions(directory, []);
+    return true;
+  };
   /** Rend `false`, avec la marche à suivre, si un tour en cours retient l'arrêt. */
   async function stopAll(info: ServiceInfo, force: boolean, action: string): Promise<boolean> {
     say("Saving and closing the open sessions…");
     try {
-      if (!await stopService(directory, info, { force })) throw new Error(`The background service (pid ${info.pid}) is still saving its sessions. Run octave service to check it, or octave service kill to end it without saving.`);
+      if (!await stopService(directory, info, { force, reopen: action === "restart" })) throw new Error(`The background service (pid ${info.pid}) is still saving its sessions. Run octave service to check it, or octave service kill to end it without saving.`);
       return true;
     } catch (error) {
       if (!(error instanceof ServiceBusy)) throw error;
@@ -73,12 +90,12 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
   }
 
   if (command.action === "status") {
-    for (const line of describe(runtime, (await current(directory))?.status)) say(line);
+    for (const line of await describe(runtime, (await current(directory))?.status)) say(line);
     return 0;
   }
   if (command.action === "start") {
-    const joined = await start();
-    say(joined.started ? startedLine(joined.status) : `Octave already runs in the background (pid ${joined.status.pid}).`);
+    const before = await current(directory), joined = await start();
+    say(before?.info.instance !== joined.info.instance ? startedLine(joined.status) : `Octave already runs in the background (pid ${joined.status.pid}).`);
     if (!sameRelease(joined.status.release, runtime.release ?? currentRelease(runtime.home))) say(`${PREVIOUS} Run octave service restart to use the new one.`);
     return 0;
   }
@@ -98,17 +115,37 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
       return 0;
     }
     if (service && !await stopAll(service.info, command.force, command.action)) return 1;
-    if (command.action === "restart") say(startedLine((await start()).status));
+    if (command.action === "restart") {
+      const { status } = await start(), own = (item: ServiceSession) => !item.waiting && !item.bot;
+      const reopened = status.sessions.filter(own).length, closed = service?.status.sessions.some(own);
+      say(`${startedLine(status)}${reopened ? ` It is reopening ${count(reopened, "session")}.` : closed ? " Your sessions are saved: open them again with /sessions." : ""}`);
+    }
+    else if (!service && forget()) say(`${NOT_RUNNING} It will not reopen the sessions it had.`);
     else say(service ? `Octave no longer runs in the background.${service.status.sessions.some(item => !item.waiting) ? " Your sessions are saved." : ""}` : NOT_RUNNING);
     return 0;
   }
   if (command.action === "kill") {
     const service = await current(directory);
     if (service && !await stopService(directory, service.info, { kill: true })) throw new Error(`The background service (pid ${service.info.pid}) did not end.`);
+    if (!service && forget()) { say(`${NOT_RUNNING} It will not reopen the sessions it had.`); return 0; }
     say(service ? "Octave no longer runs in the background. Its sessions were not saved again: they resume from their last save." : NOT_RUNNING);
     return 0;
   }
-  if (!runtime.agents) throw new Error("Start at login is only available on macOS. Elsewhere, the service starts with octave.");
+  if (runtime.units) {
+    const { units } = runtime;
+    if (command.action === "disable") {
+      say(await disableUnit(units) ? "Octave no longer starts with this machine. A running background service keeps running." : "Octave was not set to start with this machine.");
+      return 0;
+    }
+    privateServiceDirectory(directory);
+    await enableUnit(units, unitCommand(runtime));
+    say(`Octave now starts with this machine and reopens the sessions that were open. Turn it off with octave service disable.`);
+    const running = await current(directory);
+    if (!running) say(startedLine((await start()).status));
+    else if (!await heldByUnit(units, running.status.pid)) say(DETACHED);
+    return 0;
+  }
+  if (!runtime.agents) throw new Error("Starting the service automatically is only available on macOS and Linux. Elsewhere, it starts with octave.");
   if (command.action === "disable") {
     say(disableAgent(runtime.agents) ? "Octave no longer starts at login. A running background service keeps running." : "Octave was not set to start at login.");
     return 0;
@@ -134,9 +171,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (args[0] === "--after-update") {
       const note = await previousServiceNote({ home, directory });
       if (note) say(note);
-    } else process.exitCode = await runServiceCommand(args, { home, node: process.execPath, environment: process.env, say, directory,
+    // Lancé par l'unité systemd : ce processus devient le service, avec l'environnement neutre qu'il a partout ailleurs.
+    } else if (args[0] === "--foreground") process.execve!(process.execPath, [process.execPath, SERVICE_ENTRY, "--reopen"], serviceEnvironment(process.env));
+    else process.exitCode = await runServiceCommand(args, { home, node: process.execPath, environment: process.env, say, directory,
       ...(process.platform === "darwin" ? { agents: { directory: join(homedir(), "Library", "LaunchAgents"), uid: process.getuid!(),
-        launchctl: (args: string[]) => { const { status, stderr } = spawnSync("/bin/launchctl", args, { encoding: "utf8" }); return { status, stderr: stderr ?? "" }; } } } : {}) });
+        launchctl: (args: string[]) => { const { status, stderr } = spawnSync("/bin/launchctl", args, { encoding: "utf8" }); return { status, stderr: stderr ?? "" }; } } } : {}), units: userUnits() });
   } catch (error) {
     process.stderr.write(`[error] ${error instanceof Error ? error.message : "Command failed."}\n`);
     process.exitCode = 1;

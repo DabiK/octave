@@ -15,8 +15,10 @@ import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, rea
 import type { Home, SessionDefaults } from "./home.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
-import { DISPLAY_VARIABLES } from "./service-client.ts";
-import type { OpenedSession, ServiceSession } from "./service-client.ts";
+import { latestReceipt } from "../../src/execution-store.ts";
+import { HOME } from "./release.ts";
+import { DISPLAY_VARIABLES, serviceDirectory } from "./service-client.ts";
+import type { OpenSession, OpenedSession, ServiceSession } from "./service-client.ts";
 import type { SessionAction } from "../session-id.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
@@ -97,7 +99,9 @@ interface Engine { id: string; folder: string; process: ChildProcess; access?: E
   /** Arrêt demandé : il sauvegarde, puis sort. Aucune fenêtre ne doit plus le choisir. */ closing?: true;
   /** Rang de la dernière ouverture dans une page : une fenêtre rouverte retrouve la session la plus récente. */ opened: number;
   /** Fenêtre qui a demandé cette session, tant qu'aucune autre ne l'a montrée. */ creator?: string;
-  /** Empreinte des clés et réglages reçus au lancement. */ settings: string }
+  /** Empreinte des clés et réglages reçus au lancement. */ settings: string;
+  /** De quoi relancer ce moteur ailleurs que dans sa fenêtre, sans clé. */ context: Pick<OpenSession, "environment" | "envFile">;
+  /** Session rouverte par `reopen`, tant que son moteur n'a pas dit la sienne. */ reopening?: OpenSession }
 
 /**
  * Ce qui vient de la fenêtre qui lance un moteur : son environnement, son fichier de clés et ses options ne servent qu'aux
@@ -115,6 +119,21 @@ export function launchSettings({ environment, envFile }: LaunchContext): string 
   try { keys = readFileSync(envFile, "utf8"); } catch { /* Aucun fichier de clés. */ }
   const variables = Object.entries(environment).filter(([name]) => /_API_KEY$|^(PI|HARNESS|OCTAVE)_/.test(name) && !/^OCTAVE_(HOME|NODE|ENV_FILE|ASCII|THEME|DESKTOP_.*)$/.test(name));
   return createHash("sha256").update(JSON.stringify([keys, variables.sort(([a], [b]) => a < b ? -1 : 1)])).digest("hex");
+}
+
+/**
+ * Ce qu'une session garde de sa fenêtre pour être rouverte sans elle : où sont ses programmes, sa langue et les réglages d'Octave.
+ * Ni clé, ni variable d'un projet, ni `PI_MODEL` : une session rouverte garde son modèle.
+ */
+export function reopenEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined
+    && /^(PATH|LANG|LANGUAGE|TZ|LC_[A-Z]+|(OCTAVE|HARNESS)_[A-Z_]+)$/.test(entry[0]) && !/KEY|TOKEN|SECRET|PASS|CREDENTIAL/.test(entry[0])));
+}
+
+/** Vrai si cette session a une sauvegarde, ou au moins un message accepté avant sa première. */
+function resumable(directory: string): boolean {
+  try { return existsSync(join(directory, "resume", "current.json")) || latestReceipt(directory) !== undefined; }
+  catch { return true; /* Reçu illisible : la reprise dira elle-même ce qui manque. */ }
 }
 
 /** Ce que l'accueil reçoit : `live`, les sessions ouvertes ; `running`, celles qui ont un tour en cours ; `changes`, la marque du moment. */
@@ -155,7 +174,8 @@ export class Engines implements Supervisor {
   private openings = 0;
   private readonly cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
   private readonly options: { origins: string[]; settings: string; flags?: string[]; say?: (line: string) => void; environment?: NodeJS.ProcessEnv; startMs?: number; envFile?: string; max?: number;
-    picker?: FolderPicker; /** Suivi des moteurs : identifiants et codes de sortie, jamais leur texte. */ trace?: (event: "started" | "stopped", engine: { id: string; sessionId?: string }, code?: number) => void };
+    picker?: FolderPicker; /** Suivi des moteurs : identifiants et codes de sortie, jamais leur texte. */ trace?: (event: "started" | "stopped", engine: { id: string; sessionId?: string; resumed?: string }, code?: number) => void;
+    /** La liste des sessions ouvertes a changé, hors arrêt du lanceur. */ changed?: () => void };
   private readonly picker: FolderPicker;
   /** Contexte d'une demande qui ne vient d'aucune fenêtre ouverte. */
   private readonly base: LaunchContext;
@@ -231,7 +251,8 @@ export class Engines implements Supervisor {
     let resolveReady!: (access: EngineAccess) => void, rejectReady!: (error: Error) => void;
     const ready = new Promise<EngineAccess>((ok, fail) => { resolveReady = ok; rejectReady = fail; });
     const resumeAt = flags.indexOf("--resume"), resumed = resumeAt >= 0 && SESSION_ID.test(flags[resumeAt + 1] ?? "") ? flags[resumeAt + 1] : undefined;
-    const engine: Engine = { id, folder, process: child, ready, exited, opened: ++this.openings, settings: launchSettings(context), ...(resumed ? { resumed } : {}),
+    const engine: Engine = { id, folder, process: child, ready, exited, opened: ++this.openings, settings: launchSettings(context),
+      context: { environment: reopenEnvironment(context.environment), envFile: context.envFile }, ...(resumed ? { resumed } : {}),
       ...(resumeAt >= 0 && !resumed && !flags[resumeAt + 1]?.startsWith("--") ? { resuming: flags[resumeAt + 1] } : {}) };
     this.engines.set(id, engine);
     ready.catch(() => { /* Chaque demande lit ce refus ; sans demande, il ne doit pas arrêter le processus. */ });
@@ -259,6 +280,7 @@ export class Engines implements Supervisor {
         }
         engine.access = { ...access, id, sessionId: engine.sessionId, ...(engine.waiting ? { waiting: true } : {}) };
         this.options.trace?.("started", engine);
+        this.changed();
         resolveReady(engine.access);
       }
       catch { rejectReady(new Error("Could not read the engine connection file.")); child.kill("SIGTERM"); }
@@ -273,6 +295,34 @@ export class Engines implements Supervisor {
   private ended(engine: Engine, code: number): void {
     if (this.engines.get(engine.id) === engine) this.engines.delete(engine.id);
     this.options.trace?.("stopped", engine, code);
+    this.changed();
+  }
+
+  /** Pendant l'arrêt, la liste reste celle des sessions qui étaient ouvertes. */
+  private changed(): void { if (!this.stopping) this.options.changed?.(); }
+
+  /** Sessions ouvertes et de quoi les rouvrir, de la moins à la plus récemment montrée. Celle qui se ferme n'en est plus ; un bot revient avec le service. */
+  openList(): OpenSession[] {
+    return this.live.filter(item => !item.closing && !item.waiting && !item.bot).sort((a, b) => a.opened - b.opened).flatMap(item => item.sessionId && item.sessionsRoot
+      ? [{ id: item.sessionId, ...(item.resumed ? { resumed: item.resumed } : {}), folder: item.folder, root: item.sessionsRoot, ...item.context }] : item.reopening ?? []);
+  }
+
+  /**
+   * Rouvre une session restée ouverte à l'arrêt de la machine, sans fenêtre et sans attendre qu'elle soit prête : une fenêtre qui
+   * arrive la trouve déjà. Rend la raison si elle ne peut pas l'être. Une session où rien n'a été dit n'a rien à rouvrir.
+   */
+  reopen(session: OpenSession): string | undefined {
+    const { id, resumed, folder, root, environment, envFile } = session;
+    const saved = [id, resumed].find(item => item !== undefined && resumable(join(root, item)));
+    // Les sauvegardes sont le plus souvent dans le dossier : s'il manque, c'est lui la raison.
+    if (!existsSync(folder)) return "its folder is missing";
+    if (!saved) return "nothing was saved";
+    if (sessionCollection(this.options.settings, saved)) return "it is archived or in the trash";
+    const engine = this.launch(folder, ["--resume", saved, "--here"], { ...this.base, environment: { ...this.base.environment, ...environment },
+      // Octave a pu changer de dossier : son fichier de clés aussi.
+      envFile: existsSync(envFile) ? envFile : this.base.envFile });
+    engine.reopening = session;
+    return undefined;
   }
 
   /**
@@ -327,7 +377,7 @@ export class Engines implements Supervisor {
 
   sessions(): ServiceSession[] {
     return this.live.map(item => ({ ...(item.sessionId ? { id: item.sessionId } : {}), folder: item.folder, pid: item.process.pid ?? 0,
-      running: !item.closing && this.activity(item) === "running", ...(item.closing ? { closing: true as const } : {}), ...(item.waiting ? { waiting: true as const } : {}) }));
+      running: !item.closing && this.activity(item) === "running", ...(item.closing ? { closing: true as const } : {}), ...(item.waiting ? { waiting: true as const } : {}), ...(item.bot ? { bot: true as const } : {}) }));
   }
 
   /** Session d'un moteur prêt, et le dossier privé où il publie son accès : un terminal le lit lui-même, le jeton ne voyage pas. */
@@ -365,7 +415,7 @@ export class Engines implements Supervisor {
     await this.stopSession(sessionId);
   }
 
-  private close(engine: Engine): void { engine.closing = true; engine.process.kill("SIGTERM"); }
+  private close(engine: Engine): void { engine.closing = true; engine.process.kill("SIGTERM"); this.changed(); }
 
   /** Arrête le moteur d'une session, qui la sauvegarde. `false` si aucun ne la sert. */
   async stopSession(sessionId: string): Promise<boolean> {
@@ -495,7 +545,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     if (!process.send || !process.connected) throw new Error("This launcher is internal to Electron. Use npm run gui or octave --gui.");
     const { runWindow } = await import("./window.ts");
-    process.exitCode = await runWindow(parseGuiArgs(process.argv.slice(2)));
+    const { unitCommand, unitLauncher, userUnits } = await import("./boot-unit.ts");
+    process.exitCode = await runWindow({ ...parseGuiArgs(process.argv.slice(2)),
+      launch: unitLauncher(userUnits(), unitCommand({ home: HOME, node: process.execPath, environment: process.env, directory: serviceDirectory() })) });
   } catch (error) {
     process.stderr.write(`[error] ${error instanceof Error ? error.message : "Could not launch the interface."}\n`);
     process.exitCode = 1;

@@ -176,7 +176,7 @@ Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il 
 
 ## Limites
 
-- **L'ordinateur doit être allumé et le service lancé.** Après un redémarrage du Mac, les bots reviennent quand Octave s'ouvre, ou à l'ouverture de session si [cette option](app-bureau.md#démarrer-à-louverture-de-session) est active.
+- **L'ordinateur doit être allumé et le service lancé.** Après un redémarrage du Mac, les bots reviennent quand Octave s'ouvre, ou à l'ouverture de session si [cette option](app-bureau.md#démarrer-à-louverture-de-session) est active. Sur un serveur Linux, [`octave service enable`](serveur.md#démarrer-avec-le-serveur) les fait revenir avec la machine.
 - **Un bot a les droits de la personne.** Les règles de confiance évitent les erreurs. Elles n'arrêtent pas un agent détourné, qui peut lire les fichiers du compte, `bot.db` compris.
 - **La provenance s'arrête au tour.** Le code sait qui a ouvert le tour, pas ce que le bot y a lu. Une page web lue pendant un tour ordinaire donne un fait `agent`.
 - **La qualité des souvenirs est à peine mesurée.** Une seule histoire simulée d'un mois a été relue par de vrais modèles ([résultat](research/2026-12-29-agent-persistant.md#essai-dun-mois-simulé)). Les tests automatiques prouvent les règles, pas le jugement du modèle.

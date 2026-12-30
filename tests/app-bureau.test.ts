@@ -48,6 +48,8 @@ test("la question sur un service d'une autre version dit ce qui se fermerait, et
   const busy = outdatedDialog({ type: "outdated", sessions: 1, running: 1, windows: 0, otherHome: "/ailleurs/octave" })!;
   assert.match(busy.detail, /runs from \/ailleurs\/octave\. It has 1 open session, 1 is running a turn\./);
   assert.match(busy.detail, /interrupts the running work/);
+  assert.match(busy.detail, /You can resume them from the sidebar/);
+  assert.match(outdatedDialog({ type: "outdated", sessions: 1, running: 0, windows: 0, reopens: true })!.detail, /saves and closes these sessions\. They reopen with the new service\./);
   assert.equal(busy.choices[busy.defaultId], "keep");
   for (const value of [undefined, null, "outdated", link, { type: "status" }]) assert.equal(outdatedDialog(value), undefined);
 });
