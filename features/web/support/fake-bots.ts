@@ -254,7 +254,7 @@ export class FakeBots {
   /** Messagerie déjà reliée, puis refusée. */
   cut(name: string, label: string, person: string): void {
     const { bot, notifications } = this.named(name);
-    notifications.unshift({ id: `n_${++this.made}`, at: BOT_NOW, kind: "error", title: `${label} is disconnected`, text: `${label} refused this token.`, read: false, target: { view: "connections" } });
+    notifications.unshift({ id: `n_${++this.made}`, at: BOT_NOW, kind: "error", title: `${label} is disconnected`, text: `${label} refused this token.`, read: false, target: { view: "connections", id: `l_${this.made}` } });
     bot.links = [{ id: `l_${++this.made}`, type: label.toLowerCase(), label, account: "@nova_essai_bot", person, linkedAt: BOT_NOW, state: "offline", problem: `${label} refused this token.` }];
     this.touch();
   }
