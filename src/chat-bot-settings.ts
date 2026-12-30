@@ -1,11 +1,10 @@
-import type { BotDetail, BotSettings, NotificationKind } from "../gui/bot-contract.ts";
+import type { BotDetail, BotSettingsChange, NotificationKind } from "../gui/bot-contract.ts";
 import type { BotHost } from "./chat-bots.ts";
 import type { ChatUI } from "./chat-ui.ts";
 import { EFFORT_LEVELS } from "./models.ts";
 
 export type ModelChoice = { provider: string; id: string; name: string };
-type Change = Partial<BotSettings>;
-type Save = (change: Change) => Promise<BotDetail>;
+type Save = (change: BotSettingsChange) => Promise<BotDetail>;
 
 const NOTICES: Record<NotificationKind, string> = { message: "Messages", approval: "Approvals", goal: "Goals", memory: "Memory", automation: "Automations", error: "Problems" };
 const NO_MODEL = "No provider connected. Use /login to connect one.";
@@ -14,9 +13,12 @@ const flag = (on: boolean, about: string) => `${on ? "on" : "off"} · ${about}`;
 const tail = (path: string) => path.length > 44 ? `…${path.slice(-43)}` : path;
 const said = (error: unknown) => error instanceof Error ? error.message : "Octave could not save this.";
 
-/** Les réglages d'un bot, les mêmes que dans l'app. Chaque choix s'enregistre aussitôt ; la liste reste ouverte jusqu'à Échap. */
-export async function botSettings(host: Pick<BotHost, "ui" | "bots" | "current" | "models">, id: string): Promise<void> {
-  const { ui, bots, current } = host;
+/**
+ * Les réglages d'un bot, les mêmes que dans l'app. Chaque choix s'enregistre aussitôt, seul ; la liste reste ouverte jusqu'à Échap.
+ * `shown` : l'écran montre sa conversation.
+ */
+export async function botSettings(host: Pick<BotHost, "ui" | "bots" | "models">, id: string, shown: boolean): Promise<void> {
+  const { ui, bots } = host;
   const save: Save = async change => (await bots.ask({ action: "update", bot: id, change })).bot;
   let selected: string | undefined;
   for (;;) {
@@ -37,7 +39,7 @@ export async function botSettings(host: Pick<BotHost, "ui" | "bots" | "current" 
       { value: "notifications", label: "Notifications", description: notifications.quiet ? `quiet from ${notifications.quiet.from} to ${notifications.quiet.to}` : "at any hour" },
     ] });
     if (picked === "name") {
-      await typed(ui, { title: "Name", value: settings.name }, async name => { const { name: kept } = await save({ name }); if (bot.sessionId === current) ui.setTitle(kept); });
+      await typed(ui, { title: "Name", value: settings.name }, async name => { const { name: kept } = await save({ name }); if (shown) ui.setTitle(kept); });
     } else if (picked === "soul") {
       await typed(ui, { title: "Identity", value: settings.soul, about: "Who it is, how it speaks, what it must not do. It reads this before every answer.", long: true }, soul => save({ soul }));
     } else if (picked === "folder") await moved(ui, bot, save);
@@ -69,8 +71,9 @@ async function tried(ui: ChatUI, work: Promise<unknown>): Promise<void> { try { 
 
 /** Un refus rouvre la saisie avec sa raison et ce qui était tapé. Rend `false` si la personne renonce. */
 async function typed(ui: ChatUI, { title, value, about, empty, long }: { title: string; value: string; about?: string; empty?: boolean; long?: boolean }, save: (value: string) => Promise<unknown>): Promise<boolean> {
+  const saved = value;
   for (let refusal: string | undefined; ;) {
-    const shown = { title, value, about: [refusal, about].filter(Boolean).join("\n") }, next = long ? await ui.promptLong(shown) : await ui.promptText({ ...shown, empty });
+    const shown = { title, value, about: [refusal, about].filter(Boolean).join("\n") }, next = long ? await ui.promptLong({ ...shown, saved }) : await ui.promptText({ ...shown, empty });
     if (next === undefined) return false;
     try { await save(next); return true; } catch (error) { refusal = said(error); value = next; }
   }
@@ -80,7 +83,10 @@ async function typed(ui: ChatUI, { title, value, about, empty, long }: { title: 
 async function pickModel({ ui, models }: Pick<BotHost, "ui" | "models">, current: string, fallback: string): Promise<string | undefined> {
   const known = await models();
   if (!known.length) ui.note(NO_MODEL);
-  return ui.choose({ title: "Choose a model", filter: true, current, items: [{ value: "", label: "Default", description: fallback }, ...known.map(({ provider, id, name }) => ({ value: `${provider}/${id}`, description: name }))] });
+  return ui.choose({ title: "Choose a model", filter: true, current, items: [{ value: "", label: "Default", description: fallback },
+    // Celui du bot reste proposé quand son fournisseur n'est plus connecté : sans lui, Entrée le changerait.
+    ...(current && !known.some(({ provider, id }) => `${provider}/${id}` === current) ? [{ value: current, description: "Its provider is not connected" }] : []),
+    ...known.map(({ provider, id, name }) => ({ value: `${provider}/${id}`, description: name }))] });
 }
 
 async function moved(ui: ChatUI, { name, settings }: BotDetail, save: Save): Promise<void> {
@@ -94,7 +100,7 @@ async function hours(host: Pick<BotHost, "ui" | "bots" | "models">, id: string, 
   const { ui, bots } = host;
   let selected: string | undefined;
   for (;;) {
-    const { consolidation: now } = (await bots.ask({ action: "get", bot: id })).bot.settings, change = (next: Partial<typeof now>) => save({ consolidation: { ...now, ...next } });
+    const { consolidation: now } = (await bots.ask({ action: "get", bot: id })).bot.settings, change = (consolidation: Partial<typeof now>) => save({ consolidation });
     const picked = selected = await ui.choose({ title: "Consolidation", about: "It rereads what was said and tidies its memory.", selected, enter: "change", items: [
       { value: "time", label: "Hour", description: `${now.time}, the same for every pass` },
       { value: "nightly", label: "Every night", description: flag(now.nightly, "rereads the day") },
@@ -114,7 +120,7 @@ async function hours(host: Pick<BotHost, "ui" | "bots" | "models">, id: string, 
 async function notices({ ui, bots }: Pick<BotHost, "ui" | "bots">, id: string, save: Save): Promise<void> {
   let selected: string | undefined;
   for (;;) {
-    const { notifications: now } = (await bots.ask({ action: "get", bot: id })).bot.settings, change = (next: Partial<typeof now>) => save({ notifications: { ...now, ...next } });
+    const { notifications: now } = (await bots.ask({ action: "get", bot: id })).bot.settings, change = (notifications: Partial<typeof now>) => save({ notifications });
     const quiet = now.quiet ? `${now.quiet.from} to ${now.quiet.to}` : "";
     const picked = selected = await ui.choose({ title: "Notifications", selected, enter: "change", items: [
       { value: "quiet", label: "Quiet hours", description: quiet || "off" },
@@ -130,23 +136,33 @@ async function notices({ ui, bots }: Pick<BotHost, "ui" | "bots">, id: string, s
     } else if (picked === "desktop") await tried(ui, change({ desktop: !now.desktop }));
     else if (picked) {
       const kind = picked as NotificationKind;
-      await tried(ui, change({ muted: now.muted.includes(kind) ? now.muted.filter(item => item !== kind) : [...now.muted, kind] }));
+      await tried(ui, (async () => {
+        // La liste part entière : celle du moment, pas celle de l'ouverture.
+        const { muted } = (await bots.ask({ action: "get", bot: id })).bot.settings.notifications, others = muted.filter(item => item !== kind);
+        await change({ muted: now.muted.includes(kind) ? others : [...others, kind] });
+      })());
     } else return;
   }
 }
 
 /** Les adresses où le bot peut envoyer ses messages. */
 async function webhooks({ ui, bots }: Pick<BotHost, "ui" | "bots">, id: string): Promise<void> {
+  const read = async () => (await bots.ask({ action: "get", bot: id })).bot.channels.filter(({ type }) => type === "webhook");
+  /** Un webhook part entier : ce qui n'est pas changé ici est relu juste avant. */
+  const write = async (known: string | undefined, change: { name?: string; url?: string; enabled?: boolean }) => {
+    const now = known === undefined ? undefined : (await read()).find(item => item.id === known);
+    await bots.ask({ action: "channel", bot: id, ...(known === undefined ? {} : { id: known }), name: now?.name ?? "", url: now?.url ?? "", enabled: now?.enabled ?? true, ...change });
+  };
   let selected: string | undefined;
   for (;;) {
-    const list = (await bots.ask({ action: "get", bot: id })).bot.channels.filter(({ type }) => type === "webhook");
+    const list = await read();
     const picked = selected = await ui.choose({ title: "Webhooks", about: "Addresses its messages can go to, as a JSON POST.", selected, items: [
       ...list.map(({ id, name, url, enabled }) => ({ value: id, label: name, description: `${enabled ? "on" : "off"} · ${url}` })), { value: "add", label: "+ Add a webhook" }] });
     if (!picked) return;
     const known = list.find(channel => channel.id === picked);
     const action = known ? await ui.choose({ title: known.name, about: known.url, items: [{ value: "edit", label: "Edit" }, { value: "switch", label: known.enabled ? "Turn off" : "Turn on" }, { value: "remove", label: "Remove", description: "Messages waiting for it will not leave" }] }) : "edit";
     if (action === "remove") await tried(ui, bots.ask({ action: "channel-remove", bot: id, id: known!.id }));
-    else if (action === "switch") await tried(ui, bots.ask({ action: "channel", bot: id, id: known!.id, name: known!.name, url: known!.url ?? "", enabled: !known!.enabled }));
+    else if (action === "switch") await tried(ui, write(picked, { enabled: !known!.enabled }));
     else if (action === "edit") {
       let name = known?.name ?? "", url = known?.url ?? "https://";
       for (let refusal: string | undefined; ;) {
@@ -154,7 +170,7 @@ async function webhooks({ ui, bots }: Pick<BotHost, "ui" | "bots">, id: string):
         const address = called && await ui.promptText({ title: `Address of ${called}`, value: url });
         if (!address) break;
         name = called; url = address;
-        try { await bots.ask({ action: "channel", bot: id, ...(known ? { id: known.id } : {}), name, url, enabled: known?.enabled ?? true }); break; }
+        try { await write(known?.id, { ...(name === known?.name ? {} : { name }), ...(url === known?.url ? {} : { url }) }); break; }
         catch (error) { refusal = said(error); }
       }
     }

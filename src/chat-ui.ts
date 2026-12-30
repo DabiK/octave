@@ -111,6 +111,8 @@ export class ChatUI {
   private cancelLoginPrompt?: () => void;
   private loginUrl?: string;
   private cancelOverlay?: () => void;
+  /** Ce que Ctrl+C fait à la saisie ouverte, si elle ne se ferme pas aussitôt. */
+  private interruptOverlay?: () => void;
   private readonly terminal?: Terminal;
   private readonly theme: ChatTheme;
   private source?: ChatSource;
@@ -164,10 +166,12 @@ export class ChatUI {
       });
     }
   }
+  /** Une fenêtre ou une connexion attend la personne. */
+  get occupied(): boolean { return !!(this.cancelOverlay ?? this.cancelLogin); }
   handleInterrupt(): boolean {
     if (!this.tui || !this.started) return false;
     if (this.cancelLogin) { this.cancelLogin(); return true; }
-    if (this.cancelOverlay) { this.cancelOverlay(); return true; }
+    if (this.cancelOverlay) { (this.interruptOverlay ?? this.cancelOverlay)(); return true; }
     // Sans liaison, rien n'arrive au moteur : Ctrl+C ne sert plus qu'à partir.
     if (this.running && !this.offline) this.interruptTurn?.();
     else if (this.offline || !this.options.interruptPendingTurn?.()) {
@@ -585,13 +589,14 @@ export class ChatUI {
       else input.handleInput(data);
     }, signal).finally(() => input.setValue(""));
   }
-  /** Saisie de plusieurs lignes. Entrée va à la ligne, et un texte changé ne se perd pas sur un seul Échap. */
-  promptLong({ title, value, about }: { title: string; value: string; about?: string }): Promise<string | undefined> {
+  /** Saisie de plusieurs lignes. Entrée va à la ligne, et un texte qui n'est plus `saved` ne se perd pas sur un seul Échap. */
+  promptLong({ title, value, saved = value, about }: { title: string; value: string; saved?: string; about?: string }): Promise<string | undefined> {
     if (!this.tui) return Promise.resolve(undefined);
     const editor = this.newEditor();
     let leaving = false;
-    editor.setText(clean(value));
+    editor.setText(clean(saved));
     const before = editor.getText();
+    editor.setText(clean(value));
     return this.prompt(title, editor, inner => {
       // L'éditeur rend son texte entre deux bordures, qui disent aussi combien de lignes dépassent.
       const lines = editor.render(inner), hidden = [lines[0], lines.at(-1)].flatMap(line => /[↑↓] \d+ more/.exec(stripTerminalSequences(line ?? ""))?.[0] ?? []);
@@ -612,13 +617,14 @@ export class ChatUI {
     return new Promise(resolve => {
       let overlay: OverlayHandle;
       const finish = (value?: string) => {
-        this.cancelOverlay = undefined;
+        this.cancelOverlay = this.interruptOverlay = undefined;
         signal?.removeEventListener("abort", cancel);
         overlay.hide();
         resolve(value);
       };
       const cancel = () => finish();
       this.cancelOverlay = cancel;
+      this.interruptOverlay = () => field.handleInput!("\x1b");
       signal?.addEventListener("abort", cancel, { once: true });
       const field: Component & Focusable = {
         capturesViewportInput: true,

@@ -13,7 +13,7 @@ interface Shown extends BotInvite { link: string; linkedAt: string | undefined; 
 const says = ({ person, pairing, state, problem }: BotLink) => state === "offline" ? problem ?? "Offline." : !person ? pairing ? "Waiting for your code." : "Not linked to you yet." : `${state === "online" ? "Online" : "Connecting"}. Only ${person} can write to it.`;
 
 /** La même chose en quelques mots, pour les réglages. */
-export const linkLine = ({ label, person, state }: BotLink) => state === "offline" ? `${label} is disconnected.` : person ? `${label}, for ${person}.` : `${label}, not linked to you yet.`;
+export const linkLine = ({ label, person, state, problem }: BotLink) => state === "offline" ? `${label} is offline. ${problem ?? ""}`.trimEnd() : person ? `${label}, for ${person}.` : `${label}, not linked to you yet.`;
 
 export function Connections({ desk: { bot, bots } }: { desk: Desk }) {
   const act = useBotAct(bots, `${bot.id}/connections`);
@@ -63,7 +63,7 @@ export function Connections({ desk: { bot, bots } }: { desk: Desk }) {
 
 const Invite = ({ invite: { code, url }, link }: { invite: BotInvite; link: BotLink }) => (
   <div class="invite" role="status">
-    {url && <span class="invite-open"><a class="btn primary" href={url} target="_blank" rel="noopener noreferrer">Open {link.label}</a> and press Start there.</span>}
+    {url && <span class="invite-open"><a class="btn primary" href={url} target="_blank" rel="noopener noreferrer">Open {link.label}</a> and start the conversation. Your code is already in it.</span>}
     <span>{url ? "Or send " : "Send "}<code class="provider-code">{code}</code> to {link.account} yourself.</span>
     <span class="sub">The code works once, for 10 minutes.{link.person ? ` It replaces ${link.person}.` : " After that, only you can write to it there."}</span>
   </div>

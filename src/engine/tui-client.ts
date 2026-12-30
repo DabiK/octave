@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Terminal } from "@earendil-works/pi-tui";
 import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseAnswer } from "../user-channel.ts";
 import { renderChatAnswer } from "../chat-answer.ts";
 import { CHAT_COMMANDS, SESSION_COMMANDS, chatHelp } from "../chat-commands.ts";
@@ -71,7 +72,7 @@ interface TuiOptions {
   /** Sessions du service d'arrière-plan. Sans elles, l'écran suit un seul moteur. */ sessions?: Sessions;
 }
 /** Ce que la personne laisse dans une session en passant à une autre, et retrouve en y revenant. */
-interface Kept { title?: string; draft: string; unconfirmed?: { id: string; text: string }; unanswered: { question: string; text: string }[] }
+interface Kept { title?: string; draft: string; unconfirmed?: { id: string; text: string }; unanswered: { question: string; text: string }[]; /** Ce qui a échoué en y venant. */ notice?: string }
 
 /** Suit un moteur, puis chaque session que la personne ouvre depuis cet écran, jusqu'à ce qu'elle parte. */
 export async function runEngineTui(info: EngineInfo, options: TuiOptions = {}): Promise<number> {
@@ -125,8 +126,8 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   let deleted: string | undefined;
   /** Bot dont l'écran montre la conversation. */
   let shownBot: string | undefined;
-  /** Listes ouvertes par la personne, et ce qu'elles ouvrent. */
-  let menus: Promise<unknown> = Promise.resolve();
+  /** Commandes en cours, avec les fenêtres qu'elles ouvrent, et le dernier échec d'une d'elles après la fermeture du moteur. */
+  let menus: Promise<unknown> = Promise.resolve(), lost: string | undefined;
   const widgets = new Set<string>();
   /** Commandes envoyées dont l'accusé n'est pas revenu. La trame qui répond porte le même identifiant et arrive avant lui. */
   const requests = new Map<string, { frame?: EngineMessage; resolve(frame?: EngineMessage): void; reject(error: Error): void }>();
@@ -189,7 +190,13 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
     } });
 
   function run(work: Promise<unknown>): void {
-    void work.catch(error => { if (!finished) ui.note(error instanceof Error ? error.message : "Command failed.", "failed"); });
+    menus = Promise.allSettled([menus, work]);
+    void work.catch(error => {
+      const reason = error instanceof Error ? error.message : "Command failed.";
+      // Demandé à un moteur qui n'est plus là : l'écran qui le suit le redit, sinon une clé collée passerait pour gardée.
+      if (closed) lost = reason;
+      if (!finished) ui.note(reason, "failed");
+    });
   }
   /** Envoie une commande et rend la trame qui y répond. Un refus du moteur devient une erreur portant sa raison. */
   function request(command: Request): Promise<EngineMessage | undefined> {
@@ -332,47 +339,64 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
         "", sessions ? `Leaving keeps it running. To come back, run octave --resume ${info.sessionId.slice(0, 8)} from ${folder}.` : "Leaving keeps it running. To come back, run octave --attach from the folder where the engine was started."].join("\n"));
     },
     ...(sessions ? {
-      "/sessions": () => menu(browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title) })),
-      "/bots": () => menu(browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, models: async () => { await currentSettings(); return connectedModels(); }, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id), `Opening ${name}`, name), deleting: name => { deleted = name; } })),
+      "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title) }),
+      "/bots": () => browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, shown: shownBot, models: async () => { await currentSettings(); return connectedModels(); }, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id), `Opening ${name}`, name, id === shownBot), deleting: name => { deleted = name; } }),
       async "/new"(args) {
         if (!args && !spoken && !resumedFrom && activity !== "turn") { ui.note("This session is already new. Type your first message."); return; }
-        await menu(switchTo(sessions, () => sessions.open({ folder: args ? folderFrom(folder, args) : folder }), "Starting a new session"));
+        await switchTo(sessions, () => sessions.open({ folder: args ? folderFrom(folder, args) : folder }), "Starting a new session");
       },
     } satisfies typeof handlers : {}),
   };
-  function menu(work: Promise<unknown>): Promise<unknown> { menus = Promise.allSettled([menus, work]); return work; }
+  /**
+   * Attend que la personne ait refermé ce qu'elle a ouvert. Une fenêtre retirée sous ses doigts laisserait la suite de la frappe,
+   * peut-être une clé, tomber dans la conversation.
+   */
+  async function quiet(): Promise<void> {
+    for (let seen: unknown; !finished && (seen !== menus || ui.occupied);) { seen = menus; await menus; await sleep(50); }
+  }
   /**
    * Le moteur se ferme. Celui d'un bot repart quand un réglage ou son dossier change, depuis cet écran, l'app ou une messagerie :
-   * l'écran le suit, une fois refermée la liste où la personne se trouve. Arrêté ou supprimé, il laisse l'écran se fermer.
+   * l'écran le suit. Arrêté ou supprimé, il laisse l'écran se fermer.
    */
   async function leave(): Promise<void> {
     closed = true;
     if (!shownBot || !joined) return finish(0);
+    const from = sessions!, id = shownBot, signing = login !== undefined;
     connection?.close();
     cut();
-    // Lu après la liste : elle a pu le renommer, l'arrêter ou le supprimer.
-    await menus;
-    const bot = finished ? undefined : await sessions!.bots.ask({ action: "get", bot: shownBot }).then(reply => reply.bot, () => undefined);
-    if (!bot || bot.state === "stopped") return finish(0);
-    try { await switchTo(sessions!, () => sessions!.bots.open(bot.id), `Opening ${bot.name} again`, bot.name, true); }
-    catch (error) { ui.note(error instanceof Error ? error.message : "The bot did not start again.", "failed"); }
-    finish(0);
+    // Un code collé trop tard tombe dans cette fenêtre, pas dans la conversation.
+    if (signing) { await menus; await ui.choose({ title: "The sign-in stopped", about: "The bot restarted before it finished. Use /login to start again.", items: [{ value: "ok", label: "Continue" }] }); }
+    for (let said = false; ;) {
+      await quiet();
+      const before = menus, bot = finished ? undefined : await from.bots.ask({ action: "get", bot: id }).then(reply => reply.bot, () => undefined);
+      if (!bot || bot.state === "stopped") return finish(0);
+      // Encore le moteur qui se ferme : trop tôt pour savoir s'il repart. L'ouvrir maintenant relancerait un bot qu'on arrête.
+      if ((bot.state === "idle" || bot.state === "working") && bot.sessionId === info.sessionId) { await sleep(200); continue; }
+      if (!said) ui.note(`Opening ${bot.name} again`);
+      said = true;
+      let opened: AttachedSession;
+      try { opened = await from.bots.open(id); }
+      catch (error) { ui.note(error instanceof Error ? error.message : "The bot did not start again.", "failed"); return finish(0); }
+      // Une liste ouverte entre-temps passe d'abord : elle peut encore renommer, arrêter ou supprimer le bot.
+      if (menus === before && !ui.occupied) return pass(from, opened, bot.name, true);
+    }
   }
-  /** Passe à une autre session. Celle-ci continue, et garde ce qui y était commencé. `follow` : l'autre en est la suite, et le reçoit. */
+  /** Passe à une autre session. Celle-ci continue, et garde ce qui y était commencé. */
   async function switchTo(from: Sessions, open: () => Promise<AttachedSession>, saying: string, title?: string, follow = false): Promise<void> {
     if (opening) { ui.note("Another session is already opening."); return; }
     if (!joined) { ui.note("Still connecting to this session. Try again in a moment."); return; }
     opening = true;
     ui.note(saying);
-    try {
-      const opened = await open();
-      if (finished || opened.engine.sessionId === info.sessionId) return;
-      const draft = ui.draft(), heading = ui.heading(), pending = [...unanswered, ...answers.values()];
-      if (draft || unconfirmed || pending.length) kept.set(follow ? opened.engine.sessionId : info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending });
-      else if (!follow && blank()) void from.leaveBlank(info.sessionId).catch(() => { /* Déjà fermée. */ });
-      next = { ...(title ? { name: title } : {}), ...opened };
-      finish(0);
-    } finally { opening = false; }
+    try { pass(from, await open(), title, follow); } finally { opening = false; }
+  }
+  /** `follow` : l'autre est la suite de celle-ci, et reçoit ce qui y était commencé. */
+  function pass(from: Sessions, opened: AttachedSession, title?: string, follow = false): void {
+    if (finished || opened.engine.sessionId === info.sessionId) return;
+    const draft = ui.draft(), heading = ui.heading(), pending = [...unanswered, ...answers.values()], notice = follow ? lost : undefined;
+    if (draft || unconfirmed || pending.length || notice) kept.set(follow ? opened.engine.sessionId : info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending, ...(notice ? { notice } : {}) });
+    else if (!follow && blank()) void from.leaveBlank(info.sessionId).catch(() => { /* Déjà fermée. */ });
+    next = { ...(title ? { name: title } : {}), ...opened };
+    finish(0);
   }
 
   /** Rien n'y a été dit : la garder ouverte ne ferait qu'occuper une place et un Python. */
@@ -606,6 +630,7 @@ async function followEngine({ engine: info, folder, name }: AttachedSession, opt
   ui.start("");
   if (name) ui.setTitle(name);
   if (earlier?.draft) ui.setDraft(earlier.draft);
+  if (earlier?.notice) ui.note(earlier.notice, "failed");
   sessions?.listen(line => ui.note(line));
   void sessions?.bots?.ask({ action: "list" }).then(({ bots }) => { shownBot = bots.find(bot => bot.sessionId === info.sessionId)?.id; }, () => { /* Un service trop ancien n'a pas de bots. */ });
   signals.on("SIGINT", signalInterrupt);

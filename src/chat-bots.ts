@@ -12,7 +12,7 @@ import type { BotDesk } from "./engine/sessions.ts";
 
 /** L'écran qui ouvre la liste : la session qu'il montre, et comment passer à la conversation d'un bot. */
 export interface BotHost {
-  ui: ChatUI; theme: ChatTheme; bots: BotDesk; /** Session montrée. */ current: string;
+  ui: ChatUI; theme: ChatTheme; bots: BotDesk; /** Session montrée, et le bot dont c'est la conversation : il en change en redémarrant. */ current: string; shown?: string;
   open(bot: { id: string; name: string }): Promise<void>;
   /** Modèles à proposer. Aucun si aucun fournisseur n'est connecté. */
   models(): Promise<readonly ModelChoice[]>;
@@ -46,18 +46,20 @@ const NEW = "new", PAIR_MS = 1000;
 /** La liste des bots, partagée avec l'app. Entrée ouvre la conversation, Tab gère, Échap ferme. Une action revient à la liste, relue. */
 export async function browseBots(host: BotHost): Promise<void> {
   const { ui, theme: { symbols }, bots, current, open } = host;
+  let { shown } = host;
   let selected: string | undefined;
   for (;;) {
     const { bots: rows } = await bots.ask({ action: "list" });
+    shown ??= rows.find(row => row.sessionId === current)?.id;
     const sign: Record<BotState, string> = { stopped: symbols.closed, starting: symbols.closed, idle: symbols.done, working: [...symbols.running][0]!, error: symbols.failed };
     let managed: string | undefined;
-    const picked = await ui.choose({ title: "Bots", current: rows.find(row => row.sessionId === current)?.id, selected, enter: "open", items: [
+    const picked = await ui.choose({ title: "Bots", current: shown, selected, enter: "open", items: [
       ...rows.map(row => ({ value: row.id, label: `${sign[row.state]} ${row.name}`, description: [BOT_STATES[row.state], ...botNews(row)].join(" · ") })),
       { value: NEW, label: "+ New bot", description: "Keeps its memory, and works on its own when you ask it to" },
     ], tab: { label: "manage", pick: value => { managed = value; } } });
     const row = rows.find(({ id }) => id === (managed ?? picked));
     selected = managed ?? picked;
-    if (row && (managed || row.unreadable)) { if (await manage(host, row)) return; }
+    if (row && (managed || row.unreadable)) { if (await manage(host, row, row.id === shown)) return; }
     else if (row) return row.sessionId === current ? undefined : open(row);
     else if (picked === NEW || managed === NEW) {
       const name = await ui.promptText({ title: "Name the new bot", value: "" });
@@ -67,11 +69,11 @@ export async function browseBots(host: BotHost): Promise<void> {
 }
 
 /** Les gestes sur un bot. Rend `true` si l'écran passe à sa conversation, montre un texte, ou perd la session affichée. */
-async function manage(host: BotHost, { id, name, unreadable }: BotSummary): Promise<boolean> {
-  const { ui, bots, current, open, deleting } = host;
+async function manage(host: BotHost, { id, name, unreadable }: BotSummary, shown: boolean): Promise<boolean> {
+  const { ui, bots, open, deleting } = host;
   for (;;) {
     // Des données illisibles ne laissent qu'un geste. Le service les relit à chaque demande : la personne a pu les restaurer.
-    const read = bots.ask({ action: "get", bot: id }), { bot } = unreadable ? await read.catch(() => ({ bot: undefined })) : await read, shown = !!bot && bot.sessionId === current, waiting = bot ? asksOf(bot) : [];
+    const read = bots.ask({ action: "get", bot: id }), { bot } = unreadable ? await read.catch(() => ({ bot: undefined })) : await read, waiting = bot ? asksOf(bot) : [];
     // Un objectif au point mort attend aussi : il se règle en parlant au bot.
     const talk = bot ? bot.waiting - waiting.length : 0;
     const action = await ui.choose({ title: bot ? `${bot.name} · ${BOT_STATES[bot.state]}` : name, ...(bot?.problem ? { about: bot.problem } : bot ? {} : { about: "Its data cannot be read. Restore its folder, or delete it." }), items: [
@@ -102,11 +104,11 @@ async function manage(host: BotHost, { id, name, unreadable }: BotSummary): Prom
       // Le moteur de cet écran annonce lui-même sa fermeture.
       return shown && action === "stop";
     } else if (action === "links") await connections(ui, bots, bot!);
-    else if (action === "settings") await botSettings(host, id);
+    else if (action === "settings") await botSettings(host, id, shown);
     else if (action === "remove") {
       if (await ui.choose({ title: `Delete ${bot?.name ?? name}?`, about: "Its conversation, memory, goals and automations are erased. This cannot be undone.",
         items: [{ value: "keep", label: "Keep it" }, { value: "remove", label: "Delete it" }] }) !== "remove") continue;
-      if (shown) deleting(bot.name);
+      if (shown) deleting(bot?.name ?? name);
       try { await bots.ask({ action: "remove", bot: id }); }
       catch (error) { if (shown) deleting(); throw error; }
       ui.note(`${bot?.name ?? name} is deleted.`);

@@ -26,7 +26,7 @@ import type { Connector } from "../../src/connectors/index.ts";
 import type { EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { lineageRoot, publish } from "../../src/execution-store.ts";
-import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
+import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotSettingsChange, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
 import { BotLinks } from "./bot-links.ts";
 import { resolveFolder, sessionDefaults } from "./home.ts";
 import { SessionFollower } from "./bot-sessions.ts";
@@ -95,7 +95,7 @@ function checkShape(request: Record<string, unknown>): void {
 }
 
 /** Réglages reçus d'une page : chaque valeur est vérifiée, un champ absent garde la sienne. */
-export function settingsChange(current: BotSettings, change: Partial<BotSettings>): BotSettings {
+export function settingsChange(current: BotSettings, change: BotSettingsChange): BotSettings {
   const next = { ...current }, clock = (value: unknown) => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : refuse("Times must look like 03:00.");
   const flag = (value: unknown, known: boolean) => value === undefined ? known : typeof value === "boolean" ? value : refuse("Invalid setting.");
   const model = (value: unknown) => { if (value !== "") choiceFlags([], { model: String(value) }); return String(value); };

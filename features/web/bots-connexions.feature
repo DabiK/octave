@@ -43,8 +43,8 @@ Fonctionnalité: Connexions d'un bot
   Scénario: une messagerie coupée se voit et se répare
     Étant donné le bot « Nestor » relié à « Telegram » pour « @camille », dont le jeton est refusé
     Et la vue « Settings » du bot « Nestor » ouverte
-    Alors l'onglet « Connections » signale un problème
-    Et les réglages disent « Telegram is disconnected. »
+    Alors l'onglet « Connections » signale une messagerie coupée
+    Et les réglages disent « Telegram is offline. Telegram refused this token. »
     Quand j'ouvre la vue « Activity » du bot
     Et j'ouvre la notification « Telegram is disconnected »
     Alors la vue « Connections » du bot est affichée

@@ -195,7 +195,7 @@ Then("le formulaire de {texte} demande {texte} puis {texte}", async function (th
   await expect(form.getByRole("button", { name: "Connect", exact: true })).toBeEnabled();
 });
 Then("les réglages disent {texte}", async function (this: OctaveWorld, text: string) { await expect(panel(this).messaging).toContainText(text); });
-Then("l'onglet {texte} signale un problème", async function (this: OctaveWorld, view: BotTab) { await expect(panel(this).tab(view)).toHaveAccessibleName(`${view}, needs attention`); });
+Then("l'onglet {texte} signale une messagerie coupée", async function (this: OctaveWorld, view: BotTab) { await expect(panel(this).tab(view)).toHaveAccessibleName(`${view}, offline`); });
 When("je relie {texte} avec le jeton {texte}", async function (this: OctaveWorld, app: string, token: string) {
   await panel(this).connection(app).getByRole("button", { name: "Connect", exact: true }).click();
   const form = panel(this).form(`Connect ${app}`);

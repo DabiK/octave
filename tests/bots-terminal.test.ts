@@ -19,10 +19,12 @@ import type { BotRuntime } from "../bin/bot.ts";
 import { runChat } from "../bin/chat.ts";
 import { UsageError, parseBotArgs, parseOctaveArgs, runOctave } from "../bin/octave.ts";
 import type { Launch } from "../bin/octave.ts";
-import type { BotReply, BotRequest } from "../gui/bot-contract.ts";
+import type { BotReply, BotRequest, BotSettings } from "../gui/bot-contract.ts";
+import { settingsChange } from "../gui/server/bots.ts";
 import { askBots, openWindow, readService, stopService } from "../gui/server/service-client.ts";
 import type { ServiceInfo } from "../gui/server/service-client.ts";
 import { browseBots } from "../src/chat-bots.ts";
+import { botSettings } from "../src/chat-bot-settings.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { Goals } from "../src/bot/goals.ts";
 import { Outbox } from "../src/bot/outbox.ts";
@@ -578,6 +580,80 @@ test("les réglages d'un bot se changent tous au terminal, et un refus garde la 
   press(ESC);
   type("/exit");
   assert.equal(await done, 0);
+});
+
+test("une identité refusée ne se perd pas sur un Échap, et changer une ligne n'en change pas une autre", async t => {
+  const screen = new Screen(), theme = new ChatTheme(), ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: screen, theme, onInterrupt() {} });
+  ui.start("");
+  t.after(() => ui.close());
+  const settings: BotSettings = { name: "Nova", soul: "avant", folder: "", model: "parti/modele", effort: "", timezone: "UTC", recall: 5, sessions: 3, outbox: "ask",
+    consolidation: { model: "", time: "03:00", nightly: true, weekly: true, monthly: true }, notifications: { desktop: true, muted: [] } };
+  let now = settings, refusing = true;
+  const changes: unknown[] = [], channels = [{ id: "w", type: "webhook", name: "Journal", url: "https://avant.test/", enabled: true }];
+  const { bots } = desk(request => {
+    if (request.action === "update") {
+      if (request.change.soul !== undefined && refusing) throw new Error("The identity can have up to 8000 characters.");
+      changes.push(request.change);
+      now = settingsChange(now, request.change);
+    }
+    if (request.action === "channel") Object.assign(channels[0]!, { name: request.name, url: request.url, enabled: request.enabled });
+    return { bot: { ...NOVA, settings: now, channels } };
+  });
+  const done = botSettings({ ui, bots, models: async () => [{ provider: "essai", id: "m", name: "Essai" }] }, "b_1", false);
+  let from = 0;
+  const see = (pattern: RegExp) => until(() => pattern.test(screen.output.slice(from)), String(pattern), 5000);
+  const press = (...keys: string[]) => { from = screen.output.length; for (const key of keys) screen.input!(key); };
+  await see(/Identity +avant/);
+
+  press(DOWN, ENTER);
+  await see(/Ctrl\+S save/);
+  press(..." et après", SAVE);
+  await see(/up to 8000 characters[^]*avant et après/);
+  press(ESC);
+  await see(/Esc again to lose your changes/);
+  // Ctrl+C prévient aussi.
+  press("x");
+  await see(/Ctrl\+S save . Enter new line/);
+  press("\x03");
+  await see(/Esc again to lose your changes/);
+  refusing = false;
+  press(SAVE);
+  await see(/Identity +avant et aprèsx/);
+
+  // Un modèle dont le fournisseur n'est plus connecté reste choisi : Entrée ne le change pas.
+  press(DOWN, DOWN, ENTER);
+  await see(/parti\/modele +Current · Its provider is not connected/);
+  press(ENTER);
+  await see(/Model +parti\/modele/);
+
+  press(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+  await see(/Hour +03:00/);
+  now = settingsChange(now, { consolidation: { time: "05:00" } });
+  press(DOWN, DOWN, ENTER);
+  await see(/Hour +05:00[^]*Every week +off/);
+  press(ESC);
+  await see(/Consolidation +05:00, every night, month/);
+
+  press(DOWN, DOWN, ENTER);
+  await see(/Journal +on/);
+  press(ENTER);
+  await see(/Turn off/);
+  channels[0]!.url = "https://apres.test/";
+  press(DOWN, ENTER);
+  await see(/Journal +off · https:\/\/apres\.test/);
+  press(ESC);
+  await see(/Webhooks +1 address/);
+
+  press(DOWN, ENTER);
+  await see(/Approvals +on/);
+  now = settingsChange(now, { notifications: { muted: ["goal"], quiet: { from: "22:00", to: "07:00" } } });
+  press(DOWN, DOWN, DOWN, ENTER);
+  await see(/Quiet hours +22:00 to 07:00[^]*Approvals +off[^]*Goals +off/);
+  press(ESC);
+  await see(/Notifications +quiet/);
+  press(ESC);
+  await done;
+  assert.deepEqual(changes, [{ soul: "avant et aprèsx" }, { model: "parti/modele" }, { consolidation: { weekly: false } }, { notifications: { muted: ["goal", "approval"] } }]);
 });
 
 test("l'écran ouvert sur un bot le suit quand un réglage le redémarre, puis dans son nouveau dossier", timeout, async t => {

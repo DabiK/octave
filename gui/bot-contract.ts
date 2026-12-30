@@ -64,6 +64,9 @@ export interface BotSettings {
   sessions: number;
 }
 
+/** Seulement ce qui change, jusque dans un groupe : renvoyer le reste écraserait ce qu'un autre écran vient d'y régler. */
+export type BotSettingsChange = Partial<Omit<BotSettings, "consolidation" | "notifications">> & { consolidation?: Partial<BotSettings["consolidation"]>; notifications?: Partial<BotSettings["notifications"]> };
+
 // ---------------------------------------------------------------- Mémoire
 
 /** Posée par l'hôte, jamais par le modèle : `owner` écrit ou validé par la personne, `agent` noté dans un de ses tours, `external` noté dans un tour ouvert par un événement extérieur. */
@@ -280,7 +283,7 @@ export type BotRequest =
   | { action: "get" | "start" | "stop" | "remove"; bot: string }
   /** Démarre le bot au besoin et rend le lien de sa conversation, à suivre comme celui de `/api/start`. */
   | { action: "open"; bot: string }
-  | { action: "update"; bot: string; change: Partial<BotSettings> }
+  | { action: "update"; bot: string; change: BotSettingsChange }
   | { action: "memory"; bot: string; query?: string; subject?: string; status?: FactStatus; kind?: FactKind; /** Seulement l'essentiel. */ essential?: true; offset?: number }
   /** L'histoire d'un fait, quel que soit son état. */
   | { action: "trace"; bot: string; id: string }

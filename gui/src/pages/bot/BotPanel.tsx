@@ -74,8 +74,8 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
             const [label, Icon] = TABS[id], count = counts(id), on = id === view, unread = id === "activity" && summary.unread > 0, cut = id === "connections" && !!bot?.links.some(link => link.state === "offline");
             return <div key={id} class={`panel-tab${on ? " selected" : ""}`}>
               <button type="button" ref={on ? active : undefined} class="panel-select" aria-current={on ? "page" : "false"} title={label}
-                aria-label={`${label}${count ? `, ${plural(count, "decision")} for you` : ""}${unread ? `, ${summary.unread} unread` : ""}${cut ? ", needs attention" : ""}`} onClick={() => { if (!on || panel.item || panel.subject) onGo({ view: id }); }}>
-                <Icon /><span class="tab-label">{label}</span>{count > 0 ? <span class="badge due" aria-hidden="true">{count}</span> : cut ? <span class="badge due" aria-hidden="true">!</span> : unread && <span class="badge" aria-hidden="true">{summary.unread}</span>}
+                aria-label={`${label}${count ? `, ${plural(count, "decision")} for you` : ""}${unread ? `, ${summary.unread} unread` : ""}${cut ? ", offline" : ""}`} onClick={() => { if (!on || panel.item || panel.subject) onGo({ view: id }); }}>
+                <Icon /><span class="tab-label">{label}</span>{count > 0 ? <span class="badge due" aria-hidden="true">{count}</span> : cut ? <span class="badge cut" aria-hidden="true">!</span> : unread && <span class="badge" aria-hidden="true">{summary.unread}</span>}
               </button>
             </div>;
           })}
