@@ -45,7 +45,8 @@ function content({ text, choices }: Outgoing): string {
 
 export const discord: Connector = {
   type: "discord", label: "Discord", prefix: "!", style: "Reply in a private Discord message. Use short paragraphs and simple Markdown.",
-  setup: {
+  strictDM: true,
+  setup: { mentions: true,
     steps: ["Create a dedicated bot in the Discord Developer Portal. Do not enable privileged intents.",
       "Install it with the bot scope and View Channels in a server you share. Allow direct messages and send the pairing code to the bot privately."],
     fields: [{ name: "token", label: "Bot token", help: "Bot → Reset Token. Never use a personal account token.", secret: true }],
@@ -67,7 +68,7 @@ export const discord: Connector = {
     try {
       const sdk = await import("discord.js"), { Client, GatewayIntentBits, Partials } = sdk;
       if (signal.aborted) return;
-      const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.DirectMessages],
+      const client = new Client({ intents: [GatewayIntentBits.DirectMessages, ...(line.mentions ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages] : [])],
         partials: [Partials.Channel], rest: restOptions(line), allowedMentions: { parse: [] } });
       let stopped = false, finish!: () => void, reject!: (error?: unknown) => void;
       const end = new Promise<void>((done, fail) => { finish = done; reject = fail; });
@@ -82,7 +83,7 @@ export const discord: Connector = {
         if (stopped || !client.user?.bot || client.user.id !== account.id) return;
         try {
           const arrival = read(message, account.id, sdk);
-          if (arrival) line.receive([arrival]);
+          if (arrival && (arrival.type === "choice" || arrival.direct || line.mentions)) line.receive([arrival]);
         } catch (error) { fail(error); }
       };
       // Le SDK reprend lui-même les coupures temporaires. Un abandon définitif rend la main à l'hôte.

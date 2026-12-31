@@ -32,6 +32,8 @@ export class REST {
   async post(path: string, { body }: { body: Record<string, unknown> }) { assert.equal(path, `/channels/${dm}/messages`); sent.push(body); }
 }
 export class Client extends EventEmitter {
+  intents: number[];
+  constructor(options: { intents: number[] }) { super(); this.intents = options.intents; }
   user = { id: bot, bot: true };
   closed = false;
   async login() { opened.emit("gateway", this); this.emit("clientReady", this); }
@@ -68,6 +70,7 @@ test("Les manifestes Slack et Discord et une écoute déjà annulée ne chargent
 test("Slack limite les messages à l’installation vérifiée, distingue DM et mentions en fil et acquitte après réception", async () => {
   const account = await slack.check({ ...offline, credentials: slackKeys });
   const { line, controller, received } = listening(slackKeys, account);
+  line.mentions = true;
   const pending = once(opened, "socket"), done = slack.listen(line), [socket] = await pending as [SocketModeClient];
   const counts: number[] = [];
   const body = { team_id: "T123", api_app_id: "A123", authorizations: [{ team_id: "T123", is_bot: true, user_id: "U123" }] };
@@ -105,7 +108,9 @@ test("Discord exclut groupes privés, robots, transferts, webhooks et mentions i
   const account = await discord.check({ ...offline, credentials: discordKeys });
   assert.equal(account.id, bot);
   const { line, controller, received } = listening(discordKeys, account);
+  line.mentions = true;
   const pending = once(opened, "gateway"), done = discord.listen(line), [gateway] = await pending as [Client];
+  assert.ok(gateway.intents.includes(GatewayIntentBits.GuildMessages));
   const message = { id: "100000000000000005", author: { id: user, username: "camille", bot: false, system: false }, createdTimestamp: Date.now(), type: 0,
     channelId: dm, channel: { type: 1, id: dm }, guildId: null, content: "!help", messageSnapshots: new Map(), mentions: { users: new Map([[bot, true]]) } };
   const push = (change: object) => gateway.emit("messageCreate", { ...message, ...change });
@@ -147,4 +152,25 @@ test("Les erreurs des SDK restent privées et un échec de stockage Slack ne s�
     event: { type: "message", user: "U456", text: "hi", ts: "1700000000.123456", channel: "D456", channel_type: "im" } } });
   await assert.rejects(done, safe);
   assert.equal(acked, false); assert.equal(socket.closed, true);
+});
+
+test("Discord reprend après une coupure et ferme le client sur déconnexion définitive sans divulguer l’erreur", async () => {
+  const { line } = listening(discordKeys, { id: bot, name: "nova" });
+  let ready = 0;
+  line.online = () => { ready++; };
+  const pending = once(opened, "gateway"), done = discord.listen(line), [gateway] = await pending as [Client];
+  gateway.emit("shardReconnecting", 0);
+  gateway.emit("shardResume", 0, 0);
+  assert.equal(ready, 2);
+  gateway.emit("shardDisconnect", { code: 4004, reason: "PRIVATE" }, 0);
+  await assert.rejects(done, safe);
+  assert.equal(gateway.closed, true);
+  assert.equal(gateway.listenerCount("messageCreate"), 0);
+});
+
+test("Discord sans mentions ne souscrit à aucun événement de serveur", async () => {
+  const { line, controller } = listening(discordKeys, { id: bot, name: "nova" });
+  const pending = once(opened, "gateway"), done = discord.listen(line), [gateway] = await pending as [Client];
+  controller.abort(); await done;
+  assert.deepEqual(gateway.intents, [GatewayIntentBits.DirectMessages]);
 });

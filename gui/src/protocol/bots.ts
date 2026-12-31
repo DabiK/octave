@@ -91,16 +91,21 @@ const activity = either<BotActivity, "type">("type", {
   out: sent,
 });
 const channel = shape<BotChannel>({ id: text, type: word<BotChannel["type"]>({ gui: true, webhook: true, link: true }), name: text, url: maybe(text), enabled: flag });
-const link = shape<BotLink>({ id: text, type: text, label: text, account: text, person: maybe(text), linkedAt: maybe(text), pairing: maybe(only(true)), state: word<BotLink["state"]>({ connecting: true, online: true, offline: true }), problem: maybe(text) });
+const link = shape<BotLink>({ id: text, type: text, label: text, account: text, person: maybe(text), linkedAt: maybe(text), pairing: maybe(only(true)), disabled: maybe(only(true)), mentions: maybe(only(true)), state: word<BotLink["state"]>({ connecting: true, online: true, offline: true }), problem: maybe(text) });
+type Gmail = NonNullable<Bot["gmail"]>;
+const gmail = shape<Gmail>({
+  account: text, grants: list(text), filter: text, disabled: maybe(only(true)), problem: maybe(text), lastSync: maybe(text),
+  drafts: list(shape<Gmail["drafts"][number]>({ id: text, to: text, subject: text, body: text })),
+});
 const invite = shape<BotInvite>({ code: text, until: text, url: maybe(text) });
-const connector = shape<BotConnector>({ type: text, label: text, steps: list(text), fields: list(shape<BotConnector["fields"][number]>({ name: text, label: text, help: text, secret: maybe(only(true)) })) });
+const connector = shape<BotConnector>({ primary: maybe(only(true)), mentions: maybe(only(true)), qr: maybe(text), prefix: maybe(text), type: text, label: text, steps: list(text), fields: list(shape<BotConnector["fields"][number]>({ name: text, label: text, help: text, secret: maybe(only(true)) })) });
 type Target = NonNullable<BotNotification["target"]>;
 const notificationFields = {
   id: text, at: text, kind: notificationKind, title: text, text, read: flag,
   target: maybe(shape<Target>({ view: word<Target["view"]>({ conversation: true, memory: true, passes: true, goals: true, automations: true, activity: true, connections: true }), id: maybe(text) })),
 };
 
-const detail = shape<Bot>({ ...summaryFields, settings, goals: list(goal), sessions: list(session), automations: list(automation), channels: list(channel), links: list(link), passes: list(pass), proposals: list(fact), outbox: list(sent) });
+const detail = shape<Bot>({ ...summaryFields, settings, goals: list(goal), sessions: list(session), automations: list(automation), channels: list(channel), links: list(link), gmail: maybe(gmail), passes: list(pass), proposals: list(fact), outbox: list(sent) });
 const withBot = shape<{ bot: Bot }>({ bot: detail });
 const nothing: Read<Record<string, never>> = value => { record(value); return {}; };
 
@@ -120,6 +125,8 @@ const readers: { [A in Action]: Read<BotAnswer<A>> } = {
   "automation-secret": shape<BotAnswer<"automation-secret">>({ secret: text }),
   channel: shape<BotAnswer<"channel">>({ channel }), "channel-remove": nothing,
   connectors: shape<BotAnswer<"connectors">>({ connectors: list(connector) }), link: shape<BotAnswer<"link">>({ link, invite: maybe(invite) }), "link-invite": shape<BotAnswer<"link-invite">>({ invite }), "link-remove": nothing,
+  integration: shape<BotAnswer<"integration">>({ message: text }), draft: nothing, authorize: shape<BotAnswer<"authorize">>({ id: text }),
+  authorization: shape<BotAnswer<"authorization">>({ url: maybe(text), qr: maybe(text), done: maybe(only(true)), link: maybe(link), invite: maybe(invite) }),
   activity: shape<BotAnswer<"activity">>({ items: list(activity), more: flag }), decide: shape<BotAnswer<"decide">>({ item: activity }),
   notifications: shape<BotAnswer<"notifications">>({ items: list(shape<BotNotification & { bot: string }>({ ...notificationFields, bot: text })), more: flag }), read: nothing,
 };

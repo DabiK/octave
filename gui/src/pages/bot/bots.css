@@ -327,6 +327,17 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
 .channel > :first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; } .channel .sub { display: block; }
 .channel > :nth-child(2) { display: flex; align-items: center; gap: 12px; } .channel .link { align-self: center; } .channel > .confirm, .channel > .invite { flex-basis: 100%; margin-top: 4px; }
 .connections .lead { margin-bottom: 14px; } .connections .channel { padding: 14px 0; }
+.connections .integration-actions { flex-wrap: wrap; gap: 6px 14px; }
+.integration-note, .connections .bot-refusal { flex-basis: 100%; overflow-wrap: anywhere; }
+.connections .grant { display: flex; align-items: baseline; gap: 9px; font-size: 14px; margin-top: 12px; cursor: pointer; }
+.connections .sheet .sub { display: block; margin: 4px 0 10px; }
+.connections .sheet h4 { margin: 16px 0 8px; font-size: 14px; }
+.connections .setup { display: grid; justify-items: start; gap: 10px; font-size: 14px; }
+.connections .setup img { background: white; width: min(100%, 320px); height: auto; }
+.connections .setup a { display: inline-grid; place-items: center; text-decoration: none; }
+.connections .mail-proposal { flex-basis: 100%; min-width: 0; margin-block: 8px; }
+.mail-proposal dt { font-size: 13px; color: var(--muted); }
+.mail-proposal dd { margin: 3px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .invite { display: grid; gap: 8px; padding: 4px 0; font-size: 14px; } .invite-open { display: flex; align-items: center; gap: 10px; } .invite-open .btn { display: grid; place-items: center; text-decoration: none; }
 .invite .provider-code { display: inline; margin: 0; font-size: 14.5px; letter-spacing: .06em; } .steps { margin: 0 0 14px; padding-left: 20px; font-size: 14px; } .steps li { margin: 3px 0; }
 

@@ -27,6 +27,7 @@ import type { EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { lineageRoot, publish } from "../../src/execution-store.ts";
 import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotSettingsChange, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
+import { BotIntegrations, type Gmail } from "./bot-integrations.ts";
 import { BotLinks } from "./bot-links.ts";
 import { resolveFolder, sessionDefaults } from "./home.ts";
 import { SessionFollower } from "./bot-sessions.ts";
@@ -50,6 +51,7 @@ const refuse = (message: string): never => { throw new AgentRunError(message); }
 
 export interface BotEngine { id: string; stop(): Promise<void>; /** Donne une commande au moteur, comme une page le ferait. */ command?(command: EngineControl): Promise<EngineMessage[]> }
 export interface BotsOptions {
+  /** Transport remplaçable pour les essais hors ligne. */ gmail?: Gmail;
   settings: string;
   /** Clés et réglages que liront les moteurs, pour annoncer leur modèle par défaut. */
   envFile?: string;
@@ -65,6 +67,7 @@ export interface BotsOptions {
   now?: () => number; fetch?: typeof fetch; /** Messageries connues, remplacées dans les essais. */ connectors?: readonly Connector[]; tickMs?: number; retryMs?: readonly number[]; watchMs?: number;
 }
 interface Bot {
+  integrations: BotIntegrations;
   id: string; directory: string; store: BotStore; memory: Memory; goals: Goals; inbound: Inbound; outbox: Outbox; links: Links; sessions: BotSessions; follower: SessionFollower; consolidation: Consolidation;
   engine?: BotEngine; startedAt?: number; starting?: Promise<void>; stopping?: Promise<void>; problem?: string;
   failures: number; retryAt?: number; /** Réglages lus au lancement seulement, changés depuis. */ restart?: boolean;
@@ -179,9 +182,22 @@ export class Bots {
   }
   private each(step: string, work: (bot: Bot) => void): void { for (const bot of [...this.bots.values()]) this.guard(bot, step, () => work(bot)); }
 
+  private connectionOwner(id: string, type: string, account: string): string | undefined {
+    let owner: string | undefined;
+    if (this.broken.size) refuse("Recover unreadable bots before linking another account.");
+    for (const item of this.bots.values()) {
+      if (item.id === id) continue;
+      const taken = type === "gmail" ? item.store.get("SELECT 1 FROM integrations WHERE type = 'gmail' AND account = ? COLLATE NOCASE", account)
+        : item.links.all().some(link => link.type === type && link.account.id === account);
+      if (taken) owner = item.store.settings.name;
+    }
+    return owner;
+  }
   private load(id: string, create = false): Bot {
     const directory = join(this.root, id), store = new BotStore(directory, { create, now: this.now, busyMs: BUSY_MS }), sessions = new BotSessions(store);
-    const bot: Bot = { id, directory, store, memory: new Memory(store), goals: new Goals(store), inbound: new Inbound(store), outbox: new Outbox(store), links: new Links(store), sessions,
+    const linked = { id, store, inbound: new Inbound(store), outbox: new Outbox(store), links: new Links(store) };
+    const bot: Bot = { ...linked, directory, memory: new Memory(store), goals: new Goals(store), sessions,
+      integrations: new BotIntegrations(linked, this.links, (type, account) => this.connectionOwner(id, type, account), this.options.gmail),
       follower: new SessionFollower({ sessions, name: () => store.settings.name, open: this.options.session, guard: (step, work) => this.guard(bot, step, work), changed: () => this.changed(), ...(this.options.connect ? { connect: this.options.connect } : {}) }),
       consolidation: new Consolidation(store, (...call) => this.options.ask(this.passModel(bot), ...call)), failures: 0, revision: store.revision,
       seen: 0 };
@@ -333,6 +349,7 @@ export class Bots {
     if (bot.retryAt !== undefined && this.now() >= bot.retryAt && running) { bot.retryAt = undefined; this.keep(bot); }
     // Arrêté, il ne sonne pas : ses échéances passées arriveront en un seul événement à son retour.
     if (running) {
+      bot.integrations.beat();
       bot.inbound.tick();
       bot.goals.tick(bot.inbound);
       this.deposit(bot);
@@ -473,7 +490,7 @@ export class Bots {
     return [...[...this.bots.values()].map(bot => { try { return bot.last = this.summary(bot); } catch { return unreadable(bot.id, bot.last); } }), ...[...this.broken].map(id => unreadable(id))];
   }
   private detail(bot: Bot): BotDetail {
-    return { ...this.summary(bot), settings: bot.store.settings, goals: bot.goals.list(), sessions: bot.sessions.rows().map(row => bot.sessions.view(row)), automations: bot.inbound.rows().map(row => bot.inbound.view(row, this.hookUrl)), channels: bot.outbox.channels(), links: this.links.view(bot),
+    return { ...this.summary(bot), settings: bot.store.settings, goals: bot.goals.list(), sessions: bot.sessions.rows().map(row => bot.sessions.view(row)), automations: bot.inbound.rows().map(row => bot.inbound.view(row, this.hookUrl)), channels: bot.outbox.channels(), links: this.links.view(bot), gmail: bot.integrations.view(),
       passes: bot.consolidation.list(), proposals: bot.memory.proposals().map(factView), outbox: bot.outbox.pending() };
   }
 
@@ -557,7 +574,7 @@ export class Bots {
         return {};
       }
       case "remove": await this.remove(request.bot); return {};
-      case "connectors": return { connectors: (this.options.connectors ?? CONNECTORS).map(({ type, label, setup }) => ({ type, label, ...setup })) };
+      case "connectors": return { connectors: (this.options.connectors ?? CONNECTORS).map(({ type, label, prefix, setup }) => ({ type, label, prefix, ...setup })) };
       case "create": {
         const full = () => { if (this.bots.size + this.broken.size >= MAX_BOTS) refuse(`Octave can keep up to ${MAX_BOTS} bots. Remove one first.`); };
         full();
@@ -654,13 +671,14 @@ export class Bots {
       case "automation-secret": return { secret: inbound.rotate(request.id) };
       case "channel": return { channel: outbox.saveChannel(request) };
       case "channel-remove": outbox.removeChannel(request.id); return {};
-      case "link": return this.links.connect(bot, String(request.type), request.credentials, (type, account) => {
-        let owner: string | undefined;
-        this.each("links", item => { if (item !== bot && item.links.all().some(link => link.type === type && link.account.id === account)) owner = item.store.settings.name; });
-        return owner;
-      });
+      case "link": return bot.integrations.change(() => this.links.connect(bot, String(request.type), request.credentials,
+        (type, account) => this.connectionOwner(bot.id, type, account), request.mentions));
       case "link-invite": return { invite: this.links.invite(bot, request.id) };
-      case "link-remove": await this.links.remove(bot, request.id); return {};
+      case "link-remove": await bot.integrations.change(() => bot.integrations.unlink(request.id)); return {};
+      case "integration": return bot.integrations.change(() => bot.integrations.manage(request));
+      case "authorize": return bot.integrations.authorize(request);
+      case "authorization": return bot.integrations.authorization(request);
+      case "draft": return bot.integrations.change(() => bot.integrations.decide(request));
       case "activity": return outbox.activity(request.before);
       case "decide": {
         const item = outbox.decide(request.id, request.approve === true);
@@ -686,6 +704,7 @@ export class Bots {
       bot.removed = true;
       try {
         this.guard(bot, "stop", () => bot.store.setMeta("wanted", "stopped"));
+        await bot.integrations.close(true);
         await this.links.drop(bot);
         await this.halt(bot);
         await bot.flushing;
@@ -733,7 +752,7 @@ export class Bots {
     this.server?.close();
     this.server?.closeAllConnections();
     for (const bot of this.bots.values()) bot.follower.close();
-    await this.links.close();
+    await Promise.all([this.links.close(), ...[...this.bots.values()].map(bot => bot.integrations.close())]);
     await Promise.all([...this.bots.values()].map(bot => bot.flushing));
   }
   /** Une fois les moteurs sortis. */

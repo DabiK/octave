@@ -1,6 +1,7 @@
 // Messageries des bots, côté service : une écoute par messagerie reliée, l'envoi de ce qui attend, et les commandes de la personne.
 // Rien ici ne sait laquelle c'est : tout passe par le contrat de src/connectors.
 import { setTimeout as pause } from "node:timers/promises";
+import { access, forgetAccess, keepAccess } from "../../src/bot/access.ts";
 import { AgentRunError } from "../../src/agent-run.ts";
 import type { Inbound } from "../../src/bot/inbound.ts";
 import type { Link, Links, Outcome } from "../../src/bot/links.ts";
@@ -47,12 +48,14 @@ export class BotLinks {
   private bubbles = 0;
   constructor(host: LinkHost) { this.host = host; }
 
-  private connector(type: string): Connector { return this.host.connectors.find(item => item.type === type) ?? refuse("Octave does not know this messaging app."); }
+  connector(type: string): Connector { return this.host.connectors.find(item => item.type === type) ?? refuse("Octave does not know this messaging app."); }
 
   // ---------------------------------------------------------------- Demandes
 
   /** Vérifie puis garde les identifiants. `taken` : nom du bot qui tient déjà ce compte. */
-  async connect(bot: LinkedBot, type: string, given: Record<string, unknown>, taken: (type: string, account: string) => string | undefined): Promise<{ link: BotLink; invite?: BotInvite }> {
+  async connect(bot: LinkedBot, type: string, given: Record<string, unknown>, taken: (type: string, account: string) => string | undefined, mentions = false): Promise<{ link: BotLink; invite?: BotInvite }> {
+    if (this.connector(type).device) refuse("Use the QR code in Connections.");
+    if (typeof mentions !== "boolean" || mentions && !this.connector(type).setup.mentions) refuse("Invalid permission.");
     const connector = this.connector(type), credentials: Credentials = {};
     for (const { name, label } of connector.setup.fields) {
       const value = given?.[name];
@@ -61,10 +64,21 @@ export class BotLinks {
     let account: Account;
     try { account = await connector.check({ credentials, fetch: this.host.fetch, signal: AbortSignal.any([this.closing.signal, AbortSignal.timeout(CHECK_MS)]) }); }
     catch (error) { return refuse(error instanceof ConnectorError ? error.message : `Could not reach ${connector.label}.`); }
+    return this.attach(bot, connector, credentials, account, taken, mentions);
+  }
+  async attach(bot: LinkedBot, connector: Connector, credentials: Credentials, account: Account,
+    taken: (type: string, account: string) => string | undefined, mentions = false): Promise<{ link: BotLink; invite?: BotInvite }> {
     this.present(bot);
-    const owner = taken(type, account.id);
+    if (this.closing.signal.aborted) refuse("The service is closing.");
+    const { type } = connector, owner = taken(type, account.id);
     if (owner) refuse(`${owner} already uses this ${connector.label} account. Give each bot its own.`);
-    const old = bot.links.all().find(item => item.type === type), link = bot.links.connect(type, credentials, account);
+    const old = bot.links.all().find(item => item.type === type), oldRef = old && this.reference(bot, old.id);
+    const ref = connector.strictDM && !connector.device ? keepAccess(bot.store, JSON.stringify(credentials)) : undefined;
+    let link: Link;
+    try { link = bot.links.connect(type, ref ? { ref } : credentials, account); }
+    catch (error) { if (ref) forgetAccess(bot.store, ref); throw error; }
+    if (oldRef) forgetAccess(bot.store, oldRef);
+    if (connector.setup.mentions) bot.links.mentions(link.id, mentions);
     // Mêmes compte et personne, nouveaux identifiants : l'écoute repart avec eux. Un autre compte : celle de l'ancien s'arrête.
     if (old) { await this.stop(old.id); this.present(bot); this.scrub(bot); }
     const invite = link.person ? undefined : this.invite(bot, link.id);
@@ -74,21 +88,65 @@ export class BotLinks {
   /** Après une attente : supprimé entre-temps, il n'a plus rien à relier, et une écoute ouverte maintenant n'aurait plus personne pour la fermer. */
   private present(bot: LinkedBot): void { if (this.host.removed(bot)) refuse("This bot was deleted."); }
   invite(bot: LinkedBot, id: string): BotInvite {
-    const link = bot.links.get(id) ?? refuse("This connection does not exist."), connector = this.connector(link.type), { code, until } = bot.links.invite(id), url = connector.invite?.(link.account, code);
+    const link = bot.links.get(id) ?? refuse("This connection does not exist.");
+    if (link.disabled) refuse("Enable this connection first.");
+    const connector = this.connector(link.type), { code, until } = bot.links.invite(id), url = connector.invite?.(link.account, code);
     return { code, until, ...(url ? { url } : {}) };
+  }
+  private reference(bot: LinkedBot, id: string) {
+    return bot.store.get<{ ref: string | null }>("SELECT json_extract(credentials, '$.ref') AS ref FROM links WHERE id = ?", id)?.ref;
+  }
+  private credentials(bot: LinkedBot, link: Link): Credentials {
+    return link.credentials.ref ? JSON.parse(access(bot.store, link.credentials.ref)) : link.credentials;
   }
   async remove(bot: LinkedBot, id: string): Promise<void> {
     if (!bot.links.get(id)) refuse("This connection does not exist.");
     await this.stop(id);
+    const ref = this.reference(bot, id);
     bot.links.remove(id);
+    if (ref) forgetAccess(bot.store, ref);
     this.scrub(bot);
+  }
+  async manage(bot: LinkedBot, id: string, action: string): Promise<{ message: string }> {
+    const link = bot.links.get(id) ?? refuse("This connection does not exist.");
+    if (action === "disable" || action === "enable") {
+      const disabled = action === "disable";
+      if (link.disabled !== disabled) {
+        bot.links.disable(id, disabled);
+        if (disabled) await this.stop(id); else this.beat(bot);
+      }
+      return { message: disabled ? "Disabled." : "Enabled." };
+    }
+    if (link.disabled) refuse("Enable this connection first.");
+    const connector = this.connector(link.type);
+    switch (action) {
+      case "mentions-on": case "mentions-off":
+        if (!connector.setup.mentions) refuse("This connection cannot receive mentions.");
+        bot.links.mentions(id, action === "mentions-on");
+        await this.stop(id); this.beat(bot);
+        return { message: "Permissions updated." };
+      case "test": {
+        const signal = AbortSignal.any([this.closing.signal, AbortSignal.timeout(CHECK_MS), this.lives.get(id)?.line.signal ?? this.closing.signal]);
+        try {
+          const checked = await connector.check({ credentials: this.credentials(bot, link), fetch: this.host.fetch, signal });
+          if (!signal.aborted && checked.id === link.account.id) return { message: "Access verified." };
+        } catch { /* Ne pas publier les erreurs du SDK. */ }
+        return refuse(`Cannot verify ${connector.label}. Check the account and permissions.`);
+      }
+      case "ping":
+        if (!link.person || !link.address || this.lives.get(id)?.state !== "online") return refuse("Link your private conversation first and wait for it to be online.");
+        bot.outbox.tell({ id, name: connector.label }, { text: "Test message from Octave." }, "command", link.address);
+        this.beat(bot);
+        return { message: "Test queued. Check your private chat." };
+      default: return refuse("Unknown connection action.");
+    }
   }
   private scrub(bot: LinkedBot): void { if (bot.store.scrub()) this.stained.delete(bot.id); else this.stained.add(bot.id); }
 
   view(bot: LinkedBot): BotLink[] {
-    return bot.links.all().map(({ id, type, account, person, linkedAt, pairing }) => {
+    return bot.links.all().map(({ id, type, account, person, linkedAt, pairing, disabled, mentions }) => {
       const live = this.lives.get(id);
-      return { id, type, label: this.host.connectors.find(item => item.type === type)?.label ?? type, account: account.handle ?? account.name, ...(person ? { person: person.handle ?? person.name } : {}), ...(linkedAt ? { linkedAt } : {}), ...(pairing ? { pairing: true } : {}),
+      return { id, type, ...(disabled ? { disabled: true as const } : {}), ...(mentions ? { mentions: true as const } : {}), label: this.host.connectors.find(item => item.type === type)?.label ?? type, account: account.handle ?? account.name, ...(person ? { person: person.handle ?? person.name } : {}), ...(linkedAt ? { linkedAt } : {}), ...(pairing ? { pairing: true } : {}),
         state: live?.state ?? "connecting", ...(live?.problem ? { problem: live.problem } : {}) };
     });
   }
@@ -102,6 +160,7 @@ export class BotLinks {
     if (this.closing.signal.aborted) return;
     if (this.stained.has(bot.id)) this.scrub(bot);
     for (const link of bot.links.all()) {
+      if (link.disabled) continue;
       const connector = this.host.connectors.find(item => item.type === link.type);
       if (!connector) continue;
       const live = this.lives.get(link.id) ?? this.open(bot, link, connector);
@@ -113,8 +172,14 @@ export class BotLinks {
 
   private open(bot: LinkedBot, link: Link, connector: Connector): Live {
     const abort = new AbortController(), signal = AbortSignal.any([abort.signal, this.closing.signal]);
-    const live: Live = { connector, abort, line: { credentials: link.credentials, account: link.account, signal, fetch: this.host.fetch }, state: "connecting", until: 0, slips: 0, sign: 0, hush: 0, done: Promise.resolve() };
+    let credentials: Credentials | undefined;
+    try { credentials = this.credentials(bot, link); } catch { /* Une fiche illisible ne coupe pas les autres connexions. */ }
+    const live: Live = { connector, abort, line: { credentials: credentials ?? {}, account: link.account, signal, fetch: this.host.fetch }, state: "connecting", until: 0, slips: 0, sign: 0, hush: 0, done: Promise.resolve() };
     this.lives.set(link.id, live);
+    if (!credentials) {
+      this.turn(live, "offline", "Reconnect this account to restore its private credentials.");
+      return live;
+    }
     live.done = this.listen(bot, link.id, live).catch(() => this.host.trace(`${bot.id} ${link.type} listening ended`));
     return live;
   }
@@ -144,8 +209,9 @@ export class BotLinks {
       let wait: number;
       try {
         const cursor = bot.links.get(id)?.cursor;
-        await connector.listen({ ...line, ...(cursor === undefined ? {} : { cursor }), online: () => { delay = first; slips = 0; this.turn(live, "online"); },
+        await connector.listen({ ...line, mentions: bot.links.get(id)?.mentions, ...(cursor === undefined ? {} : { cursor }), online: () => { delay = first; slips = 0; this.turn(live, "online"); },
           receive: (arrivals, next) => {
+            if (signal.aborted) return;
             const outcomes = bot.links.receive(id, connector, bot.inbound, arrivals, next);
             // Sans attendre : « stop » ne doit pas faire la queue derrière une commande lente.
             for (const outcome of outcomes) void this.act(bot, id, live, outcome).catch(() => this.host.trace(`${bot.id} ${connector.type} ${outcome.type} failed`));
@@ -233,7 +299,7 @@ export class BotLinks {
         if (!to) throw new ConnectorError("refused", "Nobody is connected yet.");
         // La nuit, seul ce que la personne vient de demander sonne : le résultat d'une session arrive quand il veut.
         const awaited = row.purpose === "command" || row.purpose === "reply" && bot.inbound.inbound(row.event!)?.origin === "channel";
-        const choices = last && row.choices ? bot.links.offer(id, JSON.parse(row.choices) as NonNullable<Reply["choices"]>) : undefined;
+        const choices = last && row.choices ? bot.links.offer(id, JSON.parse(row.choices) as NonNullable<Reply["choices"]>, connector.strictDM ? to : undefined) : undefined;
         await connector.send(line, to, { text: part, ...(choices ? { choices } : {}), ...(!awaited && this.host.quiet(bot) ? { quiet: true } : {}) });
         // Ce message a pris la place du signe : si le bot travaille encore, un autre le suit aussitôt.
         live.sign = 0; delete live.waiting;

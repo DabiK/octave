@@ -34,7 +34,7 @@ export class Outbox {
 
   channels(): BotChannel[] {
     const webhooks = this.store.all<ChannelRow>("SELECT * FROM channels ORDER BY name"), taken = (name: string) => webhooks.some(item => item.name.toLowerCase() === name.toLowerCase());
-    return [GUI, ...this.store.all<{ id: string; type: string }>("SELECT id, type FROM links WHERE person IS NOT NULL ORDER BY type").map(({ id, type }): BotChannel => {
+    return [GUI, ...this.store.all<{ id: string; type: string }>("SELECT id, type FROM links WHERE disabled = 0 AND person IS NOT NULL ORDER BY type").map(({ id, type }): BotChannel => {
       const name = CONNECTORS.find(item => item.type === type)?.label ?? type;
       // Un webhook créé avant les messageries peut porter ce nom : l'agent qui l'écrit vise toujours le webhook.
       return { id, type: "link", name: taken(name) ? `${name} (you)` : name, enabled: true };

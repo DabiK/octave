@@ -55,7 +55,8 @@ function plain({ text, choices }: Outgoing): string {
 
 export const slack: Connector = {
   type: "slack", label: "Slack", prefix: "!", style: "Reply in concise plain text for a private Slack conversation.",
-  setup: {
+  strictDM: true,
+  setup: { mentions: true,
     steps: ["Create a dedicated Slack app. Enable Socket Mode and generate an app-level token with connections:write.",
       "Add bot scopes im:history and chat:write. Enable App Home messages and subscribe to message.im. For mentions also add app_mentions:read and app_mention.",
       "Install the app in one workspace. Use both tokens from the same app. Pair by sending the code in a DM."],
@@ -92,7 +93,7 @@ export const slack: Connector = {
         if (stopped) return;
         try {
           const arrival = read(envelope, line.account.id);
-          if (arrival) line.receive([arrival]);
+          if (arrival && (arrival.type === "choice" || arrival.direct || line.mentions)) line.receive([arrival]);
           void envelope.ack().catch(fail);
         } catch (error) { fail(error); }
       };

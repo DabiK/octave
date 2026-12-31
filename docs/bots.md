@@ -9,7 +9,7 @@ flowchart LR
   P[Page d'Octave] -->|/api/bots| S[Service]
   T[Terminal] -->|/bots| S
   H[Autre logiciel] -->|hook| S
-  G[Telegram] <-->|messages, commandes| S
+  G[Messageries] <-->|messages, commandes| S
   S -->|échéances, hooks, messages| B[(bot.db)]
   S -->|"inbox/"| M[Moteur du bot]
   M -->|memory, goals, sessions, outbox| B
@@ -26,7 +26,7 @@ flowchart LR
 | Consolidation | Nuit, semaine, mois | `src/bot/consolidation.ts` |
 | Entrées | Crons, dates, hooks | `src/bot/inbound.ts` |
 | Envois | Canaux et accords | `src/bot/outbox.ts` |
-| Messageries | Contrat, commandes communes, Telegram | `src/connectors/` |
+| Messageries | Contrat, commandes communes et clients natifs | `src/connectors/` |
 | Messageries reliées | Compte, code d'association, choix proposés | `src/bot/links.ts` |
 | Objectifs | Étapes, revues, preuves | `src/bot/goals.ts` |
 | Sessions | Missions, messages, réveils | `src/bot/sessions.ts` |
@@ -62,6 +62,18 @@ Sauf la liste, ces commandes lancent le service s'il est arrêté : les bots qui
 Ce sont les bots de l'app : un changement fait d'un côté se voit de l'autre. Un écran ouvert sur un bot le suit quand un réglage le redémarre.
 
 **Settings**, dans le même menu, change tout ce que l'app règle : nom, identité, dossier, modèle, effort, souvenirs rappelés, sessions, fuseau, consolidation, envois, webhooks et notifications. L'identité s'écrit sur plusieurs lignes et s'enregistre avec **Ctrl+S**. Seules les automatisations et leurs hooks se créent encore dans l'app, ou en le demandant au bot.
+
+## Intégrations par bot
+
+Ouvrir **Connections** sur le bot voulu. Rien n’est activé à l’installation. Une connexion existante à Telegram conserve son compte, son titulaire et son curseur. Les [manifestes et capacités](plugins-natifs.md) sont livrés avec Octave ; pas de serveur MCP ni de chargement de code tiers à configurer.
+
+- **Messaging** : [Telegram](#écrire-au-bot-depuis-telegram), [Slack Socket Mode et Discord](plugins-chat.md) en DM. Les mentions du titulaire seul sont une option distincte : réponse en privé, jamais dans le groupe. [WhatsApp via Baileys](plugins-whatsapp.md) est expérimental, **non officiel, avec risque de suspension**. Numéro dédié, appareil lié par QR puis code privé, sans Meta Business.
+- **Events** : [Gmail OAuth](plugins-gmail.md), case **New mail** et filtre facultatif. Le service vérifie l’historique au plus une fois par minute quand le bot tourne. Un seul lot en attente, 50 identifiants par réveil, au plus six réveils par heure. Le surplus attend ; la reprise n’importe pas les anciens mails. Les événements restent externes. Même avec le droit de lecture, ce tour ne peut lire que les messages de son lot.
+- **Actions** : choisir séparément recherche, lecture et proposition de brouillons Gmail. `discover("gmail search")` cherche dans les seules opérations permises ; sans découverte globale, `integrations.discover("gmail search")` fait de même. Exemple : `await integrations.call("gmail.search", query="is:unread")`. Une proposition n’est pas un brouillon créé : la personne relit adresse, objet et texte puis l’accepte ou la refuse dans **Connections**. Pas d’envoi Gmail.
+
+**Test access** vérifie les accès sans envoyer de message. Pour tester la réception, envoyer soi-même la commande d’aide indiquée en privé. **Send test** met un texte fixe en file uniquement sur demande, pour le titulaire déjà associé. Vérifier son arrivée ; la mise en file ne vaut pas livraison. **Disable** arrête l’écoute et retire les droits sans perdre l’association. Les brouillons en attente sont annulés. **Disconnect** efface les accès locaux et tente aussi la révocation Gmail ou le retrait de l’appareil lié. En cas de doute, révoquer chez le fournisseur. Pour modifier les droits Gmail, déconnecter puis réautoriser.
+
+**Limite de confiance.** Les nouveaux jetons sont séparés de SQLite dans le dossier privé `access/` du bot ; les appareils ont leur propre dossier privé `device-*`. Ce sont des secrets en clair sur disque, à exclure des partages et sauvegardes non protégées. Seuls les hôtes Node les utilisent, pas de SDK authentifié dans l’API Python. Ce n’est pas une isolation système : un programme qui s’exécute sous le même compte, y compris du code exécuté par le bot, peut lire ces fichiers et modifier ses droits. Ne pas confier un accès à du code non fiable. Les simulations hors ligne et les essais réels encore nécessaires sont précisés dans chaque guide.
 
 ## Écrire au bot depuis Telegram
 
@@ -320,6 +332,6 @@ Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il 
 - **La qualité des souvenirs est à peine mesurée.** Une seule histoire simulée d'un mois a été relue par de vrais modèles ([résultat](research/2026-12-29-agent-persistant.md#essai-dun-mois-simulé)). Les tests automatiques prouvent les règles, pas le jugement du modèle.
 - Une revue relit 7 200 faits au plus.
 - Un bot ouvert occupe environ 250 Mo de mémoire vive, Python compris.
-- Telegram est la seule messagerie. Slack et WhatsApp restent [à écrire](#ajouter-une-messagerie).
+- Les messageries ne relisent pas toutes l’historique après une interruption. Voir les [limites de chaque fournisseur](#intégrations-par-bot).
 - Rien n'efface l'historique ancien : échanges, événements, notifications et passages. Un bot très sollicité ajoute environ 1 Mo par jour.
 - Huit bots au plus, chacun avec son nom.

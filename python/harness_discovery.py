@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import sys
 import unicodedata
 from collections import Counter
 from functools import lru_cache
@@ -171,7 +172,7 @@ _HANDLES = {
 
 def _card(row, profile):
     card = {key: row[key] for key in ("name", "signature", "async")}
-    card["usage"] = row["en"]
+    card["usage"] = row["en"] + (" " + row["usage"] if "usage" in row else "")
     if not profile._authorize and row["name"] in ("task.spawn", "task.fork", "task.run"):
         card["signature"] = card["signature"].replace(", authorize=None", "")
         if row["name"] == "task.spawn":
@@ -217,8 +218,10 @@ class Discovery:
         access=None,
         guest=False,
         advisor=False,
+        actions_only=False,
     ):
         self._role = role
+        self._actions_only = actions_only
         self._rights = frozenset((access or {}).values())
         self._authorize = authorize and role == "main"
         self._tags = set()
@@ -269,25 +272,42 @@ class Discovery:
             return True
         return name not in self._tags and family not in self._tags
 
+    def _actions(self):
+        bot = sys.modules.get("harness_bot")
+        if bot is None or self._role not in ("main", "solo"):
+            return {}
+        return {
+            op["name"]: {"name": op["name"], "signature": "(name, **args)", "async": True,
+                         "en": op["description"], "usage": op["usage"]}
+            for op in bot._operations()
+        }
+
     def __call__(self, intent=None, *, limit=3):
         if type(limit) is not int or not 1 <= limit <= 8:
             raise ValueError("limit must be between 1 and 8")
         if intent is not None and (not isinstance(intent, str) or not 1 <= len(intent.strip()) <= 512):
             raise ValueError("Use a short intent (1 to 512 characters) or discover()")
         if self._index is None:
-            self._index = Search([r for r in _rows() if self._visible(r["name"])])
+            self._index = Search([] if self._actions_only else [r for r in _rows() if self._visible(r["name"])])
         index = self._index
         if intent is None:
             self.backend = "catalog"
-            return sorted({k.split(".")[0] for k in index.rows})
+            return sorted({k.split(".")[0] for k in index.rows.keys() | self._actions().keys()})
         q = intent.strip()
-        if any(q == r["name"] for r in _rows()) or re.fullmatch(r"[a-z_]\w*(?:\.\w+)+", q):
+        builtin = not self._actions_only and any(q == r["name"] for r in _rows())
+        if builtin or re.fullmatch(r"[a-z_]\w*(?:\.\w+)+", q):
             self.backend = "exact"
-            names = [q] if q in index.rows else []
+            row = index.rows.get(q) if builtin else self._actions().get(q)
+            return [_card(row, self)] if row else []
         else:
             scores = None
             self.backend = "lexical"
-            if self._local and (INDEX.is_file() or BUNDLE.is_file()):
+            # No cached grants or vectors for live actions. Rank matching actions
+            # and built-ins in one BM25 search, with one shared result limit.
+            actions = self._actions()
+            if self._actions_only or actions and Search(list(actions.values())).lexical(q):
+                index = Search([*index.rows.values(), *actions.values()])
+            elif self._local and (INDEX.is_file() or BUNDLE.is_file()):
                 from http.client import HTTPException
 
                 try:

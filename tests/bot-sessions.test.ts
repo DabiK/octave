@@ -639,6 +639,6 @@ test("une base d'avant les sessions les reçoit sans perdre ce qu'elle contient"
   const store = new BotStore(directory);
   assert.equal(store.meta("session"), "avant");
   assert.deepEqual(new BotSessions(store).rows(), []);
-  assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 3);
+  assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 4);
   store.close();
 });

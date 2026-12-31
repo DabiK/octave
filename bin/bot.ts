@@ -93,8 +93,9 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
     return 0;
   }
   if (linking) {
-    const read = async () => (await askBots(info, { action: "get", bot })).bot, { links } = await read(), connector = chosen ?? (connectors.length === 1 ? connectors[0]! : undefined);
+    const read = async () => (await askBots(info, { action: "get", bot })).bot, { links } = await read(), connector = chosen ?? (connectors.length === 1 ? connectors[0]! : connectors.find(item => item.primary));
     if (!connector) throw new Error(`Say which app: ${connectors.map(({ type }) => type).join(", ")}. For example, octave bot ${command.action} ${quoted(name)} ${connectors[0]?.type ?? ""}.`);
+    if (command.action === "connect" && connector.qr) throw new Error("Open Connections in Octave to pair the dedicated device by QR code.");
     const known = links.find(link => link.type === connector.type), { label } = connector;
     if (command.action === "disconnect") {
       if (!known) throw new Error(`${name} is not connected to ${label}.`);

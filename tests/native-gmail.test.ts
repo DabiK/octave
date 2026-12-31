@@ -90,8 +90,10 @@ test("Gmail : refus des droits absents ou excessifs, du jeton non renouvelable e
   }
   assert.ok(!calls.includes("/profile"));
   tokens = { scope: compose, refresh_token: "refresh" };
-  const draftOnly = begin(["draft"]);
-  await fetch(callback(await draftOnly.shown));
+  const requested = ["draft"], draftOnly = begin(requested);
+  const shown = await draftOnly.shown;
+  requested.push("read"); // ne pas élargir les droits pendant le consentement
+  await fetch(callback(shown));
   const linked = await draftOnly.result;
   assert.equal(linked.account, profile.emailAddress);
   await assert.rejects(execute(linked.credentials, "read", { id: "1" }, signal));

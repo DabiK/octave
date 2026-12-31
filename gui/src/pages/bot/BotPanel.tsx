@@ -48,7 +48,7 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
   }, [view, expanded]);
   // Une autre vue, ou un autre sujet, se lit depuis le début.
   useLayoutEffect(() => { body.current?.scrollTo({ top: 0 }); }, [summary.id, view, panel.subject]);
-  const counts = (id: BotView) => id === "memory" || id === "goals" || id === "activity" ? bot ? decisionsOf(bot).filter(item => item.tab === id satisfies DecisionKind).length : 0 : 0;
+  const counts = (id: BotView) => id === "connections" ? bot?.gmail?.drafts.length ?? 0 : id === "memory" || id === "goals" || id === "activity" ? bot ? decisionsOf(bot).filter(item => item.tab === id satisfies DecisionKind).length : 0 : 0;
   const resize = expanded ? "Restore panel" : "Expand panel";
   const desk = bot && ({ bots, bot, panel, now, zone: bot.settings.timezone, launcher, store, client, go: onGo, talk: onTalk, openSession: onSession } satisfies Desk);
   return (
@@ -71,7 +71,7 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
           buttons[next]!.click();
         }}>
           {BOT_VIEWS.map(id => {
-            const [label, Icon] = TABS[id], count = counts(id), on = id === view, unread = id === "activity" && summary.unread > 0, cut = id === "connections" && !!bot?.links.some(link => link.state === "offline");
+            const [label, Icon] = TABS[id], count = counts(id), on = id === view, unread = id === "activity" && summary.unread > 0, cut = id === "connections" && (!!bot?.links.some(link => !link.disabled && link.state === "offline") || !!bot?.gmail?.problem && !bot.gmail.disabled);
             return <div key={id} class={`panel-tab${on ? " selected" : ""}`}>
               <button type="button" ref={on ? active : undefined} class="panel-select" aria-current={on ? "page" : "false"} title={label}
                 aria-label={`${label}${count ? `, ${plural(count, "decision")} for you` : ""}${unread ? `, ${summary.unread} unread` : ""}${cut ? ", offline" : ""}`} onClick={() => { if (!on || panel.item || panel.subject) onGo({ view: id }); }}>

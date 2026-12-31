@@ -32,7 +32,7 @@ export interface AutomationRow { id: string; name: string; instruction: string; 
 /** `channel` : écrit par la personne dans une messagerie reliée. Seule cette ligne le prouve, jamais le nom de l'événement. */
 export type InboundOrigin = "automation" | "hook" | "goal" | "session" | "channel";
 export interface InboundRow { id: string; at: string; source: string; origin: InboundOrigin; ref: string | null; text: string; prompt: string;
-  status: "waiting" | "working" | "answered" | "failed"; deposited: number; trust: Trust; address: string | null; joined: string | null; tried: number }
+  status: "waiting" | "working" | "answered" | "failed"; deposited: number; trust: Trust; address: string | null; route?: string | null; joined: string | null; tried: number }
 
 /** Une personne dans une messagerie. `address` : telle que la base la garde. */
 export interface Destination { link: string; address: string; name: string }
@@ -123,10 +123,10 @@ export class Inbound {
   }
 
   /** Faux si cet identifiant a déjà été reçu. */
-  receive(input: { id: string; source: string; origin: InboundOrigin; ref: string; prompt: string; trust: Trust; /** Ce que la personne lit à la place de la consigne. */ shown?: string; address?: Address }): boolean {
+  receive(input: { id: string; source: string; origin: InboundOrigin; ref: string; prompt: string; trust: Trust; /** Ce que la personne lit à la place de la consigne. */ shown?: string; route?: Address; address?: Address }): boolean {
     const prompt = bounded(input.prompt.replaceAll("\0", "").trim() || "[Empty event]", input.origin === "channel" ? CHANNEL_TEXT_CHARS : EVENT_TEXT_CHARS);
-    return this.store.run("INSERT OR IGNORE INTO inbound (id, at, source, origin, ref, text, prompt, trust, address, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
-      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(input.shown ?? prompt), EXCERPT_CHARS), prompt, input.trust, input.address ? JSON.stringify(input.address) : null) > 0;
+    return this.store.run("INSERT OR IGNORE INTO inbound (id, at, source, origin, ref, text, prompt, trust, address, route, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
+      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(input.shown ?? prompt), EXCERPT_CHARS), prompt, input.trust, input.address ? JSON.stringify(input.address) : null, input.route ? JSON.stringify(input.route) : null) > 0;
   }
 
   /** Appel reçu sur l'adresse d'un hook. `key` : identifiant donné par l'appelant, pour ne compter qu'une fois un envoi répété. */
@@ -164,7 +164,7 @@ export class Inbound {
     return this.store.write(() => {
       const [head, ...rest] = waiting();
       // Son fichier est déjà écrit, sans que la base ait pu le noter : il ne changera plus, la suite aurait l'air lue.
-      for (const row of head && !depositedEvent(root, head.id) ? rest.filter(item => item.ref === head.ref && item.address === head.address) : []) {
+      for (const row of head && !depositedEvent(root, head.id) ? rest.filter(item => item.ref === head.ref && item.address === head.address && item.route === head.route) : []) {
         const prompt = `${head!.prompt}\n\n${row.prompt}`;
         // Trop long, même pour un seul tour : la suite viendra après, dans l'ordre.
         if (prompt.length > CHANNEL_TEXT_CHARS) break;
@@ -206,7 +206,7 @@ export class Inbound {
     return this.store.run("UPDATE inbound SET status = 'failed' WHERE origin = 'channel' AND status = 'waiting' AND ref = coalesce(?, ref) AND rowid <= coalesce(?, rowid)", link ?? null, upTo ?? null);
   }
   /** Vrai pour un message retiré après son dépôt. */
-  withdrawn(id: string): boolean { return this.store.get("SELECT 1 FROM inbound WHERE id = ? AND origin = 'channel' AND status = 'failed'", id) !== undefined; }
+  withdrawn(id: string): boolean { return this.store.get("SELECT 1 FROM inbound WHERE id = ? AND (origin = 'channel' OR ref = 'gmail') AND status = 'failed'", id) !== undefined; }
 
   /** Source de l'événement déposé pour cette ligne. */
   event(row: InboundRow): string {
@@ -228,7 +228,7 @@ export class Inbound {
   /** Où part la réponse de ce tour : là où la personne a écrit, ou d'où elle a demandé le travail de cette session. Rien si elle n'y est plus reliée. */
   destination({ origin, ref, address, source }: InboundRow): Destination | undefined {
     const from = origin === "channel" ? { link: ref, address } : origin === "session" ? this.store.get<{ link: string | null; address: string | null }>("SELECT link, address FROM sessions WHERE id = ?", ref) : undefined;
-    const known = from?.link && from.address ? this.store.get<{ type: string }>("SELECT type FROM links WHERE id = ?", from.link) : undefined;
+    const known = from?.link && from.address ? this.store.get<{ type: string }>("SELECT type FROM links WHERE id = ? AND disabled = 0", from.link) : undefined;
     return known && { link: from!.link!, address: from!.address!, name: origin === "channel" ? source : CONNECTORS.find(item => item.type === known.type)?.label ?? known.type };
   }
   /** Écrite avec l'issue du tour, dans la même transaction : ni perdue, ni envoyée deux fois. L'adresse vient de la base, jamais du modèle. */

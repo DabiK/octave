@@ -49,7 +49,7 @@ function client(clientId: string, clientSecret: string, signal: AbortSignal) {
 }
 
 function users(auth: OAuth2Client): Users {
-  return gmail({ version: "v1", auth, retry: false, universeDomain: "googleapis.com" }).users;
+  return gmail({ version: "v1", auth, retry: false, maxContentLength: 8 * 1024 * 1024, universeDomain: "googleapis.com" }).users;
 }
 
 function connect(credentials: string, signal: AbortSignal, grant?: string) {
@@ -124,7 +124,8 @@ async function consent(auth: OAuth2Client, scope: string[], signal: AbortSignal,
 export async function authorize(clientId: string, clientSecret: string, grants: string[], signal: AbortSignal, show: (url: string) => void): Promise<{ account: string; credentials: string; cursor: string }> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(180_000)]);
   return guarded(deadline, async () => {
-    const scope = scopes(grants), auth = client(clientId, clientSecret, deadline);
+    const requested = grants.slice();
+    const scope = scopes(requested), auth = client(clientId, clientSecret, deadline);
     const code = await consent(auth, scope, deadline, show);
     const { tokens } = await auth.getToken(code);
     const granted = new Set(tokens.scope?.split(/\s+/));
@@ -132,7 +133,7 @@ export async function authorize(clientId: string, clientSecret: string, grants: 
       throw new GmailError("Check the granted Gmail permissions and offline access, then reconnect.");
     }
     auth.setCredentials(tokens);
-    const credentials = JSON.stringify({ clientId, clientSecret, refreshToken: tokens.refresh_token, grants });
+    const credentials = JSON.stringify({ clientId, clientSecret, refreshToken: tokens.refresh_token, grants: requested });
     return { ...await profile(users(auth)), credentials };
   });
 }

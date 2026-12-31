@@ -84,7 +84,7 @@ const keyboard = (choices: Choice[]) => choices.reduce<{ text: string; callback_
 
 export const telegram: Connector = {
   type: "telegram", label: "Telegram", prefix: "/",
-  setup: {
+  setup: { primary: true,
     steps: ["In Telegram, open @BotFather and send /newbot.", "Choose a name, then a username that ends in bot.", "BotFather answers with a token. Give it to Octave."],
     fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }],
   },

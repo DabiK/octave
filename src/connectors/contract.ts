@@ -25,6 +25,7 @@ export type Account = Person;
 /** Ce que reçoit chaque appel. `fetch` est remplacé dans les essais. */
 export interface Line { credentials: Credentials; account: Account; signal: AbortSignal; fetch: typeof fetch }
 export interface Listening extends Line {
+  /** Permission explicite : recevoir les mentions dans les espaces partagés. */ mentions?: boolean;
   /** Rendu par le dernier `receive`, pour reprendre où l'écoute s'était arrêtée. */ cursor?: string;
   /** La messagerie répond. À redire à chaque échange : une panne passée s'efface. */ online(): void;
   /** Enregistre les arrivées et le curseur d'un seul geste. Une fois rendue, le connecteur peut les confirmer à la messagerie ; si elle échoue, il ne le doit pas. */
@@ -34,7 +35,11 @@ export interface Listening extends Line {
 export interface Connector {
   /** Nom court, en minuscules : `octave bot connect NOVA telegram`. */ type: string;
   label: string;
-  /** Ce que la personne doit fournir, et comment l'obtenir. Les écrans sont faits à partir d'ici. */ setup: { steps: string[]; fields: Field[] };
+  /** Ce que la personne doit fournir, et comment l'obtenir. Les écrans sont faits à partir d'ici. */ /** Appairage d'un appareil, répertoire créé par le service et jamais saisi sur un écran. */
+  device?: { pair(directory: string, signal: AbortSignal, qr: (url: string) => void): Promise<Account>; revoke(directory: string): Promise<void> };
+  /** Identité et DM stables ; ne jamais répondre à un inconnu. */
+  strictDM?: true;
+  setup: { primary?: true; mentions?: true; qr?: string; steps: string[]; fields: Field[] };
   /** Ce que l'agent doit savoir de l'écran où sa réponse sera lue. */ style: string;
   /** Ce qui ouvre une commande. Slack garde « / » pour les siennes. */ prefix: string;
   /** Vérifie les identifiants sans rien changer sur la messagerie. */

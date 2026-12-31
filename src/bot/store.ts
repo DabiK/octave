@@ -70,6 +70,17 @@ ALTER TABLE outbound ADD COLUMN event TEXT;
 CREATE TABLE links (id TEXT PRIMARY KEY, type TEXT NOT NULL UNIQUE, credentials TEXT NOT NULL, account TEXT NOT NULL, person TEXT, linked_at TEXT, address TEXT, cursor TEXT,
   code TEXT, code_until TEXT, tries INTEGER NOT NULL DEFAULT 0, noticed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL) STRICT;
 CREATE TABLE choices (seq INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE, link TEXT NOT NULL, command TEXT NOT NULL) STRICT;
+`, `
+ALTER TABLE links ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE links ADD COLUMN mentions INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE receipts (link TEXT NOT NULL REFERENCES links(id) ON DELETE CASCADE, event TEXT NOT NULL, PRIMARY KEY(link,event)) STRICT;
+CREATE TABLE integrations (type TEXT PRIMARY KEY, account TEXT NOT NULL, credentials TEXT NOT NULL, grants TEXT NOT NULL,
+  disabled INTEGER NOT NULL DEFAULT 0, filter TEXT NOT NULL DEFAULT '', cursor TEXT NOT NULL DEFAULT '', last_sync TEXT, problem TEXT) STRICT;
+ALTER TABLE inbound ADD COLUMN route TEXT;
+ALTER TABLE choices ADD COLUMN route TEXT;
+CREATE TABLE mail_seen (id TEXT PRIMARY KEY, event TEXT) STRICT;
+CREATE INDEX mail_pending ON mail_seen(event);
+CREATE TABLE mail_drafts (id TEXT PRIMARY KEY, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT;
 `];
 
 export type Row = Record<string, SQLInputValue>;

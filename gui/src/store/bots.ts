@@ -164,7 +164,8 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
       try { answer = await client.call(request); }
       catch (cause) { throw cause instanceof TypeError ? new Error(reason(cause)) : cause; }
       finally { if (halted) { stopping.delete(halted); if (!answer) void read(halted); } }
-      if (READS.has(request.action)) return answer;
+      // Pendant le QR ou le consentement OAuth, seule la confirmation change la fiche du bot.
+      if (READS.has(request.action) || request.action === "authorize" || (request.action === "authorization" && !(answer as BotAnswer<"authorization">).done)) return answer;
       state.change++;
       const bot = "bot" in request ? request.bot : undefined;
       if (request.action === "remove" && bot) {
