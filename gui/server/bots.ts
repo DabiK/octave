@@ -152,7 +152,7 @@ export class Bots {
     this.root = join(options.settings, "bots");
     const known = (id: string) => this.find(id);
     this.links = new BotLinks({ connectors: options.connectors ?? CONNECTORS, fetch: options.fetch ?? trackedFetch, now: this.now, ...(options.retryMs ? { retryMs: options.retryMs[0] ?? 0 } : {}), trace: line => this.trace(line),
-      controls: ({ id }, mark) => this.controls(known(id), mark), removed: ({ id }) => this.bots.get(id)?.removed ?? !this.bots.has(id), asks: ({ id }) => this.asks(known(id)), quiet: ({ store }) => quiet(store.settings, this.now()),
+      controls: ({ id }, check, mark) => this.controls(known(id), check, mark), removed: ({ id }) => this.bots.get(id)?.removed ?? !this.bots.has(id), asks: ({ id }) => this.asks(known(id)), quiet: ({ store }) => quiet(store.settings, this.now()),
       idle: ({ id }) => { const bot = known(id), state = this.state(bot); return state === "stopped" ? `${bot.store.settings.name} is stopped.` : state === "error" ? `${bot.store.settings.name} cannot answer now. ${bot.problem ?? bot.store.meta("problem") ?? ""}`.trim() : undefined; },
       // Hors de l'appel en cours : un connecteur ne doit pas attendre la base d'un autre bot.
       moved: () => { setImmediate(() => { if (!this.stop.signal.aborted) this.tick(); }); } });
@@ -497,18 +497,24 @@ export class Bots {
   private asks(bot: Bot) { return asksOf({ id: bot.id, outbox: bot.outbox.pending(), proposals: bot.memory.proposals().map(factView), goals: bot.goals.list() }); }
 
   /** Ce que les commandes d'une messagerie peuvent faire. Elles passent par les mêmes demandes que la page et le terminal. */
-  private controls(bot: Bot, mark?: number): BotControls {
+  private controls(bot: Bot, check: () => void, mark?: number): BotControls {
     const { name } = bot.store.settings;
-    const engine = async (command: EngineControl) => (bot.engine?.command && !bot.stopping ? bot.engine : refuse(!this.wanted(bot) ? `${name} is stopped. Start it first.` : this.state(bot) === "error" ? `${name} cannot answer now. ${bot.problem ?? ""}`.trim() : `${name} is starting. Try again in a moment.`)).command!(command);
+    // Après une attente (modèles, demandes, arrêt…), la commande peut avoir perdu ses droits.
+    const engine = async (command: EngineControl) => {
+      check();
+      return (bot.engine?.command && !bot.stopping ? bot.engine : refuse(!this.wanted(bot) ? `${name} is stopped. Start it first.` : this.state(bot) === "error" ? `${name} cannot answer now. ${bot.problem ?? ""}`.trim() : `${name} is starting. Try again in a moment.`)).command!(command);
+    };
     const settings = async () => (await engine({ type: "settings" })).findLast(frame => frame.type === "settings")?.settings ?? refuse("The settings are unavailable. Try again in a moment.");
     return { name,
       status: async () => {
         const { state, problem, nextAt } = this.summary(bot), frames: EngineMessage[] = state === "idle" || state === "working" ? await engine({ type: "context" }).catch(() => []) : [], context = frames.findLast(frame => frame.type === "context")?.context;
+        check();
         return { state, ...(problem ? { problem } : {}), ...this.choice(bot), ...(context ? { context: context.percent } : {}),
           ...(nextAt ? { next: new Intl.DateTimeFormat("en-GB", { timeZone: bot.store.settings.timezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(nextAt)) } : {}) };
       },
-      start: async () => { const { bot: after } = await this.answer({ action: "start", bot: bot.id }) as BotReply<"start">; if (after.state === "error") refuse(`${name} did not start. ${after.problem ?? ""}`.trim()); },
+      start: async () => { check(); const { bot: after } = await this.answer({ action: "start", bot: bot.id }) as BotReply<"start">; if (after.state === "error") refuse(`${name} did not start. ${after.problem ?? ""}`.trim()); },
       stop: async () => {
+        check();
         // Les messages d'abord : l'un d'eux ouvrirait un tour juste après l'arrêt.
         const dropped = bot.inbound.withdraw({ ...(mark === undefined ? {} : { upTo: mark }) }), open = !!bot.engine?.command && !bot.stopping, running = open && bot.store.meta("busy") !== undefined;
         // Un moteur qui redémarre n'a pas de réponse en cours, et écartera ce qui vient d'être retiré.
@@ -523,14 +529,16 @@ export class Bots {
       configure: async change => { await engine({ type: "configure", ...change }); },
       compact: async instructions => { await engine({ type: "compact", ...(instructions ? { instructions } : {}) }); },
       renew: async () => {
+        check();
         await this.halt(bot);
-        this.forgetSession(bot);
-        if (this.wanted(bot)) await this.launch(bot);
+        // En cas de révocation pendant l’arrêt, reprendre la conversation au lieu de l’effacer.
+        try { check(); this.forgetSession(bot); }
+        finally { if (!bot.removed && !this.stop.signal.aborted && this.wanted(bot)) await this.launch(bot); }
       },
-      asks: async () => this.asks(bot),
+      asks: async () => { check(); return this.asks(bot); },
       blocked: () => bot.goals.list().filter(goal => goal.status === "waiting" && goal.nextReviewAt === undefined).map(({ title }) => title),
       sessions: () => bot.sessions.open().map(row => bot.sessions.view(row)),
-      answer: async (id, yes) => { const ask = this.asks(bot).find(item => item.id === id); if (ask) await this.answer(ask.reply(yes)); return ask !== undefined; },
+      answer: async (id, yes) => { check(); const ask = this.asks(bot).find(item => item.id === id); if (ask) await this.answer(ask.reply(yes)); return ask !== undefined; },
     };
   }
 

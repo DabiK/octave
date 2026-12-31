@@ -28,7 +28,7 @@ export interface LinkedBot { id: string; store: BotStore; inbound: Inbound; outb
 export interface LinkHost {
   connectors: readonly Connector[]; fetch: typeof fetch; now(): number; retryMs?: number;
   /** Étapes et identifiants, jamais un texte. */ trace(line: string): void;
-  /** `mark` : rang du dernier message que la commande a pu viser. */ controls(bot: LinkedBot, mark?: number): BotControls;
+  /** `mark` : rang du dernier message que la commande a pu viser. */ controls(bot: LinkedBot, check: () => void, mark?: number): BotControls;
   /** Vrai pendant et après sa suppression. */ removed(bot: LinkedBot): boolean;
   /** Ce qui attend une décision, à l'instant. */ asks(bot: LinkedBot): BotAsk[];
   quiet(bot: LinkedBot): boolean;
@@ -135,7 +135,7 @@ export class BotLinks {
       }
       case "ping":
         if (!link.person || !link.address || this.lives.get(id)?.state !== "online") return refuse("Link your private conversation first and wait for it to be online.");
-        bot.outbox.tell({ id, name: connector.label }, { text: "Test message from Octave." }, "command", link.address);
+        bot.outbox.tell({ id, association: link.association, name: connector.label }, { text: "Test message from Octave." }, "command", link.address);
         this.beat(bot);
         return { message: "Test queued. Check your private chat." };
       default: return refuse("Unknown connection action.");
@@ -239,12 +239,18 @@ export class BotLinks {
   // ---------------------------------------------------------------- Ce que la personne envoie
 
   private async act(bot: LinkedBot, id: string, live: Live, outcome: Outcome): Promise<void> {
-    const { connector, line } = live, person = bot.links.get(id)?.person?.id, controls = this.host.controls(bot, outcome.type === "command" ? outcome.mark : undefined), { name } = controls, { prefix } = connector;
+    const { connector, line } = live, { association } = outcome;
+    const current = () => !line.signal.aborted && !this.host.removed(bot) && bot.links.current(id, association);
+    if (!current()) return;
+    const check = () => { if (!current()) refuse("This connection has changed."); };
+    const controls = this.host.controls(bot, check, outcome.type === "command" ? outcome.mark : undefined), { name } = controls, { prefix } = connector;
     const to = "address" in outcome ? outcome.address : undefined;
     const say = (reply: Reply) => {
-      // Retirée ou reliée à quelqu'un d'autre pendant la commande : la réponse n'a plus de destinataire.
-      if (outcome.type !== "code" && bot.links.get(id)?.person?.id !== person) return;
-      bot.outbox.tell({ id, name: connector.label }, reply, "command", to);
+      if (line.signal.aborted || this.host.removed(bot)) return;
+      bot.store.write(() => {
+        if (!current()) return;
+        bot.outbox.tell({ id, name: connector.label, association }, reply, "command", to);
+      });
       this.flush(bot, id, live);
     };
     const settle = (arrival: string) => { void connector.settle?.(line, arrival).catch(() => { /* Le bouton cessera seul d'attendre. */ }); };
@@ -282,7 +288,7 @@ export class BotLinks {
     bot.store.write(() => {
       for (const { kind, title, text, ref } of bot.links.news(link)) {
         const ask = asks.find(item => item.id === ref), plain = kind === "message" && title === name ? text : `**${title}**\n\n${text}`;
-        bot.outbox.tell({ id: link.id, name: connector.label }, ask ? askReply(ask) : { text: plain }, "notice");
+        bot.outbox.tell({ id: link.id, association: link.association, name: connector.label }, ask ? askReply(ask) : { text: plain }, "notice");
       }
     });
   }
@@ -295,8 +301,12 @@ export class BotLinks {
     live.sending = this.hide(live).then(() => bot.outbox.carry(id, {
       split: row => connector.split(row.purpose === "send" && row.trust === "external" ? `${row.text}\n\n(Written after reading text from outside.)` : row.text),
       send: async (part, last, row) => {
-        const to = row.address ? JSON.parse(row.address) as Address : bot.links.get(id)?.address;
-        if (!to) throw new ConnectorError("refused", "Nobody is connected yet.");
+        const link = bot.links.get(id), to = row.address ? JSON.parse(row.address) as Address : link?.address;
+        if (!link || link.disabled || !to) throw new ConnectorError("refused", "Nobody is connected yet.");
+        // À chaque morceau, avant même de créer les boutons. Un rappel de code n’a pas encore de titulaire.
+        if (((row.purpose === "command" || row.purpose === "notice") && row.association !== link.association) ||
+            (link.address && to.conversation !== link.address.conversation))
+          throw new ConnectorError("refused", "This connection has changed.");
         // La nuit, seul ce que la personne vient de demander sonne : le résultat d'une session arrive quand il veut.
         const awaited = row.purpose === "command" || row.purpose === "reply" && bot.inbound.inbound(row.event!)?.origin === "channel";
         const choices = last && row.choices ? bot.links.offer(id, JSON.parse(row.choices) as NonNullable<Reply["choices"]>, connector.strictDM ? to : undefined) : undefined;

@@ -16,7 +16,7 @@ const PAGE = 50, MAX_CHANNELS = 32, TIMEOUT_MS = 20_000;
 const GUI: BotChannel = { id: "gui", type: "gui", name: "gui", enabled: true };
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 
-export interface OutboundRow { id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string;
+export interface OutboundRow { association: number | null; id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string;
   /** Confiance du tour qui l'a écrit. */
   trust: Trust;
   /** `send` : demandé par l'agent. `reply` : réponse à un message reçu. `notice`, `command` : écrits par Octave. */
@@ -65,9 +65,9 @@ export class Outbox {
   }
 
   /** Message d'Octave à la personne, dans une messagerie : l'avis d'une demande, ou le résultat d'une commande. */
-  tell(link: { id: string; name: string }, { text, choices }: Reply, purpose: "notice" | "command", address?: Address): void {
+  tell(link: { id: string; name: string; association: number }, { text, choices }: Reply, purpose: "notice" | "command", address?: Address): void {
     const at = this.store.iso();
-    this.store.insert("outbound", { id: shortId("o"), at, channel: link.id, channel_name: link.name, text, status: "waiting", decided_at: at, changed_at: at, purpose, address: address ? JSON.stringify(address) : null, choices: choices?.length ? JSON.stringify(choices) : null });
+    this.store.insert("outbound", { id: shortId("o"), at, channel: link.id, channel_name: link.name, association: link.association, text, status: "waiting", decided_at: at, changed_at: at, purpose, address: address ? JSON.stringify(address) : null, choices: choices?.length ? JSON.stringify(choices) : null });
   }
 
   /** Demande de l'agent. Vers la personne, dans l'interface ou sa messagerie, il part sans accord. Vers l'interface, le message arrive tout de suite comme notification. */

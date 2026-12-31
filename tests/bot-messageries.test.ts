@@ -23,11 +23,15 @@ import type { OutboundRow } from "../src/bot/outbox.ts";
 import { BotSessions } from "../src/bot/sessions.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { ConnectorError, splitText, unreached } from "../src/connectors/contract.ts";
-import type { Connector } from "../src/connectors/contract.ts";
+import type { Connector, Listening } from "../src/connectors/contract.ts";
 import type { EngineControl } from "../src/engine/command.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { paired } from "../src/chat-bots.ts";
+import { telegram } from "../src/connectors/telegram.ts";
+import { whatsapp } from "../src/connectors/whatsapp.ts";
+import { TOKEN } from "./fixtures/telegram.ts";
+import { accounts, bot as phone, nextSocket, self } from "./fixtures/baileys.ts";
 import { AUTRE, CAMILLE, CLE, messagerie } from "./fixtures/messagerie.ts";
 
 const limit = { timeout: 20_000 };
@@ -493,7 +497,7 @@ for (const version of [1, 2]) test(`la base d'un bot créé en version ${version
     const store = new BotStore(directory);
     const [row] = store.all<InboundRow>("SELECT * FROM inbound"), outbox = new Outbox(store);
     assert.deepEqual([row!.status, row!.address, row!.joined, outbox.pending().map(item => item.text), outbox.row("o_1").purpose], ["waiting", null, null, ["bonjour"], "send"]);
-    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 4);
+    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 5);
     assert.deepEqual([store.all("SELECT * FROM links"), store.all("SELECT * FROM sessions")], [[], []]);
     store.close();
   }
@@ -975,4 +979,123 @@ test("deux comptes distincts ne peuvent pas se partager la même écoute, même 
   await ask({ action: "integration", id: first.link.id, bot: nova.id, do: "disable" });
   await assert.rejects(link(lune.id, "B"), /already uses/);
   assert.equal(wire.calls.listen, 1);
+});
+
+// Les vrais décodeurs reçoivent un tableau getUpdates ou un unique messages.upsert. Seuls les transports sont simulés.
+for (const app of [telegram, whatsapp]) test(`${app.label} : réassociation en plein lot, commandes et accords du seul nouveau titulaire`, limit, async t => {
+  const { wire, create, link, ask, close, open, commands, posted, says } = await setup(t);
+  const bot = await create(), directory = bot.store.directory, cursors: (string | undefined)[] = [];
+  const address = (id: number) => app === telegram ? String(id) : `${id}@lid`;
+  type Batch = [number, string][];
+  let seq = 0, deliver: ((batch: Batch) => void) | undefined;
+  const push = async (...batch: Batch) => {
+    await until(() => deliver, "transport prêt");
+    deliver!(batch);
+  };
+  wire.connector.prefix = app.prefix;
+  if (app.strictDM) wire.connector.strictDM = true;
+  wire.connector.listen = async line => {
+    cursors.push(line.cursor);
+    if (app === telegram) {
+      const fetch: typeof globalThis.fetch = async (url, options) => {
+        assert.ok(String(url).endsWith("/getUpdates"));
+        const signal = options!.signal!;
+        let stop!: () => void;
+        const batch = await new Promise<Batch>((resolve, reject) => {
+          deliver = resolve;
+          stop = () => reject(Error("Arrêt"));
+          signal.addEventListener("abort", stop, { once: true });
+        }).finally(() => { deliver = undefined; signal.removeEventListener("abort", stop); });
+        const result = batch.map(([id, text]) => {
+          const from = { id, first_name: "Camille" }, chat = { id, type: "private" }, update_id = ++seq;
+          return text.startsWith("/choice ") ? { update_id, callback_query: { id: `q${seq}`, from, message: { chat }, data: text.slice(8) } }
+            : { update_id, message: { message_id: seq, from, chat, text } };
+        });
+        return Response.json({ ok: true, result });
+      };
+      return app.listen({ ...line, credentials: { token: TOKEN }, fetch });
+    }
+    accounts.set(directory, self);
+    const next = nextSocket(), listening = app.listen({ ...line, account: { id: phone, name: "Nova" }, credentials: { directory } });
+    const [socket] = await next;
+    socket.open();
+    deliver = batch => socket.push(batch.map(([id, text]) => ({ key: { id: String(++seq), remoteJid: address(id), fromMe: false },
+      message: { conversation: text }, messageTimestamp: 1700000000 })));
+    try { await listening; } finally { deliver = undefined; accounts.delete(directory); }
+  };
+  const { link: { id }, invite } = await link(bot.id), a = 7001, b = 7002;
+  await push([a, invite!.code]);
+  await says(/^You are connected/);
+  await ask({ action: "channel", bot: bot.id, name: "équipe", url: "https://exemple.test/hook", enabled: true });
+  bot.outbox.send("Détail privé 180", "équipe");
+  await says(/Détail privé/);
+  const old = wire.sent.at(-1)!.choices![0]!.id, before = bot.out().length, previous = new Links(bot.store).get(id)!;
+  wire.sent.length = 0;
+  const next = await ask({ action: "link-invite", bot: bot.id, id });
+  await push([a, "/pending"], [a, "/compact périmé"], [a, `/choice ${old}`], [b, next.invite.code], [b, "/pending"], [b, "/compact légitime"]);
+  await until(() => wire.sent.some(item => item.to.conversation === address(b) && /summarized/.test(item.text)), "commande légitime");
+  const current = new Links(bot.store).get(id)!;
+  assert.equal(current.person!.id, address(b));
+  assert.deepEqual({ stale: wire.sent.filter(item => item.to.conversation !== address(b)).map(item => item.text),
+    compact: commands.filter(item => item.type === "compact"), waiting: bot.outbox.waiting(), posted },
+    { stale: [], compact: [{ type: "compact", instructions: "légitime" }], waiting: 1, posted: [] });
+  assert.ok(bot.out().slice(before).every(row => !row.address || JSON.parse(row.address).conversation === address(b)));
+  const pending = wire.sent.filter(item => item.text.includes("Détail privé"));
+  assert.equal(pending.length, 1);
+  const send = pending[0]!.choices![0]!.id;
+  assert.ok(current.cursor);
+  await close();
+  // Même avec la bonne adresse, une réponse restée en file sous l’ancienne association ne doit pas repartir.
+  bot.outbox.tell({ id, name: app.label, association: previous.association }, { text: "Réponse périmée" }, "command", current.address);
+  await open();
+  await push([b, `/choice ${old}`], [a, "/pending"], [b, `/choice ${send}`]);
+  await says(/^Send: done/);
+  await until(() => posted.length, "un seul accord");
+  assert.deepEqual(cursors, [undefined, current.cursor]);
+  assert.equal(bot.out().find(row => row.text === "Réponse périmée")?.status, "failed");
+  assert.ok(wire.sent.every(item => item.to.conversation === address(b)));
+  assert.ok(wire.texts().some(text => text.includes("button is too old")));
+  assert.deepEqual(posted, ["https://exemple.test/hook Détail privé 180"]);
+});
+
+test("réassociation A → B → A : aucune reprise de commande suspendue, même si le titulaire revient", limit, async t => {
+  const { wire, linked, commands, posted, ask, says } = await setup(t);
+  let listen!: Listening;
+  const run = wire.connector.listen;
+  wire.connector.listen = line => { listen = line; return run(line); };
+  const bot = await linked(), links = new Links(bot.store);
+  await ask({ action: "channel", bot: bot.id, name: "équipe", url: "https://exemple.test/hook", enabled: true });
+  bot.outbox.send("Décision privée", "équipe");
+  await says(/Décision privée/);
+  const button = wire.sent.at(-1)!.choices![0]!.id, before = bot.out().length;
+  const receive = () => listen.receive(wire.waiting.splice(0).map(item => item.arrival));
+  wire.waiting.length = wire.sent.length = 0;
+  wire.write("!model essai/b"); wire.pressId(button); wire.write("!pending"); receive();
+  // Ces trois commandes sont suspendues sur settings ou asks ; aucun tour de boucle entre les deux codes.
+  for (const from of [AUTRE, CAMILLE]) { wire.write(links.invite(bot.link).code, { from }); receive(); }
+  wire.write("!status"); receive();
+  await says(/Context: 12%/);
+  assert.deepEqual(commands.filter(command => command.type === "configure"), []);
+  assert.equal(bot.outbox.waiting(), 1);
+  assert.deepEqual(posted, []);
+  assert.ok(bot.out().slice(before).every(row => !row.text.includes("Décision privée")));
+});
+
+test("réassociation pendant l’arrêt du moteur : une ancienne confirmation ne peut plus effacer la conversation", limit, async t => {
+  const { wire, linked, engines, says } = await setup(t);
+  let listen!: Listening;
+  const run = wire.connector.listen;
+  wire.connector.listen = line => { listen = line; return run(line); };
+  const bot = await linked(), links = new Links(bot.store), session = bot.store.meta("session");
+  wire.waiting.length = 0;
+  wire.write("!new yes");
+  listen.receive(wire.waiting.splice(0).map(item => item.arrival));
+  wire.write(links.invite(bot.link).code, { from: AUTRE });
+  listen.receive(wire.waiting.splice(0).map(item => item.arrival));
+  await until(() => engines() === 2, "reprise du moteur");
+  wire.write("!status", { from: AUTRE });
+  await says(/Context: 12%/);
+  assert.ok(session);
+  assert.equal(bot.store.meta("session"), session);
+  assert.ok(wire.sent.every(item => item.to.conversation === "c-7002"));
 });

@@ -81,6 +81,11 @@ ALTER TABLE choices ADD COLUMN route TEXT;
 CREATE TABLE mail_seen (id TEXT PRIMARY KEY, event TEXT) STRICT;
 CREATE INDEX mail_pending ON mail_seen(event);
 CREATE TABLE mail_drafts (id TEXT PRIMARY KEY, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT;
+`, `
+-- Une incarnation de la liaison, même si la même personne revient au même instant. Les liaisons existantes commencent à zéro.
+ALTER TABLE links ADD COLUMN association INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE outbound ADD COLUMN association INTEGER;
+UPDATE outbound SET association = 0 WHERE purpose IN ('command','notice') AND status = 'waiting';
 `];
 
 export type Row = Record<string, SQLInputValue>;
