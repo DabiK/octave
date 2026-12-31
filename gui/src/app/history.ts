@@ -37,7 +37,7 @@ export function navigate(route: Route, { replace = false, automatic = false } = 
   const address = formatRoute(route);
   if (address === location.pathname + location.search) return;
   if (replace) history.replaceState(history.state, "", address);
-  else history.pushState(null, "", address);
+  else history.pushState(history.state?.host ? { host: history.state.host } : null, "", address);
   // Seul le parcours de l'historique déclenche popstate.
   dispatchEvent(new Event(changed));
 }

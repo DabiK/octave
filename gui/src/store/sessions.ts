@@ -2,6 +2,7 @@
 import type { SessionCollection } from "../../session-id.ts";
 import { folderName } from "../lib/format.ts";
 import type { Home, RecentSession } from "../protocol/launcher.ts";
+import { initialState } from "./state.ts";
 import type { AgentInfo, AppState } from "./state.ts";
 
 /** Statut d'une session du lanceur, tel que l'accueil et la barre latérale le disent. */
@@ -24,7 +25,7 @@ export interface SessionEntry {
 }
 
 /** Dossier de la barre latérale et ses sessions. `current` : le dossier de la session de cette page. */
-export interface FolderGroup { path: string; name: string; current: boolean; entries: SessionEntry[] }
+export interface FolderGroup { at?: string; path: string; name: string; current: boolean; entries: SessionEntry[] }
 
 /** Texte comparé sans majuscules ni accents ; apostrophes typographiques et ligatures comptent comme leur forme tapée au clavier. */
 export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US")
@@ -102,6 +103,12 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   return out;
 }
 
+interface FolderOptions {
+  query?: string; limit?: number; keep?: string; editing?: string; collection?: SessionCollection; grouped?: boolean; sort?: "recent" | "title";
+  /** Sessions rangées ailleurs : les conversations des bots. */
+  hidden?: Record<string, unknown>;
+}
+
 /**
  * Sessions rangées par dossier, du plus récemment actif au plus ancien.
  * Un dossier ouvert sans session récente reste listé, pour en lancer une. `limit` vaut par dossier, en plus de la session de la page
@@ -109,11 +116,7 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
  * ou dont le nom contient chacun des mots. Sans regroupement, une liste unique conserve l’ordre global du lanceur.
  * Le tri par titre précède la limite pour ne pas écarter les premiers titres de l’alphabet.
  */
-export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, editing, collection = "sessions", grouped = true, sort = "recent", hidden }: {
-  query?: string; limit?: number; keep?: string; editing?: string; collection?: SessionCollection; grouped?: boolean; sort?: "recent" | "title";
-  /** Sessions rangées ailleurs : les conversations des bots. */
-  hidden?: Record<string, unknown>;
-} = {}): FolderGroup[] {
+export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, editing, collection = "sessions", grouped = true, sort = "recent", hidden }: FolderOptions = {}): FolderGroup[] {
   const words = searchWords(query);
   const visible = (row: { id: string }) => !hidden || !Object.hasOwn(hidden, row.id);
   const entries = sessionEntries(state, home, Infinity, query, collection).filter(visible);
@@ -143,13 +146,53 @@ export function folderGroups(state: AppState, home: Home | undefined, { query = 
   if (currentFolder && groups.has(currentFolder)) groups.get(currentFolder)!.current = true;
   return [...groups.values()]
     .filter(found => !words.length || found.entries.length > 0 || containsAll(found.name, words))
-    .sort((a, b) => b.at.localeCompare(a.at) || a.path.localeCompare(b.path))
-    .map(({ at: _at, ...found }) => found);
+    .sort((a, b) => b.at.localeCompare(a.at) || a.path.localeCompare(b.path));
+}
+
+export interface SidebarEntry extends SessionEntry { host: string; key: string }
+export interface SidebarGroup extends FolderGroup { host: string; key: string; entries: SidebarEntry[] }
+export interface SessionHome { host: string; home?: Home }
+export const sidebarKey = (host: string, id: string) => JSON.stringify([host, id]);
+
+/** Les dossiers restent une liste chronologique, pas un arbre par serveur. Un même chemin sur deux machines
+ * donne deux dossiers distincts. Seul l'environnement de la page connaît son moteur, ses bots et son journal ouvert. */
+export function sidebarGroups(state: AppState, current: string, homes: SessionHome[], options: Omit<FolderOptions, "editing"> & {
+  editing?: { host: string; id: string };
+}): SidebarGroup[] {
+  const groups: SidebarGroup[] = [];
+  const flat = options.grouped === false;
+  let currentAt = "";
+  for (const { host, home } of homes) {
+    const here = host === current;
+    if (!here && !home) continue;
+    const data = here || !home ? home : { ...home, current: undefined, currentSession: undefined };
+    const folders = folderGroups(here ? state : initialState(), data, {
+      ...options, hidden: here ? options.hidden : undefined, keep: here ? options.keep : undefined,
+      editing: options.editing?.host === host ? options.editing.id : undefined,
+    });
+    if (flat && here && homes.length > 1) {
+      const row = home?.[options.collection ?? "sessions"]?.find(item => item.id === (home?.currentSession ?? state.session?.id));
+      currentAt = row?.lastActivityAt ?? row?.startedAt ?? "";
+    }
+    for (const folder of folders) groups.push({ ...folder, host, key: sidebarKey(host, folder.path),
+      entries: folder.entries.map(entry => ({ ...entry, host, key: sidebarKey(host, entry.id) })) });
+  }
+  if (groups.length < 2) return groups;
+  if (!flat) return groups.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+  const entries = groups.flatMap(group => group.entries);
+  if (options.sort === "title") {
+    const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+    entries.sort((a, b) => collator.compare(a.title, b.title));
+  } else {
+    const at = (entry: SidebarEntry) => entry.session?.lastActivityAt ?? entry.session?.startedAt ?? currentAt;
+    entries.sort((a, b) => at(b).localeCompare(at(a)));
+  }
+  return [{ ...groups[0]!, entries }];
 }
 
 /** Dossier déplié : le choix de l'utilisateur d'abord ; sinon pendant une recherche, ou s'il contient la session de la page ou la session relue. */
-export function folderOpen(group: FolderGroup, { folds, searching, pastOpen }: { folds: Record<string, boolean>; searching: boolean; pastOpen?: string }): boolean {
-  return folds[group.path] ?? (searching || group.current || (pastOpen !== undefined && group.entries.some(entry => entry.id === pastOpen)));
+export function folderOpen(group: FolderGroup & { key?: string }, { folds, searching, pastOpen }: { folds: Record<string, boolean>; searching: boolean; pastOpen?: string }): boolean {
+  return folds[group.key ?? group.path] ?? (searching || group.current || (pastOpen !== undefined && group.entries.some(entry => entry.id === pastOpen)));
 }
 
 /** Agents lancés par la session, dans l’ordre de création, sans le principal. */

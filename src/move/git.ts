@@ -9,7 +9,7 @@ export interface GitOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv; 
 export function startGit(cwd: string, args: readonly string[], { env = {}, signal }: Omit<GitOptions, "input"> = {}): ChildProcessByStdio<Writable, Readable, Readable> {
   const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
   return spawn("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { cwd, signal, stdio: ["pipe", "pipe", "pipe"],
-    env: { ...own, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_LFS_SKIP_SMUDGE: "1", GIT_SSH_COMMAND: "ssh -o BatchMode=yes", ...env } });
+    env: { ...own, LC_ALL: "C", LANGUAGE: "C", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_LFS_SKIP_SMUDGE: "1", GIT_SSH_COMMAND: "ssh -o BatchMode=yes", ...env } });
 }
 
 /** Attend la fin d'un programme. Un échec cite sa dernière ligne d'erreur, bornée. */

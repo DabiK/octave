@@ -39,7 +39,7 @@ function windowRequest(value: Record<string, unknown>): WindowRequest {
   const { folder, flags, environment, envFile, terminal } = value;
   if (folder !== undefined && !text(folder) || !Array.isArray(flags) || !flags.every(text) || !text(envFile) || !environment || typeof environment !== "object"
     || Array.isArray(environment) || !Object.values(environment).every(text)) throw new Error("Invalid window request.");
-  return { ...(terminal === true ? { terminal } : {}), ...(folder === undefined ? {} : { folder }), flags: parseGuiArgs(flags).engine, environment: environment as NodeJS.ProcessEnv, envFile };
+  return { ...(terminal === true ? { terminal } : value.bridge === true ? { bridge: true as const } : {}), ...(folder === undefined ? {} : { folder }), flags: parseGuiArgs(flags).engine, environment: environment as NodeJS.ProcessEnv, envFile };
 }
 
 export interface ServiceOptions { settings?: string; /** Dossier de la page construite. */ page?: string; port?: number; release?: Release;
@@ -81,7 +81,7 @@ async function serve(options: { settings: string; directory: string; page: strin
   })().catch(error => { bots = undefined; throw error; });
   let servers: Promise<Servers> | undefined;
   const openServers = () => stopping ? servers ?? Promise.reject(new Error("Octave is shutting down.")) : servers ??= import("./servers.ts").then(({ Servers }) => new Servers({ settings, service: directory,
-    locate: (session, window) => engines!.locate(session, window), environment: window => engines!.environment(window), model: window => engines!.defaultModel(window),
+    preflight: true, locate: (session, window) => engines!.locate(session, window), environment: window => engines!.environment(window), model: window => engines!.defaultModel(window),
     open: session => engines!.engineForSession(session) !== undefined }));
   // Sur un serveur, la page n'est peut-être jamais construite. Sa version ne compte qu'à partir de la première fenêtre d'app.
   const { page: _unread, ...code } = options.release;
@@ -96,6 +96,12 @@ async function serve(options: { settings: string; directory: string; page: strin
 
   const page = await startGuiServer({ root: options.page, port: options.port, keepPage: true, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
+      anchor: window => engines!.anchor(window),
+      remote: async (host, path, body, session, window) => (await openServers()).remote(host, path, body, session, window),
+      upgrade: (request, socket, head) => {
+        if (!servers || stopping) { socket.destroy(); return; }
+        void servers.then(fleet => fleet.upgrade(request, socket, head)).catch(() => socket.destroy());
+      },
       projectFolder: engine => engines!.projectFolder(engine), opened: (engine, window) => engines!.opened(engine, window),
       rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
       manageSessions: (action, ids, window) => engines!.manageSessions(action, ids, window),
@@ -157,7 +163,7 @@ async function serve(options: { settings: string; directory: string; page: strin
 
   /** La réponse reste ouverte autant que la fenêtre. Sa fermeture oublie la fenêtre et son environnement, pas ses moteurs. */
   async function openWindow(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const { folder, flags, environment, envFile, terminal } = windowRequest(await read(request)), id = randomUUID();
+    const { folder, flags, environment, envFile, terminal, bridge } = windowRequest(await read(request)), id = randomUUID();
     response.on("error", () => { /* Fenêtre partie pendant une écriture. */ });
     response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
     const send = (event: WindowEvent) => { if (!response.writableEnded && !response.destroyed) response.write(`${JSON.stringify(event)}\n`); };
@@ -170,14 +176,14 @@ async function serve(options: { settings: string; directory: string; page: strin
     send({ type: "opened", window: id });
     if (stopping) { send({ type: "stopping" }); response.end(); return; }
     try {
-      if (!terminal) release = { ...code, page: await appPage() };
+      if (!terminal && !bridge) release = { ...code, page: await appPage() };
       const at = flags.indexOf("--resume"), bot = await botEngine(at >= 0 && !flags[at + 1]?.startsWith("--") ? flags[at + 1] : undefined, id);
       if (bot) {
         engines!.opened(bot, id);
         send(terminal ? { type: "session", session: engines!.openedSession(bot) } : { type: "link", link: page.mintLink(bot, undefined, id) });
         return;
       }
-      const engine = await engines!.open(id, { ...(folder === undefined ? {} : { folder }), flags });
+      const engine = await engines!.open(id, { waitingOnly: bridge, ...(folder === undefined ? {} : { folder }), flags });
       // Le terminal est parti pendant le démarrage : personne n'a rien pu y dire.
       if (terminal && !windows.has(id)) { if (engine.sessionId) engines!.leaveBlank(engine.sessionId, id); }
       else if (terminal) send({ type: "session", session: engines!.openedSession(engine.id) });

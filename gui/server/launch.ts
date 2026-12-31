@@ -19,6 +19,10 @@ import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { EFFORT_LEVELS } from "../../src/models.ts";
 import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, resumePoint, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
 import type { Home, ResumePoint, SessionDefaults } from "./home.ts";
+import { sessionLogRoot } from "../../src/session-log.ts";
+import { readAttachment } from "../../src/move/attachment.ts";
+import { readMoved } from "../../src/move/mark.ts";
+import { withMovePaths } from "../../src/move/project.ts";
 import { NOTHING_SAVED } from "../../src/session-resume.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
@@ -204,7 +208,15 @@ export class Engines implements Supervisor {
   private readonly picker: FolderPicker;
   /** Contexte d'une demande qui ne vient d'aucune fenêtre ouverte. */
   private readonly base: LaunchContext;
-  /** Fenêtres ouvertes, et le moteur que chacune montre. Rien d'une fenêtre ne reste après sa fermeture. */
+  // Seuls les chemins privés restent protégés jusqu’à l’arrêt du lanceur, jamais les variables de la fenêtre.
+  private readonly protectedPaths = new Set<string>();
+  private readonly protectedLogs = new Set<string>();
+  private protect(context: Pick<LaunchContext, "envFile" | "environment">) {
+    this.protectedPaths.add(context.envFile);
+    const auth = context.environment.HARNESS_AUTH_DIR?.trim(), logs = context.environment.HARNESS_SESSION_LOG_DIR;
+    if (auth) this.protectedPaths.add(auth);
+    if (logs) this.protectedLogs.add(logs);
+  }
   private readonly windows = new Map<string, { context: LaunchContext; engine?: string }>();
 
   constructor(options: Engines["options"]) {
@@ -215,7 +227,7 @@ export class Engines implements Supervisor {
     this.picker = options.picker ?? createFolderPicker();
   }
 
-  addWindow(id: string, context: LaunchContext): void { this.windows.set(id, { context }); }
+  addWindow(id: string, context: LaunchContext): void { this.protect(context); this.windows.set(id, { context }); }
   removeWindow(id: string): void { this.windows.delete(id); }
   private context(window?: string): LaunchContext { return (window !== undefined ? this.windows.get(window)?.context : undefined) ?? this.base; }
 
@@ -286,6 +298,7 @@ export class Engines implements Supervisor {
     const engine: Engine = { id, folder, process: child, ready, exited, opened: ++this.openings, settings: launchSettings(context),
       context: { environment: reopenEnvironment(context.environment), envFile: context.envFile }, ...(resumed ? { resumed } : {}),
       ...(resumeAt >= 0 && !resumed && !flags[resumeAt + 1]?.startsWith("--") ? { resuming: flags[resumeAt + 1] } : {}) };
+    this.protect(engine.context);
     this.engines.set(id, engine);
     ready.catch(() => { /* Chaque demande lit ce refus ; sans demande, il ne doit pas arrêter le processus. */ });
     void exited.then(code => {
@@ -302,6 +315,7 @@ export class Engines implements Supervisor {
         const sessionDirectory = dirname(path);
         const sessionId = basename(sessionDirectory);
         engine.sessionsRoot = dirname(sessionDirectory);
+        this.protectedPaths.add(engine.sessionsRoot);
         if (SESSION_ID.test(sessionId)) engine.sessionId = sessionId;
         // Avec --resume sans identifiant, seul le journal sait quelle session le moteur a choisie.
         if (resumeAt >= 0 && !engine.resumed) {
@@ -364,7 +378,7 @@ export class Engines implements Supervisor {
    * fenêtres sur le même dossier donnent une nouvelle session. `--resume id` rejoint le moteur vivant qui sert déjà cette session.
    * Si les clés ou les réglages ont changé depuis, une session encore vierge est remplacée ; une autre, ou une reprise, est rouverte, et le terminal le dit.
    */
-  async open(window: string, request: { folder?: string; flags: readonly string[] }): Promise<Engine> {
+  async open(window: string, request: { folder?: string; flags: readonly string[]; waitingOnly?: boolean }): Promise<Engine> {
     const context = this.context(window), folder = request.folder === undefined ? undefined : await resolveFolder(request.folder);
     this.checkSandbox(window);
     const notice = context.notice ?? context.say;
@@ -383,7 +397,8 @@ export class Engines implements Supervisor {
     const shown = new Set([...this.windows].filter(([id]) => id !== window).map(([, item]) => item.engine));
     const free = this.live.filter(item => !item.closing && !item.bot && !item.errand && !shown.has(item.id)).sort((a, b) => b.opened - a.opened);
     let engine: Engine | undefined;
-    if (folder === undefined) engine = free.find(item => !item.waiting) ?? free.find(item => item.waiting);
+    // Le pont SSH ne choisit jamais une session à la place de la page qui le rejoint.
+    if (folder === undefined) engine = (request.waitingOnly ? undefined : free.find(item => !item.waiting)) ?? free.find(item => item.waiting);
     else if (wanted) engine = this.live.find(item => !item.closing && serves(item));
     else if (withoutResume(request.flags).length === 0) engine = free.find(item => !item.waiting && item.folder === folder);
     if (engine && engine.settings !== launchSettings(context)) {
@@ -505,14 +520,33 @@ export class Engines implements Supervisor {
 
   /** Session à déplacer ou déplacée : son dossier, et l'environnement de la fenêtre avec les réglages du moteur qui la sert. */
   async locate(sessionId: string, window?: string): Promise<{ id: string; folder: string; environment: NodeJS.ProcessEnv }> {
-    const { environment } = this.context(window), engine = this.live.find(item => item.sessionId === sessionId);
+    const environment = this.environment(window), engine = this.live.find(item => item.sessionId === sessionId);
     if (engine?.bot || engine?.waiting) throw new Error("This session cannot be moved.");
-    if (engine) return { id: sessionId, folder: engine.folder, environment: { ...environment, ...engine.context.environment } };
+    if (engine) {
+      // Garder l’objet local auquel sont rattachées les exclusions, pas une copie des seules variables.
+      Object.assign(environment, engine.context.environment, { OCTAVE_ENV_FILE: engine.context.envFile });
+      return { id: sessionId, folder: engine.folder, environment };
+    }
     const { id, folder } = await knownSession(this.options.settings, sessionId, environment);
     return { id, folder, environment };
   }
 
-  environment(window?: string): NodeJS.ProcessEnv { return this.context(window).environment; }
+  environment(window?: string): NodeJS.ProcessEnv {
+    // La fenêtre a déjà résolu le chemin du fichier passé à Node, parfois depuis un autre dossier.
+    const { environment, envFile } = this.context(window);
+    const current = { ...environment, HARNESS_AUTH_DIR: environment.HARNESS_AUTH_DIR?.trim() || this.options.settings, OCTAVE_ENV_FILE: envFile };
+    return withMovePaths(current, (paths, logs) => {
+      this.protect(this.base);
+      paths.add(this.options.settings);
+      for (const path of this.protectedPaths) paths.add(path);
+      for (const log of this.protectedLogs) logs.add(log);
+      for (const engine of this.engines.values()) {
+        paths.add(engine.context.envFile);
+        paths.add(sessionLogRoot(engine.folder, engine.context.environment));
+        if (engine.sessionsRoot) paths.add(engine.sessionsRoot);
+      }
+    });
+  }
   defaultModel(window?: string): string {
     const { environment, envFile, flags } = this.context(window);
     return sessionDefaults({ flags: [...flags], environment, envFile, settings: this.options.settings }).model;
@@ -565,14 +599,27 @@ export class Engines implements Supervisor {
 
   journal(sessionId: string, window?: string): Promise<unknown> { return readJournal(this.options.settings, sessionId, this.context(window).environment); }
 
-  async start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string, errand = false): Promise<string> {
+  async anchor(window?: string): Promise<string> {
+    const context = this.context(window);
+    const engine = this.live.find(item => item.waiting && !item.closing && item.settings === launchSettings(context)) ?? this.launchWaiting(context.flags, context);
+    await engine.ready;
+    return engine.id;
+  }
+
+  async start(request: { folder: string; resume?: string; here?: true; model?: string; effort?: string }, window?: string, errand = false): Promise<string> {
     const folder = await resolveFolder(request.folder), context = this.context(window);
     this.checkSandbox(window);
     // Les nouvelles sessions d'une fenêtre reprennent ses options de délégation et de compaction, pas sa reprise.
     const flags = choiceFlags(withoutResume(context.flags), request);
     if (request.resume !== undefined) {
       // La reprise ne vise qu'une session connue de ce dossier : l'identifiant ne sert de chemin qu'une fois sa forme vérifiée.
-      if (!await folderSession(folder, request.resume, context.environment)) throw new Error("Unknown session in this folder.");
+      if (!SESSION_ID.test(request.resume)) throw new Error("Unknown session in this folder.");
+      const directory = join(sessionLogRoot(folder, context.environment), request.resume);
+      const attachment = readAttachment(directory);
+      if (attachment && (attachment.folder !== folder || attachment.tip !== request.resume)) throw new Error("Unknown session in this folder.");
+      const here = request.here || attachment !== undefined;
+      if (here ? !resumable(directory) : !await folderSession(folder, request.resume, context.environment)) throw new Error("Unknown session in this folder.");
+      if (readMoved(directory, true)) throw new Error("This session has moved. Open it at its destination instead.");
       // Une session servie ou reprise par un moteur vivant de ce lanceur, même encore en démarrage, s'ouvre telle quelle :
       // deux moteurs ne reprennent jamais la même. La recherche et le lancement se suivent sans attente entre eux.
       // Celle qui se ferme finit d'abord sa sauvegarde.
@@ -581,6 +628,7 @@ export class Engines implements Supervisor {
         await running.exited;
       }
       flags.push("--resume", request.resume);
+      if (here) flags.push("--here");
     }
     if (request.resume && sessionCollection(this.options.settings, request.resume)) throw new Error("Restore this session before resuming it.");
     const max = this.options.max ?? MAX_ENGINES;

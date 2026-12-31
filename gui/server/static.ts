@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
 import { projectRequest } from "./project.ts";
@@ -21,6 +22,10 @@ export interface EngineAccess { url: string; token: string; id?: string; session
  * service en connaît plusieurs. Elle n'ouvre aucun droit ; elle dit seulement de qui viennent l'environnement et les options.
  */
 export interface Supervisor {
+  /** Un moteur d'attente local, pour garder un point de retour après la fermeture du moteur transféré. */
+  anchor?(window?: string): Promise<string>;
+  remote?(host: string, path: string, body: Record<string, unknown>, session?: string, window?: string): Promise<unknown>;
+  upgrade?(request: IncomingMessage, socket: Duplex, head: Buffer): void;
   home(engine: string, window?: string): Promise<unknown>;
   rename?(sessionId: string, name: string, window?: string): Promise<void>;
   manageSessions?(action: SessionAction, ids: string[], window?: string): Promise<void>;
@@ -29,7 +34,7 @@ export interface Supervisor {
   projectFolder?(engine: string): string | undefined;
   workflows?(engine: string): Promise<unknown>;
   /** Lance un moteur dans `folder`, avec le modèle et l'effort choisis, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
-  start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string): Promise<string>;
+  start(request: { folder: string; resume?: string; here?: true; model?: string; effort?: string }, window?: string): Promise<string>;
   /** Ouvre la fenêtre de choix de dossier du système. Rend le dossier choisi, ou `undefined` si elle est annulée ou si `signal` la ferme. */
   pickFolder?(engine: string, signal: AbortSignal, window?: string): Promise<string | undefined>;
   /** Bots persistants (`gui/bot-contract.ts`). `open` rend l'identifiant du moteur à ouvrir. */
@@ -120,6 +125,13 @@ export async function startGuiServer(options: GuiOptions): Promise<GuiServer> {
   try { app = createGuiApplication(options, port, origins); }
   catch (error) { server.close(); throw error; }
   server.on("request", (request, response) => app.handle(request, response));
+  server.on("upgrade", (request, socket, head) => {
+    const origin = `http://${request.headers.host}`;
+    if (!options.supervisor?.upgrade || !origins.includes(origin) || request.headers.origin !== origin || !request.url?.startsWith("/remote/")) {
+      socket.destroy(); return;
+    }
+    options.supervisor.upgrade(request, socket, head);
+  });
   return {
     port, origins,
     loadPage: fresh => app.loadPage(fresh),
@@ -228,12 +240,27 @@ function createGuiApplication(options: GuiOptions, port: number, origins: string
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "changes" | "close" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick" | "bots" | "servers"): Promise<void> {
-    const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "bots" || action === "servers" ? MAX_BOT_BODY : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "remote" | "anchor" | "project" | "home" | "changes" | "close" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick" | "bots" | "servers"): Promise<void> {
+    const fields = await body(request, response, action === "project" || action === "remote" ? 7 * 1024 * 1024 : action === "bots" || action === "servers" ? MAX_BOT_BODY : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, secret = find(pages, fields.launcher), page = secret === undefined ? undefined : pages.get(secret);
     if (!supervisor || page === undefined) { refuse(response, 403, "This page cannot control the launcher."); return; }
     try {
+      if (action === "remote") {
+        const { host, path, body: input, session } = fields;
+        if (!supervisor.remote || typeof host !== "string" || typeof path !== "string" || !input || typeof input !== "object" || Array.isArray(input)
+          || "launcher" in input || (session !== undefined && (typeof session !== "string" || !SESSION_ID.test(session)))) {
+          refuse(response, 400, "Invalid remote request."); return;
+        }
+        json(response, await supervisor.remote(host, path, input as Record<string, unknown>, session, page.window));
+        return;
+      }
+      if (action === "anchor") {
+        if (!supervisor.anchor) { refuse(response, 404, "Local launcher unavailable."); return; }
+        const engine = await supervisor.anchor(page.window);
+        json(response, { engine, link: mint(engine, String(request.headers.origin), undefined, page.window) });
+        return;
+      }
       if (action === "project") {
         const folder = supervisor.projectFolder?.(page.engine);
         if (!folder) { refuse(response, 404, "Project unavailable."); return; }
@@ -320,7 +347,7 @@ function createGuiApplication(options: GuiOptions, port: number, origins: string
       // Le lanceur valide chaque valeur et bâtit lui-même la commande.
       const optional = (name: string) => fields[name] === undefined || typeof fields[name] === "string";
       if (typeof fields.folder !== "string" || !optional("resume") || !optional("model") || !optional("effort")) { refuse(response, 400, "Invalid folder, session, model or effort."); return; }
-      const engine = await supervisor.start({ folder: fields.folder, ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
+      const engine = await supervisor.start({ folder: fields.folder, ...(fields.here === true && fields.resume ? { here: true } : {}), ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
         fields[name] === undefined ? chosen : { ...chosen, [name]: fields[name] as string }, {}) }, page.window);
       json(response, { engine, link: mint(engine, String(request.headers.origin), undefined, page.window) });
     } catch (error) {
@@ -392,6 +419,8 @@ function createGuiApplication(options: GuiOptions, port: number, origins: string
       } catch { refuse(response, 400, "Invalid path."); return; }
       const { pathname } = url;
       if (pathname === "/api/session") await session(request, response);
+      else if (pathname === "/api/remote") await supervise(request, response, "remote");
+      else if (pathname === "/api/anchor") await supervise(request, response, "anchor");
       else if (pathname === "/api/project") await supervise(request, response, "project");
       else if (pathname === "/api/workflows") await supervise(request, response, "workflows");
       else if (pathname === "/api/home") await supervise(request, response, "home");

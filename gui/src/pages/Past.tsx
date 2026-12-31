@@ -42,14 +42,14 @@ export function Past({ name, collection, journal, state, launcher, agentId, agen
         <div class="view">
           <Thread state={state} live={false} waiting="No messages in this log" onOpenAgent={onAgents} history={lineage.history} historyNote={lineage.note} />
           {journal.moved && <div class="access neutral moved-note">
-            <span class="grow-wide"><b>Moved to {journal.moved.host} on {journal.moved.at.slice(0, 10)}.</b> It may have continued there without this copy.</span>
-            <Command command={journal.moved.command} onOpen={terminal ? () => launcher.servers({ action: "terminal", session: journal.session.id }) : undefined} />
+            <span class="grow-wide"><b>Moved to {journal.moved.host || "Local"} on {journal.moved.at.slice(0, 10)}.</b> This copy is read-only.</span>
+            {!launcher.host && journal.moved.host && <Command command={journal.moved.command} onOpen={terminal ? () => launcher.servers({ action: "terminal", session: journal.session.id }) : undefined} />}
           </div>}
           <div class="access neutral">
             <span class="grow-wide">Past session loaded from the log. Messages are excerpts and Python output is unavailable.{journal.truncated ? " Only the end of a long log is loaded." : ""}</span>
             {error && <span class="bad-text" role="alert">{error}</span>}
             <button class="btn" onClick={onClose}>Close</button>
-            {collection === "sessions" ? <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
+            {journal.moved ? null : collection === "sessions" ? <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
               : <span class="sub">Restore this session before resuming it.</span>}
           </div>
         </div>

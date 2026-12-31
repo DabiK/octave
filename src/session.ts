@@ -13,6 +13,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
+import { readMoved } from "./move/mark.ts";
 import { ExecutionStore } from "./execution-store.ts";
 import type { Receipt, RequestSource } from "./execution-store.ts";
 import { fileURLToPath } from "node:url";
@@ -456,6 +457,8 @@ export class AgentSession {
       session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
       if (options.resumeSave) {
         const opened = session, store = session.store = await ExecutionStore.open(options.resumeSave.directory);
+        // Le lanceur a pu tester la marque avant qu’un déplacement ne prenne le verrou.
+        if (options.resume && readMoved(store.root, true)?.transfer) throw new AgentRunError("This session has moved. Open it at its destination instead.");
         session.sessionEvents = new SessionEvents(store, { now: options.now, trace: options.onTrace, onDeliverable: () => opened.turn.events.wake(), withdrawn: event => extension?.withdrawn?.(event) ?? false });
         session.profile.schedules = true;
         extension?.start({ root: store.root, sessionId: options.resumeSave.sessionId, resumed: options.resume !== undefined });

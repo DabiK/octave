@@ -1,10 +1,30 @@
 # Octave sur un serveur
 
-Octave tourne sur un serveur Linux sans écran : tout se fait depuis le terminal, par SSH. Vos sessions continuent quand vous fermez la connexion, et reviennent d’elles-mêmes quand le serveur redémarre.
+Octave peut travailler sur un serveur Linux depuis la même app que vos sessions locales. Le moteur, Python et les outils tournent **sur la machine indiquée sous le chat**. Le Mac ne fait pas tourner le travail à distance : vous pouvez le déconnecter et retrouver le tour en cours ou son résultat. Une action qui attend votre réponse reste en attente.
 
-L’app vous guide aussi pas à pas : dans **Settings → Servers**, elle lit l’état du serveur, dit ce qui manque et ouvre chaque commande dans votre terminal.
+Sur **Windows natif**, utilisez le client OpenSSH de Windows. L’app peut piloter une session sur un serveur Linux sans la déplacer. Les transferts de projets et de sessions nécessitent pour l’instant un client macOS ou Linux : les protections des fichiers et la réconciliation reposent sur les règles POSIX. Octave refuse le déplacement côté Windows avant de fermer la session.
 
-## Avant de commencer
+## Depuis l’app
+
+1. Dans **Settings → Servers**, indiquez un alias SSH ou `utilisateur@adresse`, puis **Check server**. Le contrôle ne lance pas d’installation. Il faut un accès SSH déjà utilisable sans question : identité du serveur connue, clé disponible, agent de clés déverrouillé si nécessaire. Préférez un compte dédié non root. N’entrez pas de clé SSH dans Octave.
+2. Suivez les étapes proposées. Octave peut installer les outils manquants dans le compte (Git sur les distributions compatibles, Node.js et uv), puis Octave sans interface graphique depuis GitHub, sans `sudo`. Chaque opération demande confirmation. Si l’accès, les paquets système ou les droits manquent, demandez à l’administrateur. Le guide en ligne de commande reste disponible ci-dessous. Pour le pilotage et le retour, utilisez une version compatible des deux côtés (protocole 3) ; mettez à jour puis redémarrez le service si nécessaire.
+3. Activez **Enable automatic connections** sur les serveurs à piloter. L’app peut désormais s’y connecter par SSH et y démarrer le service pour afficher vos sessions. Un serveur vérifié mais non activé reste manuel. Désactiver la connexion ou retirer le serveur de l’app ne supprime pas les projets et n’arrête pas le travail là-bas.
+4. **Connect provider on …** ouvre les réglages de la machine nommée. Les comptes sont indépendants : l’app ne recopie pas la connexion locale. Une clé que vous saisissez dans les réglages distants va à ce compte distant. Vérifiez la machine avant de la saisir. **Local settings** revient aux réglages de cet ordinateur.
+5. **Check** actualise le service, les ressources, les sessions ouvertes, les noyaux d’agents et les événements récents filtrés, sans afficher les messages du journal. Le démarrage au boot (systemd utilisateur), la mise à jour et le redémarrage sont des actions distinctes, à confirmer. La reconnexion automatique de l’app n’active pas le démarrage au boot. Un redémarrage peut rouvrir des sessions et occasionner des appels payants.
+
+**New session** propose d’abord **Local**. Pour travailler sur un serveur, choisissez-le puis donnez un chemin sur cette machine. Les fichiers joints y sont envoyés. Dans la barre latérale, **All**, **Local** et les noms des serveurs ne font que filtrer la liste. Un filtre ne déplace pas le fil, ne modifie pas l’emplacement d’une nouvelle session et n’arrête rien. Ouvrez, interrompez ou reprenez une session comme ici ; **Files** lit le projet sur la machine du chat. **Delete** demande confirmation avant la mise à la corbeille, pas l’effacement du projet.
+
+## Changer de machine
+
+- Enregistrez vos éditions et attendez la fin du tour, ou interrompez-le. Dans le menu sous le chat, choisissez **Continue on …** ou **Bring back to Local**. Octave ferme la session source ; les commandes d’arrière-plan s’arrêtent. Une machine en mode manuel peut être activée à ce stade pour rouvrir le chat dans l’app.
+- Lisez la revue avant d’accepter. Les fichiers non commités font partie du projet. Les fichiers laissés de côté, dont les `.env` non suivis, ne partent pas sans sélection. Certains emplacements privés sont exclus ou bloquent l’envoi. **Ce n’est pas un détecteur de secrets** : vérifiez aussi le code suivi, l’historique Git, les messages, les pièces jointes et les variables Python. Ne restaurez une sauvegarde que depuis une machine de confiance : Python peut exécuter du code à la reprise.
+- L’app ouvre le chat à destination. La copie source reste consultable mais non relançable. Les paquets installés, processus et onglets de navigateur ne se déplacent pas. D’un serveur à un autre, les données transitent par un dossier privé de l’ordinateur qui pilote le déplacement ; aucun accès SSH n’est transmis au serveur suivant.
+- Au retour sur l’ordinateur du départ, la deuxième revue compare le dossier de travail d’origine, son état au départ et les fichiers reçus. Les modifications locales seules restent. Si les deux côtés ont modifié un même fichier différemment, annulez, choisissez un **worktree** séparé si un commit de départ le permet, ou confirmez explicitement l’écrasement des conflits, suppressions comprises. Dans les deux cas, la copie du projet sur le serveur conserve les commits et l’index Git distants. Seuls les fichiers et la session reviennent. Le worktree séparé part du commit de départ avec les fichiers reçus ; les modifications purement locales restent dans le dossier d’origine. Pour une session née ailleurs ou sans référence locale, indiquez un **nouveau dossier absolu qui n’existe pas**.
+- Pendant un transfert, gardez l’ordinateur pilote connecté. La fenêtre peut être réduite : le service poursuit le déplacement et rend la revue à la réouverture. Sans fenêtre pour répondre pendant cinq minutes, la revue expire. En cas de coupure, distinguez l’échec d’ouverture du chat d’un échec de copie. Vérifiez la destination avant de recommencer. Un transfert interrompu se recommence après annulation confirmée, pas à l’octet près. Si l’état final reste incertain ou après l’arrêt brutal du service en pleine publication, ne forcez pas la reprise des deux copies et ne supprimez pas les dossiers de sauvegarde : une vérification manuelle peut être nécessaire.
+
+## Depuis le terminal
+
+### Avant de commencer
 
 - **Système.** Linux avec systemd, comme Ubuntu ou Debian. Sans systemd, tout marche sauf le démarrage automatique.
 - **Mémoire.** Au repos, comptez environ 65 Mo pour le service et 190 Mo par session ouverte, plus ce que lancent les agents. Une session reste ouverte jusqu’à ce que vous la fermiez, dans `/sessions` ou avec `octave service stop ID`.

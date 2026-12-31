@@ -101,3 +101,16 @@ When("je garde la session ici puis je la rouvre", async function (this: OctaveWo
   await view(this).button("Keep it here").click();
   await view(this).button("Reopen it here").click();
 });
+
+Then("le menu « Local » demande d’enregistrer les fichiers avant de continuer sur {texte}", async function (this: OctaveWorld, host: string) {
+  await view(this).place.click();
+  const item = view(this).placeItem(`Continue on ${host}`);
+  await expect(item).toBeDisabled();
+  await expect(item).toContainText("Save your file edits first");
+});
+
+Given("un retour de {texte} avec un conflit Git", function (this: OctaveWorld, host: string) { fakeServers(this).reviewReturn(host); });
+Then("je peux choisir un worktree mais pas encore écraser le conflit", async function (this: OctaveWorld) {
+  await expect(view(this).button("Use separate worktree")).toBeEnabled();
+  await expect(view(this).button("Overwrite conflicts")).toBeDisabled();
+});

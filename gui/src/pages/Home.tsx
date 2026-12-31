@@ -8,6 +8,7 @@ import { EFFORT_CHOICES, EffortSelect, effortLabel } from "../components/provide
 import { LogoBerth, Passage } from "../particles/Particles.tsx";
 import { ChevronDown, Folder, Send } from "../components/content/icons.tsx";
 import { AttachButton, AttachmentList, useAttachments } from "../components/thread/Attachments.tsx";
+import type { SavedServer } from "../protocol/servers.ts";
 import { FolderChoice } from "./FolderChoice.tsx";
 
 /** Premiers messages proposés à qui n'a encore rien demandé : nom, ce qu'on y voit, message. */
@@ -27,9 +28,27 @@ const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
  * Le dossier se choisit dans la fenêtre du système, ouverte par le lanceur, ou parmi les dossiers récents.
  * « Par défaut » n'envoie aucun choix : le moteur prend alors ses propres réglages, que le lanceur annonce.
  */
-export function Home({ launcher, client, home, settings, error, onRefresh, justSetUp }: {
+export function Home({ launcher: active, client, home: current, settings: currentSettings, error: currentError, onRefresh, justSetUp, servers = [] }: {
+  servers?: SavedServer[];
   launcher: Launcher; client: EngineClient; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp: boolean;
 }) {
+  const enabled = servers.filter(server => server.enabled && !server.root);
+  const [host, choose] = useState("");
+  const launcher = active.at?.(host) ?? active;
+  const [other, setOther] = useState<{ source: Launcher; data?: HomeData; error?: string }>();
+  const [refresh, retry] = useState(0);
+  useEffect(() => {
+    if (active === launcher) return;
+    let alive = true;
+    launcher.home().then(data => { if (alive) setOther({ source: launcher, data }); }, cause => {
+      if (alive) setOther({ source: launcher, error: cause instanceof Error ? cause.message : "Could not read folders." });
+    });
+    return () => { alive = false; };
+  }, [active, launcher, refresh]);
+  const selected = other?.source === launcher ? other : undefined;
+  const home = active === launcher ? current : selected?.data;
+  const settings = active === launcher ? currentSettings : undefined;
+  const error = active === launcher ? currentError : selected?.error;
   const [folder, setFolder] = useState(home?.current ?? "");
   const [message, setMessage] = useState("");
   const [model, setModel] = useState("");
@@ -45,10 +64,10 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
   const answered = useRef(false);
   // Demande de fenêtre en cours : l'abandonner ferme la fenêtre, y compris quand on quitte l'accueil.
   const picking = useRef<AbortController | undefined>(undefined);
-  useEffect(() => { if (!folder && home?.current) setFolder(home.current); }, [home?.current]);
+  useEffect(() => { if (!host && !folder && home?.current) setFolder(home.current); }, [host, home?.current]);
   // Une fois un dossier choisi, vider son chemin pour en saisir un autre ne ramène pas à la question.
   if (folder) answered.current = true;
-  const choosing = home?.choosing && !answered.current;
+  const choosing = !enabled.length && !host && home?.choosing && !answered.current;
   useEffect(() => input.current?.focus(), [choosing]);
   useEffect(() => () => picking.current?.abort(), []);
   useEffect(() => { if (typing) path.current?.focus(); }, [typing]);
@@ -107,10 +126,18 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
         <h1 class="home-title">
           {name ? <>What would you like to create in <span class="home-name" title={folder}>{name}</span>?</> : <>What would you like to create?</>}
         </h1>
-        {error && <div class="sub bad-text" role="alert">{error} <button class="chip" onClick={onRefresh}>Retry</button></div>}
+        {error && <div class="sub bad-text" role="alert">{error} <button class="chip" onClick={active === launcher ? onRefresh : () => retry(value => value + 1)}>Retry</button></div>}
       </div>
       <form class="home-box" onSubmit={event => { event.preventDefault(); void submit(); }}>
         <div class="home-strip">
+          {(enabled.length > 0 || host) && <select class="home-chip environment-choice" aria-label="New session environment" value={host} disabled={!!busy}
+            onChange={event => {
+              const next = event.currentTarget.value;
+              choose(next); setFolder(""); setModel(""); setEffort(""); setMenu(false); setTyping(!!next); setFailure(undefined);
+            }}>
+            <option value="">Local</option>
+            {enabled.map(item => <option key={item.host} value={item.host}>{item.host}</option>)}
+          </select>}
           <div class="home-picker" ref={picker}>
             <button type="button" class="home-chip" aria-haspopup="menu" aria-expanded={menu} aria-label={name ? `Folder: ${name}` : "Choose a folder"}
               title={folder ? `${folder}\nEach session starts an engine in this folder. Its Python kernel and files use this folder.` : "Choose session folder"}
@@ -120,9 +147,9 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
             {busy === "pick" && <button type="button" class="home-chip" onClick={() => picking.current?.abort()}>Cancel</button>}
             {menu && (
               <div class="home-menu" role="menu" aria-label="Session folder">
-                <button type="button" role="menuitem" class="home-menu-item" onClick={() => void pick()}>
+                {!host && <button type="button" role="menuitem" class="home-menu-item" onClick={() => void pick()}>
                   <span class="strong">Choose a folder…</span><span class="sub">Open the system folder picker</span>
-                </button>
+                </button>}
                 <button type="button" role="menuitem" class="home-menu-item" onClick={() => { setMenu(false); setTyping(true); }}>
                   <span class="strong">Enter a path…</span>
                 </button>
@@ -143,7 +170,7 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
           {typing && (
             <>
               <label class="sr-only" for="accueil-chemin">Folder path</label>
-              <input id="accueil-chemin" ref={path} class="home-path" value={folder} spellcheck={false} placeholder="/path/to/project or ~/project"
+              <input id="accueil-chemin" ref={path} class="home-path" value={folder} spellcheck={false} placeholder={host ? "Existing folder on the server" : "/path/to/project or ~/project"}
                 onInput={event => setFolder(event.currentTarget.value)} />
             </>
           )}
@@ -173,7 +200,7 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
           </div>
         </div>
         <div class="home-note sub" role={failure ? "alert" : "status"}>
-          {failure ? <span class="bad-text">{failure}</span> : busy === "new" ? "Starting session…" : null}
+          {failure ? <span class="bad-text">{failure}</span> : busy === "new" ? "Starting session…" : host ? `Runs on ${host}. Files you attach go to this server.` : null}
         </div>
       </form>
       {newcomer && (

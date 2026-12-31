@@ -991,6 +991,8 @@ form.folder-actions { margin-top: 12px; flex-wrap: nowrap; }
 .move-left .mono { min-width: 0; }
 .move-hosts input, .move-left input { flex: none; margin: 0; accent-color: var(--text); }
 .move-progress { width: 100%; height: 4px; accent-color: var(--text); }
+.move-paths { max-height: 38vh; overflow: auto; overflow-wrap: anywhere; }
+.environment-choice, .chip.place-chip { max-width: min(210px, 34vw); }
 .move-count { min-height: 20px; font-variant-numeric: tabular-nums; }
 .move-capsule { position: fixed; right: 20px; bottom: 20px; z-index: 15; display: inline-flex; align-items: center; gap: 8px; max-width: calc(100vw - 40px); overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; box-shadow: var(--lift); }
 .command { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; min-width: 0; }

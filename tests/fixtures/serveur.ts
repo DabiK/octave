@@ -71,6 +71,8 @@ step=$(printf '%s' "$2" | sed -n "s/.*octave-move '\\([a-z]*\\)'.*/\\1/p")
 echo "$step" >>${JSON.stringify(calls)}
 when= ; [ -f ${JSON.stringify(fault)} ] && read -r when at delay <${JSON.stringify(fault)}
 if [ "$when" ] && [ "$at" = "$step" ]; then rm ${JSON.stringify(fault)}; else when=; fi
+# open garde son entrée ouverte jusqu’à la réponse. La fermeture lève ce verrou sans délai arbitraire.
+[ "$when" = attente ] && { cat >/dev/null; exit 255; }
 [ "$when" = lent ] && sleep "$delay"
 [ "$when" = avant ] && { echo "Connection reset by peer" >&2; exit 255; }
 cd ${JSON.stringify(remote)} || exit 1
@@ -90,7 +92,7 @@ exit $code
     steps: () => { try { return readFileSync(calls, "utf8").trim().split("\n"); } catch { return []; } },
     /** La connexion partagée a été fermée. */
     closed: () => existsSync(orders) && readFileSync(orders, "utf8").includes("exit"),
-    fail: (when: "avant" | "après" | "pendant" | "lent", step: string, seconds = 0) => writeFileSync(fault, `${when} ${step} ${seconds}\n`),
+    fail: (when: "avant" | "après" | "pendant" | "lent" | "attente", step: string, seconds = 0) => writeFileSync(fault, `${when} ${step} ${seconds}\n`),
     /** Ce que contient le dossier personnel du serveur, hors installation. */
     received: () => readdirSync(remote).filter(name => name !== ".local" && name !== ".gitconfig").sort(),
     async move(args: string[], answers?: string[], place: Partial<MoveRuntime> = {}) {
