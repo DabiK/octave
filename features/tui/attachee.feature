@@ -89,3 +89,24 @@ Fonctionnalité: TUI attachée au moteur détaché (lot T1)
     Quand la TUI rejoint le moteur
     Alors ma réponse ou ma consigne revient dans la saisie avec la raison
     Et une question fermée pendant la coupure ne prend plus ce que j'écris
+
+  Scénario: un second envoi avant confirmation reste dans la saisie, et quitter rend les deux textes
+    Étant donné une TUI attachée qui attend la confirmation du premier message
+    Quand j’en envoie un autre avant cette confirmation
+    Alors il reste dans la saisie sans partir au moteur
+    Et si je quitte, le terminal distingue le message non confirmé du brouillon
+
+  Scénario: Ctrl+D avant le raccordement rend le message sans le transmettre
+    Étant donné un premier message saisi pendant la connexion
+    Quand j’appuie sur Ctrl+D avant la fin du raccordement
+    Alors l’écran se ferme sans attendre le moteur, et le message reste lisible
+
+  Scénario: une sauvegarde manquée ne promet pas une reprise à jour
+    Étant donné que le moteur signale un échec de sauvegarde
+    Quand je consulte /session puis que le moteur s’arrête
+    Alors je vois le dernier tour sauvegardé et l’avertissement reste visible à la sortie
+
+  Scénario: une commande tapée rapidement ne lance pas la suggestion précédente
+    Étant donné que la liste de commandes propose /effort
+    Quand je termine /exit et valide avant son actualisation
+    Alors le terminal se détache sans ouvrir le choix d’effort ni interrompre le travail

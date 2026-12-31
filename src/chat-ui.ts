@@ -60,6 +60,8 @@ export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrup
   commands?: readonly { name: string; description: string }[];
   onCommand?: (command: string) => boolean;
   interruptPendingTurn?: () => boolean;
+  /** Ctrl+D doit aussi libérer un écran qui attend encore son moteur. */
+  onDetach?: () => void;
   models?: () => readonly ModelChoice[];
   /** En mode attaché, le Python est dans le moteur : il répond aux lectures d'une variable. */
   inspectVariable?: (agentId: string, key: string, request: PythonValueRequest) => void;
@@ -98,8 +100,8 @@ export class ChatUI {
   private get running(): boolean { return this.turn !== undefined; }
   private readyStatus = "Ready";
   private resumeSaveFailed = false;
-  private savedStatus = "";
-  private savedNote?: string;
+  private saved?: { note: string; turns: number; failed: boolean };
+  get lastSave() { return this.saved; }
   private interruptTurn?: () => void;
   private lastIdleInterrupt = -Infinity;
   private inspecting = false;
@@ -160,7 +162,10 @@ export class ChatUI {
         if (matchesKey(data, "ctrl+o") && !this.cancelLogin && !this.cancelOverlay) { this.showCells(); return { consume: true }; }
         if (matchesKey(data, "ctrl+g") && !this.cancelLogin && !this.cancelOverlay) { void this.goTo(); return { consume: true }; }
         if (this.cancelLogin && matchesKey(data, "escape")) { this.cancelLogin(); return { consume: true }; }
-        if (matchesKey(data, "ctrl+d") && !this.cancelOverlay && !this.workspace!.current.editor?.getText()) { this.endInput(); return { consume: true }; }
+        if (matchesKey(data, "ctrl+d") && !this.cancelOverlay && !this.workspace!.current.editor?.getText()) {
+          if (this.options.onDetach) this.options.onDetach(); else this.endInput();
+          return { consume: true };
+        }
         if (this.loginEditor && !(this.view("main").card && (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")))) { this.loginEditor.handleInput(data); this.render(); return { consume: true }; }
         return undefined;
       });
@@ -276,17 +281,19 @@ export class ChatUI {
   /** Consignes déjà montrées, que le journal d'un moteur rattaché va répéter. */
   private steered: Extract<ChatEntry, { kind: "user" }>[] = [];
   /** Le moteur rattaché a refusé la dernière consigne : elle quitte le fil et revient dans la saisie. */
-  steerRefused(text: string, reason: string): void {
+  steerRefused(text: string, reason: string, uncertain = false): void {
     const main = this.view("main"), refused = this.steered.find(entry => entry.text === clean(text));
     main.entries = main.entries.filter(entry => entry !== refused); this.steered = this.steered.filter(entry => entry !== refused);
-    this.refused(text, reason);
+    if (uncertain && this.draft()) this.note(`${reason}\nNot confirmed: ${text}`, "failed");
+    else this.refused(text, reason);
   }
   /** Un message refusé revient dans la saisie. Si un autre y est commencé, il la garde et le refusé reste lisible dans l'avis. */
-  refused(text: string, reason: string, answer = false): void {
-    if (!this.workspace) { this.note(reason); return; }
+  refused(text: string, reason: string, answer = false): boolean {
+    if (!this.workspace) { this.note(reason); return false; }
     const { editor } = this.view("main");
-    if (editor && !editor.getText()) { editor.setText(text); this.workspace.drafting = !answer; this.note(reason, "failed"); }
-    else this.note(`${reason}\nNot sent: ${text}`, "failed");
+    if (editor && !editor.getText()) { editor.setText(text); this.workspace.drafting = !answer; this.note(reason, "failed"); return true; }
+    this.note(`${reason}\nNot sent: ${text}`, "failed");
+    return false;
   }
   /** Le moteur rattaché a refusé une réponse. Question encore ouverte, le texte revient dans la saisie ; sinon il ne passe pas pour la réponse retenue. */
   answerRefused(id: string, text: string, reason: string): void {
@@ -401,7 +408,7 @@ export class ChatUI {
       const arg = command.slice(6).trim();
       if (arg && (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg)))) this.showView("Cells", "Usage: /cells or /cells N.");
       else this.showCells(arg ? Number(arg) : undefined);
-    } else if (command === "/session") this.showView("Session", [this.journal ?? "Log unavailable.", `Model ${this.view("main").model}`, ...(this.savedNote ? [this.savedNote] : [])].join("\n"));
+    } else if (command === "/session") this.showView("Session", [this.journal ?? "Log unavailable.", `Model ${this.view("main").model}`, ...(this.saved ? [this.saved.note] : [])].join("\n"));
     else if (["/context", "/lots", "/branches"].includes(command)) void this.openPanel(command.slice(1) as TabKind);
     else if (command === "/chat") this.workspace.closePanel();
     else if (command === "/agents") this.workspace.showAgents();
@@ -861,9 +868,23 @@ export class ChatUI {
   setTitle(title: string): void { this.title = short(title, 60); this.render(); }
   heading(): string | undefined { return this.title; }
   /** Message commencé et pas encore envoyé, texte collé compris : la saisie n'en montre qu'un repère quand il est long. */
-  draft(): string { return this.view("main").editor?.getExpandedText() ?? ""; }
+  draft(): string { return this.loginEditor ? "" : this.view("main").editor?.getExpandedText() ?? ""; }
   /** Rend un message commencé. Comme avant de partir, une question ouverte ne le prend pas pour sa réponse. */
-  setDraft(text: string): void { this.view("main").editor?.setText(text); if (this.workspace) this.workspace.drafting = !!text; this.render(); }
+  setDraft(text: string, agent = "main"): void {
+    this.view(agent).editor?.setText(text);
+    if (agent === "main" && this.workspace) this.workspace.drafting = !!text;
+    this.render();
+  }
+  /** Les vues des workers écrivent aussi au principal, chacune avec sa propre saisie. */
+  takeWorkerDrafts(): Map<string, string> {
+    const drafts = new Map<string, string>();
+    for (const { id, editor } of this.agents.values()) {
+      if (id === "main" || !editor?.getText().trim()) continue;
+      drafts.set(id, editor.getExpandedText());
+      editor.setText("");
+    }
+    return drafts;
+  }
   viewed(): { id: string; key: string } { const { id, key } = this.workspace!.current; return { id, key }; }
   /** Modèle et effort du principal, tels que le moteur les annonce. */
   setModel(model: string, effort: string): void { const main = this.view("main"); main.model = model; main.effort = effort; this.render(); }
@@ -895,8 +916,8 @@ export class ChatUI {
   }
   resetSession(): void {
     for (const a of this.agents.values()) { this.release(a); a.archived = true; this.status(a, "Session closed", false); }
-    this.usage.reset(); this.questions.clear(); this.answers.clear(); this.answered.clear(); this.steered = []; this.title = undefined; this.spent = undefined; this.savedNote = undefined;
-    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Ready"; this.savedStatus = ""; this.resumeSaveFailed = false;
+    this.usage.reset(); this.questions.clear(); this.answers.clear(); this.answered.clear(); this.steered = []; this.title = undefined; this.spent = undefined; this.saved = undefined;
+    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Ready"; this.resumeSaveFailed = false;
     this.workspace?.select(this.view("main").key);
   }
   showUserMessage(prompt: string): void {
@@ -940,7 +961,7 @@ export class ChatUI {
     } else if (summary) this.note(summary);
     for (const entry of this.steered) entry.waiting = false;
     this.interruptTurn = undefined;
-    this.turn = undefined; this.status(this.view("main"), this.readyStatus + this.savedStatus, false); this.lockEditors(); this.render();
+    this.turn = undefined; this.status(this.view("main"), this.readyStatus + (this.saved?.failed ? " · Save failed" : ""), false); this.lockEditors(); this.render();
   }
   /** Coupure ou retour de la liaison avec le moteur. */
   setOffline(offline: boolean): void { this.offline = offline; this.render(); }
@@ -986,13 +1007,13 @@ export class ChatUI {
   }
   readonly trace: ReplObserver = event => {
     if (event.type === "resume_saved" || event.type === "resume_checkpoint") {
-      this.savedStatus = "";
-      this.savedNote = `Saved ${event.state === "complete" ? "" : "in part "}at turn ${Number(event.turns) || 0}`;
+      const turns = Number(event.turns) || 0;
+      this.saved = { turns, failed: false, note: `Saved ${event.state === "complete" ? "" : "in part "}at turn ${turns}` };
       if (event.python !== null) this.resumeSaveFailed = false;
     }
     if (event.type === "resume_save_failed" && !event.transcriptSaved) {
-      this.savedStatus = " · Save failed";
-      this.savedNote = `Save failed. Last saved turn: ${Number(event.turns) || 0}`;
+      const turns = Number(event.turns) || 0;
+      this.saved = { turns, failed: true, note: `Save failed. Last saved turn: ${turns}` };
     }
     if (event.type === "resume_save_failed" && !this.resumeSaveFailed) {
       this.resumeSaveFailed = true;
