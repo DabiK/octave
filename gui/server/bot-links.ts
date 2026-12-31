@@ -35,7 +35,7 @@ export interface LinkHost {
   /** Vrai s'il ne répondra pas tant que la personne ne fait rien. */ idle(bot: LinkedBot): string | undefined;
   /** Un message attend un tour, ou un état vient de changer. */ moved(): void;
 }
-interface Live { connector: Connector; line: Line; abort: AbortController; done: Promise<void>; state: BotLink["state"]; problem?: string; sending?: Promise<void>; /** Pas d'envoi avant cette date. */ until: number; /** Envois de suite qui ne sont pas partis. */ slips: number;
+interface Live { delivery: AbortController; connector: Connector; line: Line; abort: AbortController; done: Promise<void>; state: BotLink["state"]; problem?: string; sending?: Promise<void>; /** Pas d'envoi avant cette date. */ until: number; /** Envois de suite qui ne sont pas partis. */ slips: number;
   /** Prochain signe, et date avant laquelle la messagerie n'en veut pas. */ sign: number; hush: number; showing?: { abort: AbortController; done: Promise<void> }; /** Attente montrée à la personne : le message auquel le bot répond. */ waiting?: { event: string; bubble: number; step: number } }
 
 export class BotLinks {
@@ -174,7 +174,7 @@ export class BotLinks {
     const abort = new AbortController(), signal = AbortSignal.any([abort.signal, this.closing.signal]);
     let credentials: Credentials | undefined;
     try { credentials = this.credentials(bot, link); } catch { /* Une fiche illisible ne coupe pas les autres connexions. */ }
-    const live: Live = { connector, abort, line: { credentials: credentials ?? {}, account: link.account, signal, fetch: this.host.fetch }, state: "connecting", until: 0, slips: 0, sign: 0, hush: 0, done: Promise.resolve() };
+    const live: Live = { delivery: new AbortController(), connector, abort, line: { credentials: credentials ?? {}, account: link.account, signal, fetch: this.host.fetch }, state: "connecting", until: 0, slips: 0, sign: 0, hush: 0, done: Promise.resolve() };
     this.lives.set(link.id, live);
     if (!credentials) {
       this.turn(live, "offline", "Reconnect this account to restore its private credentials.");
@@ -213,6 +213,12 @@ export class BotLinks {
           receive: (arrivals, next) => {
             if (signal.aborted) return;
             const outcomes = bot.links.receive(id, connector, bot.inbound, arrivals, next);
+            // La transaction est validée. Révoquer aussi les préparations et les reprises du SDK, sans couper l’écoute.
+            if (outcomes.some(outcome => outcome.type === "paired")) {
+              live.delivery.abort();
+              live.delivery = new AbortController();
+              live.showing?.abort.abort();
+            }
             // Sans attendre : « stop » ne doit pas faire la queue derrière une commande lente.
             for (const outcome of outcomes) void this.act(bot, id, live, outcome).catch(() => this.host.trace(`${bot.id} ${connector.type} ${outcome.type} failed`));
             if (outcomes.some(outcome => outcome.type === "message")) this.host.moved();
@@ -310,7 +316,13 @@ export class BotLinks {
         // La nuit, seul ce que la personne vient de demander sonne : le résultat d'une session arrive quand il veut.
         const awaited = row.purpose === "command" || row.purpose === "reply" && bot.inbound.inbound(row.event!)?.origin === "channel";
         const choices = last && row.choices ? bot.links.offer(id, JSON.parse(row.choices) as NonNullable<Reply["choices"]>, connector.strictDM ? to : undefined) : undefined;
-        await connector.send(line, to, { text: part, ...(choices ? { choices } : {}), ...(!awaited && this.host.quiet(bot) ? { quiet: true } : {}) });
+        const signal = AbortSignal.any([line.signal, live.delivery.signal]);
+        // Un SDK peut attendre avant d’émettre ou réessayer. Le contrôle vaut pour chaque requête, pas seulement le premier appel.
+        const fetch: typeof globalThis.fetch = (url, init) => {
+          signal.throwIfAborted();
+          return line.fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
+        };
+        await connector.send({ ...line, signal, listener: line.signal, fetch }, to, { text: part, ...(choices ? { choices } : {}), ...(!awaited && this.host.quiet(bot) ? { quiet: true } : {}) });
         // Ce message a pris la place du signe : si le bot travaille encore, un autre le suit aussitôt.
         live.sign = 0; delete live.waiting;
       } }, line.signal)).then(result => {

@@ -28,6 +28,7 @@ import type { EngineControl } from "../src/engine/command.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { paired } from "../src/chat-bots.ts";
+import { discord } from "../src/connectors/discord.ts";
 import { telegram } from "../src/connectors/telegram.ts";
 import { whatsapp } from "../src/connectors/whatsapp.ts";
 import { TOKEN } from "./fixtures/telegram.ts";
@@ -1098,4 +1099,49 @@ test("réassociation pendant l’arrêt du moteur : une ancienne confirmation ne
   assert.ok(session);
   assert.equal(bot.store.meta("session"), session);
   assert.ok(wire.sent.every(item => item.to.conversation === "c-7002"));
+});
+
+// Les SDK et le repli HTML sont réels. Le transport local livre délibérément sa réponse même après l’annulation.
+for (const app of [telegram, discord]) test(`${app.label} : révoquer pendant la préparation interdit tout nouvel envoi à l’ancien titulaire`, limit, async t => {
+  const a = "100000000000001", b = "100000000000002", deliveries: { to: string; text: string }[] = [];
+  let hold = false, resume: (() => void) | undefined, pending: AbortSignal | undefined;
+  const fetch: typeof globalThis.fetch = async (url, options) => {
+    const path = new URL(String(url)).pathname, channel = /\/channels\/(\d+)/.exec(path)?.[1];
+    const body = options?.body ? JSON.parse(String(options.body)) : {};
+    const to = channel ?? String(body.chat_id);
+    const get = options?.method === "GET";
+    if (hold && to === a && (get || body.parse_mode === "HTML")) {
+      hold = false;
+      pending = options?.signal ?? undefined;
+      await new Promise<void>(resolve => { resume = resolve; });
+      if (!get) return Response.json({ ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, { status: 400 });
+    }
+    if (get) return Response.json({ id: to, type: 1 });
+    deliveries.push({ to, text: body.content ?? body.text });
+    return Response.json({ ok: true, result: {} });
+  };
+  const { wire, create, ask, link } = await setup(t, { fetch }), bot = await create();
+  wire.connector.send = (line, to, message) => app.send({ ...line, credentials: { token: TOKEN } }, to, message);
+  const write = (from: string, text: string) => wire.write(text, { from: { id: from, name: "Camille" }, address: { conversation: from } });
+  const { link: { id }, invite } = await link(bot.id);
+  write(a, invite!.code);
+  await until(() => deliveries.length, "accueil initial");
+  await ask({ action: "channel", bot: bot.id, name: "équipe", url: "https://exemple.test/hook", enabled: true });
+  bot.outbox.send("Détail privé 180", "équipe");
+  await until(() => deliveries.some(item => item.text.includes("Détail privé")), "notification");
+  deliveries.length = 0;
+  const next = await ask({ action: "link-invite", bot: bot.id, id });
+  hold = true;
+  write(a, "!pending");
+  await until(() => resume, "GET Discord ou réponse HTML Telegram en attente");
+  try {
+    write(b, next.invite.code);
+    await until(() => new Links(bot.store).get(id)?.person?.id === b, "révocation");
+  } finally { resume!(); }
+  write(b, "!pending");
+  await until(() => deliveries.some(item => item.to === b && item.text.includes("Détail privé")), "réponse privée du nouveau titulaire");
+  assert.deepEqual(deliveries.map(item => item.to), [b, b]);
+  assert.equal(pending?.aborted, true);
+  assert.equal(wire.calls.listen, 1);
+  assert.equal(bot.out().find(row => row.purpose === "command" && row.text.includes("Détail privé"))?.status, "failed");
 });

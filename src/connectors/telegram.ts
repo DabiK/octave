@@ -118,7 +118,7 @@ export const telegram: Connector = {
     try { await call(line, "sendMessage", { ...body, text: html(markdown), parse_mode: "HTML" }); }
     catch (error) {
       // Une mise en forme que Telegram ne lit pas ne coûte pas le message : il n'est pas parti, il repart sans elle.
-      if (!(error instanceof ConnectorError) || error.kind !== "refused" || !/parse|entit|too long/i.test(error.message)) throw error;
+      if (line.signal.aborted || !(error instanceof ConnectorError) || error.kind !== "refused" || !/parse|entit|too long/i.test(error.message)) throw error;
       await call(line, "sendMessage", { ...body, text: markdown });
     }
   },

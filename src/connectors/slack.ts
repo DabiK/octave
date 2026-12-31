@@ -119,6 +119,7 @@ export const slack: Connector = {
     if (!line.credentials.botToken?.startsWith("xoxb-")) throw invalid();
     try {
       const { WebClient } = await import("@slack/web-api");
+      line.signal.throwIfAborted();
       await new WebClient(line.credentials.botToken, options(line)).chat.postMessage({ channel: conversation, thread_ts: thread, text: plain(message),
         mrkdwn: false, link_names: false, parse: "none", unfurl_links: false, unfurl_media: false });
     } catch (error) { throw failure(error, true); }

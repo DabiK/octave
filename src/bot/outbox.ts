@@ -183,11 +183,17 @@ export class Outbox {
       catch (error) { failure = error instanceof ConnectorError ? error : signal?.aborted ? new ConnectorError("retry", "Octave is stopping.") : new ConnectorError("unknown", "The connection was cut."); }
       // Identifiants refusés ou compte déjà pris : la personne va le régler, et ce message l'attend.
       const status = !failure ? "sent" : failure.kind === "unknown" ? "unknown" : failure.kind === "refused" ? "failed" : "waiting";
+      // Une révocation pendant la préparation est définitive. Ne pas ralentir le nouveau titulaire ni réarmer
+      // l’ancien envoi. Un départ incertain reste toutefois incertain, jamais à renvoyer.
+      let revoked = false;
       this.late.set(next.id, () => {
+        revoked = !kept();
+        if (revoked && status !== "unknown") return;
         if (status === "waiting") this.hold(next.id, done);
         else this.finish(next.id, status, failure && (status === "unknown" ? `${failure.message} Part of the message may have arrived.` : failure.message));
       });
       this.settle();
+      if (revoked) return undefined;
       if (failure) return { failure, ...(status === "waiting" ? { retryMs: failure.retryMs ?? (failure.kind === "retry" ? 5000 : 60_000) } : {}) };
     }
     return undefined;

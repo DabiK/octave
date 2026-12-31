@@ -200,12 +200,12 @@ export const whatsapp: Connector = {
   },
   async send(line, to, message) {
     const live = active.get(line.credentials.directory ?? "");
-    if (!live || live.signal !== line.signal || line.signal.aborted) throw interrupted();
+    if (!live || live.signal !== (line.listener ?? line.signal) || line.signal.aborted) throw interrupted();
     if (live.account.id !== line.account.id || own(live.socket.user?.id) !== line.account.id) throw invalid();
     const jid = direct(to.conversation);
     if (!jid || to.thread !== undefined || isSelf(live.socket, jid)) throw new ConnectorError("refused", "WhatsApp requires a private conversation with the owner.");
     const text = [message.text, ...(message.choices ?? []).map(({ id, label }) => `${label}: /choice ${id}`)].join("\n");
-    const signal = AbortSignal.any([live.disconnected, AbortSignal.timeout(30_000)]);
+    const signal = AbortSignal.any([line.signal, live.disconnected, AbortSignal.timeout(30_000)]);
     let cancel!: () => void;
     const stopped = new Promise<never>((_, reject) => { cancel = () => reject(); });
     signal.addEventListener("abort", cancel, { once: true });

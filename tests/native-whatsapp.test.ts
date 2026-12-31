@@ -103,7 +103,10 @@ test("deux bots ne partagent ni socket ni décisions ; aucune adresse de groupe 
     await assert.rejects(whatsapp.send(a, to, { text: "no" }), failure("refused"));
   }
   const id = "abcdefghijklmnop";
-  await whatsapp.send(b, address, { text: "Confirm?", choices: [{ id, label: "Yes" }] });
+  const delivery = new AbortController(), lineB = { ...b, listener: b.signal, signal: AbortSignal.any([delivery.signal, b.signal]) };
+  await whatsapp.send(lineB, address, { text: "Confirm?", choices: [{ id, label: "Yes" }] });
+  delivery.abort();
+  await assert.rejects(whatsapp.send(lineB, address, { text: "expired" }), failure("retry"));
   assert.deepEqual(left.sent, []);
   assert.equal(right.sent.length, 1);
   assert.equal(right.sent[0].to, dm);

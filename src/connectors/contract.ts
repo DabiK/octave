@@ -47,8 +47,9 @@ export interface Connector {
   check(line: Omit<Line, "account">): Promise<Account>;
   /** Écoute jusqu'à l'arrêt de `signal`, ou jusqu'à une panne : l'hôte décide alors quand recommencer. */
   listen(line: Listening): Promise<void>;
-  /** Envoie un message d'un morceau. Une `ConnectorError` dit s'il est parti. */
-  send(line: Line, to: Address, message: Outgoing): Promise<void>;
+  /** Envoie un morceau. `signal` expire aussi au changement de titulaire : le vérifier après chaque préparation et
+   * avant toute nouvelle tentative. `listener` identifie l’écoute qui, elle, peut continuer. Une `ConnectorError` dit si le morceau est parti. */
+  send(line: Line & { listener?: AbortSignal }, to: Address, message: Outgoing): Promise<void>;
   /** Coupe un texte à la taille d'un message. */
   split(text: string): string[];
   /** Lien qui ouvre la conversation et envoie le code d'association. */
