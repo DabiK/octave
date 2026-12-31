@@ -24,6 +24,7 @@ import type { EnginePythons } from "./pythons.ts";
 import type { EngineControlCommand } from "./protocol.ts";
 
 export interface EnginePeer {
+  readonly replayJsonl?: boolean;
   send(json: string): void;
   close(code: number, reason: string): void;
   buffered(): number;
@@ -529,28 +530,44 @@ export class EngineHub {
     // Lecture et abonnement dans le même tour de la boucle, même si le transport met les trames en file.
     // Sans événement relu, live reprend le curseur du client (borné au journal) : un client qui suit live.seq ne recule pas.
     let seq = Math.min(since, this.log.lastSeq);
+    // Sur demande, grouper les événements consécutifs du journal. Tout autre message
+    // (result, btw_delivery, live) vide d’abord le lot pour garder sa position exacte.
+    let batch = "", count = 0;
+    const flush = () => {
+      if (!batch) return true;
+      const sent = this.send(peer, batch);
+      batch = "";
+      count = 0;
+      return sent;
+    };
+    const replay = (message: EngineMessage | string) => {
+      if (!peer.replayJsonl || typeof message !== "string") return flush() && this.send(peer, message);
+      if (batch.length + message.length + 1 > 64 * 1024 && !flush()) return false;
+      batch += (count ? "\n" : "") + message;
+      return ++count < 64 || flush();
+    };
     // Replacer les messages au point du premier envoi, même si la confirmation est arrivée plus tard.
     const receipts = this.btwDeliveries.values();
     let next = receipts.next();
     const replayBtw = () => {
       while (!next.done && next.value.seq <= seq) {
-        if (!this.send(peer, next.value.frame)) return false;
+        if (!replay(next.value.frame)) return false;
         next = receipts.next();
       }
       return true;
     };
     if (!replayBtw()) return;
     // Un client qui reprend au seq d'ancrage a pu perdre le result qui le suivait : il le reçoit de nouveau et le dédoublonne par turnId.
-    if (since) for (const result of this.results.get(since) ?? []) if (!this.send(peer, result)) return;
+    if (since) for (const result of this.results.get(since) ?? []) if (!replay(result)) return;
     // La ligne N du journal est l'événement de seq N, déjà masqué : elle part telle quelle. Un client à jour ne fait rien relire.
     const { lastSeq } = this.log;
     for (const line of seq < lastSeq ? readFileSync(this.log.path, "utf8").split("\n").slice(seq, lastSeq) : []) {
-      if (!this.send(peer, `{"type":"event","event":${line}}`)) return;
+      if (!replay(`{"type":"event","event":${line}}`)) return;
       seq++;
-      for (const result of this.results.get(seq) ?? []) if (!this.send(peer, result)) return;
+      for (const result of this.results.get(seq) ?? []) if (!replay(result)) return;
       if (!replayBtw()) return;
     }
-    if (!this.send(peer, { type: "live", seq })) return;
+    if (!replay({ type: "live", seq })) return;
     if (this.btw) {
       const { chat, busy, items } = this.btw;
       if (!this.send(peer, { type: "btw", chat, busy })) return;

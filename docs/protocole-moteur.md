@@ -6,7 +6,9 @@ L’upgrade exige un jeton valide (HTTP 401 en cas de refus) et un en-tête `Hos
 
 ## Messages
 
-Chaque trame texte contient un objet JSON. Les commandes du client portent un `id` sous forme de chaîne.
+Par défaut, chaque trame texte contient un objet JSON. Les commandes du client portent un `id` sous forme de chaîne.
+
+Avec `&replay=jsonl`, le serveur peut réunir dans une trame de relecture jusqu’à 64 messages `event` consécutifs, séparés par un saut de ligne (`LF`). Découpez la trame sur `LF` avant de décoder chaque objet JSON. Un ancien moteur ignore cette option et envoie toujours un seul objet. Les autres messages, notamment `result` et `live`, et tout le direct restent individuels.
 
 Pour `send`, générez un UUID en minuscules par demande et conservez-le jusqu’à confirmation. Le moteur enregistre la demande sur disque avant l’accusé positif. L’événement `request_accepted` porte ce même `requestId`. Il peut précéder l’accusé. L’acceptation ne garantit pas l’achèvement.
 
