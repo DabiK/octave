@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { After } from "@cucumber/cucumber";
+import { ExecutionStore } from "../../../src/execution-store.ts";
 import { manageSessions, readHome, readJournal, rememberFolder, saveSessionName } from "../../../gui/server/home.ts";
 import type { RecentFolder, RecentSession } from "../../../gui/server/home.ts";
 import { conversationWorkflows } from "../../../gui/server/launch.ts";
@@ -126,6 +127,16 @@ export class HomeLauncher implements Supervisor {
     this.write(log, work);
     if (work.message && !work.resumed) this.byMessage.set(work.message, log.identity.sessionId);
     return log.identity.sessionId;
+  }
+
+  /** Un message accepté, avant même la première sauvegarde du moteur. */
+  async accept(message: string): Promise<void> {
+    const sessionId = this.pastId(message);
+    const store = await ExecutionStore.open(join(this.environment.HARNESS_SESSION_LOG_DIR, sessionId));
+    try {
+      store.admit(crypto.randomUUID(), message, { schemaVersion: 1, sessionId, providerSessionId: crypto.randomUUID(), model: MODEL,
+        effort: "medium", subagents: "enabled", maxDepth: 2 }, 1);
+    } finally { await store.close(); }
   }
 
   /** Identifiant de la session passée ouverte par le message `message`. */
@@ -269,7 +280,9 @@ export class HomeLauncher implements Supervisor {
    * Une session servie par un moteur de ce lanceur s'ouvre dans sa page. Une nouvelle session démarre un moteur simulé,
    * réglé comme le ferait le vrai lanceur : le modèle et l'effort choisis, sinon ceux annoncés. Une session suivie par `track` se reprend ainsi.
    */
+  beforeStart?: () => Promise<void>;
   async start(request: StartRequest): Promise<string> {
+    await this.beforeStart?.();
     if (request.resume) {
       const id = this.world.engineForSession(request.resume);
       if (id) return id;

@@ -49,7 +49,8 @@ export function Past({ name, collection, journal, state, launcher, agentId, agen
             <span class="grow-wide">Past session loaded from the log. Messages are excerpts and Python output is unavailable.{journal.truncated ? " Only the end of a long log is loaded." : ""}</span>
             {error && <span class="bad-text" role="alert">{error}</span>}
             <button class="btn" onClick={onClose}>Close</button>
-            {journal.moved ? null : collection === "sessions" ? <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
+            {journal.moved ? null : journal.resumable !== true ? <span class="sub">{journal.resumable === false ? "No saved session to resume." : "Resume availability unknown."}</span>
+              : collection === "sessions" ? <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
               : <span class="sub">Restore this session before resuming it.</span>}
           </div>
         </div>

@@ -95,3 +95,94 @@ Fonctionnalité: Accueil et réouverture de la page
     Et l'interface ouverte sur la session
     Quand je rouvre l'adresse simple de la page dans un nouvel onglet
     Alors la fenêtre annonce la perte d’accès et propose de relancer Octave
+
+  Scénario: le texte saisi pendant la création reste un brouillon du nouveau fil
+    Étant donné un lanceur qui attend avant de créer la session
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'accueil
+    Et je lance depuis l'accueil la session « Analyse »
+    Et je tape « Suite à vérifier » pendant le démarrage
+    Et le lanceur termine la création
+    Alors le fil montre la réponse « Réponse à Analyse »
+    Et la zone de saisie contient « Suite à vérifier »
+    Quand je reviens en arrière dans le navigateur
+    Alors la saisie de l'accueil est vide
+    Quand j'avance dans le navigateur
+    Alors la zone de saisie contient « Suite à vérifier »
+    Et le seul message envoyé dans le fil est « Analyse »
+
+  Scénario: la création échoue après le début du brouillon suivant
+    Étant donné un lanceur qui attend avant de créer la session
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'accueil
+    Et je lance depuis l'accueil la session « Analyse »
+    Et je tape « Suite à vérifier » pendant le démarrage
+    Et le lanceur refuse la création
+    Alors l'accueil garde « Analyse » puis « Suite à vérifier » sur deux lignes
+    Quand je recharge l'accueil
+    Alors l'accueil garde « Analyse » puis « Suite à vérifier » sur deux lignes
+
+  Scénario: quitter l'accueil pendant la création ne mélange pas les brouillons
+    Étant donné un lanceur qui attend avant de créer la session
+    Et l'interface ouverte sur la session
+    Quand je garde le brouillon « Ancien fil » dans la session
+    Et j'ouvre l'accueil
+    Et je lance depuis l'accueil la session « Analyse »
+    Et je tape « Suite à vérifier » pendant le démarrage
+    Et je reviens en arrière dans le navigateur
+    Et le lanceur termine la création
+    Alors la zone de saisie contient « Ancien fil »
+    Quand j'avance dans le navigateur
+    Alors l'accueil garde « Analyse » puis « Suite à vérifier » sur deux lignes
+
+  Scénario: un démarrage sans premier message ne soumet pas le brouillon, même sans stockage local
+    Étant donné un navigateur qui refuse le stockage local
+    Et un lanceur qui attend avant de créer la session
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'accueil
+    Et je crée une session sans premier message depuis l'accueil
+    Et je tape « À relire » pendant le démarrage
+    Et le lanceur termine la création
+    Alors la zone de saisie contient « À relire »
+    Quand je reviens en arrière dans le navigateur
+    Alors la saisie de l'accueil est vide
+    Quand j'avance dans le navigateur
+    Alors la zone de saisie contient « À relire »
+    Et le fil ne contient aucun message envoyé
+
+  Scénario: le refus du premier message attend que je libère la saisie d'un aparté
+    Étant donné un lanceur qui attend avant de créer la session
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'accueil
+    Et je lance depuis l'accueil la session « /inconnu »
+    Et je tape « /btw question » pendant le démarrage
+    Et le lanceur termine la création
+    Alors la première commande « /inconnu » est refusée
+    Et la zone de saisie contient « /btw question »
+    Quand je reviens en arrière dans le navigateur
+    Alors la saisie de l'accueil est vide
+    Quand j'avance dans le navigateur
+    Alors la zone de saisie contient « /btw question »
+    Quand je vide le brouillon de l'aparté
+    Alors la zone de saisie contient « /inconnu »
+    Et le fil ne contient aucun message envoyé
+
+  Plan du scénario: après un échec et un rechargement seul le texte ordinaire est restauré
+    Étant donné un lanceur qui attend avant de créer la session
+    Et le dossier « corrigé » ouvert ensuite, sans session
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'accueil
+    Et je lance depuis l'accueil la session « <premier> »
+    Et je tape « <suite> » pendant le démarrage
+    Et le lanceur refuse la création
+    Alors l'accueil garde « <premier> » puis « <suite> » sur deux lignes
+    Quand j'ouvre le menu du dossier de l'accueil
+    Et je choisis le dossier récent « corrigé » dans le menu de l'accueil
+    Et je recharge l'accueil
+    Alors l'accueil propose de créer dans le dossier « corrigé »
+    Et la saisie de l'accueil contient « Analyse »
+
+    Exemples:
+      | premier       | suite         |
+      | /btw question | Analyse       |
+      | Analyse       | /btw question |
