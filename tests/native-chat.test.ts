@@ -45,7 +45,7 @@ const hooks = registerHooks({ resolve(name, context, next) {
   return { shortCircuit: true, url: import.meta.url };
 } });
 after(() => hooks.deregister());
-const { slack } = await import("../src/connectors/slack.ts"), { discord } = await import("../src/connectors/discord.ts");
+const { slack } = await import("../src/connectors/slack.ts"), { discord, gateway: gatewayClient } = await import("../src/connectors/discord.ts");
 const lazy = imports.slice();
 const offline = { signal: new AbortController().signal, fetch: async (): Promise<never> => { throw Error("offline"); } };
 function listening(credentials: Record<string, string>, account: Account) {
@@ -109,7 +109,7 @@ test("Discord exclut groupes privés, robots, transferts, webhooks et mentions i
   assert.equal(account.id, bot);
   const { line, controller, received } = listening(discordKeys, account);
   line.mentions = true;
-  const pending = once(opened, "gateway"), done = discord.listen(line), [gateway] = await pending as [Client];
+  const pending = once(opened, "gateway"), done = gatewayClient(line), [gateway] = await pending as [Client];
   assert.ok(gateway.intents.includes(GatewayIntentBits.GuildMessages));
   const message = { id: "100000000000000005", author: { id: user, username: "camille", bot: false, system: false }, createdTimestamp: Date.now(), type: 0,
     channelId: dm, channel: { type: 1, id: dm }, guildId: null, content: "!help", messageSnapshots: new Map(), mentions: { users: new Map([[bot, true]]) } };
@@ -158,7 +158,7 @@ test("Discord reprend après une coupure et ferme le client sur déconnexion dé
   const { line } = listening(discordKeys, { id: bot, name: "nova" });
   let ready = 0;
   line.online = () => { ready++; };
-  const pending = once(opened, "gateway"), done = discord.listen(line), [gateway] = await pending as [Client];
+  const pending = once(opened, "gateway"), done = gatewayClient(line), [gateway] = await pending as [Client];
   gateway.emit("shardReconnecting", 0);
   gateway.emit("shardResume", 0, 0);
   assert.equal(ready, 2);
@@ -170,7 +170,38 @@ test("Discord reprend après une coupure et ferme le client sur déconnexion dé
 
 test("Discord sans mentions ne souscrit à aucun événement de serveur", async () => {
   const { line, controller } = listening(discordKeys, { id: bot, name: "nova" });
-  const pending = once(opened, "gateway"), done = discord.listen(line), [gateway] = await pending as [Client];
+  const pending = once(opened, "gateway"), done = gatewayClient(line), [gateway] = await pending as [Client];
   controller.abort(); await done;
   assert.deepEqual(gateway.intents, [GatewayIntentBits.DirectMessages]);
+});
+
+
+test("Slack réserve aussi l’application Socket Mode, même si son jeton a été renouvelé", async () => {
+  const check = (appToken: string) => slack.check({ ...offline, credentials: { ...slackKeys, appToken } });
+  const first = await check(slackKeys.appToken), second = await check("xapp-1-A123-new"), other = await check("xapp-1-A222-other");
+  assert.ok(first.reservation && !first.reservation.includes(slackKeys.appToken));
+  assert.equal(first.reservation, second.reservation);
+  assert.notEqual(first.reservation, other.reservation);
+});
+
+test("Discord : arrêter pendant le délai de reprise empêche la réouverture du Gateway", async () => {
+  const { Worker } = await import("node:worker_threads");
+  const { superviseGateway } = await import("../src/connectors/discord.ts");
+  const { line, controller } = listening(discordKeys, { id: bot, name: "nova" });
+  const state = new Int32Array(new SharedArrayBuffer(4));
+  const worker = new Worker(`const { parentPort, workerData } = require('node:worker_threads');
+    // Client détruit alors que le shard est Idle : son minuteur n’a pas été annulé.
+    setTimeout(() => Atomics.store(workerData, 0, 1), 500); parentPort.postMessage({ type: 'online' });`, { eval: true, workerData: state });
+  line.online = () => controller.abort();
+  try {
+    await superviseGateway(line, worker);
+    assert.equal(worker.threadId, -1);
+    await new Promise(resolve => setTimeout(resolve, 550));
+    assert.equal(Atomics.load(state, 0), 0);
+  } finally { await worker.terminate(); }
+});
+
+test("Discord : l’entrée du thread refuse les identifiants absents sans charger le SDK", async () => {
+  const { line } = listening({}, { id: bot, name: "nova" });
+  await assert.rejects(discord.listen(line), (error: unknown) => error instanceof ConnectorError && error.kind === "credentials");
 });

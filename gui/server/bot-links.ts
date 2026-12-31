@@ -53,7 +53,7 @@ export class BotLinks {
   // ---------------------------------------------------------------- Demandes
 
   /** Vérifie puis garde les identifiants. `taken` : nom du bot qui tient déjà ce compte. */
-  async connect(bot: LinkedBot, type: string, given: Record<string, unknown>, taken: (type: string, account: string) => string | undefined, mentions = false): Promise<{ link: BotLink; invite?: BotInvite }> {
+  async connect(bot: LinkedBot, type: string, given: Record<string, unknown>, taken: (type: string, account: string, reservation?: string) => string | undefined, mentions = false): Promise<{ link: BotLink; invite?: BotInvite }> {
     if (this.connector(type).device) refuse("Use the QR code in Connections.");
     if (typeof mentions !== "boolean" || mentions && !this.connector(type).setup.mentions) refuse("Invalid permission.");
     const connector = this.connector(type), credentials: Credentials = {};
@@ -67,10 +67,10 @@ export class BotLinks {
     return this.attach(bot, connector, credentials, account, taken, mentions);
   }
   async attach(bot: LinkedBot, connector: Connector, credentials: Credentials, account: Account,
-    taken: (type: string, account: string) => string | undefined, mentions = false): Promise<{ link: BotLink; invite?: BotInvite }> {
+    taken: (type: string, account: string, reservation?: string) => string | undefined, mentions = false): Promise<{ link: BotLink; invite?: BotInvite }> {
     this.present(bot);
     if (this.closing.signal.aborted) refuse("The service is closing.");
-    const { type } = connector, owner = taken(type, account.id);
+    const { type } = connector, owner = taken(type, account.id, account.reservation);
     if (owner) refuse(`${owner} already uses this ${connector.label} account. Give each bot its own.`);
     const old = bot.links.all().find(item => item.type === type), oldRef = old && this.reference(bot, old.id);
     const ref = connector.strictDM && !connector.device ? keepAccess(bot.store, JSON.stringify(credentials)) : undefined;

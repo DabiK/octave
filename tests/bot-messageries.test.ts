@@ -964,3 +964,15 @@ test("Telegram : une base v3 reprend le même compte, la personne et le curseur 
       [false, false, "bot", CAMILLE, { token: CLE }, { conversation: "private" }, "1034"]);
   } finally { store.close(); }
 });
+
+
+test("deux comptes distincts ne peuvent pas se partager la même écoute, même désactivée", async t => {
+  const wire = messagerie();
+  wire.connector.check = async ({ credentials }) => ({ id: credentials.key!, name: "App", reservation: "same-installation" });
+  const { create, ask, link } = await setup(t, { connectors: [wire.connector] });
+  const nova = await create(), lune = await create("Lune");
+  const first = await link(nova.id, "A");
+  await ask({ action: "integration", id: first.link.id, bot: nova.id, do: "disable" });
+  await assert.rejects(link(lune.id, "B"), /already uses/);
+  assert.equal(wire.calls.listen, 1);
+});

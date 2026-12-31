@@ -182,13 +182,13 @@ export class Bots {
   }
   private each(step: string, work: (bot: Bot) => void): void { for (const bot of [...this.bots.values()]) this.guard(bot, step, () => work(bot)); }
 
-  private connectionOwner(id: string, type: string, account: string): string | undefined {
+  private connectionOwner(id: string, type: string, account: string, reservation?: string): string | undefined {
     let owner: string | undefined;
     if (this.broken.size) refuse("Recover unreadable bots before linking another account.");
     for (const item of this.bots.values()) {
       if (item.id === id) continue;
       const taken = type === "gmail" ? item.store.get("SELECT 1 FROM integrations WHERE type = 'gmail' AND account = ? COLLATE NOCASE", account)
-        : item.links.all().some(link => link.type === type && link.account.id === account);
+        : item.links.all().some(link => link.type === type && (link.account.id === account || reservation && link.account.reservation === reservation));
       if (taken) owner = item.store.settings.name;
     }
     return owner;
@@ -672,7 +672,7 @@ export class Bots {
       case "channel": return { channel: outbox.saveChannel(request) };
       case "channel-remove": outbox.removeChannel(request.id); return {};
       case "link": return bot.integrations.change(() => this.links.connect(bot, String(request.type), request.credentials,
-        (type, account) => this.connectionOwner(bot.id, type, account), request.mentions));
+        (type, account, reservation) => this.connectionOwner(bot.id, type, account, reservation), request.mentions));
       case "link-invite": return { invite: this.links.invite(bot, request.id) };
       case "link-remove": await bot.integrations.change(() => bot.integrations.unlink(request.id)); return {};
       case "integration": return bot.integrations.change(() => bot.integrations.manage(request));

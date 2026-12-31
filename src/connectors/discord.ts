@@ -1,6 +1,7 @@
 // Le Gateway ne sert qu'à écouter. Pas de connexion persistante pour tester le jeton ou écrire un DM.
+import type { Worker } from "node:worker_threads";
 import type { Message, RESTOptions } from "discord.js";
-import { ConnectorError, splitText, type Connector, type Incoming, type Line, type Outgoing } from "./contract.ts";
+import { ConnectorError, splitText, type Connector, type Incoming, type Line, type Listening, type Outgoing } from "./contract.ts";
 
 const snowflake = /^\d{15,20}$/;
 const invalid = () => new ConnectorError("credentials", "Check the Discord bot token and permissions.");
@@ -62,43 +63,14 @@ export const discord: Connector = {
     throw invalid();
   },
   async listen(line) {
-    const { signal, credentials: { token }, account } = line;
-    if (signal.aborted) return;
-    if (!token) throw invalid();
-    try {
-      const sdk = await import("discord.js"), { Client, GatewayIntentBits, Partials } = sdk;
-      if (signal.aborted) return;
-      const client = new Client({ intents: [GatewayIntentBits.DirectMessages, ...(line.mentions ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages] : [])],
-        partials: [Partials.Channel], rest: restOptions(line), allowedMentions: { parse: [] } });
-      let stopped = false, finish!: () => void, reject!: (error?: unknown) => void;
-      const end = new Promise<void>((done, fail) => { finish = done; reject = fail; });
-      const stop = () => { stopped = true; finish(); };
-      const fail = (error?: unknown) => { stopped = true; reject(error); };
-      const ready = () => {
-        if (stopped) return;
-        if (!client.user?.bot || client.user.id !== account.id) return fail({ code: "TokenInvalid" });
-        line.online();
-      };
-      const receive = (message: Message) => {
-        if (stopped || !client.user?.bot || client.user.id !== account.id) return;
-        try {
-          const arrival = read(message, account.id, sdk);
-          if (arrival && (arrival.type === "choice" || arrival.direct || line.mentions)) line.receive([arrival]);
-        } catch (error) { fail(error); }
-      };
-      // Le SDK reprend lui-même les coupures temporaires. Un abandon définitif rend la main à l'hôte.
-      client.on("clientReady", ready).on("shardResume", ready).on("messageCreate", receive);
-      client.on("error", fail).on("shardError", fail).on("shardDisconnect", fail).on("invalidated", fail);
-      signal.addEventListener("abort", stop, { once: true });
-      try { void client.login(token).catch(fail); await end; }
-      finally {
-        stopped = true;
-        signal.removeEventListener("abort", stop);
-        client.off("clientReady", ready).off("shardResume", ready).off("messageCreate", receive);
-        await client.destroy();
-        client.off("error", fail).off("shardError", fail).off("shardDisconnect", fail).off("invalidated", fail);
-      }
-    } catch (error) { if (!signal.aborted) throw failure(error); }
+    if (line.signal.aborted) return;
+    const { Worker } = await import("node:worker_threads");
+    if (line.signal.aborted) return;
+    const worker = new Worker(new URL("./discord-gateway.ts", import.meta.url), {
+      execArgv: [], workerData: { account: line.account, token: line.credentials.token, mentions: line.mentions },
+      stdout: true, stderr: true,
+    });
+    await superviseGateway(line, worker);
   },
   async send(line, { conversation, thread }, message) {
     const { token } = line.credentials;
@@ -119,3 +91,68 @@ export const discord: Connector = {
   // Réserver la place des huit choix maximum de commands.ts sous la limite de 2000 unités UTF-16.
   split: text => splitText(text, 1200),
 };
+
+// Le client discord.js peut avoir un shard Idle en attente d’une reconnexion, même après destroy().
+// Son propre thread permet de fermer ensemble sockets et reprises différées, sans modifier le SDK.
+export async function superviseGateway(line: Listening, worker: Worker): Promise<void> {
+  let stop!: () => void;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      stop = resolve;
+      const fail = () => reject(failure(undefined));
+      worker.on("error", fail).on("exit", fail);
+      worker.on("message", (event: { type: "online" } | { type: "receive"; arrivals: Incoming[] } | { type: "failure"; credentials: boolean }) => {
+        if (line.signal.aborted) return;
+        try {
+          if (event.type === "online") line.online();
+          else if (event.type === "receive") line.receive(event.arrivals);
+          else reject(event.credentials ? invalid() : failure(undefined));
+        } catch { fail(); }
+      });
+      if (line.signal.aborted) stop(); else line.signal.addEventListener("abort", stop, { once: true });
+    });
+  } finally {
+    line.signal.removeEventListener("abort", stop);
+    await worker.terminate();
+  }
+}
+
+export async function gateway(line: Listening): Promise<void> {
+  const { signal, credentials: { token }, account } = line;
+  if (signal.aborted) return;
+  if (!token) throw invalid();
+  try {
+    const sdk = await import("discord.js"), { Client, GatewayIntentBits, Partials } = sdk;
+    if (signal.aborted) return;
+    const client = new Client({ intents: [GatewayIntentBits.DirectMessages, ...(line.mentions ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages] : [])],
+      partials: [Partials.Channel], rest: restOptions(line), allowedMentions: { parse: [] } });
+    let stopped = false, finish!: () => void, reject!: (error?: unknown) => void;
+    const end = new Promise<void>((done, fail) => { finish = done; reject = fail; });
+    const stop = () => { stopped = true; finish(); };
+    const fail = (error?: unknown) => { stopped = true; reject(error); };
+    const ready = () => {
+      if (stopped) return;
+      if (!client.user?.bot || client.user.id !== account.id) return fail({ code: "TokenInvalid" });
+      line.online();
+    };
+    const receive = (message: Message) => {
+      if (stopped || !client.user?.bot || client.user.id !== account.id) return;
+      try {
+        const arrival = read(message, account.id, sdk);
+        if (arrival && (arrival.type === "choice" || arrival.direct || line.mentions)) line.receive([arrival]);
+      } catch (error) { fail(error); }
+    };
+    // Le SDK reprend lui-même les coupures temporaires. Un abandon définitif rend la main à l'hôte.
+    client.on("clientReady", ready).on("shardResume", ready).on("messageCreate", receive);
+    client.on("error", fail).on("shardError", fail).on("shardDisconnect", fail).on("invalidated", fail);
+    signal.addEventListener("abort", stop, { once: true });
+    try { void client.login(token).catch(fail); await end; }
+    finally {
+      stopped = true;
+      signal.removeEventListener("abort", stop);
+      client.off("clientReady", ready).off("shardResume", ready).off("messageCreate", receive);
+      await client.destroy();
+      client.off("error", fail).off("shardError", fail).off("shardDisconnect", fail).off("invalidated", fail);
+    }
+  } catch (error) { if (!signal.aborted) throw failure(error); }
+}

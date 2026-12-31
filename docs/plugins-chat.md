@@ -1,6 +1,6 @@
 # Slack et Discord — messages privés et mentions
 
-Créer **une application dédiée par bot Octave**. Ne pas partager ses jetons avec un autre bot ou un autre programme. Il suffit d’un accès HTTPS et WebSocket **sortant** ; aucun port public à ouvrir. Les clients ne sont chargés qu’à la demande. Dépendances : `@slack/socket-mode` 3.2.1 et `@slack/web-api` 8.10.0 (MIT), `discord.js` 14.29.0 (Apache-2.0), compatibles avec Node 24.
+Créer **une application dédiée par bot Octave**. Pour Slack, une même application Socket Mode reste réservée au premier bot même désactivé : la déconnecter avant de la réattribuer. Ne pas partager ses jetons avec un autre bot ou un autre programme. Il suffit d’un accès HTTPS et WebSocket **sortant** ; aucun port public à ouvrir. Les clients ne sont chargés qu’à la demande. Dépendances : `@slack/socket-mode` 3.2.1 et `@slack/web-api` 8.10.0 (MIT), `discord.js` 14.29.0 (Apache-2.0), compatibles avec Node 24.
 
 ## Slack
 

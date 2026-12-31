@@ -1,4 +1,5 @@
 // La connexion Socket Mode ne sert qu'à écouter. Chaque envoi vise un DM, jamais le canal d'une mention.
+import { createHash } from "node:crypto";
 import type { Logger, LogLevel, WebClientOptions } from "@slack/web-api";
 import { ConnectorError, splitText, type Connector, type Incoming, type Line, type Outgoing } from "./contract.ts";
 
@@ -71,7 +72,12 @@ export const slack: Connector = {
       const account = await new WebClient(botToken, options(line)).auth.test();
       // Vérifie aussi connections:write sans prendre la place d'un écouteur ni lire de message.
       const { url } = await new WebClient(appToken, options(line)).apps.connections.open({});
-      if (url && account.team_id && account.user_id && account.bot_id) return { id: `${account.team_id}:${account.user_id}`, name: account.user || "Slack bot" };
+      if (url && account.team_id && account.user_id && account.bot_id) {
+        // Le même xapp reçoit les événements de toutes ses installations, peu importe le xoxb fourni.
+        const app = /^xapp-\d+-(A[A-Z0-9]+)-/.exec(appToken)?.[1] ?? appToken;
+        const reservation = createHash("sha256").update(app).digest("hex");
+        return { id: `${account.team_id}:${account.user_id}`, name: account.user || "Slack bot", reservation };
+      }
     } catch (error) { throw failure(error); }
     throw invalid();
   },

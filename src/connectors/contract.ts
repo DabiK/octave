@@ -21,7 +21,8 @@ export interface Outgoing { /** Markdown simple, déjà à la taille d'un messag
 export type Credentials = Record<string, string>;
 export interface Field { name: string; label: string; help: string; /** Jamais montré ni écrit dans un journal. */ secret?: true }
 /** Le compte que le bot tient sur cette messagerie. */
-export type Account = Person;
+/** Une source d’événements partagée ne peut pas être répartie entre deux bots. Empreinte interne, jamais affichée. */
+export type Account = Person & { reservation?: string };
 /** Ce que reçoit chaque appel. `fetch` est remplacé dans les essais. */
 export interface Line { credentials: Credentials; account: Account; signal: AbortSignal; fetch: typeof fetch }
 export interface Listening extends Line {
