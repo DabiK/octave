@@ -42,6 +42,7 @@ export async function startEngineServer(hub: EngineHub, log: SessionLog, options
       }
       sockets.handleUpgrade(request, socket, head, ws => {
         const peer: EnginePeer = {
+          replayJsonl: auth.replayJsonl,
           send(json) { if (ws.readyState !== ws.OPEN) throw new Error("Connection closed."); ws.send(json); },
           close(code, reason) { ws.close(code, reason); },
           buffered: () => ws.bufferedAmount,

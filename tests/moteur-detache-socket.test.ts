@@ -27,10 +27,15 @@ class Client {
   readonly ws: WebSocket;
   private readonly queue: EngineMessage[] = [];
   private readonly signal = new EventEmitter();
-  constructor(t: TestContext, info: EngineInfo, since?: number) {
-    this.ws = new WebSocket(sinceUrl(info, since));
+  readonly sizes: number[] = [];
+  constructor(t: TestContext, info: EngineInfo, since?: number, jsonl = false) {
+    const url = sinceUrl(info, since);
+    if (jsonl) url.searchParams.set("replay", "jsonl");
+    this.ws = new WebSocket(url);
     this.ws.addEventListener("message", event => {
-      this.queue.push(JSON.parse(String(event.data)) as EngineMessage);
+      const messages = jsonl ? String(event.data).split("\n") : [String(event.data)];
+      this.sizes.push(messages.length);
+      for (const message of messages) this.queue.push(JSON.parse(message) as EngineMessage);
       this.signal.emit("frame");
     });
     this.ws.addEventListener("close", () => this.signal.emit("frame"));
@@ -128,6 +133,31 @@ test("le WebSocket rejoue le journal, passe au direct et reprend au curseur", ti
   assert.deepEqual(await second.through("closing", t.signal), [{ type: "closing", reason: "Arrêt du moteur." }]);
   await closure;
   assert.equal(existsSync(server.path), false);
+});
+
+test("le rejeu JSONL groupe les événements après le curseur sans déplacer le résultat ni le direct", timeout, async t => {
+  const { log, info } = await serverFixture(t);
+  const first = new Client(t, info);
+  await first.through("live", t.signal);
+  const since = log.lastSeq;
+  for (let i = 0; i < 130; i++) log.error(`message ${i}\nété`);
+  first.ws.send(JSON.stringify({ type: "send", id: "a", text: "suite" }));
+  const direct = await first.through("result", t.signal);
+  await first.close();
+  log.error("après le résultat");
+  const grouped = new Client(t, info, since, true);
+  const replay = await grouped.through("live", t.signal);
+  assert.deepEqual(grouped.sizes, [1, 64, 64, 3, 1, 1, 1]);
+  assert.equal(replay[0]?.type, "hello");
+  const events = readFileSync(log.path, "utf8").trimEnd().split("\n").slice(since)
+    .map(line => ({ type: "event", event: JSON.parse(line) }));
+  assert.deepEqual(replay.slice(1), [...events.slice(0, -1), direct.at(-1), events.at(-1), { type: "live", seq: log.lastSeq }]);
+  log.error("direct 1");
+  log.error("direct 2");
+  const live = [...await grouped.through("event", t.signal), ...await grouped.through("event", t.signal)];
+  assert.deepEqual(live, readFileSync(log.path, "utf8").trimEnd().split("\n").slice(-2)
+    .map(line => ({ type: "event", event: JSON.parse(line) })));
+  assert.deepEqual(grouped.sizes.slice(-2), [1, 1]);
 });
 
 test("le serveur HTTP refuse les requêtes ordinaires et les upgrades non autorisés", timeout, async t => {

@@ -11,12 +11,16 @@ function flush() {
 }
 self.onmessage = ({ data }) => {
   if (socket) { socket.send(data); return; }
-  socket = new WebSocket(data);
+  const url = new URL(data);
+  url.searchParams.set("replay", "jsonl");
+  socket = new WebSocket(url);
   socket.onopen = () => postMessage("open");
   socket.onmessage = event => {
-    batch.push(event.data);
-    if (batch.length === 64) flush();
-    else if (batch.length === 1) timer = setTimeout(flush, 0);
+    for (const text of event.data.split("\\n")) {
+      batch.push(text);
+      if (batch.length === 64) flush();
+      else if (batch.length === 1) timer = setTimeout(flush, 0);
+    }
   };
   socket.onclose = () => { flush(); postMessage("close"); };
 };
