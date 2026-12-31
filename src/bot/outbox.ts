@@ -82,10 +82,7 @@ export class Outbox {
     if (!channel.enabled) refuse("The owner disabled this channel.");
     return this.store.write(() => {
       // Le service peut avoir révoqué la source du tour ou la destination pendant que le moteur attendait le verrou.
-      if (from) {
-        const inbound = new Inbound(this.store), source = inbound.inbound(from);
-        if (!source || inbound.withdrawn(from) || !inbound.destination(source)) refuse("This connection has changed.");
-      }
+      if (from !== undefined && new Inbound(this.store).revoked(from)) refuse("This connection has changed.");
       if (channel.type === "link" && (channel.association === undefined || !new Links(this.store).current(channel.id, channel.association)))
         refuse("This connection has changed.");
       const id = shortId("o"), at = this.store.iso(), settings = this.store.settings, gui = channel.type === "gui", ask = channel.type === "webhook" && settings.outbox !== "allow";

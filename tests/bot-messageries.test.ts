@@ -14,7 +14,8 @@ import type { BotsOptions } from "../gui/server/bots.ts";
 import { maskCredentialPatterns } from "../src/secrets.ts";
 import { AgentRunError } from "../src/agent-run.ts";
 import { Goals } from "../src/bot/goals.ts";
-import { Inbound } from "../src/bot/inbound.ts";
+import { HOOK_SOURCE, Inbound } from "../src/bot/inbound.ts";
+import { BotRuntime } from "../src/bot/runtime.ts";
 import { Links } from "../src/bot/links.ts";
 import type { InboundRow } from "../src/bot/inbound.ts";
 import { Memory } from "../src/bot/memory.ts";
@@ -429,7 +430,7 @@ test("les messages du bot arrivent sans son la nuit, et ses envois vers la messa
   assert.equal(wire.sent.at(-1)!.quiet, undefined);
   // Le résultat d'une session, lui, arrive quand il veut.
   const { address } = bot.store.get<{ address: string }>("SELECT address FROM inbound WHERE id = ?", bot.rows()[0]!.id)!, link = (await get(bot.id)).links[0]!.id;
-  bot.store.insert("sessions", { id: "s_1", created_at: "", changed_at: "", title: "Relire", mission: "Relire", folder: "/", status: "done", trust: "agent", link, address });
+  bot.store.insert("sessions", { id: "s_1", created_at: "", changed_at: "", title: "Relire", mission: "Relire", folder: "/", status: "done", trust: "agent", link, address, association: new Links(bot.store).get(link)!.association });
   bot.inbound.receive({ id: "s_1:1", source: "Relire", origin: "session", ref: "s_1", prompt: "Fini", trust: "agent" });
   bot.inbound.settle("s_1:1", "answered", "Tout est relu");
   await says(/^Tout est relu$/);
@@ -499,7 +500,7 @@ for (const version of [1, 2]) test(`la base d'un bot créé en version ${version
     const store = new BotStore(directory);
     const [row] = store.all<InboundRow>("SELECT * FROM inbound"), outbox = new Outbox(store);
     assert.deepEqual([row!.status, row!.address, row!.joined, outbox.pending().map(item => item.text), outbox.row("o_1").purpose], ["waiting", null, null, ["bonjour"], "send"]);
-    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 5);
+    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 6);
     assert.deepEqual([store.all("SELECT * FROM links"), store.all("SELECT * FROM sessions")], [[], []]);
     store.close();
   }
@@ -962,12 +963,21 @@ test("Telegram : une base v3 reprend le même compte, la personne et le curseur 
   db.prepare("INSERT INTO links(id,type,credentials,account,person,address,cursor,created_at) VALUES (?,?,?,?,?,?,?,?)")
     .run("old", "telegram", JSON.stringify({ token: CLE }), JSON.stringify({ id: "bot", name: "Nova" }), JSON.stringify(CAMILLE),
       JSON.stringify({ conversation: "private" }), "1034", new Date().toISOString());
+  const old = db.prepare("INSERT INTO inbound(id,at,source,origin,ref,text,prompt,status,address) VALUES (?, '', 'Telegram', ?, ?, 'Texte', 'Texte', 'waiting', ?)");
+  old.run("dm", "channel", "old", JSON.stringify({ conversation: "private" }));
+  old.run("lost", "channel", "old", null);
+  old.run("work", "session", "s_1", null);
   db.close();
   const store = new BotStore(dir);
   try {
     const link = new Links(store).get("old")!;
     assert.deepEqual([link.disabled, link.pairing, link.account.id, link.person, link.credentials, link.address, link.cursor],
       [false, false, "bot", CAMILLE, { token: CLE }, { conversation: "private" }, "1034"]);
+    const inbound = new Inbound(store);
+    assert.equal(inbound.inbound("dm")!.status, "waiting");
+    assert.equal(inbound.destination(inbound.inbound("dm")!)?.association, link.association);
+    assert.ok(inbound.revoked("lost"));
+    assert.ok(inbound.revoked("work"));
   } finally { store.close(); }
 });
 
@@ -1264,4 +1274,44 @@ test("réassociation : contrôler la commande à l’ouverture de la socket et �
   assert.equal(admit(2), "compact");
   await says(/summarized/);
   assert.equal(wire.sent.filter(item => item.text.includes("summarized")).length, 1);
+});
+
+for (const action of ["disable", "remove"] as const) for (const phase of ["tour sans réponse", "lecture en cours", "lecture du titulaire"]) test(`Gmail : révocation durable (${action}, ${phase})`, async t => {
+  const { create, ask } = await setup(t, { gmail: async () => ({
+    async authorize() { return { account: "offline@example.test", credentials: CLE, cursor: "initial" }; },
+    async poll() { return { ids: ["aa"], cursor: "next" }; }, async check() { return "offline@example.test"; }, async revoke() {}, async execute() {},
+  }) });
+  const { id: bot, store, rows } = await create();
+  const authorize = async () => {
+    const { id } = await ask({ action: "authorize", type: "gmail", bot, clientId: "fixture", clientSecret: CLE, grants: ["events", "read"] });
+    await until(async () => !!(await ask({ action: "authorization", bot, id })).done, "autorisation locale");
+  };
+  await authorize();
+  await until(() => rows().length === 1, "notification");
+  const row = rows()[0]!, source = { schemaVersion: 1, source: HOOK_SOURCE, id: row.id, text: row.prompt, at: row.at, ifActive: "hold", ifIdle: "wake" } as const;
+  let resume!: (text: string) => void, calls = 0;
+  const pending = new Promise<string>(resolve => { resume = resolve; });
+  const runtime = new BotRuntime(store.directory, { invoke: async () => ++calls === 1 ? pending : "nouvelle lecture" });
+  const read = async () => runtime.handle({ type: "bot.integrations.call", name: "gmail.read", args: { id: "aa" } }, []);
+  try {
+    runtime.open({ prompt: "", ...(phase === "lecture du titulaire" ? {} : { source }) });
+    const result = phase === "tour sans réponse" ? undefined : read();
+    if (result) assert.equal(calls, 1);
+    await ask({ action: "integration", bot, id: "gmail", do: action });
+    if (action === "disable") await ask({ action: "integration", bot, id: "gmail", do: "enable" });
+    else await authorize();
+    if (result) {
+      resume("ancien contenu");
+      await assert.rejects(result);
+      assert.deepEqual(runtime.handle({ type: "bot.integrations.operations" }, []), []);
+      await assert.rejects(read());
+    }
+    runtime.settle("withdrawn", undefined, []);
+    assert.equal(rows()[0]!.status, "failed");
+    assert.ok(runtime.withdrawn(source));
+    runtime.open({ prompt: "Nouveau tour" });
+    resume("nouvelle lecture");
+    assert.equal(await read(), "nouvelle lecture");
+    runtime.settle("done", "OK", []);
+  } finally { runtime.close(); }
 });

@@ -994,3 +994,74 @@ test("envoi direct : un tour de messagerie révoqué ne peut pas adresser son te
   assert.throws(() => call("bot.outbox.send", { text: "À ne pas notifier" }), /connection has changed/);
   assert.deepEqual(store.all("SELECT text FROM outbound"), []);
 });
+
+for (const to of ["Telegram", "gui"]) test(`écriture différée : le DM déjà déposé conserve sa provenance vers ${to}`, limit, t => {
+  const { runtime, store, root, clock, call, locked } = alone(t), { write, links, link, deposit } = messaging(store, clock);
+  write("Question privée"); deposit();
+  const [source] = new EventInbox(root, () => {}).pending();
+  assert.equal(source!.text, "Question privée");
+  runtime.open({ prompt: "Premier tour" });
+  locked(() => {
+    runtime.settle("done", "Fini", []);
+    assert.equal(runtime.open({ prompt: "", source: source! }), undefined);
+  });
+  write("/start", links.invite(link.id).code, "77");
+  assert.throws(() => call("bot.outbox.send", { to, text: "Pour 42" }), /connection has changed/);
+  runtime.settle("done", "Pour 42", []);
+  assert.deepEqual(store.all("SELECT text FROM outbound"), []);
+  assert.deepEqual(store.all("SELECT text FROM notifications WHERE kind = 'message'"), []);
+  runtime.open({ prompt: "Nouveau tour" });
+  call("bot.outbox.send", { to, text: "Pour 77" });
+  assert.equal(store.get<{ text: string }>("SELECT text FROM outbound")!.text, "Pour 77");
+});
+
+test("un événement de messagerie sans ligne ne peut pas notifier un destinataire", limit, t => {
+  const { runtime, store, clock, call, event } = alone(t);
+  messaging(store, clock);
+  runtime.open({ prompt: "", source: event("absent", "channel.telegram") });
+  assert.throws(() => call("bot.outbox.send", { text: "Sans preuve" }), /connection has changed/);
+});
+
+for (const phase of ["avant le résultat", "après le dépôt", "pendant le réveil"]) test(`réveil de session : réassociation ${phase}, puis nouvelle mission`, limit, t => {
+  const { runtime, store, clock, call, event } = alone(t), sessions = new BotSessions(store);
+  const { write, links, link, inbound, deposit, replies } = messaging(store, clock);
+  store.insert("integrations", { type: "gmail", account: "offline@example.test", credentials: "{}", grants: '["search","read"]' });
+  const open = (id: string) => {
+    const row = inbound.inbound(id)!;
+    runtime.open({ prompt: "", source: { ...event(id, inbound.event(row)), text: row.prompt } });
+  };
+  const finish = (text: string) => {
+    const [order] = sessions.orders();
+    sessions.carried(order!, "turn"); sessions.finished(order!.session, text); deposit();
+  };
+  write("Mission de A"); open(`${link.id}:m2`);
+  const { id } = call("bot.sessions.start", { mission: "Mission de A", folder: "." });
+  runtime.settle("done", "Lancée", []);
+  if (phase !== "avant le résultat") finish("Résultat de A");
+  if (phase === "pendant le réveil") open(`${id}:1`);
+  write("/start", links.invite(link.id).code, "77");
+  const launch = () => {
+    write("Suite", undefined, "77"); open(`${link.id}:m4`);
+    if (phase === "avant le résultat") finish("Résultat de A");
+    call("bot.sessions.send", { id, text: "Mission de B" });
+    runtime.settle("done", "Relancée", []);
+  };
+  if (phase !== "pendant le réveil") { launch(); open(`${id}:1`); }
+  assert.deepEqual(call("bot.integrations.operations"), []);
+  for (const to of ["Telegram", "gui"]) assert.throws(() => call("bot.outbox.send", { to, text: "Résultat de A" }), /connection has changed/);
+  runtime.settle("done", "Résultat de A", []);
+  if (phase === "pendant le réveil") launch();
+  finish("Résultat de B"); open(`${id}:2`);
+  assert.equal((runtime.handle({ type: "bot.integrations.operations" }, []) as unknown[]).length, 2);
+  runtime.settle("done", "Résultat de B", []);
+  assert.deepEqual(replies().filter(row => row.status === "waiting").map(row => [JSON.parse(row.address).conversation, row.text]), [["77", "Relancée"], ["77", "Résultat de B"]]);
+  // Une session locale n'a jamais eu de destinataire à révoquer.
+  runtime.open({ prompt: "Ici" });
+  const local = call("bot.sessions.start", { mission: "Locale", folder: "." });
+  runtime.settle("done", "OK", []);
+  finish("Local"); open(`${local.id}:1`);
+  assert.equal((runtime.handle({ type: "bot.integrations.operations" }, []) as unknown[]).length, 2);
+  call("bot.outbox.send", { text: "Local" });
+  runtime.settle("done", "Pas de retour automatique", []);
+  assert.equal(replies().at(-1)!.text, "Local");
+});

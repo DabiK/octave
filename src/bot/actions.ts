@@ -33,10 +33,11 @@ export async function invoke(store: BotStore, name: unknown, args: unknown, allo
     store.insert("mail_drafts", { id, recipient: to, subject, body });
     return { id, status: "awaiting approval in Connections; not created or sent" };
   });
+  const epoch = store.meta("gmailEpoch");
   const row = store.get<{ credentials: string }>("SELECT credentials FROM integrations WHERE type = 'gmail' AND disabled = 0");
   if (!row || !operations(store).some(op => op.name === name)) throw denied();
   const sdk = await import("../connectors/gmail.ts");
-  const current = () => allowed() && store.get("SELECT 1 FROM integrations WHERE type = 'gmail' AND disabled = 0 AND credentials = ?", row.credentials);
+  const current = () => allowed() && store.meta("gmailEpoch") === epoch && store.get("SELECT 1 FROM integrations WHERE type = 'gmail' AND disabled = 0 AND credentials = ?", row.credentials);
   if (!current()) throw denied();
   const changed = new AbortController();
   // Le service écrit dans la même base, dans un autre processus. Rien à surveiller hors appel.

@@ -32,10 +32,10 @@ export interface AutomationRow { id: string; name: string; instruction: string; 
 /** `channel` : écrit par la personne dans une messagerie reliée. Seule cette ligne le prouve, jamais le nom de l'événement. */
 export type InboundOrigin = "automation" | "hook" | "goal" | "session" | "channel";
 export interface InboundRow { id: string; at: string; source: string; origin: InboundOrigin; ref: string | null; text: string; prompt: string;
-  status: "waiting" | "working" | "answered" | "failed"; deposited: number; trust: Trust; address: string | null; route?: string | null; joined: string | null; tried: number }
+  status: "waiting" | "working" | "answered" | "failed"; deposited: number; trust: Trust; link: string | null; association: number | null; address: string | null; route?: string | null; joined: string | null; tried: number }
 
 /** Une personne dans une messagerie. `address` : telle que la base la garde. */
-export interface Destination { link: string; address: string; name: string }
+export interface Destination { link: string; association: number; address: string; name: string }
 
 /** Texte reçu, coupé visiblement s'il est trop long. */
 const bounded = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 40)}\n[${text.length - max + 40} characters cut]` : text;
@@ -125,8 +125,14 @@ export class Inbound {
   /** Faux si cet identifiant a déjà été reçu. */
   receive(input: { id: string; source: string; origin: InboundOrigin; ref: string; prompt: string; trust: Trust; /** Ce que la personne lit à la place de la consigne. */ shown?: string; route?: Address; address?: Address }): boolean {
     const prompt = bounded(input.prompt.replaceAll("\0", "").trim() || "[Empty event]", input.origin === "channel" ? CHANNEL_TEXT_CHARS : EVENT_TEXT_CHARS);
-    return this.store.run("INSERT OR IGNORE INTO inbound (id, at, source, origin, ref, text, prompt, trust, address, route, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
-      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(input.shown ?? prompt), EXCERPT_CHARS), prompt, input.trust, input.address ? JSON.stringify(input.address) : null, input.route ? JSON.stringify(input.route) : null) > 0;
+    // Un réveil appartient au travail qui vient de finir, pas à la prochaine mission de la même session.
+    const session = input.origin === "session" ? this.store.get<Pick<InboundRow, "link" | "address" | "association">>("SELECT link, address, association FROM sessions WHERE id = ?", input.ref) : undefined;
+    const link = input.origin === "channel" ? input.ref : session?.link ?? null;
+    const association = input.origin === "channel" ? this.store.get<{ association: number }>("SELECT association FROM links WHERE id = ?", link)?.association ?? -1
+      : input.origin === "session" && !session ? -1 : session?.association ?? null;
+    return this.store.run("INSERT OR IGNORE INTO inbound (id, at, source, origin, ref, text, prompt, trust, link, association, address, route, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
+      input.id, this.store.iso(), input.source, input.origin, input.ref, bounded(maskCredentialPatterns(input.shown ?? prompt), EXCERPT_CHARS), prompt, input.trust, link, association,
+      session ? session.address : input.address ? JSON.stringify(input.address) : null, input.route ? JSON.stringify(input.route) : null) > 0;
   }
 
   /** Appel reçu sur l'adresse d'un hook. `key` : identifiant donné par l'appelant, pour ne compter qu'une fois un envoi répété. */
@@ -164,7 +170,7 @@ export class Inbound {
     return this.store.write(() => {
       const [head, ...rest] = waiting();
       // Son fichier est déjà écrit, sans que la base ait pu le noter : il ne changera plus, la suite aurait l'air lue.
-      for (const row of head && !depositedEvent(root, head.id) ? rest.filter(item => item.ref === head.ref && item.address === head.address && item.route === head.route) : []) {
+      for (const row of head && !depositedEvent(root, head.id) ? rest.filter(item => item.ref === head.ref && item.association === head.association && item.address === head.address && item.route === head.route) : []) {
         const prompt = `${head!.prompt}\n\n${row.prompt}`;
         // Trop long, même pour un seul tour : la suite viendra après, dans l'ordre.
         if (prompt.length > CHANNEL_TEXT_CHARS) break;
@@ -208,6 +214,12 @@ export class Inbound {
   /** Vrai pour un message retiré après son dépôt. */
   withdrawn(id: string): boolean { return this.store.get("SELECT 1 FROM inbound WHERE id = ? AND ((origin = 'channel' AND (address IS NULL OR status = 'failed')) OR (ref = 'gmail' AND status = 'failed'))", id) !== undefined; }
 
+  /** Un résultat révoqué reste lisible localement, sans droits ni destinataire. Une échéance locale n'a jamais eu de liaison. */
+  revoked(id: string): boolean {
+    const row = this.inbound(id);
+    return !row || this.withdrawn(id) || (row.origin === "channel" || row.association !== null || row.link !== null) && !this.destination(row);
+  }
+
   /** Source de l'événement déposé pour cette ligne. */
   event(row: InboundRow): string {
     return row.origin === "hook" ? HOOK_SOURCE : row.origin === "channel" ? CHANNEL_SOURCE + (this.store.get<{ type: string }>("SELECT type FROM links WHERE id = ?", row.ref)?.type ?? "removed") : SCHEDULE_SOURCE;
@@ -216,7 +228,7 @@ export class Inbound {
   /** Personne ne lit ces tours en direct : un tour coupé ou en échec se signale. `reply` part d'où la demande est venue. */
   settle(id: string, status: InboundRow["status"], reply?: string): void {
     // L’absence de réponse ne doit pas réarmer une entrée retirée pendant le tour.
-    if ((status === "waiting" || status === "working") && this.withdrawn(id)) {
+    if (this.withdrawn(id) || status === "waiting" && this.revoked(id)) {
       this.store.run("UPDATE inbound SET status = 'failed' WHERE id = ? OR joined = ?", id, id);
       return;
     }
@@ -231,10 +243,10 @@ export class Inbound {
     else if (row && status === "answered") this.respond(row, reply?.trim() ?? "");
   }
   /** Où part la réponse de ce tour : là où la personne a écrit, ou d'où elle a demandé le travail de cette session. Rien si elle n'y est plus reliée. */
-  destination({ origin, ref, address, source }: InboundRow): Destination | undefined {
-    const from = origin === "channel" ? { link: ref, address } : origin === "session" ? this.store.get<{ link: string | null; address: string | null }>("SELECT link, address FROM sessions WHERE id = ?", ref) : undefined;
-    const known = from?.link && from.address ? this.store.get<{ type: string }>("SELECT type FROM links WHERE id = ? AND disabled = 0", from.link) : undefined;
-    return known && { link: from!.link!, address: from!.address!, name: origin === "channel" ? source : CONNECTORS.find(item => item.type === known.type)?.label ?? known.type };
+  destination({ origin, link, association, address, source }: InboundRow): Destination | undefined {
+    if (!link || !address || association === null) return;
+    const known = this.store.get<{ type: string }>("SELECT type FROM links WHERE id = ? AND association = ? AND disabled = 0", link, association);
+    return known && { link, address, association, name: origin === "channel" ? source : CONNECTORS.find(item => item.type === known.type)?.label ?? known.type };
   }
   /** Écrite avec l'issue du tour, dans la même transaction : ni perdue, ni envoyée deux fois. L'adresse vient de la base, jamais du modèle. */
   private respond(row: InboundRow, text: string): void {
@@ -242,7 +254,7 @@ export class Inbound {
     if (!to) return;
     const at = this.store.iso();
     this.store.insert("outbound", { id: shortId("o"), at, channel: to.link, channel_name: to.name, text: text.length > REPLY_CHARS ? `${text.slice(0, REPLY_CHARS)}\n\n[Cut here. Read the rest in Octave.]` : text,
-      status: "waiting", decided_at: at, changed_at: at, purpose: "reply", address: to.address, event: row.id });
+      status: "waiting", decided_at: at, changed_at: at, purpose: "reply", association: to.association, address: to.address, event: row.id });
   }
   /** Tours coupés par la mort du moteur, et événements lus sans lui : la conversation d'un bot peut être rouverte comme une session ordinaire. */
   cut(root: string): void {

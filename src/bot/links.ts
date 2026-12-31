@@ -84,7 +84,7 @@ export class Links {
   /** Cette personne n'est plus écoutée : ce qu'elle attendait encore ne sera ni lu ni envoyé, et rien ne part plus à son adresse. */
   private forget(id: string, reason = "This person is no longer connected."): void {
     new Inbound(this.store).withdraw({ link: id });
-    this.store.run("UPDATE inbound SET address = NULL WHERE ref = ?", id);
+    this.store.run("UPDATE inbound SET address = NULL WHERE link = ?", id);
     this.store.run("UPDATE sessions SET link = NULL, address = NULL WHERE link = ?", id);
     this.store.run("UPDATE outbound SET status = 'failed', error = ?, changed_at = ? WHERE channel = ? AND status IN ('waiting', 'sending')", reason, this.store.iso(), id);
   }

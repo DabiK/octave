@@ -86,6 +86,18 @@ CREATE TABLE mail_drafts (id TEXT PRIMARY KEY, recipient TEXT NOT NULL, subject 
 ALTER TABLE links ADD COLUMN association INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE outbound ADD COLUMN association INTEGER;
 UPDATE outbound SET association = 0 WHERE purpose IN ('command','notice') AND status = 'waiting';
+`, `
+-- NULL : travail local. -1 : provenance désormais impossible à prouver. Ne jamais déduire celle d'un ancien réveil de la session actuelle.
+ALTER TABLE sessions ADD COLUMN association INTEGER;
+ALTER TABLE inbound ADD COLUMN link TEXT;
+ALTER TABLE inbound ADD COLUMN association INTEGER;
+UPDATE sessions SET association = -1 WHERE link IS NOT NULL OR status IN ('starting', 'working');
+UPDATE inbound SET association = -1 WHERE origin = 'session';
+-- En v3 une adresse de DM conservée appartient encore à la personne reliée. Ne la reprendre que pour la liaison initiale.
+UPDATE inbound SET link = ref, association = CASE WHEN EXISTS (
+  SELECT 1 FROM links WHERE id = inbound.ref AND address = inbound.address AND person IS NOT NULL AND disabled = 0 AND association = 0
+) THEN 0 ELSE -1 END WHERE origin = 'channel';
+UPDATE inbound SET status = 'failed' WHERE origin = 'channel' AND association = -1 AND status IN ('waiting', 'working');
 `];
 
 export type Row = Record<string, SQLInputValue>;

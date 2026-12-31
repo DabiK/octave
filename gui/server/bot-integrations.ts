@@ -164,7 +164,9 @@ export class BotIntegrations {
     const access = remove ? store.get<{ credentials: string }>("SELECT credentials FROM integrations WHERE type = 'gmail'") : undefined;
     this.active.abort();
     store.write(() => {
-      store.run("UPDATE inbound SET status = 'failed' WHERE ref = 'gmail' AND status = 'waiting'");
+      // Une réactivation peut intervenir avant le prochain contrôle d'une lecture dans le moteur.
+      store.setMeta("gmailEpoch", randomUUID());
+      store.run("UPDATE inbound SET status = 'failed' WHERE ref = 'gmail' AND status IN ('waiting', 'working')");
       store.run("DELETE FROM mail_drafts");
       store.run("UPDATE mail_seen SET event = 'disabled'");
       if (remove) {
