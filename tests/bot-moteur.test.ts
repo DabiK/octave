@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -1064,4 +1064,82 @@ for (const phase of ["avant le résultat", "après le dépôt", "pendant le rév
   call("bot.outbox.send", { text: "Local" });
   runtime.settle("done", "Pas de retour automatique", []);
   assert.equal(replies().at(-1)!.text, "Local");
+});
+
+for (const phase of ["entre les tours", "pendant le tour suivant"]) test(`tâche Python de A : ni envoi ni emprunt des droits de B ${phase}`, limit, async t => {
+  const { start, store, directory, root, clock } = setup(t), { write, deposit, replies, links, link } = messaging(store, clock);
+  store.insert("integrations", { type: "gmail", account: "offline@example.test", credentials: "{}", grants: '["read"]' });
+  const reads: unknown[] = [], go = join(root, "go"), ended = join(root, "ended");
+  const extension = new BotRuntime(directory, { invoke: async (_store, _name, args) => { reads.push(args); return {}; } });
+  const bot = await start([{ code: `import asyncio, pathlib
+go = pathlib.Path(${JSON.stringify(go)})
+async def later():
+    while not go.exists(): await asyncio.sleep(0.01)
+    for action in [outbox.send('Privé', to='Telegram'), outbox.send('Privé'), integrations.call('gmail.read', id='old')]:
+        try: await action
+        except Exception: pass
+    pathlib.Path(${JSON.stringify(ended)}).touch()
+t = asyncio.create_task(later())` }, "Reçu", { code: `go.touch()
+await t
+await integrations.call('gmail.read', id='new')
+await outbox.send('OK pour B', to='Telegram')` }, "Terminé"], { extension });
+  write("Pour A"); deposit(); await bot.turn(1);
+  write("/start", links.invite(link.id).code, "77");
+  store.setMeta("gmailEpoch", "nouvelle");
+  if (phase === "entre les tours") {
+    writeFileSync(go, "");
+    await until(() => existsSync(ended), "tâche de A");
+  }
+  write("Pour B", undefined, "77"); deposit(); await bot.turn(2);
+  assert.deepEqual(replies().map(row => row.text), ["Reçu", "OK pour B", "Terminé"]);
+  assert.deepEqual(reads, [{ id: "new" }]);
+  assert.deepEqual(links.news(links.get(link.id)!), []);
+});
+
+test("mission ouverte : une correction locale suivie d'un DM ne transfère pas le résultat révoqué", limit, t => {
+  const { runtime, store, clock, call, event } = alone(t), sessions = new BotSessions(store);
+  const { write, links, link, inbound, replies } = messaging(store, clock);
+  const open = (id: string) => runtime.open({ prompt: "", source: event(id, inbound.event(inbound.inbound(id)!)) });
+  write("Mission de A"); open(`${link.id}:m2`);
+  const { id } = call("bot.sessions.start", { mission: "Mission de A", folder: "." });
+  runtime.settle("done", "Reçu", []);
+  sessions.carried(sessions.orders()[0]!, "turn");
+  write("/start", links.invite(link.id).code, "77");
+  runtime.open({ prompt: "Corrige" }); call("bot.sessions.send", { id, text: "Correction locale" }); runtime.settle("done", "OK", []);
+  write("Suite", undefined, "77"); open(`${link.id}:m4`);
+  call("bot.sessions.send", { id, text: "Correction de B" }); runtime.settle("done", "Reçu", []);
+  sessions.finished(id, "Privé"); open(`${id}:1`);
+  runtime.settle("done", "Privé", []);
+  assert.ok(inbound.revoked(`${id}:1`));
+  assert.ok(!replies().some(row => row.text === "Privé"));
+});
+
+test("notifications indirectes : ne pas relayer le titre d'un réveil révoqué en échec", limit, t => {
+  const { runtime, store, clock, call, event } = alone(t), sessions = new BotSessions(store);
+  const { write, links, link, inbound } = messaging(store, clock);
+  write("Mission privée");
+  const source = (id: string) => event(id, inbound.event(inbound.inbound(id)!));
+  runtime.open({ prompt: "", source: source(`${link.id}:m2`) });
+  const { id } = call("bot.sessions.start", { mission: "Mission privée", folder: "." });
+  runtime.settle("done", "Reçu", []);
+  sessions.carried(sessions.orders()[0]!, "turn");
+  write("/start", links.invite(link.id).code, "77");
+  sessions.finished(id, "Privé"); runtime.open({ prompt: "", source: source(`${id}:1`) });
+  runtime.settle("interrupted", undefined, []);
+  assert.deepEqual(links.news(links.get(link.id)!), []);
+});
+
+test("notifications indirectes : une proposition après révocation ne part pas au nouveau titulaire", limit, t => {
+  const { runtime, store, clock, call, event } = alone(t), { write, links, link, inbound } = messaging(store, clock);
+  write("Question privée");
+  const id = `${link.id}:m2`;
+  runtime.open({ prompt: "", source: event(id, inbound.event(inbound.inbound(id)!)) });
+  write("/start", links.invite(link.id).code, "77");
+  const propose = (text: string) => call("bot.memory.note", { text, about: "atlas", essential: true });
+  assert.throws(() => propose("Privé"), /connection has changed/);
+  assert.throws(() => call("bot.goals.propose", { title: "Privé", done_when: "Fait", why: "Urgent" }), /connection has changed/);
+  assert.deepEqual(links.news(links.get(link.id)!), []);
+  runtime.settle("done", "", []);
+  runtime.open({ prompt: "Nouveau tour" }); propose("Public");
+  assert.deepEqual(links.news(links.get(link.id)!).map(item => item.text), ["Public"]);
 });

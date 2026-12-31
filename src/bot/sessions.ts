@@ -126,10 +126,20 @@ export class BotSessions {
       // Une option choisie se lit telle quelle, parfois par du code. Un texte libre dit d'où il vient.
       this.order(row.id, target ? "answer" : "send", target && trust === "external" && !chosen(target, text) ? `${text}\n\n[${OUTSIDE}]` : text, target?.id);
       // Une correction ne transfère pas le travail en cours à une autre association. Une source révoquée reste révoquée.
-      const keep = open && from !== null && (!to || row.association !== null && to.association !== -1);
+      const keep = open && to?.association !== -1;
       this.patch(row.id, { ...(target ? { questions: JSON.stringify(asked.filter(item => item !== target)) } : {}), ...(open ? {} : { status: "starting", problem: null }),
         ...(trust === "external" ? { trust } : {}), ...(keep ? {} : { link: to?.link ?? null, address: to?.address ?? null, association: to?.association ?? null }) });
       return this.row(row.id);
+    });
+  }
+
+  /** Une tâche survivant à son tour ne peut que corriger le travail encore ouvert au même endroit. */
+  correct(id: unknown, text: unknown, question: unknown, from?: string): SessionRow {
+    return this.store.write(() => {
+      const row = this.row(id), to = this.place(from);
+      if (!OPEN.includes(row.status) || to?.association === -1 || row.association !== (to?.association ?? null) || row.link !== (to?.link ?? null))
+        refuse("This connection has changed.");
+      return this.send(id, text, question, "external");
     });
   }
 

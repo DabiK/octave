@@ -16,7 +16,8 @@ export type RuntimeEvent =
   | { event: "host_request"; id: string; owner?: string | null; data: Record<string, unknown> }
   | { event: "display"; id: string | null; data: Record<string, unknown> };
 
-export type HostRequestHandler = (data: Record<string, unknown>, signal: AbortSignal, cell?: string) => Promise<unknown>;
+/** `cell` porte l'annulation de la cellule vivante ; `origin` identifie aussi celle d'une tâche qui lui survit. */
+export type HostRequestHandler = (data: Record<string, unknown>, signal: AbortSignal, cell?: string, origin?: string) => Promise<unknown>;
 
 export interface CellResult {
   id: string;
@@ -387,7 +388,7 @@ export class PythonRuntime {
             this.waits.set(waitId, wait);
             try { data = { status: "ok", result: await this.hostHandler(event.data, AbortSignal.any([signal, wait.signal]), owner?.value.id) }; }
             finally { this.waits.delete(waitId); }
-          } else data = { status: "ok", result: await this.hostHandler(event.data, signal, owner?.value.id) };
+          } else data = { status: "ok", result: await this.hostHandler(event.data, signal, owner?.value.id, detached ? undefined : event.owner ?? undefined) };
         }
       } catch (error) {
         data = { status: "error", error: error instanceof Error ? error.message : "Host request failed." };

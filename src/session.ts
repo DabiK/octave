@@ -447,7 +447,10 @@ export class AgentSession {
     // Charger Pi prend plus longtemps que démarrer Python : les deux avancent ensemble.
     const loading = loadAgentResources(options.cwd ?? localKernelRoot, options.resourceDiscovery ?? "project", options.subagents === "enabled");
     loading.catch(() => { /* Attendu après le démarrage de Python, qui sera alors fermé. */ });
-    const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal, cell) => session!.handle(data, requestSignal, undefined, cell), options.cwd, hooks.observe, {
+    const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal, cell, origin) => session!.handle(data, requestSignal, undefined, cell, origin), options.cwd, extension ? event => {
+      if (event.type === "cell_start") extension.cell?.(event.cellId);
+      hooks.observe?.(event);
+    } : hooks.observe, {
       displayChars: options.replDisplayChars,
       ...(options.resumeSave ? { sessionId: options.resumeSave.sessionId } : {}),
     });
@@ -761,6 +764,7 @@ export class AgentSession {
         this.agent.clearSteeringQueue();
         // Tant qu'aucune réponse n'a abouti, l'avis sera rattaché à la prochaine tentative.
         if (user && this.resumeNotice) user.content = typed;
+        extension?.endCells?.();
         this.runtime.endTurn();
         turn.settle();
         for (const child of turn.workers.values()) this.cancel(child);
@@ -989,7 +993,7 @@ export class AgentSession {
     catch { this.options.onTrace?.({ type: "branch_cleanup_failed", agentId: child.id }); }
   }
 
-  private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Worker, sourceCell?: string): Promise<unknown> {
+  private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Worker, sourceCell?: string, originCell?: string): Promise<unknown> {
     const parentId = owner?.id ?? "main";
     if (typeof data.type === "string" && data.type.startsWith("user.")) {
       if (owner || !this.turn.accepting || this.turn.request === undefined) throw new AgentRunError("Only the main agent can use dialogue during an active turn.");
@@ -1007,7 +1011,7 @@ export class AgentSession {
       signal.throwIfAborted();
       if (owner) throw new AgentRunError("Only the main agent can use this service.");
       if (this.stopped) throw new AgentRunError("Session closed.");
-      return this.options.extension.handle(data, this.events?.outside ?? []);
+      return this.options.extension.handle(data, this.events?.outside ?? [], originCell ?? null);
     }
     if (!owner && typeof data.type === "string" && data.type.startsWith("reminder.")) {
       return this.reminderRequest(data, signal, this.turn.reminders, sourceCell);

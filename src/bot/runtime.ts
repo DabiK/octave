@@ -65,6 +65,11 @@ export class BotRuntime implements SessionExtension {
   private shown: string[] = [];
   private fresh: string[] = [];
   private turn?: Turn;
+  // Une tâche asyncio peut survivre à la cellule. Ne retenir ni la demande ni le tour entier.
+  private readonly cellOrigins = new Map<string, { event?: string }>();
+  private activeOrigin?: { event?: string };
+  cell(id: string): void { if (this.activeOrigin) this.cellOrigins.set(id, this.activeOrigin); }
+  endCells(): void { this.activeOrigin = undefined; }
   /** Écritures qu'une base occupée a refusées, à refaire avant le prochain tour. */
   private late: (() => void)[] = [];
   private readonly lateMs: number;
@@ -162,6 +167,7 @@ export class BotRuntime implements SessionExtension {
     // Posée avant toute lecture : si la base ne répond pas, ce tour n'hérite ni du précédent ni de droits qu'il n'a pas.
     const label = event ? `Event ${event.source}` : source === "btw" ? "Side chat" : "Conversation", from = event ? "external" : "owner";
     const turn: Turn = this.turn = { at: this.store.iso(), request: this.excerpt(text), label, from, origin: { trust: event ? "external" : "agent", author: "agent", label, session: this.sessionId }, ...(event ? { event: event.id } : {}) };
+    this.activeOrigin = event ? { event: event.id } : {};
     this.telling = undefined;
     this.catchUp();
     return this.safely(() => {
@@ -254,6 +260,7 @@ export class BotRuntime implements SessionExtension {
 
   settle(outcome: "done" | "failed" | "interrupted" | "withdrawn", answer: string | undefined, events: readonly string[]): void {
     const { turn, telling } = this;
+    this.endCells();
     this.turn = this.telling = undefined;
     this.write(() => {
       this.store.setMeta("busy", undefined);
@@ -315,10 +322,25 @@ export class BotRuntime implements SessionExtension {
 
   handles(type: string): boolean { return type.startsWith("bot.") || type.startsWith("schedule."); }
 
-  handle(data: Record<string, unknown>, events: readonly string[]): unknown {
+  handle(data: Record<string, unknown>, events: readonly string[], cell?: string | null): unknown {
     if (this.closed) throw new AgentRunError("Session closed.");
-    try { return this.dispatch(data, events); }
-    catch (error) {
+    try {
+      const origin = cell ? this.cellOrigins.get(cell) : undefined;
+      if (cell !== undefined && (!origin || origin !== this.activeOrigin)) {
+        if (data.type === "bot.integrations.operations") return [];
+        if (origin && data.type === "bot.sessions.send") return this.sessions.forAgent(this.sessions.correct(data.id, data.text, data.question, origin.event));
+        throw new AgentRunError("The originating turn has ended.");
+      }
+      // Ces écritures peuvent notifier la personne ou ouvrir une nouvelle échéance. Vérifier la source sous le même verrou.
+      if (this.turn?.event && typeof data.type === "string" && ["bot.memory.note", "bot.memory.replace", "bot.goals.propose", "bot.goals.claim", "bot.goals.next", "schedule.at", "schedule.cron"].includes(data.type)) {
+        const turn = this.turn;
+        return this.store.write(() => {
+          if (this.revoked(turn)) throw new AgentRunError("This connection has changed.");
+          return this.dispatch(data, events);
+        });
+      }
+      return this.dispatch(data, events);
+    } catch (error) {
       if (error instanceof AgentRunError) throw error;
       throw new AgentRunError("The bot's memory is unavailable. Try again.");
     }

@@ -228,7 +228,7 @@ export class Inbound {
   /** Personne ne lit ces tours en direct : un tour coupé ou en échec se signale. `reply` part d'où la demande est venue. */
   settle(id: string, status: InboundRow["status"], reply?: string): void {
     // L’absence de réponse ne doit pas réarmer une entrée retirée pendant le tour.
-    if (this.withdrawn(id) || status === "waiting" && this.revoked(id)) {
+    if (this.revoked(id)) {
       this.store.run("UPDATE inbound SET status = 'failed' WHERE id = ? OR joined = ?", id, id);
       return;
     }

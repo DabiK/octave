@@ -15,8 +15,11 @@ export interface SessionExtension {
   deferred?(event: InboxEvent): void;
   /** Raison de refuser une question pendant ce tour : la personne lit ailleurs, et personne ne la verrait. */
   unasked?(): string | undefined;
-  /** `events` : sources des événements extérieurs remis à ce tour. */
-  handle(data: Record<string, unknown>, events: readonly string[]): unknown;
+  /** Début d'une cellule du principal, puis fin du tour Python avant les sauvegardes. */
+  cell?(id: string): void;
+  endCells?(): void;
+  /** Une tâche garde sa cellule d'origine même après le tour ; null si elle est inconnue. */
+  handle(data: Record<string, unknown>, events: readonly string[], cell: string | null): unknown;
   /** Placée à la fin de la consigne. Elle ne change qu'avec `refresh`, pour garder le cache du fournisseur. */
   instructions(): string;
   /** Vrai si le principal confie le travail long à d'autres sessions : sa consigne de rôle est alors celle d'un coordinateur. Fixé avec `instructions`. */
