@@ -128,7 +128,7 @@ export class SessionLog {
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private compactingPrincipal = false;
   private readonly deferredCellCode = new Map<string, ReturnType<SessionLog["excerpt"]>>();
-  private readonly heartbeat: ReturnType<typeof setInterval>;
+  private heartbeat?: ReturnType<typeof setTimeout>;
   private readonly origins = new Map<string, string | null>();
   private readonly pythonActivity = new Map<string, PythonActivity>();
   /** Agent call awaiting its response; consumed once, so a response with no call of its own gets no callId. */
@@ -171,9 +171,7 @@ export class SessionLog {
     this.fd = openSync(this.path, "wx", 0o600);
     if (!this.identity.resumedFrom) this.recordStarted();
     this.pulse();
-    this.heartbeat = setInterval(() => this.pulse(), 2000);
-    this.heartbeat.unref();
-    if (this.failed) { clearInterval(this.heartbeat); closeSync(this.fd); this.closed = true; throw new Error("Could not initialize the session log."); }
+    if (this.failed) { closeSync(this.fd); this.closed = true; throw new Error("Could not initialize the session log."); }
   }
 
   addSecrets(values: Iterable<string>): void { this.secrets = addSecretVariants(this.secrets, values); }
@@ -204,16 +202,22 @@ export class SessionLog {
 
   private pulse(): void {
     if (this.closed || this.failed) return;
+    clearTimeout(this.heartbeat);
+    let delay = 2000;
     const pending = join(this.directory, `presence-${randomUUID()}.tmp`);
     try {
       const activity = this.sideBusy && !this.finalStatus ? "running" : this.activity;
       writeFileSync(pending, JSON.stringify({ at: new Date().toISOString(), activity, status: this.finalStatus ?? null }) + "\n", { flag: "wx", mode: 0o600 });
       renameSync(pending, join(this.directory, "presence.json"));
+      // Seulement après une écriture réussie au repos : même un échec au prochain
+      // battement laisse une nouvelle tentative à 6 s, avant SESSION_STALE_MS (10 s).
+      if (activity === "idle") delay = 4000;
     } catch {
       try { rmSync(pending, { force: true }); } catch { /* Le dossier entier peut être refusé. */ }
       // Aucun événement n'est perdu : le battement suivant réessaie. La première présence valide le dossier, la dernière n'a pas de suivante.
       if (!this.heartbeat || this.finalStatus) this.fail();
     }
+    if (!this.failed && !this.finalStatus) this.heartbeat = setTimeout(() => this.pulse(), delay).unref();
   }
   private excerpt(value: string): { text: string; truncated: boolean; redactedChars: number } {
     // Redact before slicing, so a secret crossing the excerpt boundary cannot leak.
@@ -517,7 +521,7 @@ export class SessionLog {
   turnFailed(reason: string, turnId = this.turnId): void { this.record("turn_failed", { reason: this.excerpt(reason) }, "main", turnId); }
   finish(status: FinalStatus): void {
     if (this.closed) { if (this.failed) throw new SessionLogError("Incomplete session log. Write or close failed."); return; }
-    clearInterval(this.heartbeat);
+    clearTimeout(this.heartbeat);
     for (const unsubscribe of this.unsubscribers.values()) unsubscribe();
     this.unsubscribers.clear();
     this.activity = status;

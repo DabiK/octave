@@ -338,6 +338,30 @@ test("TUI /model et /advisor : filtre, flèche bas, sélection et retour au chat
   input.end(); await chat;
 });
 
+test("l’animation du terminal ne tourne que pendant une activité", t => {
+  const start = t.mock.method(globalThis, "setInterval"), stop = t.mock.method(globalThis, "clearInterval");
+  const live = () => start.mock.calls.filter(call => !stop.mock.calls.some(end => end.arguments[0] === call.result));
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: new TestTerminal(), onInterrupt() {} });
+  try {
+    ui.start(selector);
+    assert.equal(live().length, 0);
+    ui.beginTurn("travail");
+    assert.equal(live().length, 1);
+    ui.settings(["motion", "off"]);
+    assert.deepEqual(live().map(call => call.arguments[1]), [1000], "la durée reste à jour sans animation rapide");
+    ui.finishTurn("fin");
+    ui.settings(["motion", "on"]);
+    assert.equal(live().length, 0);
+    ui.beginLogin(() => {});
+    assert.equal(live().length, 1);
+    ui.endLogin();
+    assert.equal(live().length, 0);
+    ui.beginTurn("autre tour");
+    assert.equal(live().length, 1);
+  } finally { ui.close(); }
+  assert.equal(live().length, 0);
+});
+
 test("TUI OAuth : callback navigateur et EOF annulent la saisie en attente et restaurent le brouillon", async () => {
   const terminal = new TestTerminal();
   const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });

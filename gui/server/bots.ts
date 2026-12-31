@@ -137,6 +137,7 @@ export class Bots {
   private readonly options: BotsOptions;
   private readonly now: () => number;
   private readonly stop = new AbortController();
+  private started = false;
   private timer?: ReturnType<typeof setInterval>;
   /** Part de l'heure du service : une page ouverte avant son redémarrage voit une révision plus ancienne, jamais une égale. */
   private revision: number;
@@ -169,8 +170,17 @@ export class Bots {
     // Un port refusé prive des hooks, pas des bots.
     await this.listen().catch(() => this.trace("hooks unavailable"));
     this.each("start", bot => { if (this.wanted(bot)) this.keep(bot); });
-    this.timer = setInterval(() => this.tick(), this.options.tickMs ?? TICK_MS);
-    this.timer.unref();
+    this.started = true;
+    this.updateTimer();
+  }
+
+  // Une simple consultation de la liste ouvre ce service, même sans bot.
+  private updateTimer(): void {
+    if (!this.started || this.stop.signal.aborted) return;
+    if (!this.bots.size) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    } else this.timer ??= setInterval(() => this.tick(), this.options.tickMs ?? TICK_MS).unref();
   }
 
   private trace(line: string): void { this.options.trace?.(`bot ${line}`); }
@@ -208,6 +218,7 @@ export class Bots {
     this.guard(bot, "load", () => { bot.seen = store.get<{ seq: number | null }>("SELECT max(seq) AS seq FROM notifications")!.seq ?? 0; });
     if (create) bot.recovered = true; else this.guard(bot, "recovery", () => this.recover(bot));
     this.bots.set(id, bot);
+    this.updateTimer();
     this.broken.delete(id);
     return bot;
   }
@@ -729,6 +740,7 @@ export class Bots {
         bot.follower.drop();
       } catch (error) { bot.removed = undefined; throw error; }
       this.bots.delete(bot.id);
+      this.updateTimer();
       this.guard(bot, "close", () => bot.store.close());
     }
     rmSync(join(this.root, id as string), { recursive: true, force: true });

@@ -378,7 +378,7 @@ test("panne d'écriture : observateur ne lance pas, fermeture échoue et inspect
 function fullDisk(t: TestContext) {
   const root = directory(), write = fs.writeFileSync;
   let full = false;
-  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
   t.mock.method(fs, "writeFileSync", (path: fs.PathOrFileDescriptor, data: string, options: fs.WriteFileOptions) => {
     write(path, full && String(path).includes("presence-") ? "" : data, options);
     if (full && String(path).includes("presence-")) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
@@ -387,6 +387,35 @@ function fullDisk(t: TestContext) {
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); });
   return { root, fill: (value: boolean) => { full = value; }, beat: () => t.mock.timers.tick(2000) };
 }
+
+test("la présence au repos espace les écritures sans retarder une activité ni la reprise après erreur", async t => {
+  const { root, fill, beat } = fullDisk(t);
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: {} });
+  const presence = () => JSON.parse(readFileSync(join(log.directory, "presence.json"), "utf8"));
+  const age = () => Date.now() - Date.parse(presence().at);
+  try {
+    log.onTrace({ type: "turn_settled", agentId: "main", reusable: true, durationMs: 1 });
+    assert.equal(presence().activity, "idle");
+    beat(); assert.equal(age(), 2000);
+    beat(); assert.equal(age(), 0);
+    fill(true);
+    beat(); beat();
+    assert.equal(age(), 4000);
+    assert.equal((await inspectSession(root, log.identity.sessionId)).status, "active");
+    fill(false);
+    beat(); assert.equal(age(), 0, "réessai après deux secondes");
+    beat(); log.setSideBusy(true);
+    assert.equal(presence().activity, "running");
+    assert.equal(age(), 0);
+    beat(); assert.equal(age(), 0, "rythme normal pendant le travail");
+    log.setSideBusy(false);
+    assert.equal(presence().activity, "idle");
+    beat(); assert.equal(age(), 2000);
+  } finally { fill(false); log.finish("finished"); }
+  beat(); beat();
+  assert.equal(presence().status, "finished");
+  assert.equal(age(), 4000);
+});
 
 test("un battement de présence raté ne coupe ni le journal ni ses abonnés", async t => {
   const { root, fill, beat } = fullDisk(t);
