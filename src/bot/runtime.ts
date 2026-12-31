@@ -30,7 +30,7 @@ const LATE_MS = 5000;
 const PASSING = new Set([5, 6, 8, 10, 13, 14]);
 type Section = "identity" | "essentials" | "goals" | "channels" | "open sessions";
 /** `request`, `label` et `from` : de quoi écrire l'échange à la fin du tour si la base l'a refusé au début. */
-interface Turn { exchange?: number; at: string; request: string; label: string; from: "owner" | "schedule" | "external"; origin: Origin; event?: string; gmailEpoch?: string; gmail?: boolean; /** Messagerie où la personne lira la réponse. */ channel?: string }
+interface Turn { pluginCalls?: AbortController; exchange?: number; at: string; request: string; label: string; from: "owner" | "schedule" | "external"; origin: Origin; event?: string; gmailEpoch?: string; gmail?: boolean; /** Messagerie où la personne lira la réponse. */ channel?: string }
 /** `shown` : souvenirs déjà montrés, à surveiller. `fresh` : ceux que le contexte contient encore, inutiles à rappeler. */
 interface Telling { told: Record<Section, string>; shown: string[]; fresh: string[]; at: string }
 
@@ -70,7 +70,16 @@ export class BotRuntime implements SessionExtension {
   private readonly cellOrigins = new Map<string, { event?: string }>();
   private activeOrigin?: { event?: string };
   cell(id: string): void { if (this.activeOrigin) this.cellOrigins.set(id, this.activeOrigin); }
-  endCells(): void { this.activeOrigin = undefined; }
+  endCells(): void {
+    this.activeOrigin = undefined;
+    const { pluginCalls, exchange } = this.turn ?? {};
+    if (!pluginCalls || pluginCalls.signal.aborted) return;
+    pluginCalls.abort();
+    // Le moteur peut encore attendre les enfants et sauvegarder avant settle().
+    if (exchange) this.write(() => {
+      if (this.store.meta("pluginExchange") === String(exchange)) this.store.setMeta("pluginExchange", undefined);
+    });
+  }
   /** Écritures qu'une base occupée a refusées, à refaire avant le prochain tour. */
   private late: (() => void)[] = [];
   private readonly lateMs: number;
@@ -358,7 +367,9 @@ export class BotRuntime implements SessionExtension {
   // POC : la conversation directe uniquement, jamais une échéance ou un message relayé.
   private async plugin(data: Record<string, unknown>, events: readonly string[]) {
     const turn = this.turn;
-    const result = await agentPlugin(this.store, this.sessionId, data, id => !this.closed && !!turn && turn === this.turn && !turn.event && turn.from === "owner" && !events.length &&
+    const origin = this.activeOrigin;
+    const calls = turn && origin && (turn.pluginCalls ??= new AbortController());
+    const result = await agentPlugin(this.store, this.sessionId, turn?.exchange, calls?.signal, data, id => !this.closed && !!origin && origin === this.activeOrigin && !!turn && turn === this.turn && !turn.event && turn.from === "owner" && !events.length &&
       this.store.meta("session") === this.sessionId && (id !== "gmail" || this.actions(events).some(op => op.name === "gmail.search")));
     if (data.type === "bot.plugins.call" && turn && turn === this.turn) turn.origin = { ...turn.origin, trust: "external" };
     return result;
@@ -447,6 +458,7 @@ export class BotRuntime implements SessionExtension {
 
   close(): void {
     if (this.closed) return;
+    this.endCells();
     this.catchUp();
     clearTimeout(this.retry);
     this.safely(() => this.store.setMeta("busy", undefined));

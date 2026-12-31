@@ -563,8 +563,8 @@ export class Bots {
   }
 
   /** Une page demande, la réponse suit le contrat. `open` rend l'identifiant du moteur : seul le serveur de la page fabrique un lien. */
-  async request(request: BotRequest): Promise<BotReply<BotRequest["action"]> | { engine: string }> {
-    try { return await this.answer(request); }
+  async request(request: BotRequest, connected = () => true): Promise<BotReply<BotRequest["action"]> | { engine: string }> {
+    try { return await this.answer(request, connected); }
     catch (error) {
       if ((((error as { errcode?: number }).errcode ?? 0) & 255) === SQLITE_BUSY) refuse("This bot is busy. Try again in a moment.");
       throw error;
@@ -572,7 +572,7 @@ export class Bots {
     finally { this.changed(); }
   }
 
-  private async answer(request: BotRequest): Promise<BotReply<BotRequest["action"]> | { engine: string }> {
+  private async answer(request: BotRequest, connected = () => true): Promise<BotReply<BotRequest["action"]> | { engine: string }> {
     checkShape(request as unknown as Record<string, unknown>);
     switch (request.action) {
       case "list": this.changed(); return { revision: this.revision, bots: this.summaries() };
@@ -605,7 +605,7 @@ export class Bots {
     switch (request.action) {
       case "plugins": case "plugin-unlock": case "plugin-import": case "plugin-inspect": case "plugin-remove": case "plugin-toggle": case "plugin-tools": case "plugin-call": {
         if (this.stop.signal.aborted || bot.removed) return refuse("Bot unavailable.");
-        return bot.plugins.request(request);
+        return bot.plugins.request(request, connected);
       }
       case "get": return { bot: this.detail(bot) };
       case "start":
@@ -721,7 +721,7 @@ export class Bots {
       bot.removed = true;
       try {
         this.guard(bot, "stop", () => bot.store.setMeta("wanted", "stopped"));
-        await bot.plugins.close();
+        await bot.plugins.close(true);
         await bot.integrations.close(true);
         await this.links.drop(bot);
         await this.halt(bot);

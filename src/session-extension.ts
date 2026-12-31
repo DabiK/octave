@@ -15,7 +15,7 @@ export interface SessionExtension {
   deferred?(event: InboxEvent): void;
   /** Raison de refuser une question pendant ce tour : la personne lit ailleurs, et personne ne la verrait. */
   unasked?(): string | undefined;
-  /** Début d'une cellule du principal, puis fin du tour Python avant les sauvegardes. */
+  /** Début d'une cellule du principal, puis fin du tour Python avant les sauvegardes. Fin idempotente, également à l’interruption. */
   cell?(id: string): void;
   endCells?(): void;
   /** Une tâche garde sa cellule d'origine même après le tour ; null si elle est inconnue. */

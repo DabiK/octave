@@ -1,7 +1,7 @@
 // Terminal de la personne, comme `octave bot`. Le REPL n'appelle jamais cette commande.
 import { askBots, readService, serviceDirectory } from "../gui/server/service-client.ts";
 
-const usage = `Set HARNESS_AUTH_DIR and OCTAVE_PLUGIN_BOT (bot ID). Enable access in Plugins.
+const usage = `Experimental plugins. Set HARNESS_AUTH_DIR and OCTAVE_PLUGIN_BOT (bot ID). Enable access in Plugins.
   octave plugins list
   octave plugins ID tools
   octave plugins ID TOOL --help

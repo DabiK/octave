@@ -15,7 +15,7 @@ function Unlock({ desk }: { desk: Desk }) {
     void act.run("unlock", { action: "plugin-unlock", bot: desk.bot.id, phrase });
   }}>
     <h3>Imported plugins are locked</h3>
-    <p>The system vault is unavailable. Unlock to resume previously enabled servers for {desk.bot.name} only. No need to import again.</p>
+    <p>Restore access to your system vault first. Your phrase can then recover the key and resume previously enabled servers for {desk.bot.name} only.</p>
     <Fields busy={!!act.busy}>
       <label class="name">Recovery phrase<input class="field" type="password" name="phrase" required autoComplete="off" /></label>
       <button class="btn primary" type="submit">Unlock and resume</button>
@@ -32,10 +32,9 @@ export function Plugins({ desk }: { desk: Desk }) {
   return (
     <div class="bot-page single">
       <h2 class="settings-title">Plugins</h2>
-      <p class="lead">Choose which tools {bot.name} can use. Access applies to this bot only.</p>
+      <p class="lead">Experimental · Choose which tools {bot.name} can use. Access applies to this bot only.</p>
       <p class="sub plugin-notice">Enabled plugins resume after restart when their target can be verified. Turning off keeps your settings. Built-in plugins stay in the catalog.</p>
       {data.cleanup && <p role="alert">Encrypted settings deleted. Vault key cleanup pending. Check your system vault before the next restart.</p>}
-      {data.storage === "manual" && <p role="status">System vault unavailable. Settings are encrypted. Keep your recovery phrase for the next restart.</p>}
       {data.storage === "saved" && <p class="sub">Imported settings encrypted · Key saved in the system vault.</p>}
       {data.storage === "locked" ? <Unlock desk={desk} /> : data.storage === "damaged" ?
         <p class="bad-text" role="alert">Imported settings are damaged or not private. No imported servers will run. Check the local profile.</p>
@@ -56,10 +55,10 @@ function PluginCard({ desk, plugin, refresh }: Card) {
   const { id, label, enabled, blocked, mcp } = plugin;
   const act = useBotAct(desk.bots, `${desk.bot.id}/plugins/${id}/access`);
   const toggle = async (on: boolean) => {
-    if (!await act.run("toggle", { action: "plugin-toggle", bot: desk.bot.id, plugin: id, enabled: on })) refresh();
+    if (!await act.run("toggle", { action: "plugin-toggle", bot: desk.bot.id, plugin: id, enabled: on, revision: plugin.revision })) refresh();
   };
   // A new revision must not inherit consent, passwords, tool selections or test output.
-  const version = JSON.stringify([mcp?.revision, enabled, blocked, !!mcp?.tools]);
+  const version = JSON.stringify([plugin.revision, mcp?.revision, enabled, blocked, !!mcp?.tools]);
   return (
     <section class="sheet plugin" aria-label={label}>
       <div class="plugin-head">

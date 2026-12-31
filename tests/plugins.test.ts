@@ -67,7 +67,8 @@ test("A real kernel and octave plugins share native permissions and live stdio a
   await assert.rejects(gui({ action: "plugin-inspect", bot, plugin: "city_http", revision: (await entry("city_http")).revision,
     consent: true, bindings: {} }));
   assert.equal(demo.state.requests, 0);
-  await gui({ action: "plugin-toggle", bot, plugin: "gmail", enabled: true });
+  const gmail = (await gui({ action: "plugins", bot })).plugins.find(p => p.id === "gmail")!;
+  await gui({ action: "plugin-toggle", bot, plugin: "gmail", enabled: true, revision: gmail.revision });
   await gui({ action: "plugin-toggle", bot, plugin: "notes", enabled: true });
   await switchOn("city_local", { "env:NOTES_CODE": "demo-local" });
   await switchOn("city_http", { "input:code": "demo-local" });
@@ -128,8 +129,28 @@ else:
 saved = plugins.city_http.look_up
 `);
   const request = { action: "plugin-call", bot, revision: await generation(), plugin: "city_http", tool: "look_up", args: { query: "Paris" } } as const;
+  for (const phase of ["settled", "saving"]) {
+    // End Python before settlement (e.g. while saving), or immediately start a new turn.
+    runtime.cell(phase);
+    const before: number = demo.state.requests;
+    let signal!: () => void, resume!: () => void;
+    const arrived = new Promise<void>(resolve => { signal = resolve; });
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    demo.state.delay = async () => { signal(); await paused; };
+    const late = assert.rejects(runtime.handle({ type: "bot.plugins.call", plugin: request.plugin,
+      name: request.tool, args: request.args, revision: request.revision }, [], phase) as Promise<unknown>);
+    await arrived;
+    if (phase === "saving") runtime.endCells();
+    else { runtime.settle("interrupted", undefined, []); runtime.open({ prompt: "New turn" }); }
+    demo.state.delay = undefined; resume(); await late;
+    // Wait for the service side even if the runtime has already closed its socket.
+    for (let n = 0; n < 40 && demo.state.requests === before + 1; n++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(demo.state.requests, before + 1, "no tools/call after an interrupted turn");
+    assert.equal(await generation(), request.revision);
+    if (phase === "saving") { runtime.settle("interrupted", undefined, []); runtime.open({ prompt: "Next" }); }
+  }
   await assert.rejects(gui({ ...request, bot: "b_000000000000" }));
-  await assert.rejects(gui({ ...request, scope: { session: "other", epoch: store.meta("pluginsActive")! } }));
+  await assert.rejects(gui({ ...request, scope: { session: "other", exchange: 1, epoch: store.meta("pluginsActive")! } }));
   await assert.rejects(gui({ ...request, tool: "look.up" }));
   await assert.rejects(gui({ ...request, args: { query: "Paris", extra: 123 } }));
   assert.deepEqual(await runtime.handle({ type: "bot.plugins.list" }, ["external"]), []);
@@ -172,6 +193,9 @@ else:
   await gui({ action: "plugin-import", bot, json });
   await assert.rejects(gui({ action: "plugin-inspect", bot, plugin: "redirected", revision: (await entry("redirected")).revision, consent: true, bindings: {} }));
   assert.equal(demo.state.redirected, false);
+  runtime.cell("interrupted");
+  session.abort();
+  assert.throws(() => runtime.handle({ type: "bot.plugins.list" }, [], "interrupted"), /turn has ended/);
   runtime.settle("done", "ok", []);
   assert.deepEqual(await runtime.handle({ type: "bot.plugins.list" }, []), []);
 });

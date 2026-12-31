@@ -155,10 +155,10 @@ async function serve(options: { pluginVault?: ServiceOptions["pluginVault"]; set
   }
 
   /** Les bots, pour un terminal : les demandes d'une page. Ouvrir rend la session à rejoindre, sans lien ni fenêtre. */
-  async function botRequest({ window, ...request }: BotRequest & { window?: unknown }): Promise<unknown> {
+  async function botRequest({ window, ...request }: BotRequest & { window?: unknown }, response: ServerResponse): Promise<unknown> {
     if (["plugin-unlock", "plugin-import", "plugin-remove", "plugin-inspect", "plugin-toggle"].includes(request.action)) throw new Error("Review plugins in the local GUI.");
     if (request.action === "plugins") request.active = true;
-    const answer = await (await openBots()).request(request as BotRequest);
+    const answer = await (await openBots()).request(request as BotRequest, () => !response.destroyed);
     if (!("engine" in answer)) return answer;
     // La fenêtre quitte la session qu'elle montrait : une autre peut la reprendre.
     if (typeof window === "string" && windows.has(window)) engines!.opened(answer.engine, window);
@@ -239,7 +239,7 @@ async function serve(options: { pluginVault?: ServiceOptions["pluginVault"]; set
     if (request.method === "GET" && request.url === "/status") return reply(response, 200, status());
     if (request.method === "POST" && request.url === "/window") return openWindow(request, response);
     if (request.method === "POST" && ["/sessions", "/open", "/leave", "/rename", "/manage"].includes(request.url!)) return sessions(request, response);
-    if (request.method === "POST" && request.url === "/bots") return reply(response, 200, await botRequest(await read(request) as unknown as BotRequest));
+    if (request.method === "POST" && request.url === "/bots") return reply(response, 200, await botRequest(await read(request) as unknown as BotRequest, response));
     if (request.method === "POST" && request.url === "/stop") {
       const { session, force, interrupt, unused, kill, reopen, windows: agreedWindows } = await read(request);
       if (kill === true) {

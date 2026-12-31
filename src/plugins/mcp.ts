@@ -1,7 +1,7 @@
 // Importé uniquement après le consentement. Le SDK possède le protocole et les transports.
 import { isDeepStrictEqual } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { localTransport } from "./stdio.ts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ListToolsResultSchema, ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -39,7 +39,7 @@ export async function connect(draft: Draft | undefined, values: Record<string, s
       await local.connect(back);
       await client.connect(front, options());
     } else if (view?.transport === "stdio" && view.command) {
-      const transport = new StdioClientTransport({ command: view.command, args: view.args, cwd: view.cwd, env: values, stderr: "ignore" });
+      const transport = localTransport(view.command, view.args, view.cwd ?? "/", values);
       await client.connect(transport, options());
     } else if (view?.transport === "http" && view.url) {
       const target = new URL(view.url);

@@ -43,7 +43,7 @@ function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
     <form method="post" autoComplete="off" onSubmit={event => event.preventDefault()}>
       <p class="plugin-caution">{local
         ? "This program runs with your account permissions, not in a sandbox. It can read or change files and use the network. It inherits HOME, LOGNAME, PATH, SHELL, TERM and USER when set."
-        : "Octave will contact this URL and send the configured headers. Use HTTPS, or HTTP on loopback only."}
+        : "Octave will contact this URL and send the configured headers. Use HTTPS. Loopback HTTP cannot verify who owns the port. Use test data only."}
         {" "}Only proceed if you trust the destination with your values. Inspection can have side effects.</p>
       <Fields busy={!!act.busy}>
         {mcp.inputs.length > missing.length && <p class="sub">Saved values will be reused for this destination. Edit to replace them.</p>}

@@ -138,7 +138,7 @@ export function PluginEditor({ desk, plugin, raw, close, first }: { desk: Desk; 
         {raw ? <JsonSource /> : <Guided plugin={plugin} />}
         {first && <fieldset class="plugin-mode">
           <legend>Protect imported plugins for {bot.name}</legend>
-          <p class="sub">Choose a long, unique phrase. The system vault will remember the key if available. Keep the phrase separately: without either, settings cannot be recovered.</p>
+          <p class="sub">Choose a long, unique phrase. Imports require macOS Keychain or Linux Secret Service. Keep this phrase separately to restore a missing key.</p>
           <label class="name">New recovery phrase<input class="field" type="password" name="phrase" required minLength={16} maxLength={512} autoComplete="new-password" placeholder="At least 16 characters" /></label>
           <label class="name">Repeat recovery phrase<input class="field" type="password" name="repeat" required autoComplete="new-password" /></label>
         </fieldset>}

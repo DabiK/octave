@@ -284,7 +284,7 @@ export interface BotDetail extends BotSummary {
 
 import type { Plugin, PluginTool, PluginResult } from "../src/plugins/types.ts";
 
-type PluginScope = { session: string; epoch: string };
+type PluginScope = { session: string; epoch: string; exchange: number };
 export type BotRequest =
   | { action: "plugins"; bot: string; active?: boolean; scope?: PluginScope }
   | { action: "plugin-unlock"; bot: string; phrase: string }
@@ -343,7 +343,7 @@ export type BotRequest =
   | { action: "read"; bot?: string; ids?: string[] };
 
 interface BotReplies {
-  plugins: { plugins: Plugin[]; storage?: "new" | "damaged" | "locked" | "manual" | "saved"; cleanup?: boolean };
+  plugins: { plugins: Plugin[]; storage?: "new" | "damaged" | "locked" | "saved"; cleanup?: boolean };
   "plugin-unlock": { plugins: Plugin[] };
   "plugin-import": { plugins: Plugin[] };
   "plugin-remove": { plugins: Plugin[] };

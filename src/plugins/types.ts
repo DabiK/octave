@@ -1,5 +1,6 @@
 /** Métadonnées éditoriales locales, jamais la description brute du serveur. */
 export interface Plugin {
+  revision?: string;
   id: string;
   label: string;
   source: string;

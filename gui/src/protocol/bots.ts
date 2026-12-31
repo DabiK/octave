@@ -126,9 +126,9 @@ const review = shape<PluginReview>({
   keys: strings, sources: strings, inputs: strings, timeoutMs: number, allowedTools: maybe(strings), tools: maybe(tools),
 });
 const plugins = shape<BotAnswer<"plugins">>({
-  storage: maybe(word({ new: true, damaged: true, locked: true, manual: true, saved: true })), cleanup: maybe(flag),
+  storage: maybe(word({ new: true, damaged: true, locked: true, saved: true })), cleanup: maybe(flag),
   plugins: complete(shape<Plugin>({
-  id: text, label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
+  id: text, revision: maybe(text), label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
 })) });
 const readers: { [A in Action]: Read<BotAnswer<A>> } = {
   plugins, "plugin-unlock": plugins, "plugin-import": plugins, "plugin-remove": plugins, "plugin-inspect": plugins, "plugin-toggle": plugins,

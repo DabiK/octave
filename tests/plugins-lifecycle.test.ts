@@ -65,7 +65,8 @@ test("Plugin settings survive service replacement; disabling keeps selection, de
   for (const value of [phrase, "demo-local", "cities", "Authorization", "City notes", "NOTES_CODE", demo.origin, "city-local", "servers"])
     assert.equal(encrypted.includes(value), false);
   assert.doesNotMatch(JSON.stringify(await library()), /demo-local|fictional demo phrase|Bearer|cities/);
-  await gui({ action: "plugin-toggle", bot, plugin: "gmail", enabled: true });
+  const gmail = (await library()).plugins.find(p => p.id === "gmail")!;
+  await gui({ action: "plugin-toggle", bot, plugin: "gmail", enabled: true, revision: gmail.revision });
   await assert.rejects(gui({ action: "plugin-remove", confirmed: true, bot, plugin: "gmail", revision: "x" }));
   await assert.rejects(gui({ action: "plugin-remove", ...await current(http), confirmed: false as true }));
   await remove(http);
@@ -82,25 +83,40 @@ test("Plugin settings survive service replacement; disabling keeps selection, de
   assert.ok(store.get("SELECT 1 FROM integrations WHERE type='gmail'"));
 });
 
-test("Without a system vault only the recovery phrase is required, and only in the local GUI", async t => {
-  const { profile, bot, demo, vault, gui, library, add, restart, active, enable, review, remove } = await setup(t);
+test("A working vault is required before saving an import or resuming with a phrase", async t => {
+  const { profile, bot, demo, vault, gui, library, file, add, restart, active, enable, remove } = await setup(t);
   vault.available = false;
-  await assert.rejects(gui({ action: "plugin-import", bot, json: demo.json }));
+  await assert.rejects(add(), /vault/);
+  assert.equal(existsSync(file), false);
+  assert.equal((await library()).storage, "new");
+  vault.available = true;
   await add(); await enable(http, { "input:code": "demo-local" });
-  assert.equal((await library()).storage, "manual");
+  vault.available = false;
   const count = demo.state.requests;
   await restart();
   assert.equal((await library()).storage, "locked"); assert.deepEqual(await active(), []);
   await assert.rejects(askBots(profile.info, { action: "plugin-unlock", bot, phrase }));
+  await assert.rejects(gui({ action: "plugin-unlock", bot, phrase }));
+  assert.equal((await library()).storage, "locked");
+  assert.equal(demo.state.requests, count);
+  vault.available = true;
   await assert.rejects(gui({ action: "plugin-unlock", bot, phrase: phrase + "wrong" }));
   assert.equal(demo.state.requests, count);
   await gui({ action: "plugin-unlock", bot, phrase });
-  assert.deepEqual(await active(), [http]); assert.deepEqual((await review(local)).missing, ["env:NOTES_CODE"]);
-  assert.deepEqual((await review(http)).missing, []);
+  assert.deepEqual(await active(), [http]);
+  vault.available = false;
   await remove(local); await remove(http);
   assert.equal((await library()).cleanup, true);
   vault.available = true; await restart();
   assert.equal((await library()).cleanup, false); assert.deepEqual(await active(), []);
+});
+
+test("Removing a bot forgets its plugin key even when the archive was locked on startup", async t => {
+  const { add, bot, vault, gui, restart } = await setup(t);
+  await add(); assert.equal(vault.size, 1);
+  vault.available = false; await restart(); vault.available = true;
+  await gui({ action: "remove", bot });
+  assert.equal(vault.size, 0);
 });
 
 test("A changed schema or replacement cannot inherit permission to run", async t => {
@@ -182,11 +198,12 @@ test("Pending vault cleanup survives a second deletion and a bad normalized URL 
   await add(); await enable(http, { "input:code": "demo-local" });
   await assert.rejects(add(JSON.stringify({ servers: { long: { url: "https://example.invalid/" + "é".repeat(400) } } })));
   await restart(); assert.deepEqual(await active(), [http]);
-  vault.available = false;
+  const removeKey = vault.remove.bind(vault);
+  vault.remove = async () => false;
   await remove(local); await remove(http);
   assert.equal(vault.size, 1);
   await add(); await remove(local); await remove(http);
-  vault.available = true; await restart();
+  vault.remove = removeKey; await restart();
   assert.equal((await library()).cleanup, false); assert.equal(vault.size, 0);
 });
 
@@ -205,7 +222,10 @@ test("An expired calling scope cannot disable an unrelated server", { timeout: 1
   await add(); await enable(http, { "input:code": "demo-local" });
   await gui({ action: "plugin-toggle", bot, plugin: "notes", enabled: true });
   store.setMeta("session", "fixture");
-  const scope = { session: "fixture", epoch: store.meta("pluginsActive")! };
+  store.setMeta("busy", store.iso());
+  store.setMeta("pluginExchange", "1");
+  store.insert("exchanges", { id: 1, at: store.iso(), origin: "owner", label: "Test", session: "fixture", request: "test", status: "open" });
+  const scope = { session: "fixture", exchange: 1, epoch: store.meta("pluginsActive")! };
   const request = { action: "plugin-call", plugin: http, revision: (await review(http)).revision,
     tool: "look_up", args: { query: "Paris" }, bot, scope } as const;
   let signal!: () => void, resume!: () => void;
@@ -238,4 +258,48 @@ test("Indirect launchers retain preferences but require inspection after restart
   writeFileSync(marker, "stopped");
   await restart(); assert.deepEqual(await active(), []);
   assert.equal(readFileSync(marker, "utf8"), "stopped");
+});
+
+test("Turning off a stdio server stops its process group, not only its parent", { skip: process.platform === "win32" }, async t => {
+  const { profile, demo, add, enable, current, gui } = await setup(t);
+  const marker = join(profile.directory, "pid"), program = join(profile.directory, "group.mjs");
+  const { args, ...server } = demo.servers["city-local"];
+  writeFileSync(program, `import { spawn } from 'node:child_process'; import { writeFileSync } from 'node:fs';
+    const sub = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'ignore' });
+    sub.unref(); writeFileSync(${JSON.stringify(marker)}, String(sub.pid));
+    await import(${JSON.stringify(new URL("../tools/plugins/stdio.ts", import.meta.url).href)});`);
+  await add(JSON.stringify({ servers: { "city-local": { ...server, args: [program, ...args.slice(1)] } } }));
+  await enable(local, { "env:NOTES_CODE": "demo-local" });
+  const pid = Number(readFileSync(marker, "utf8"));
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  try {
+    assert.ok(alive());
+    await gui({ action: "plugin-toggle", ...await current(local), enabled: false });
+    for (let n = 0; n < 50 && alive(); n++) await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(alive(), false);
+  } finally { if (alive()) process.kill(pid, "SIGKILL"); }
+});
+
+test("Gmail needs fresh plugin consent after connection replacement without a service restart", async t => {
+  const { bot, gui, library, active } = await setup(t);
+  const card = async () => (await library()).plugins.find(p => p.id === "gmail")!;
+  const toggle = (revision?: string) => gui({ action: "plugin-toggle", plugin: "gmail", bot, enabled: true, revision });
+  const replace = async () => {
+    await gui({ action: "integration", bot, id: "gmail", do: "disable" });
+    await gui({ action: "integration", bot, id: "gmail", do: "enable" });
+  };
+  const old = await card();
+  await replace();
+  await assert.rejects(toggle(old.revision));
+  await toggle((await card()).revision);
+  assert.deepEqual(await active(), ["gmail"]);
+  const previous = await card();
+  await replace();
+  assert.deepEqual(await active(), []);
+  const updated = await card();
+  assert.equal(updated.blocked, undefined);
+  assert.equal(updated.enabled, false);
+  await assert.rejects(toggle(previous.revision));
+  await toggle(updated.revision);
+  assert.deepEqual(await active(), ["gmail"]);
 });

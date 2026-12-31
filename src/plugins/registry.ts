@@ -96,6 +96,9 @@ export class PluginRegistry {
     }
     this.changed(row);
   }
+  private mailRevision(row: Entry) {
+    return fingerprint([row.revision, this.store.meta("gmailEpoch")]);
+  }
   private granted(row: Entry) {
     return row.id !== "gmail" || ((!enabled(row) || row.gmailEpoch === this.store.meta("gmailEpoch")) && operations(this.store).some(op => op.name === gmail.original));
   }
@@ -107,7 +110,7 @@ export class PluginRegistry {
         manualRestart: !!row.connection && !row.restartOffered,
         missing: draft.review.inputs.filter(name => !Object.hasOwn(row.settings.bindings ?? {}, name)), tools: row.connection?.tools } };
     return id === "notes" ? { id, label: "Notes", source: "Local MCP demo", enabled: enabled(row), access: "Search fictional notes on this device. No account or network." }
-      : { id, label: "Gmail", source: "Native · Octave", enabled: enabled(row) && this.granted(row), access: "Search message IDs only. No reading bodies, drafts or sending.",
+      : { id, revision: this.mailRevision(row), label: "Gmail", source: "Native · Octave", enabled: enabled(row) && this.granted(row), access: "Search message IDs only. No reading bodies, drafts or sending.",
         ...(!this.granted(row) && { blocked: "Allow Gmail search in Connections first." }) };
   }
   private suspend(row: Entry) {
@@ -175,7 +178,6 @@ export class PluginRegistry {
     if (before) { this.revoke(before); this.rows.delete(before.id); }
     for (const draft of batch) this.rows.set(draft.id, entry(draft.id, draft));
     this.save();
-    if (first) await this.archive.remember();
   }
   private async call(row: Entry, tool: PluginTool, args: unknown, session: () => boolean): Promise<PluginResult> {
     const { revision, connection } = row;
@@ -197,11 +199,19 @@ export class PluginRegistry {
       return refuse("Search failed or the server changed. Check access and review the plugin again.");
     }
   }
-  async request(request: Request) {
+  async request(request: Request, connected = () => true) {
     await this.ready;
+    if (this.closed) return refuse();
+    const mail = this.rows.get("gmail")!;
+    if (enabled(mail) && !this.granted(mail)) {
+      this.revoke(mail);
+      this.store.setMeta("pluginGmail", undefined);
+    }
     const scope = "scope" in request ? request.scope : undefined;
-    const current = () => !this.closed && (scope === undefined || !!scope?.session && this.store.meta("session") === scope.session &&
-      !!scope.epoch && scope.epoch === this.store.meta("pluginsActive"));
+    const current = () => connected() && !this.closed && (scope === undefined || !!scope?.session && this.store.meta("session") === scope.session &&
+      !!scope.epoch && scope.epoch === this.store.meta("pluginsActive") && !!this.store.meta("busy") &&
+      Number.isSafeInteger(scope.exchange) && this.store.meta("pluginExchange") === String(scope.exchange) && !!this.store.get(
+        "SELECT 1 FROM exchanges WHERE id = ? AND session = ? AND origin = 'owner' AND status = 'open'", scope.exchange, scope.session));
     if (!current()) return refuse();
     const library = () => ({ storage: this.archive.state, cleanup: this.archive.cleanup, plugins: [...this.rows.values()].map(row => this.view(row)) });
     if (request.action === "plugins") {
@@ -240,6 +250,7 @@ export class PluginRegistry {
     }
     else if (request.action === "plugin-inspect" && request.consent === true && row.draft) await this.track(this.inspect(row, request.bindings));
     else if (request.action === "plugin-toggle" && typeof request.enabled === "boolean") {
+      if (row.id === "gmail" && request.revision !== this.mailRevision(row)) return refuse("Gmail changed. Review the connection again.");
       if (!request.enabled) {
         this.suspend(row);
         if (!row.draft) this.store.setMeta(row.id === "notes" ? "pluginNotes" : "pluginGmail", undefined);
@@ -268,7 +279,7 @@ export class PluginRegistry {
     this.pending.add(work);
     try { await work; } finally { this.pending.delete(work); }
   }
-  async close() {
+  async close(removingBot = false) {
     this.closed = true;
     for (const row of this.rows.values()) this.revoke(row);
     this.rows.clear();
@@ -276,5 +287,6 @@ export class PluginRegistry {
     await this.ready;
     await Promise.allSettled(this.pending);
     this.archive.close();
+    if (removingBot) await this.archive.forgetBot().catch(() => {});
   }
 }

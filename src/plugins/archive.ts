@@ -25,14 +25,13 @@ export class PluginArchive {
   private key?: Buffer;
   private salt = randomBytes(16);
   private version?: string;
-  private remembered = false;
   damaged = false;
   cleanup = false;
   constructor(store: BotStore, vault: PluginVault = systemVault) {
     this.store = store; this.vault = vault;
     this.file = resolve(store.directory, "plugins.enc");
   }
-  get state() { return this.damaged ? "damaged" : !this.key ? this.version ? "locked" : "new" : this.remembered ? "saved" : "manual"; }
+  get state() { return this.damaged ? "damaged" : !this.key ? this.version ? "locked" : "new" : "saved"; }
   private accountFor(salt: Buffer) { return digest(Buffer.concat([magic, salt, Buffer.from(this.file)])); }
   private get account() { return this.accountFor(this.salt); }
   private read(file = this.file) {
@@ -90,20 +89,39 @@ export class PluginArchive {
       key = phrase === undefined ? await this.vault.read(this.account).catch(() => undefined) : await derive(phrase, this.salt);
       if (!key) return;
       const data = this.decrypt(bytes, key);
-      this.key = key; this.remembered = phrase === undefined;
+      if (phrase !== undefined) await this.remember(key);
+      this.key = key;
       return data;
     } catch {
       key?.fill(0);
-      if (phrase !== undefined) throw new AgentRunError("Cannot unlock plugins. Check the recovery phrase and private storage.");
+      if (phrase !== undefined) throw new AgentRunError("Cannot unlock plugins. Check the recovery phrase, system vault and private storage.");
       this.damaged = true;
     }
   }
   async create(phrase: unknown) {
     if (this.state !== "new") throw unavailable();
-    this.key = await derive(phrase, this.salt);
+    const key = await derive(phrase, this.salt);
+    try {
+      await this.remember(key);
+      this.key = key;
+    } catch (error) {
+      key.fill(0);
+      await this.vault.remove(this.account).catch(() => false);
+      this.salt = randomBytes(16);
+      throw error;
+    }
   }
-  async remember() {
-    if (this.key) this.remembered = await this.vault.save(this.account, this.key).catch(() => false);
+  private async remember(key: Buffer) {
+    // A phrase recovers a missing key; it never substitutes for a working vault.
+    const saved = await this.vault.save(this.account, key).catch(() => false);
+    const copy = saved ? await this.vault.read(this.account).catch(() => undefined) : undefined;
+    const verified = copy?.equals(key);
+    copy?.fill(0);
+    if (!verified) throw new AgentRunError("A working system vault is required for imports. Check your keychain or Secret Service.");
+  }
+  async forgetBot() {
+    if (this.version) await this.vault.remove(this.account).catch(() => false);
+    await this.retryCleanup();
   }
   private forgotten() {
     const salts = this.store.meta("pluginsForget")?.split(",") ?? [];
@@ -157,5 +175,5 @@ export class PluginArchive {
       this.damaged = true; throw unavailable();
     } finally { try { if (temp) rmSync(temp, { force: true }); } catch { /* chiffré */ } }
   }
-  close() { this.key?.fill(0); this.key = undefined; this.remembered = false; }
+  close() { this.key?.fill(0); this.key = undefined; }
 }
