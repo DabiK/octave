@@ -9,7 +9,7 @@ export interface Address { conversation: string; thread?: string }
 export interface Person { id: string; name: string; handle?: string }
 interface Arrival { /** Unique et stable : le même message reçu deux fois ne compte qu'une fois. */ id: string; at: string; sender: Person }
 export type Incoming =
-  | Arrival & { type: "message"; address: Address; /** Conversation privée entre cette personne et le bot. */ direct: boolean; text: string; /** Écrit par quelqu'un d'autre, que cette personne transmet. */ forwarded?: true; /** Code apporté par le lien d'association, quand la personne l'a suivi. */ code?: string;
+  | Arrival & { type: "message"; address: Address; /** Conversation privée entre cette personne et le bot. */ direct: boolean; /** Mention explicite du bot dans un espace partagé, jamais une commande. */ mention?: true; text: string; /** Écrit par quelqu'un d'autre, que cette personne transmet. */ forwarded?: true; /** Code apporté par le lien d'association, quand la personne l'a suivi. */ code?: string;
       /** Genres des pièces jointes que le connecteur ne lit pas : « photo », « voice message ». */ attachments: string[] }
   /** La personne a choisi une réponse proposée. `choice` : identifiant donné à l'envoi. */
   | Arrival & { type: "choice"; choice: string; /** Où elle l'a choisie. */ address?: Address };
