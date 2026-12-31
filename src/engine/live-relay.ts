@@ -215,11 +215,22 @@ export class EngineLiveRelay {
 
   readonly onAgent = (agent: Agent, agentId: string): void => {
     this.subscriptions.get(agentId)?.();
+    let sentText = false;
     this.subscriptions.set(agentId, agent.subscribe(event => {
       // La fin contient le texte complet et remplace toute mise à jour encore en attente.
-      if (event.type === "message_start" || event.type === "message_end") this.text.cancel(agentId);
+      if (event.type === "message_start" || event.type === "message_end") {
+        this.text.cancel(agentId);
+        sentText = false;
+      }
       const deliver = this.delivery();
       if (!deliver) return;
+      // Une ouverture de bloc vide ou la réflexion peut avoir pris le créneau du premier texte.
+      // Remplacer l’état en attente et recaler les envois suivants sur ce premier texte.
+      if (!sentText && (event.type === "message_start" || event.type === "message_update") && event.message.role === "assistant"
+        && event.message.content.some(block => block.type === "text" && /\S/.test(block.text))) {
+        sentText = true;
+        if (event.type === "message_update") this.text.delete(agentId);
+      }
       const send = () => {
         const projected = projectAgent(event);
         if (projected) deliver(wireCopy({ type: "agent", agentId, event: projected }, this.mask) as EngineLiveMessage);

@@ -602,6 +602,48 @@ test("les commandes qui demandent le moteur local sont expliquées", timeout, as
   assert.equal(calls, 0);
 });
 
+test("le premier texte de chaque réponse passe immédiatement puis le relais regroupe les mises à jour", t => {
+  let now = 0, emit!: (event: AgentEvent) => void;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const advance = (ms: number) => { now += ms; t.mock.timers.tick(ms); };
+  const frames: EngineLiveMessage[] = [];
+  const relay = new EngineLiveRelay(value => value, () => frame => frames.push(frame));
+  t.after(() => relay.close());
+  relay.onAgent({ subscribe(listener: typeof emit) { emit = listener; return () => {}; } } as Agent, "main");
+  const send = (type: "message_start" | "message_update" | "message_end", value: string, stopReason: AssistantMessage["stopReason"] = "stop") => {
+    const message = { role: "assistant", content: [text(value)], usage, stopReason } as AssistantMessage;
+    emit({ type, message } as AgentEvent);
+  };
+  const updates = () => frames.flatMap(frame => frame.type === "agent" && frame.event.type === "message_update"
+    ? [frame.event.message.content.find(block => block.type === "text")?.text] : []);
+
+  send("message_start", "");
+  send("message_update", ""); // text_start
+  send("message_update", " ");
+  advance(4);
+  send("message_update", " A");
+  assert.deepEqual(updates(), ["", " A"]);
+  send("message_update", " AB");
+  send("message_update", " ABC");
+  advance(96); // L’ancien créneau ne doit rien envoyer.
+  assert.deepEqual(updates(), ["", " A"]);
+  advance(4);
+  assert.deepEqual(updates(), ["", " A", " ABC"]);
+  for (const reason of ["aborted", "error", "stop"] as const) {
+    send("message_update", "en attente");
+    send("message_end", "fin", reason);
+    send("message_start", "");
+    send("message_update", reason);
+    assert.equal(updates().at(-1), reason);
+  }
+  send("message_update", "dernier état en attente");
+  send("message_end", "fin");
+  advance(100);
+  assert.deepEqual(updates(), ["", " A", " ABC", "aborted", "error", "stop"]);
+  assert.equal(frames.at(-1)?.event.type, "message_end");
+});
+
 test("les mises à jour Pi sont espacées, complètes et supplantées par la fin", timeout, async t => {
   let update!: (value: string) => void, finish!: (value: string) => void;
   const { hub, connect } = await engine(t, model => {
