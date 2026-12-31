@@ -4,10 +4,10 @@ import { ensurePrivateDirectory } from "./private-entry.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MIN_COMPACT_AT } from "./compaction/service.ts";
+import { MIN_COMPACT_AT, validWindow, validTarget, type BudgetChoices } from "./context-budget.ts";
 
 /** Choix durables de l'utilisateur, communs à tous ses projets. Aucun secret : les connexions restent dans `auth.json`. */
-export interface Preferences { childSandbox?: SandboxProfile; model?: string; effort?: string; /** Modèle interrogé par `advise`, ou « off ». */ advisor?: string; /** Seuil du compactage automatique, en jetons. */ compactAt?: number;
+export interface Preferences extends BudgetChoices { childSandbox?: SandboxProfile; model?: string; effort?: string; /** Modèle interrogé par `advise`, ou « off ». */ advisor?: string;
   /** Nouveaux essais d'un appel modèle en erreur passagère (0 : aucun) et attente maximale entre deux essais, en secondes. */
   modelRetries?: number; modelRetryMaxWait?: number;
   /** Modèles favoris (`fournisseur/modèle`), dans l'ordre où ils ont été ajoutés. */ favoriteModels?: string[] }
@@ -27,14 +27,15 @@ function stored(directory: string): Record<string, unknown> {
   return data as Record<string, unknown>;
 }
 
-function known({ childSandbox, model, effort, advisor, compactAt, modelRetries, modelRetryMaxWait, favoriteModels }: Record<string, unknown>): Preferences {
+function known({ childSandbox, model, effort, advisor, compactAt, compactTarget, windowChoice, modelRetries, modelRetryMaxWait, favoriteModels }: Record<string, unknown>): Preferences {
   const count = (value: unknown, min: number, max: number) => typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
   const sandbox = sandboxProfile(childSandbox);
   const favorites = Array.isArray(favoriteModels) ? [...new Set(favoriteModels.filter(item => typeof item === "string" && item))] as string[] : [];
   return { ...(sandbox ? { childSandbox: sandbox } : {}),
     ...(typeof model === "string" && model ? { model } : {}), ...(typeof effort === "string" && effort ? { effort } : {}),
     ...(typeof advisor === "string" && advisor ? { advisor } : {}),
-    ...(typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= MIN_COMPACT_AT ? { compactAt } : {}),
+    ...(validWindow(windowChoice) ? { windowChoice } : {}),
+    ...(validTarget(compactTarget) ? { compactTarget } : typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= MIN_COMPACT_AT ? { compactAt } : {}),
     ...(count(modelRetries, 0, MAX_MODEL_RETRIES) ? { modelRetries: modelRetries as number } : {}),
     ...(count(modelRetryMaxWait, 1, MAX_MODEL_RETRY_WAIT) ? { modelRetryMaxWait: modelRetryMaxWait as number } : {}),
     ...(favorites.length ? { favoriteModels: favorites } : {}) };
@@ -63,6 +64,8 @@ export function checkConnectionSandbox(settings: string, environment: NodeJS.Pro
 export function writePreferences(directory: string, change: Preferences): Preferences {
   if (process.platform === "win32") ensurePrivateDirectory(directory);
   const next: Record<string, unknown> = { ...stored(directory), ...change };
+  if (change.compactTarget !== undefined) delete next.compactAt;
+  if (change.compactAt !== undefined) delete next.compactTarget;
   for (const [name, value] of Object.entries(change)) if (Array.isArray(value) ? !value.length : !value && !(name === "modelRetries" && value === 0)) delete next[name];
   if (process.platform !== "win32") mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temporary = join(directory, `preferences-${randomUUID()}.tmp`);

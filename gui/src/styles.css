@@ -894,6 +894,14 @@ form.folder-actions { margin-top: 12px; flex-wrap: nowrap; }
 .ctx-swatch.ctx-free { background: var(--raised); border: 1px solid var(--line-strong); opacity: 1; }
 .ctx-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-top: 1px solid transparent; background: var(--dots-top); font-size: 13px; }
 .ctx-wide { flex: 1 1 100%; }
+.budget { display: flex; flex-direction: column; gap: 6px; font-size: 14px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.budget-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.budget-line label { flex: auto; }
+.budget-line .select { min-height: 32px; max-width: 100%; }
+.budget-line .field { flex: 1 1 100px; }
+.budget-line .link { align-self: center; }
+.ctx-body > .budget, .ctx-body > .ctx-bar { flex-shrink: 0; }
+.ctx-body > .budget { font-size: 13px; }
 
 /* Analytique du fournisseur : même panneau que le contexte, à sa droite */
 .ctx.ctx-next { margin-left: 0; }

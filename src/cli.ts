@@ -264,6 +264,7 @@ async function main(): Promise<void> {
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents,
       routing: subagents === "enabled" ? projectRouter(process.cwd()) : undefined, maxDepth, childLimits: limits, effort, advisor, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
       childKernel: await childSandbox(sandbox.session),
+      budget: chat || serve ? preferences : undefined,
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
       // Widgets : la façade `ui` et sa consigne ne vont qu'à un moteur qui les demande ; le lanceur de la GUI le fait.
@@ -330,7 +331,7 @@ async function main(): Promise<void> {
       hub!.bindProviderUsage(() => access.readProviderUsage());
       hub!.bindBranches(coordinated);
       hub!.bindControl(createEngineControl({ access, sandbox, routingHome: homedir(), session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
-        check }));
+        defaultSelector: chatGPT ? SUGGESTED_MODELS.openai : process.env.PI_MODEL?.trim(), check }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;
         throw new AgentRunError(`Could not start the engine${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);

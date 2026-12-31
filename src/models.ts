@@ -1,3 +1,5 @@
+import { catalogLimits, codexCatalog } from "./context-catalog.ts";
+import type { ContextLimits } from "./context-budget.ts";
 import { createHash } from "node:crypto";
 import { clampThinkingLevel, createModels, envApiKeyAuth, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Api, Model, ModelThinkingLevel, Provider, CredentialStore, AuthInteraction, LoginOptions,
@@ -72,6 +74,8 @@ export function thinkingPolicy(model: Model<Api>, requested: ModelThinkingLevel 
 }
 
 export interface ModelAccess {
+  prepareContext?(provider: string, signal?: AbortSignal): Promise<void>;
+  contextLimits?(model: Model<Api>): ContextLimits | undefined;
   /** Optional subscription windows for automatic delegation. */
   providerUsage?(): ProviderUsage;
   readProviderUsage?(): Promise<ProviderUsage>;
@@ -223,6 +227,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   /** Essais du transport de Pi et attente maximale qu'il accepte d'un `retry-after` ; par défaut `DEFAULT_PROVIDER_RETRY`. */
   retry?: Partial<ProviderRetry>;
   /** Pour les tests : transport et horloge du point d'usage d'OpenCode Go. */
+  catalogFetch?: typeof fetch;
   usage?: { fetch?: typeof fetch; now?: () => number } } = {}): ManagedModelAccess {
   // Seules ces clés sont transmises à Pi, sous le nom qu'il attend (le dernier de `env`) : ni jeton d'abonnement Claude, ni fédération d'identité.
   const claudeKey = environment.ANTHROPIC_API_KEY?.trim();
@@ -252,6 +257,31 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     ? () => createHash("sha256").update(options.account?.("openai") ?? "").digest("hex")
     : undefined);
   const credentialVersion = (provider: string) => createHash("sha256").update(`${meter.generation(provider)} ${options.account?.(provider) ?? ""}`).digest("hex");
+  // Jamais de jeton ni de catalogue sur disque. Un changement de connexion invalide immédiatement la capacité.
+  const contexts = new Map<string, { version: string; method?: string; rows?: Awaited<ReturnType<typeof codexCatalog>> }>();
+  async function prepareContext(provider: string, signal?: AbortSignal) {
+    if (provider !== "openai" && provider !== "openai-codex") return;
+    const version = credentialVersion(provider);
+    if (contexts.get(provider)?.version === version) return;
+    const probe = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)]);
+    try {
+      const method = (await models.checkAuth(provider, { signal: probe }))?.type;
+      let rows;
+      if (provider === "openai-codex" && method === "oauth") {
+        const account = options.account?.(provider);
+        if (!account) return;
+        const auth = await models.getAuth(provider, { signal: probe });
+        if (auth?.source !== "OAuth" || !auth.auth.apiKey || version !== credentialVersion(provider)) return;
+        rows = await codexCatalog(options.catalogFetch ?? fetch, auth.auth.apiKey, account, probe);
+      }
+      if (version === credentialVersion(provider)) contexts.set(provider, { version, method, rows });
+    } catch { signal?.throwIfAborted(); } // Un catalogue indisponible ne doit jamais empêcher un tour.
+  }
+  function contextLimits(model: Model<Api>) {
+    const entry = contexts.get(model.provider);
+    const active = entry && entry.version === credentialVersion(model.provider) ? entry : undefined;
+    return catalogLimits(model, active?.method, active?.rows);
+  }
   // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
   const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
   const configured = new Set<string>(environmentKeys.map(({ provider }) => provider));
@@ -459,8 +489,16 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       // Même câblage que `pi-coding-agent` : l'option de l'appel d'abord, puis le réglage.
       maxRetries: options?.maxRetries ?? retry().maxRetries, maxRetryDelayMs: options?.maxRetryDelayMs ?? retry().maxRetryDelayMs,
       fetch: shellFetch(model.provider, options?.headers, options?.fetch),
+      // Pi vient de résoudre l’accès. Ne pas emporter une extension sur une connexion remplacée en cours de tour.
+      transformHeaders(headers) {
+        const base = models.getModel(model.provider, model.id);
+        if (base && model.contextWindow > base.contextWindow && model.contextWindow > (contextLimits(base)?.maximum ?? base.contextWindow))
+          throw new AgentRunError("Extended context is no longer verified. Check the connection and try again.");
+        return headers;
+      },
     }), meter),
-    credentialVersion,
+    credentialVersion, prepareContext,
+    contextLimits,
     providerUsage: () => meter.snapshot(),
     async readProviderUsage() {
       const quota = configured.has("opencode-go") ? await goUsage.read().catch(() => undefined) : undefined;

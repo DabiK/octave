@@ -44,3 +44,56 @@ Fonctionnalité: Contexte du principal dans la page
       | Compaction summary           | 1 message    | ≈ 2.4 k  | 0.6%  |
       | Free space                   |              | 280 k    | 70%   |
     Et le panneau du contexte précise « The breakdown is estimated (characters ÷ 4) and scaled to that total. »
+
+  Scénario: sur téléphone, étendre le contexte de la session puis dépasser le seuil automatique
+    Étant donné une fenêtre étroite comme un téléphone
+    Et un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et un budget de contexte réglable avec compactage actif
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le panneau du contexte
+    Alors le budget de contexte précise « cost, quota usage and latency »
+    Et le budget de contexte précise « Threshold: 340,000 tokens »
+    Quand je choisis « 500,000 tokens » pour « Context window » dans le budget de contexte
+    Alors l'indicateur de contexte affiche « 120 k / 500 k · 24% »
+    Quand je choisis « 90% » pour « Auto-compact at » dans le budget de contexte
+    Alors le budget de contexte précise « Threshold: 450,000 tokens · Automatic: 425,000 tokens · Safe limit: 475,000 tokens »
+    Quand je choisis « Custom percentage… » pour « Auto-compact at » dans le budget de contexte
+    Et je saisis « 101 » dans le budget de contexte
+    Alors le budget de contexte refuse la saisie
+    Quand je saisis « 98 » dans le budget de contexte
+    Et je valide la valeur du budget de contexte
+    Alors le budget de contexte précise « Threshold: 475,000 tokens »
+    Et le budget de contexte précise « Limited by response reserve. »
+
+  Scénario: les choix des prochaines sessions ne changent pas la fenêtre de la session en cours
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et un budget de contexte réglable avec compactage actif
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les réglages du modèle
+    Alors le budget de contexte précise « In use: 400,000 tokens »
+    Quand je choisis « Maximum » pour « Context window » dans le budget de contexte
+    Alors le budget de contexte précise « In use: 800,000 tokens »
+    Quand je choisis « Custom tokens… » pour « Auto-compact at » dans le budget de contexte
+    Et je saisis « 701234 » dans le budget de contexte
+    Et je valide la valeur du budget de contexte
+    Alors le budget de contexte précise « Threshold: 701,234 tokens »
+    Quand je reviens à la session de la page
+    Et j'ouvre le panneau du contexte
+    Alors le budget de contexte précise « In use: 400,000 tokens »
+    Et le budget de contexte précise « Threshold: 340,000 tokens »
+
+  Scénario: même sans compactage, la fenêtre peut changer et suit les limites du modèle
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et un budget de contexte réglable avec compactage inactif
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le panneau du contexte
+    Alors le budget de contexte précise « Compaction is off. »
+    Et le budget de contexte ne propose pas de seuil
+    Quand je choisis « Custom tokens… » pour « Context window » dans le budget de contexte
+    Et je saisis « 600000 » dans le budget de contexte
+    Et je valide la valeur du budget de contexte
+    Alors le budget de contexte précise « In use: 600,000 tokens »
+    Quand je choisis le modèle « gpt-essai-pro » dans la zone de saisie
+    Et j'ouvre le panneau du contexte
+    Alors le budget de contexte précise « Extended capacity is unknown. »
+    Et le budget de contexte précise « In use: 400,000 tokens »

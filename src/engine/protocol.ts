@@ -1,3 +1,4 @@
+import { validChoices, type BudgetChoices } from "../context-budget.ts";
 import { validAttachments, type Attachment } from "../attachments.ts";
 import { selector } from "../routing/config.ts";
 import { isSandboxProfile, type SandboxProfile } from "../child-sandbox.ts";
@@ -37,10 +38,10 @@ export type EngineCommand = { type: "send" | "steer"; id: string; text: string }
   | { type: "widget_event"; id: string; widget: string; name: string; value: unknown; gesture?: true } | EngineControlCommand;
 /** Réglages : extension additive à la v1, refusée par un moteur qui ne l'offre pas. */
 export type EngineControlCommand = { type: "settings" | "login_cancel"; id: string }
-  | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string }
+  | (BudgetChoices & { type: "configure"; id: string; model?: string; effort?: string; advisor?: string })
   | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
-  | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string; childSandbox?: SandboxProfile }
+  | (BudgetChoices & { type: "set_default"; id: string; model?: string; effort?: string; advisor?: string; childSandbox?: SandboxProfile })
   | { type: "set_favorite"; id: string; model: string; favorite: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
@@ -138,13 +139,16 @@ export function parseCommand(text: string, current?: (link: string, association:
   if (value.type === "sandbox_prepare" || value.type === "sandbox_cancel") return { type: value.type, id };
   if (value.type === "sandbox_test" && isSandboxProfile(fields.profile)) return { type: value.type, id, profile: fields.profile };
   // `compactAt` : seuil du compactage automatique en jetons ; zéro rend le seuil d'origine.
-  const { compactAt, childSandbox } = fields;
+  const { childSandbox } = fields;
+  const budget = { compactAt: fields.compactAt, windowChoice: fields.windowChoice, compactTarget: fields.compactTarget };
   if ((value.type === "configure" || value.type === "set_default") && [fields.model, fields.effort, fields.advisor].every(item => item === undefined || typeof item === "string")
-    && (compactAt === undefined || (typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= 0))
+    && validChoices(budget)
     && (childSandbox === undefined || (value.type === "set_default" && isSandboxProfile(childSandbox)))
-    && (fields.model !== undefined || fields.effort !== undefined || fields.advisor !== undefined || compactAt !== undefined || childSandbox !== undefined)) {
+    && (fields.model !== undefined || fields.effort !== undefined || fields.advisor !== undefined || Object.values(budget).some(v => v !== undefined) || childSandbox !== undefined)) {
+    const { compactAt, windowChoice, compactTarget } = budget;
     const model = field("model"), effort = field("effort"), advisor = field("advisor");
-    return { type: value.type, id, ...(childSandbox !== undefined ? { childSandbox } : {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(advisor !== undefined ? { advisor } : {}), ...(compactAt !== undefined ? { compactAt } : {}) };
+    return { type: value.type, id, ...(childSandbox !== undefined ? { childSandbox } : {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(advisor !== undefined ? { advisor } : {}), ...(compactAt !== undefined ? { compactAt } : {}),
+      ...(windowChoice !== undefined ? { windowChoice } : {}), ...(compactTarget !== undefined ? { compactTarget } : {}) };
   }
   const provider = field("provider");
   if ((value.type === "login" || value.type === "logout") && provider) return { type: value.type, id, provider };

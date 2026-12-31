@@ -67,6 +67,14 @@ export interface Settings {
   storage: string;
   /** Compactage automatique du principal ; absent avec un moteur qui ne le publie pas. */
   compaction?: Compaction;
+  budget?: ContextBudget;
+  defaultBudget?: ContextBudget;
+}
+/** Choix conservés et budget effectivement appliqué par le moteur, pour la session ou les prochaines. */
+export interface BudgetChoice { windowChoice?: number | "max"; compactTarget?: number | string }
+export interface ContextBudget extends BudgetChoice {
+  model: string; source?: string; window: number; defaultWindow: number; maxWindow?: number; windowReason?: string;
+  enabled: boolean; compactAt?: number; automatic?: number; net: number; limit: number; compactReason?: string;
 }
 /** `compactAt` : seuil en vigueur, en jetons ; `automatic` : seuil d'origine ; `chosen` : choix de la session. */
 export interface Compaction { enabled: boolean; window: number; compactAt?: number; automatic?: number; chosen?: number }
@@ -159,8 +167,8 @@ export type Command =
 /** Commandes de réglage : extension additive, qu'un moteur plus ancien refuse par un accusé négatif. */
 export type ControlCommand =
   | { type: "settings" | "login_cancel"; id: string }
-  | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string }
-  | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string; childSandbox?: SandboxProfile }
+  | (BudgetChoice & { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string })
+  | (BudgetChoice & { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string; childSandbox?: SandboxProfile })
   | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
   | { type: "set_favorite"; id: string; model: string; favorite: boolean }
@@ -228,6 +236,20 @@ function sandboxSettings(value: unknown): SandboxSettings | undefined {
   return { session, checks, ...(preferred ? { default: preferred } : {}), ...(override ? { override } : {}) };
 }
 
+function contextBudget(value: unknown): ContextBudget | undefined {
+  if (!isFields(value) || !text(value.model) || !count(value.window) || !count(value.defaultWindow) || typeof value.enabled !== "boolean"
+    || typeof value.net !== "number" || value.net < 0 || value.net > 100 || !count(value.limit)) return;
+  return {
+    model: value.model, window: value.window, defaultWindow: value.defaultWindow, enabled: value.enabled, net: value.net, limit: value.limit,
+    ...(text(value.source) ? { source: value.source } : {}), ...(count(value.maxWindow) && value.maxWindow > 0 ? { maxWindow: value.maxWindow } : {}),
+    windowChoice: value.windowChoice === "max" || count(value.windowChoice) ? value.windowChoice : undefined,
+    ...(text(value.windowReason) ? { windowReason: value.windowReason } : {}),
+    ...(count(value.compactTarget) || (text(value.compactTarget) && /^(?:[1-9]\d?|100)%$/.test(value.compactTarget)) ? { compactTarget: value.compactTarget } : {}),
+    ...(count(value.compactAt) ? { compactAt: value.compactAt } : {}), ...(count(value.automatic) ? { automatic: value.automatic } : {}),
+    ...(text(value.compactReason) ? { compactReason: value.compactReason } : {}),
+  };
+}
+
 function settings(value: unknown): Settings | undefined {
   if (!isFields(value) || !text(value.model) || typeof value.effort !== "string" || typeof value.available !== "boolean") return;
   const providers = Array.isArray(value.providers) ? value.providers.filter((item): item is ProviderAccess => isFields(item) && text(item.id) && text(item.name)
@@ -235,6 +257,7 @@ function settings(value: unknown): Settings | undefined {
   const models = Array.isArray(value.models) ? value.models.filter((item): item is ModelChoice => isFields(item) && text(item.id) && typeof item.name === "string"
     && text(item.provider) && typeof item.connected === "boolean").map(item => ({ ...item, contextWindow: typeof item.contextWindow === "number" ? item.contextWindow : 0 })) : [];
   const sandbox = sandboxSettings(value.sandbox), decisions = value.decisions;
+  const budget = contextBudget(value.budget), defaultBudget = contextBudget(value.defaultBudget);
   const defaults = isFields(value.defaults) ? value.defaults : {}, policy = value.compaction;
   const compaction: Compaction | undefined = isFields(policy) && typeof policy.enabled === "boolean" && count(policy.window) ? { enabled: policy.enabled, window: policy.window,
     ...(count(policy.compactAt) ? { compactAt: policy.compactAt } : {}), ...(count(policy.automatic) ? { automatic: policy.automatic } : {}),
@@ -249,6 +272,7 @@ function settings(value: unknown): Settings | undefined {
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
     ...(texts(value.favoriteModels) ? { favoriteModels: value.favoriteModels } : {}),
+    ...(budget ? { budget } : {}), ...(defaultBudget ? { defaultBudget } : {}),
     ...(compaction ? { compaction } : {}), ...(sandbox ? { sandbox } : {}),
     ...(isFields(value.workerFilter) && (value.workerFilter.allow === null || texts(value.workerFilter.allow))
       && texts(value.workerFilter.available) && typeof value.workerFilter.crossProvider === "boolean"

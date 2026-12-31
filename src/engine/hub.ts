@@ -112,6 +112,8 @@ export class EngineHub {
         if (this.command?.receipt) this.command.receipt.turnId = event.turnId;
       }
       this.broadcast({ type: "event", event });
+      // Un autre moteur peut avoir changé la connexion entre les tours. Ici aucun `configure` ne republiera les limites.
+      if (this.pending && event.type === "agent_configured" && event.agentId === "main") void this.publishSettings().catch(() => {});
     });
   }
 
@@ -449,12 +451,13 @@ export class EngineHub {
         return;
       }
       case "configure": {
-        const { model, effort, compactAt, advisor } = command;
+        const { type: _type, id: _id, ...change } = command;
+        const { model, effort, advisor } = change;
         if (this.pending) {
           refuse(advisor !== undefined ? "Wait for the turn to finish before changing the advisor." : model === undefined && effort === undefined ? "Wait for the turn to finish before changing the compaction threshold." : "Wait for the turn to finish before changing the model or effort.");
           return;
         }
-        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}), ...(advisor !== undefined ? { advisor } : {}) }), "Could not apply the change. The current configuration is unchanged.");
+        settle(control.configure(change), "Could not apply the change. The current configuration is unchanged.");
         return;
       }
       case "set_default": {

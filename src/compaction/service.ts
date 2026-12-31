@@ -1,3 +1,5 @@
+import { thresholds, type Percentages } from "../context-budget.ts";
+export { COMPACT_AT_INVALID, MIN_COMPACT_AT, compactionPercentages } from "../context-budget.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Model, TranscriptContext, Usage } from "@earendil-works/pi-ai";
 import { compactWithPi, nativeCompaction, piBoundary } from "./pi.ts";
@@ -28,23 +30,12 @@ export interface CompactionOptions {
   maxSummaryChars?: number;
   timeoutMs?: number;
   useProviderUsage?: boolean;
-  /** `compactAt` abaisse le filet à ce nombre de jetons sans réduire la fenêtre ; l'invitation suit dans la même proportion. */
-  percentages?: { invite?: number; net?: number; windowCap?: number; compactAt?: number };
+  percentages?: Percentages;
 }
-/** Plus petit seuil de compactage réglable : en dessous, l'invite seule ne tiendrait plus sous le filet. */
-export const MIN_COMPACT_AT = 10_000;
-export const COMPACT_AT_INVALID = `Invalid compaction threshold. Enter a whole number of at least ${MIN_COMPACT_AT.toLocaleString("en-US")} tokens.`;
 type CompactionTrigger = "agent" | "user" | "net" | "overflow";
 export type CompactMode = "on" | "off";
 export interface ContextGauge { tokens: number; window: number; percent: number; source: "usage" | "estimate" }
 export const MAX_COMPACTION_INSTRUCTIONS = 2000;
-const DEFAULT_INVITE = 60, DEFAULT_NET = 85;
-export function compactionPercentages({ invite = DEFAULT_INVITE, net = DEFAULT_NET }: { invite?: number; net?: number } = {}) {
-  if (![invite, net].every(value => Number.isInteger(value) && value >= 1 && value <= 100) || invite >= net) {
-    throw new Error("Invalid compaction thresholds. Use whole percentages from 1 to 100 and set the reminder below the automatic threshold.");
-  }
-  return { invite, net };
-}
 type Bounds = Required<Omit<CompactionOptions, "directory" | "keeps" | "percentages" | "useProviderUsage">>;
 export interface SummaryRequest { context: TranscriptContext; signal: AbortSignal; maxTokens: number }
 export type Summarize = (request: SummaryRequest) => Promise<AssistantMessage>;
@@ -139,23 +130,15 @@ export class CompactionService {
   get lastSummaryUsage() { return this.lastUsage; }
   get options(): Readonly<Bounds> { return this.bounds; }
 
-  /** Filet et invitation en jetons. Un filet abaissé par `compactAt` entraîne l'invitation dans la même proportion. */
-  private policyTokens(window: number, percentages: NonNullable<CompactionOptions["percentages"]>) {
-    const { invite, net } = compactionPercentages(percentages);
-    const full = Math.floor(window * net / 100), threshold = Math.min(full, percentages.compactAt ?? full);
-    return { threshold, invitation: window * invite / 100 * (full ? threshold / full : 1) };
-  }
-
   private resolveBounds(modelWindow: number, percentages = this.configuration.percentages): Bounds {
     const { percentages: _policy, useProviderUsage: _, directory: _directory, keeps: _keeps, ...options } = this.configuration;
-    const cap = percentages?.windowCap, at = percentages?.compactAt;
+    const cap = percentages?.windowCap;
     if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 1)) throw new Error("Invalid compaction window.");
-    if (at !== undefined && (!Number.isSafeInteger(at) || at < MIN_COMPACT_AT)) throw new Error(COMPACT_AT_INVALID);
     const window = Math.min(modelWindow, cap ?? modelWindow);
-    const policy = percentages && this.policyTokens(window, percentages);
+    const policy = percentages && thresholds(window, percentages, options.reserveTokens);
     const threshold = policy ? policy.threshold : window;
     const invitation = policy ? Math.floor(policy.invitation) : 0;
-    const reserve = policy ? Math.min(8192, Math.max(1, Math.floor(window / 10)), window - invitation - 1) : 8192;
+    const reserve = policy?.reserve ?? 8192;
     const o: Bounds = { ...options, contextWindow: window, thresholdTokens: options.thresholdTokens ?? threshold,
       reserveTokens: options.reserveTokens ?? reserve,
       keepRecentTokens: options.keepRecentTokens ?? (percentages ? Math.min(8000, Math.max(1, Math.floor(threshold / 3))) : 8000),
@@ -171,12 +154,13 @@ export class CompactionService {
     return o;
   }
 
-  configureModel(window: number): void {
+  configureModel(window: number, policy = this.configuration.percentages): void {
     if (this.configuration.percentages) {
-      const bounds = this.resolveBounds(window);
+      const bounds = this.resolveBounds(window, policy);
+      this.configuration = { ...this.configuration, percentages: policy };
       this.modelWindow = window;
       // Le dernier comptage réel reste le repère du même historique jusqu’au prochain appel.
-      if (bounds.contextWindow !== this.bounds.contextWindow) {
+      if (bounds.contextWindow !== this.bounds.contextWindow || bounds.thresholdTokens !== this.bounds.thresholdTokens) {
         this.bounds = bounds;
         this.invited = false;
         this.netRefusal = undefined;
@@ -189,20 +173,15 @@ export class CompactionService {
 
   /** Seuil du compactage automatique, en jetons ; `undefined` rend le seuil d'origine. Validé avant d'être retenu. */
   configureThreshold(compactAt?: number): void {
-    const { compactAt: _previous, ...percentages } = this.configuration.percentages ?? {};
-    if (!this.configuration.percentages) throw new Error("You can change the compaction threshold only in an interactive session.");
-    const next = compactAt === undefined ? percentages : { ...percentages, compactAt };
-    const bounds = this.resolveBounds(this.modelWindow, next);
-    this.configuration = { ...this.configuration, percentages: next };
-    this.bounds = bounds;
-    this.invited = false;
-    this.netRefusal = undefined;
-    this.lastAttempt = undefined;
+    const policy = this.configuration.percentages;
+    if (!policy) throw new Error("You can change the compaction threshold only in an interactive session.");
+    this.configureModel(this.modelWindow, { ...policy, compactAt, compactTarget: undefined });
   }
 
   /** Seuil en vigueur, seuil d'origine (sans choix) et seuil choisi, pour les interfaces. */
   get thresholds(): { adjustable: boolean; window: number; compactAt: number; automatic: number; chosen?: number } {
-    const { compactAt: chosen, ...percentages } = this.configuration.percentages ?? {};
+    const { compactAt, compactTarget, ...percentages } = this.configuration.percentages ?? {};
+    const chosen = typeof compactTarget === "number" ? compactTarget : compactAt;
     const adjustable = Boolean(this.configuration.percentages);
     const origin = adjustable ? this.resolveBounds(this.modelWindow, percentages) : this.options;
     return { adjustable, window: this.options.contextWindow, compactAt: this.ceiling,
@@ -273,7 +252,7 @@ export class CompactionService {
   notice(): { text: string; percent: number } | undefined {
     if (!this.configuration.percentages || !this.readable) return;
     const { tokens, window, percent } = this.occupation();
-    if (tokens <= this.policyTokens(window, this.configuration.percentages).invitation) {
+    if (tokens <= thresholds(window, this.configuration.percentages, this.options.reserveTokens).invitation) {
       this.invited = false;
       return;
     }

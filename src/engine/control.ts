@@ -6,9 +6,9 @@ import { personalRouting, saveWorkerFilter, type RoutingConfig, type WorkerFilte
 import { discoveryEnabled } from "../discovery-config.ts";
 import { updateDiscovery } from "./discovery-setup.ts";
 import { AgentRunError } from "../agent-run.ts";
-import { COMPACT_AT_INVALID, MIN_COMPACT_AT } from "../compaction/service.ts";
+import { validChoices, type BudgetChoices, type ContextBudget } from "../context-budget.ts";
 import { ADVISOR_OFF } from "../advisor.ts";
-import { DEFAULT_ADVISOR_MODEL, DEFAULT_DECISION_MODEL, EFFORT_LEVELS, PROVIDERS, SUGGESTED_MODELS, saveCheckedKey } from "../models.ts";
+import { DEFAULT_MODEL, DEFAULT_ADVISOR_MODEL, DEFAULT_DECISION_MODEL, EFFORT_LEVELS, PROVIDERS, SUGGESTED_MODELS, saveCheckedKey } from "../models.ts";
 import type { ManagedModelAccess, ModelAccessCheck, ProviderAccess } from "../models.ts";
 import { readPreferences, writePreferences } from "../preferences.ts";
 import type { Preferences } from "../preferences.ts";
@@ -34,6 +34,8 @@ export interface EngineSettings {
   decisions?: { model: string; name: string; available: boolean };
   /** Modèles favoris, communs à toutes les sessions, dans l'ordre où ils ont été ajoutés. */
   favoriteModels?: string[];
+  budget?: ContextBudget;
+  defaultBudget?: ContextBudget;
   defaults: Omit<Preferences, "favoriteModels">;
   workerFilter?: WorkerFilter & { available: string[] };
   discovery?: { enabled: boolean };
@@ -56,7 +58,7 @@ export interface EngineControl {
   /** Vrai si l'accès qui manque peut revenir sans réglage, parce qu'Ollama démarre : `settings` le relit alors à chaque appel. */
   mayRecover?(): boolean;
   setup?: Pick<GondolinSetup, "prepare" | "test">;
-  configure(change: { model?: string; effort?: string; compactAt?: number; advisor?: string }): Promise<void>;
+  configure(change: BudgetChoices & { model?: string; effort?: string; advisor?: string }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
   /** Ajoute ou retire un seul favori : une page à la liste périmée n'efface pas les favoris ajoutés depuis une autre session. */
   setFavorite?(model: string, favorite: boolean): Promise<void>;
@@ -77,6 +79,7 @@ export function createEngineControl(options: {
   authStorageNotice?: string;
   signal: AbortSignal;
   /** Vérification déjà faite au démarrage : elle évite un second appel réseau à la première lecture. */
+  defaultSelector?: string;
   check?: ModelAccessCheck;
 }): EngineControl {
   const { access, signal } = options;
@@ -112,7 +115,7 @@ export function createEngineControl(options: {
     setup: { prepare: (stop, onProgress) => setup.prepare(stop, onProgress).finally(() => { generation++; }), test: (profile, stop) => setup.test(profile, stop) },
     async settings() {
       const started = generation;
-      const current = session(), model = current.agent.state.model, policy = current.thinking, thresholds = current.compaction?.thresholds;
+      const current = session(), model = current.agent.state.model, policy = current.thinking;
       let verified = mayRecover() ? undefined : check;
       if (!verified) {
         verified = await access.verifyAccess(model, signal);
@@ -121,10 +124,25 @@ export function createEngineControl(options: {
       const [providers, checks] = await Promise.all([access.providers(signal), setup.status()]);
       const workers = access.availableWorkers ? await access.availableWorkers(undefined, signal) : access.list({ configuredOnly: true });
       const decisions = await decisionModel();
+      const nextSelector = options.defaultSelector || readPreferences(options.authDirectory).model || DEFAULT_MODEL;
+      if (current.budget) {
+        await access.prepareContext?.(model.provider, signal);
+        const provider = nextSelector.includes("/") ? nextSelector.split("/")[0]! : "openai";
+        if (provider !== model.provider) await access.prepareContext?.(provider, signal);
+      }
       // Modèle ou accès changé pendant ces attentes : elles décrivent l'état d'avant.
       if (started !== generation) return this.settings();
       // Les fichiers se lisent après la dernière attente : une lecture lente n'écrase pas un choix publié entre-temps.
       const { favoriteModels = [], ...defaults } = readPreferences(options.authDirectory);
+      let defaultBudget: ContextBudget | undefined;
+      if (current.budget) {
+        current.refreshBudgetIfIdle();
+        let next;
+        try { next = access.resolve(options.defaultSelector || defaults.model || DEFAULT_MODEL, { requireAuth: false }); }
+        catch { next = access.list().find(m => `${m.provider}/${m.id}` === DEFAULT_MODEL); }
+        if (next) defaultBudget = current.previewBudget(next, defaults);
+      }
+      const thresholds = current.compaction?.thresholds;
       // Un fichier illisible refuse les délégations avec sa raison, pas la lecture des autres réglages.
       let personal: RoutingConfig | undefined;
       try { if (options.routingHome) personal = personalRouting(options.routingHome); } catch { /* La trame part sans `workerFilter`. */ }
@@ -144,14 +162,16 @@ export function createEngineControl(options: {
         ...(decisions ? { decisions } : {}),
         ...(workerFilter ? { workerFilter } : {}),
         discovery: { enabled: discoveryEnabled() },
+        ...(current.budget ? { budget: current.budget, defaultBudget } : {}),
         favoriteModels, defaults, sandbox: { ...sandbox, default: defaults.childSandbox, checks },
         compaction: thresholds?.adjustable ? { enabled: true, window: thresholds.window, compactAt: thresholds.compactAt, automatic: thresholds.automatic,
-          ...(thresholds.chosen !== undefined ? { chosen: thresholds.chosen } : {}) } : { enabled: false, window: model.contextWindow },
+          ...(thresholds.chosen !== undefined ? { chosen: thresholds.chosen } : {}) } : { enabled: false, window: current.agent.state.model.contextWindow },
         storage: options.authDirectory.startsWith(home) ? `~${options.authDirectory.slice(home.length)}` : options.authDirectory,
       };
     },
     async configure(change) {
       const current = session();
+      if (change.model) await access.prepareContext?.(change.model.includes("/") ? change.model.split("/")[0]! : "openai", signal);
       await current.waitForResumeSave();
       current.configure(change);
       stale();
@@ -171,8 +191,7 @@ export function createEngineControl(options: {
       if (change.model) change = { ...change, model: known(change.model) };
       if (change.advisor && change.advisor !== ADVISOR_OFF) change = { ...change, advisor: known(change.advisor) };
       if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Invalid effort: ${EFFORT_LEVELS.join(", ")}.`);
-      const { compactAt } = change;
-      if (compactAt !== undefined && (!Number.isSafeInteger(compactAt) || (compactAt !== 0 && compactAt < MIN_COMPACT_AT))) throw new AgentRunError(COMPACT_AT_INVALID);
+      if (!validChoices(change)) throw new AgentRunError("Invalid context window or compaction threshold.");
       save(change);
     },
     async setFavorite(id, favorite) {

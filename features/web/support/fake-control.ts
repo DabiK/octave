@@ -29,6 +29,20 @@ export const AUTHORIZED = "autorisation du fournisseur";
 /** Raison donnée par le moteur tant qu'Ollama ne répond pas. */
 export const OLLAMA_OFF = "Ollama does not answer at http://127.0.0.1:11434. Start it, then try again.";
 
+type Budget = NonNullable<EngineSettings["budget"]>;
+type Choices = Pick<Budget, "windowChoice" | "compactTarget">;
+
+/** Réponses du fournisseur fictif : seul le modèle d'essai annonce un maximum, avec une réserve simulée de 5 %. */
+function simulatedBudget(model: string, { windowChoice, compactTarget }: Choices, enabled: boolean): Budget {
+  const defaultWindow = 400_000, maxWindow = model === "openai/gpt-essai" ? 800_000 : undefined;
+  const window = Math.min(maxWindow ?? defaultWindow, windowChoice === "max" ? maxWindow ?? defaultWindow : windowChoice || defaultWindow);
+  const automatic = Math.floor(window * 0.85), limit = Math.floor(window * 0.95);
+  const requested = typeof compactTarget === "string" ? Math.floor(window * parseInt(compactTarget, 10) / 100) : compactTarget || automatic;
+  return { model, source: "Simulated", window, defaultWindow, maxWindow, windowChoice, compactTarget, enabled, net: 85, limit,
+    windowReason: !maxWindow ? "Extended capacity is unknown." : undefined,
+    ...(enabled ? { automatic, compactAt: Math.min(requested, limit), compactReason: requested > limit ? "Limited by response reserve." : undefined } : {}) };
+}
+
 export class FakeControl implements EngineControl {
   private readonly world: OctaveWorld;
   private catalog = MODELS;
@@ -50,6 +64,8 @@ export class FakeControl implements EngineControl {
   ollamaStartsAfterRead = false;
   /** Compactage automatique publié par le moteur ; absent, la page dit que le moteur ne le publie pas. */
   compaction?: EngineSettings["compaction"];
+  budgets?: { enabled: boolean };
+  private sessionChoice: Choices = {};
   workerFilter: Pick<NonNullable<EngineSettings["workerFilter"]>, "allow" | "crossProvider"> = { allow: null, crossProvider: false };
   async setWorkerFilter(value: typeof this.workerFilter) { this.workerFilter = value; }
   /** Modèles favoris enregistrés, dans l'ordre où ils ont été ajoutés. */
@@ -143,16 +159,20 @@ export class FakeControl implements EngineControl {
       sandbox: this.sandboxProfile && { session: this.sandboxProfile, ...(this.sandboxImposed ? { override: this.sandboxProfile } : {}),
         default: this.defaults.childSandbox, checks: await this.setup.status() },
       ...(this.compaction ? { compaction: this.compaction } : {}),
+      ...(this.budgets ? { budget: simulatedBudget(this.model, this.sessionChoice, this.budgets.enabled),
+        defaultBudget: simulatedBudget(this.defaults.model || "openai/gpt-essai", this.defaults, true) } : {}),
       favoriteModels: this.favoriteModels, defaults: this.defaults, storage: "~/.harness",
     };
   }
 
-  async configure(change: { model?: string; effort?: string; advisor?: string }): Promise<void> {
+  async configure(change: Parameters<EngineControl["configure"]>[0]): Promise<void> {
     if (change.model !== undefined && !this.catalog.some(item => item.id === change.model)) throw new AgentRunError(`Modèle inconnu : ${change.model}.`);
     if (change.advisor !== undefined && change.advisor !== "off" && !this.catalog.some(item => item.id === change.advisor)) throw new AgentRunError(`Modèle inconnu : ${change.advisor}.`);
     if (change.model !== undefined) this.model = change.model;
     if (change.advisor !== undefined) this.advisor = change.advisor;
     if (change.effort !== undefined) this.effort = change.effort;
+    if (change.windowChoice !== undefined) this.sessionChoice.windowChoice = change.windowChoice;
+    if (change.compactTarget !== undefined) this.sessionChoice.compactTarget = change.compactTarget;
   }
 
   async setDefault(change: Preferences): Promise<void> {

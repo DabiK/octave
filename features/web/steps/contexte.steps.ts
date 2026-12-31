@@ -3,7 +3,8 @@
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
-import { ContextPanel } from "../pages/context-panel.ts";
+import { controlOf } from "../support/fake-control.ts";
+import { ContextBudget, ContextPanel } from "../pages/context-panel.ts";
 import { bindBreakdown, compact, gauge, measure } from "../support/context-reading.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
@@ -46,4 +47,36 @@ Then("le panneau du contexte répartit ainsi :", async function (this: OctaveWor
 
 Then("le panneau du contexte précise {texte}", async function (this: OctaveWorld, text: string) {
   await expect(panel(this).text(text)).toBeVisible();
+});
+
+const budget = (world: OctaveWorld) => new ContextBudget(world.app.page);
+
+Given("un budget de contexte réglable avec compactage {word}", function (this: OctaveWorld, mode: string) {
+  controlOf(this).budgets = { enabled: mode === "actif" };
+  measure(this, gauge(120_000, 400_000, "usage"));
+  bindBreakdown(this, []);
+});
+
+When("je choisis {texte} pour {texte} dans le budget de contexte", async function (this: OctaveWorld, option: string, name: string) {
+  await budget(this).select(name).selectOption({ label: option });
+});
+
+When("je saisis {texte} dans le budget de contexte", async function (this: OctaveWorld, value: string) {
+  await budget(this).input.fill(value);
+});
+
+When("je valide la valeur du budget de contexte", async function (this: OctaveWorld) {
+  await budget(this).apply.click();
+});
+
+Then("le budget de contexte refuse la saisie", async function (this: OctaveWorld) {
+  await expect(budget(this).apply).toBeDisabled();
+});
+
+Then("le budget de contexte précise {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(budget(this).text(text)).toBeVisible();
+});
+
+Then("le budget de contexte ne propose pas de seuil", async function (this: OctaveWorld) {
+  await expect(budget(this).select("Auto-compact at")).toHaveCount(0);
 });

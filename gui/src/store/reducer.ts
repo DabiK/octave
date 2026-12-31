@@ -1,6 +1,7 @@
 import { publicValue } from "../../../src/public-value.ts";
 // Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
 // et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
+import { withinWindow } from "../lib/context.ts";
 import { contextGauge, isFields } from "../protocol/frames.ts";
 import type { Fields, Frame, JournalEvent, ProviderAccess, TaskResult, UserEvent, WidgetFrame } from "../protocol/frames.ts";
 import { initialState } from "./state.ts";
@@ -593,6 +594,12 @@ function apply(state: AppState, frame: Frame): void {
     case "closing": state.btw = undefined; if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;
     case "settings": {
       state.settings = frame.settings;
+      // Recaler les anciennes mesures une seule fois, sans écraser une jauge plus récente lors du rendu.
+      const window = frame.settings.budget?.window;
+      if (window) {
+        if (state.session?.gauge) state.session.gauge = withinWindow(state.session.gauge, window);
+        state.context = withinWindow(state.context, window);
+      }
       // Ces réglages montrent la connexion aboutie : son étape ne doit pas revenir après une déconnexion.
       for (const [provider, step] of Object.entries(state.auth)) if (step.state === "done") delete state.auth[provider];
       if (state.session) { state.session.model = frame.settings.model; state.session.effort = frame.settings.effectiveEffort; }

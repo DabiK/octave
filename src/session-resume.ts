@@ -1,3 +1,4 @@
+import { validChoices, type BudgetChoices } from "./context-budget.ts";
 import { windowsMove } from "./windows-private.ts";
 import { privateEntry, UnsafeEntry } from "./private-entry.ts";
 import { latestReceipt, priorRequests } from "./execution-store.ts";
@@ -23,6 +24,7 @@ import type { SubagentPolicy } from "./subagents.ts";
 export interface Place { cwd: string; platform?: string }
 
 export interface ResumeTranscript {
+  budget?: BudgetChoices;
   schemaVersion: 1;
   sessionId: string;
   providerSessionId: string;
@@ -206,6 +208,7 @@ function readTranscript(row: Record<string, unknown> | null, id: string, subagen
     || (row.subagents !== undefined && row.subagents !== "enabled" && row.subagents !== "disabled")
     || (row.maxDepth !== undefined && row.maxDepth !== 1 && row.maxDepth !== 2)
     || (row.compaction !== undefined && row.compaction !== "on" && row.compaction !== "off")
+    || (row.budget !== undefined && !validChoices(row.budget))
     || (row.advisor !== undefined && typeof row.advisor !== "string")
     || (row.place !== undefined && !isPlace(row.place))
     || (row.python !== undefined && row.python !== null && row.python !== "python")
