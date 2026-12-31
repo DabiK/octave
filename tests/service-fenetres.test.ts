@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { depositEvent } from "../src/event-inbox.ts";
+import { sessionLogRoot } from "../src/session-log.ts";
 import { Engines } from "../gui/server/launch.ts";
 import { readService, serviceStatus, stopSession } from "../gui/server/service-client.ts";
 import { startGuiServer } from "../gui/server/static.ts";
@@ -111,9 +114,70 @@ test("avec des sessions, un service d'une autre version ne s'arrête que si la p
   await stopSession(service, (await serviceStatus(service))!.sessions.find(item => item.id !== page.session)!.id!, false);
 
   const rows = family(service.pid), fresh = await answer("restart");
-  await fresh.link();
+  const restored = await openPage(await fresh.link());
+  assert.equal(restored.session, page.session);
+  const journal = await post(restored.origin, "/api/journal", { launcher: restored.access.launcher, session: restored.session });
+  assert.equal(journal.status, 200);
+  assert.equal(JSON.parse(journal.body).continuation, undefined, "le dernier tour interrompu exige une reprise explicite");
   assert.equal(readService(box.directory)!.release.fingerprint, "v2");
   await gone(rows);
+});
+
+test("après accord, seul le dernier fil revient ; deux fenêtres ne peuvent enchaîner deux fois le premier envoi", timeout, async t => {
+  const box = sandbox(t), first = await openPage(await box.open().link()), second = await openPage(await box.open().link());
+  await first.turn("retiens la valeur");
+  await second.turn("hors du fil choisi");
+  // Retour au premier fil après consultation de l'autre ; une lecture tardive ne change pas ce choix.
+  const show = (session: string) => post(first.origin, "/api/view", { launcher: first.access.launcher, session });
+  assert.equal((await show(second.session)).status, 200);
+  assert.equal((await show(first.session)).status, 200);
+  assert.equal((await post(first.origin, "/api/journal", { launcher: first.access.launcher, session: second.session })).status, 200);
+  const version = release(box, "v2");
+  writeFileSync(join(box.root, "version.json"), JSON.stringify(version));
+  const next = box.open({ release: version, env: { OCTAVE_WINDOW_DIALOGS: "1" } });
+  assert.equal((await next.message("outdated")).sessions, 2);
+  next.child.send({ type: "answer", choice: "restart" });
+  const view = await openPage(await next.link());
+  assert.equal(view.session, first.session);
+  const status = () => serviceStatus(readService(box.directory));
+  assert.deepEqual((await status())!.sessions.map(item => item.waiting), [true]);
+  const read = async () => JSON.parse((await post(view.origin, "/api/journal", { launcher: view.access.launcher, session: view.session })).body);
+  const { continuation } = await read();
+  assert.match(continuation, /^[1-9]\d*$/);
+  assert.equal((await read()).continuation, continuation);
+  assert.equal(box.engines().filter(engine => engine.args.includes("--resume")).length, 0);
+  const beside = await openPage(await box.open({ release: version, chooseFolder: true }).link());
+  const resume = (launcher: string, generation: string) => post(view.origin, "/api/start", { launcher, folder: box.project, resume: first.session, continuation: generation });
+  assert.equal((await resume(view.access.launcher, continuation + "0")).status, 422, "génération périmée");
+  const replies = await Promise.all([resume(view.access.launcher, continuation), resume(beside.access.launcher, continuation)]);
+  assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 422], replies.filter(reply => reply.status !== 200).map(reply => reply.body).join("; "));
+  const live = await openPage(JSON.parse(replies.find(reply => reply.status === 200)!.body).link);
+  assert.equal(await live.turn("relis la valeur"), "la variable vaut 42");
+  // Une mise à jour intégrée peut repartir du dossier initial de la fenêtre, différent du projet affiché.
+  const joined = box.open({ cwd: box.root, release: version, env: { OCTAVE_RESTART_VIEW: first.session } });
+  assert.equal((await openPage(await joined.link())).session, live.session, "un moteur vivant est rejoint");
+  assert.equal(box.engines().filter(engine => engine.args.includes("--resume")).length, 1);
+  assert.equal((await status())!.sessions.filter(item => !item.waiting).length, 1);
+});
+
+test("abandonner une reprise manuelle du journal avant la connexion ne lance aucun réveil échu", timeout, async t => {
+  const box = sandbox(t), first = await openPage(await box.open().link());
+  await first.turn("retiens la valeur");
+  await stopSession(readService(box.directory)!, first.session, false);
+  const directory = join(sessionLogRoot(box.project, box.environment), first.session);
+  depositEvent(directory, { schemaVersion: 1, id: "due", source: "test", at: "2026-01-01T00:00:00Z", text: "Rappel", ifActive: "hold", ifIdle: "wake" });
+  const view = await openPage(await box.open({ chooseFolder: true }).link());
+  const review = () => post(view.origin, "/api/start", { launcher: view.access.launcher, folder: box.project, resume: first.session, continuation: "review" });
+  // La page s'en va sans utiliser son lien, puis revient après un passage de l'horloge.
+  assert.equal((await review()).status, 200);
+  await sleep(1200);
+  const live = await openPage(JSON.parse((await review()).body).link);
+  const turns = () => live.texts().map(row => JSON.parse(row)).filter(event => event.type === "turn_started");
+  assert.equal(turns().length, 0);
+  assert.equal(await live.turn("relis la valeur"), "la variable vaut 42");
+  await until(() => turns().length === 2, "réveil après la demande");
+  assert.equal(turns()[1].data.origin, "event");
+  assert.equal(box.engines().filter(engine => engine.args.includes("--resume")).length, 1);
 });
 
 test("la fenêtre peut lire l'état du service et l'arrêter ; une fenêtre qui n'a pas pu s'afficher ne le laisse pas derrière elle", timeout, async t => {

@@ -74,6 +74,29 @@ export function keepDraft(sessionId: string, text: string, host?: string): void 
   if (text) write(`${draftPrefix(host)}${sessionId}`, text);
 }
 
+// Comme la saisie de l'accueil, celle du journal attend dans l'onglet : deux fenêtres peuvent
+// préparer deux textes différents. Le marqueur de reprise ne contient que l'identifiant.
+const journalDraft = (id: string) => `${EARLY}${id}/early`;
+const RESUMING = "octave:journal-draft";
+export function resumingDraft(): string | undefined {
+  try { return sessionStorage.getItem(RESUMING) ?? undefined; } catch { return; }
+}
+export function markDraft(from: string): void {
+  try { sessionStorage.setItem(RESUMING, from); } catch { /* Le brouillon reste sur le journal. */ }
+}
+
+/** Ne pas effacer la saisie d'une autre fenêtre pendant une reprise. */
+export function finishDraft(from: string, draft: string, to?: string): void {
+  try { if (resumingDraft() === from) sessionStorage.removeItem(RESUMING); } catch { /* Stockage refusé. */ }
+  const prefix = draftPrefix();
+  if (to && draft) {
+    const existing = read(prefix + to);
+    keepDraft(to, holds(existing, draft) ? existing : restoredDraft(draft, existing));
+  }
+  if (read(journalDraft(from)) === draft) write(journalDraft(from), "");
+  if (from !== to && read(prefix + from) === draft) write(prefix + from, "");
+}
+
 /** Une panne peut laisser deux versions d'un brouillon, dont l'une contient l'autre : elle ne se répète pas. */
 const holds = (all: string, part: string) => !part || `\n${all}\n`.includes(`\n${part}\n`);
 
@@ -81,11 +104,12 @@ const holds = (all: string, part: string) => !part || `\n${all}\n`.includes(`\n$
  * Brouillon gardé par session dans le navigateur : il survit à une coupure et à un rechargement. Celui de la conversation d'un bot est gardé
  * par bot : chaque relance de son moteur ouvre une nouvelle session.
  */
-export function useDraft(sessionId: string | undefined, bot?: string, host?: string): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
+export function useDraft(sessionId: string | undefined, bot?: string, host?: string, options?: { from?: string; journal?: boolean }): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
   const prefix = draftPrefix(host);
   const early = host ? `${prefix}early` : EARLY;
-  const own = sessionId ? `${prefix}${sessionId}` : early, key = bot ? `${prefix}bot:${bot}` : own;
-  const [value, setValue] = useState(() => read(key));
+  const own = sessionId ? `${prefix}${sessionId}` : early, from = options?.from, journal = options?.journal && sessionId;
+  const key = journal ? journalDraft(journal) : bot ? `${prefix}bot:${bot}` : own;
+  const [value, setValue] = useState(() => read(key) || (journal ? read(own) : ""));
   const typed = useRef(value);
   typed.current = value;
   // Un refus tardif du principal attend que la saisie de l'aparté soit libérée.
@@ -99,6 +123,9 @@ export function useDraft(sessionId: string | undefined, bot?: string, host?: str
   }, [value, key]);
   // Un texte écrit avant de connaître la session (moteur injoignable au chargement) suit la session au lieu d'être effacé.
   useEffect(() => {
+    if (journal) return;
+    if (from && sessionId && !host && !bot && resumingDraft() === from)
+      finishDraft(from, read(journalDraft(from)) || read(prefix + from), sessionId);
     // La page apprend parfois après coup la session, ou que c'est celle d'un bot : ce qui vient d'être écrit suit, et quitte son ancienne place.
     const texts = [read(key), ...[...new Set([own, early])].filter(from => from !== key).map(from => { const text = read(from); if (text) write(from, ""); return text; })];
     const join = (all: string, text: string) => holds(all, text) ? all : holds(text, all) ? text : restoredDraft(all, text);
@@ -112,10 +139,13 @@ export function useDraft(sessionId: string | undefined, bot?: string, host?: str
     typed.current = next;
     setValue(next);
     write(key, next);
-  }, [key]);
+  }, [key, from]);
   const draft = {
     value,
-    set(next: string) { typed.current = next; setValue(next); write(key, next); },
+    set(next: string) {
+      if (journal && typed.current && read(own) === typed.current) write(own, "");
+      typed.current = next; setValue(next); write(key, next);
+    },
     /** Vide la zone de saisie sans oublier le texte : il reste gardé tant que le moteur n'a pas accusé réception. */
     show(next: string) { typed.current = next; setValue(next); },
     /** Le message est arrivé : seul ce qui a été écrit depuis reste gardé. */

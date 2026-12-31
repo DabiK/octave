@@ -103,7 +103,7 @@ export function outdatedDialog(value) {
   return { type: "question", message: otherHome ? "Octave is already running from another copy" : "Octave was updated while running in the background",
     detail: `${otherHome ? `The background service runs from ${otherHome}.` : "The background service still runs the previous version."} `
       + `It has ${count(sessions, "open session")}${running ? `, ${runningTurns(running)}` : ""}${windows ? `, in ${count(windows, "open window")}` : ""}.\n\n`
-      + `Restarting saves and closes these sessions${running ? " and interrupts the running work" : ""}. ${reopens ? "They reopen with the new service." : "You can resume them from the sidebar."}${otherHome ? "" : " If you restart later, new sessions mix both versions."}`,
+      + `Restarting saves and closes these sessions${running ? " and interrupts the running work" : ""}. ${reopens ? "They reopen with the new service." : "You can resume them from the sidebar. The last local thread, when available, opens without running a turn."} Copy unsent drafts first: they won’t be available if the port changes.${otherHome ? "" : " If you restart later, new sessions mix both versions."}`,
     buttons: ["Restart Service", otherHome ? "Use the Other Copy" : "Restart Later", "Cancel"], choices: ["restart", "keep", "cancel"], defaultId: running ? 1 : 0, cancelId: 2 };
 }
 

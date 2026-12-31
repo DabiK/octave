@@ -18,7 +18,7 @@ import type { CommandGuard, EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { EFFORT_LEVELS } from "../../src/models.ts";
 import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, resumable, resumePoint, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
-import type { Home, ResumePoint, SessionDefaults } from "./home.ts";
+import type { Home, PastJournal, ResumePoint, SessionDefaults } from "./home.ts";
 import { sessionLogRoot } from "../../src/session-log.ts";
 import { readAttachment } from "../../src/move/attachment.ts";
 import { readMoved } from "../../src/move/mark.ts";
@@ -28,7 +28,7 @@ import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { latestReceipt } from "../../src/execution-store.ts";
 import { HOME } from "./release.ts";
-import { DISPLAY_VARIABLES, serviceDirectory } from "./service-client.ts";
+import { DISPLAY_VARIABLES, serviceDirectory, withoutResume } from "./service-client.ts";
 import type { OpenSession, OpenedSession, ServiceSession } from "./service-client.ts";
 import type { SessionAction } from "../session-id.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
@@ -66,10 +66,7 @@ export function engineArgs(envFile: string, cli: string, origins: readonly strin
   return [...(flags.includes("--bot") ? ["--disable-warning=ExperimentalWarning"] : []), `--env-file-if-exists=${envFile}`, cli, "--serve", "--stop-with-stdin", "--widgets", "on", ...origins.flatMap(origin => ["--allow-origin", origin]), ...flags];
 }
 
-/** Options du moteur sans la reprise demandée, avec ou sans identifiant de session. */
-export function withoutResume(flags: readonly string[]): string[] {
-  return flags.filter((arg, index) => arg !== "--resume" && arg !== "--here" && !(flags[index - 1] === "--resume" && !arg.startsWith("--")));
-}
+export { withoutResume };
 
 /** Lit l'adresse et le jeton publiés par le moteur. Le fichier est privé (0600) et n'est lu que par le même utilisateur. */
 export function readEngineAccess(path: string): EngineAccess {
@@ -156,6 +153,25 @@ export function reopenEnvironment(environment: NodeJS.ProcessEnv, platform: Node
 
 export { resumable };
 
+/** La fermeture normale du service est un SIGTERM (« cancelled »). Exiger aussi un dernier tour
+ * terminé et une publication complète. Une coupure, même après sauvegarde, reste à examiner. */
+function continuation(journal: PastJournal): string | undefined {
+  if (!journal.resumable || journal.moved || !["finished", "cancelled"].includes(journal.session.status)) return;
+  let turn = false, settled = false, generation: string | undefined;
+  for (const row of journal.events) {
+    const event = row as { type?: string; agentId?: string; data?: { generation?: string; state?: string } } | null;
+    if (!event || event.agentId && event.agentId !== "main") continue;
+    switch (event.type) {
+      case "turn_started": case "turn_interrupted": case "turn_failed":
+        turn = event.type === "turn_started"; settled = false; generation = undefined; break;
+      case "turn_settled": settled = turn; break;
+      case "resume_save_failed": case "resume_checkpoint": generation = undefined; break;
+      case "resume_saved": generation = settled && event.data?.state === "complete" ? event.data.generation : undefined; break;
+    }
+  }
+  return generation && /^[1-9]\d*$/.test(generation) ? generation : undefined;
+}
+
 const unanswered = (directory: string): boolean => { try { return latestReceipt(directory)?.unanswered === true; } catch { return false; } };
 
 /** Ce que l'accueil reçoit : `live`, les sessions ouvertes ; `running`, celles qui ont un tour en cours ; `changes`, la marque du moment. */
@@ -233,6 +249,9 @@ export class Engines implements Supervisor {
     checkConnectionSandbox(this.options.settings, environment, envFile);
   }
 
+  /** Dernier fil local montré, y compris si le moteur ou la fenêtre se ferme ensuite. */
+  view?: string;
+
   /** La page d'une fenêtre vient d'ouvrir ce moteur. */
   opened(id: string, window?: string): void {
     const engine = this.engines.get(id), shown = window === undefined ? undefined : this.windows.get(window);
@@ -263,13 +282,13 @@ export class Engines implements Supervisor {
   }
 
   /** Lance un moteur : `principal` pour le premier. Un identifiant ne sert qu'une fois : une page restée ouverte sur un moteur arrêté ne doit pas en atteindre un autre. */
-  launch(folder: string, flags: readonly string[] = [], context = this.base, bot = false): Engine {
+  launch(folder: string, flags: readonly string[] = [], context = this.base, bot = false, continuation?: string): Engine {
     if (this.stopping) throw new Error("The launcher is shutting down.");
     // Un bot ne prend jamais la place du premier moteur : c'est vers lui que va une page sans session.
     const id = bot ? `b${++this.botSequence}` : this.sequence ? `m${this.sequence}` : "principal";
     if (!bot) this.sequence++;
     const child = spawn(process.execPath, engineArgs(context.envFile, this.cli, this.options.origins, flags),
-      { cwd: folder, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: context.environment });
+      { cwd: folder, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...context.environment, OCTAVE_JOURNAL_RESUME: continuation } });
     child.stdin!.on("error", () => { /* Moteur déjà sorti. */ });
     // Les erreurs du moteur vont au terminal ; la dernière explique à la page un démarrage refusé.
     // Seule cette fonction est retenue : l'environnement de la fenêtre ne survit pas au lancement.
@@ -593,7 +612,27 @@ export class Engines implements Supervisor {
     return manageSessions(this.options.settings, action, ids, this.context(window).environment);
   }
 
-  journal(sessionId: string, window?: string): Promise<unknown> { return readJournal(this.options.settings, sessionId, this.context(window).environment); }
+  async journal(sessionId: string, window?: string): Promise<unknown> {
+    const journal = await readJournal(this.options.settings, sessionId, this.context(window).environment);
+    return { ...journal, continuation: continuation(journal) };
+  }
+
+  /** Après une mise à jour : retrouver le fil, sans passer par --resume (ni réveil, ni nouvelle branche). */
+  async restoreView(window: string, id: string, folder?: string): Promise<{ engine: string; address?: string } | undefined> {
+    this.checkSandbox(window);
+    const { environment } = this.context(window);
+    const row = await knownSession(this.options.settings, id, environment).catch(() => undefined);
+    if (!row || folder && row.folder !== await resolveFolder(folder) || sessionCollection(this.options.settings, id)) return;
+    const live = this.serving(id);
+    if (live && !live.closing && !live.bot && !live.errand && live.folder === row.folder) {
+      await live.ready;
+      this.opened(live.id, window);
+      return { engine: live.id };
+    }
+    const engine = await this.anchor(window);
+    this.view = id;
+    return { engine, address: `/sessions/${id}?moteur=${engine}` };
+  }
 
   async anchor(window?: string): Promise<string> {
     const context = this.context(window);
@@ -602,7 +641,7 @@ export class Engines implements Supervisor {
     return engine.id;
   }
 
-  async start(request: { folder: string; resume?: string; here?: true; model?: string; effort?: string }, window?: string, errand = false): Promise<string> {
+  async start(request: { folder: string; resume?: string; continuation?: string; here?: true; model?: string; effort?: string }, window?: string, errand = false): Promise<string> {
     const folder = await resolveFolder(request.folder), context = this.context(window);
     this.checkSandbox(window);
     // Les nouvelles sessions d'une fenêtre reprennent ses options de délégation et de compaction, pas sa reprise.
@@ -616,6 +655,13 @@ export class Engines implements Supervisor {
       const here = request.here || attachment !== undefined;
       if (here ? !resumable(directory, errand) : !await folderSession(folder, request.resume, context.environment)) throw new Error("Unknown session in this folder.");
       if (readMoved(directory, true)) throw new Error("This session has moved. Open it at its destination instead.");
+      if (request.continuation && request.continuation !== "review") {
+        const point = await resumePoint(folder, request.resume, { saved: resumable, open: id => !!this.serving(id) }, context.environment);
+        const journal = await readJournal(this.options.settings, request.resume, context.environment);
+        if (here || journal.session.folder !== folder || point?.id !== request.resume || point.kept !== "all"
+          || continuation(journal) !== request.continuation || this.serving(request.resume) || readMoved(directory, true))
+          throw new Error("This thread changed or is already open. Check the latest session before sending.");
+      }
       // Une session servie ou reprise par un moteur vivant de ce lanceur, même encore en démarrage, s'ouvre telle quelle :
       // deux moteurs ne reprennent jamais la même. La recherche et le lancement se suivent sans attente entre eux.
       // Celle qui se ferme finit d'abord sa sauvegarde.
@@ -632,7 +678,7 @@ export class Engines implements Supervisor {
     const max = this.options.max ?? MAX_ENGINES;
     if ([...this.engines.values()].filter(item => item.id !== "principal" && !item.bot).length >= max)
       throw new Error(`Octave already has ${max} sessions open. Close one from the session list, or run octave service stop SESSION.`);
-    const engine = Object.assign(this.launch(folder, flags, context, errand), window === undefined ? {} : { creator: window }, errand ? { errand: true as const } : {});
+    const engine = Object.assign(this.launch(folder, flags, context, errand, request.continuation), window === undefined ? {} : { creator: window }, errand ? { errand: true as const } : {});
     const timeout = setTimeout(() => this.close(engine), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
     this.remember(folder);

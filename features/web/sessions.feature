@@ -135,7 +135,87 @@ Fonctionnalité: Sessions dans la barre latérale
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et j'ouvre la session « Résume le dépôt » dans la liste des sessions
     Alors la session passée « Résume le dépôt » montre le message « Résume le dépôt » et la réponse « Trois modules. »
-    Et la session passée se lit sans zone de saisie, avec le bouton « Resume this session »
+    Et la session passée propose un brouillon sans envoi et le bouton « Resume this session »
+
+  Scénario: envoyer depuis un journal sain reprend le fil une seule fois, même après rechargement
+    Étant donné une session passée « Teste le service » du dossier « projet », qui a répondu « Tout est prêt. »
+    Et la session passée « Teste le service » a une sauvegarde complète
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Teste le service » dans la liste des sessions
+    Et je prépare le brouillon « Vérifie aussi la suite » dans le journal
+    Et je recharge l'onglet de la page
+    Alors le journal conserve le brouillon « Vérifie aussi la suite » sans le publier
+    Quand j'envoie le brouillon depuis le journal
+    Alors le fil montre la réponse « Réponse à Vérifie aussi la suite »
+    Et le fil montre, avant la reprise, le message « Teste le service » et la réponse « Tout est prêt. »
+    Quand je recharge l'onglet de la page
+    Alors le fil montre mon message « Vérifie aussi la suite »
+    Et le fil montre la réponse « Réponse à Vérifie aussi la suite »
+
+  Scénario: le journal remplace le direct arrêté et garde la saisie si le lien de reprise se perd
+    Étant donné la session de la page « Teste le service »
+    Et l'interface ouverte sur la session
+    Quand la session affichée s'arrête après sa sauvegarde
+    Et je prépare le brouillon « Relire le projet » dans le journal
+    Et la réponse du lanceur se perd après le démarrage du moteur
+    Et j'envoie le brouillon depuis le journal
+    Alors le journal signale la coupure de la reprise
+    Quand je recharge l'onglet de la page
+    Alors la zone de saisie contient « Relire le projet »
+
+  Scénario: la perte du lien de reprise ne perd pas la saisie au rechargement
+    Étant donné une session passée « Teste le service » du dossier « projet », qui a répondu « Tout est prêt. »
+    Et la session passée « Teste le service » a une sauvegarde complète
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Teste le service » dans la liste des sessions
+    Et je prépare le brouillon « Relire le projet » dans le journal
+    Et la réponse du lanceur se perd après le démarrage du moteur
+    Et j'envoie le brouillon depuis le journal
+    Alors le journal signale la coupure de la reprise
+    Quand je recharge l'onglet de la page
+    Alors la zone de saisie contient « Relire le projet »
+
+  Scénario: la fenêtre refusée retrouve sa propre saisie après la reprise par une autre fenêtre
+    Étant donné une session passée « Teste le service » du dossier « projet », qui a répondu « Tout est prêt. »
+    Et la session passée « Teste le service » a une sauvegarde complète
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Teste le service » dans la liste des sessions
+    Et je prépare le brouillon « Relire le projet » dans le journal
+    Et une deuxième fenêtre reprend le même journal et envoie « Utilise ma version »
+    Et j'envoie le brouillon depuis le journal
+    Alors le journal signale que le fil a changé
+    Quand je recharge l'onglet de la page
+    Alors la zone de saisie contient « Relire le projet »
+    Et le fil montre la réponse « Réponse à Utilise ma version »
+
+  Scénario: un refus après ouverture du moteur laisse le texte dans le brouillon de la suite après rechargement
+    Étant donné une session passée « Teste le service » du dossier « projet », qui a répondu « Tout est prêt. »
+    Et la session passée « Teste le service » a une sauvegarde complète
+    Et le modèle de la session reprise est inaccessible
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Teste le service » dans la liste des sessions
+    Et je prépare le brouillon « Ne perds pas ceci » dans le journal
+    Et j'envoie le brouillon depuis le journal
+    Alors le journal signale que le message n'est pas parti
+    Et le journal conserve le brouillon « Ne perds pas ceci » sans le publier
+    Quand je recharge l'onglet de la page
+    Alors la zone de saisie contient « Ne perds pas ceci »
+
+  Scénario: si le fil a changé, le premier envoi laisse le brouillon et le choix de reprendre
+    Étant donné une session passée « Teste le service » du dossier « projet », qui a répondu « Tout est prêt. »
+    Et la session passée « Teste le service » a une sauvegarde complète
+    Et le lanceur refuse la reprise car le fil a changé
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Teste le service » dans la liste des sessions
+    Et je prépare le brouillon « Garde ceci » dans le journal
+    Et j'envoie le brouillon depuis le journal
+    Alors le journal signale que le fil a changé
+    Et le journal conserve le brouillon « Garde ceci » sans le publier
 
   Scénario: une session reprise continue la conversation de la session d'origine
     Étant donné une session passée « Résume le dépôt » du dossier « dossier de la page », qui a exécuté la cellule « analyser() » puis répondu « Trois modules. »

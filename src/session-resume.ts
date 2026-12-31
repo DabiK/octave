@@ -73,6 +73,13 @@ export interface ResumeSaveOptions { directory: string; sessionId: string; timeo
 
 export const WIDGETS_RESUME_MISSING = "Widgets were not restored because the snapshot is missing or has changed.";
 
+/** Envoi depuis le journal : vérifier la génération réellement relue, sans repli silencieux.
+ * Une ancienne sauvegarde sans liste des commandes ne prouve pas que Python était au repos. */
+export function readyForSend(base: ResumeBase, generation: string): boolean {
+  return basename(base.versionDirectory) === generation && !!base.snapshot && !base.warning && !base.unreadableReceipt
+    && !base.pending && !base.interrupted?.length && !base.transcript.checkpoint && base.running?.length === 0 && !base.skipped.length;
+}
+
 export function resumeCompaction(saved: ResumeTranscript | undefined, requested?: CompactMode): CompactMode {
   if (!saved) return requested ?? "on";
   const mode = saved.compaction ?? "off";

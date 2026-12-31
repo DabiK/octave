@@ -332,7 +332,7 @@ test("un bot revient avec le service, une seule fois, et n'est pas une session �
   assert.doesNotMatch(readFileSync(log, "utf8"), new RegExp(`session ${bot.id} `));
 });
 
-test("la fenêtre de l'app annonce que les sessions se rouvriront, puis change de version avec elles", linux, async t => {
+test("la mise à jour par la fenêtre retrouve le journal sans relancer les sessions de l’unité", linux, async t => {
   const box = sandbox(t), { units, command, octave } = machine(box);
   await octave("enable");
   const page = await openPage(await box.open().link());
@@ -343,15 +343,20 @@ test("la fenêtre de l'app annonce que les sessions se rouvriront, puis change d
     `await runWindow({ ...JSON.parse(process.argv[2]), launch: async () => { (await import("node:fs")).writeFileSync(${JSON.stringify(asked)}, ""); return undefined; } })`));
   writeFileSync(join(box.root, "version.json"), JSON.stringify(release(box, "v2")));
   const next = box.open({ release: release(box, "v2"), env: { OCTAVE_WINDOW_DIALOGS: "1" } }), question = await next.message("outdated");
-  assert.deepEqual(question, { type: "outdated", sessions: 1, running: 0, windows: question.windows, reopens: true });
+  assert.deepEqual(question, { type: "outdated", sessions: 1, running: 0, windows: question.windows });
   next.child.send({ type: "answer", choice: "restart" });
   await until(() => existsSync(asked), "lancement demandé");
   const launched = unitLauncher(units, command)!(launching.signal), after = await openPage(await next.link());
   launching.abort();
   assert.equal(await launched, undefined);
   assert.equal(readService(box.directory)!.release.fingerprint, "v2");
-  assert.equal((await sessions(box)).length, 1, "la fenêtre rejoint la session rouverte");
-  assert.equal(await after.turn("relis la valeur"), "la variable vaut 42");
+  assert.equal(after.session, page.session);
+  assert.deepEqual((await sessions(box)).map(item => item.waiting), [true], "seul le moteur d'attente est ouvert");
+  const journal = await post(after.origin, "/api/journal", { launcher: after.access.launcher, session: after.session });
+  const resumed = await post(after.origin, "/api/start", { launcher: after.access.launcher, folder: box.project, resume: page.session, continuation: JSON.parse(journal.body).continuation });
+  assert.equal(resumed.status, 200);
+  const live = await openPage(JSON.parse(resumed.body).link);
+  assert.equal(await live.turn("relis la valeur"), "la variable vaut 42");
 });
 
 test("après un changement de Node ou de dossier, restart met l'unité à jour et rouvre les sessions", linux, async t => {

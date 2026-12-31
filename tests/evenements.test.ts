@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
 import type { TestContext } from "node:test";
@@ -21,7 +21,7 @@ import type { SessionOptions } from "../src/session.ts";
 import { eventPrompt, SessionEvents } from "../src/session-events.ts";
 import { SessionLog } from "../src/session-log.ts";
 import type { SessionEvent } from "../src/session-log.ts";
-import { loadResume } from "../src/session-resume.ts";
+import { loadResume, readyForSend } from "../src/session-resume.ts";
 
 const selector = "openai/gpt-4.1-mini";
 const access = createModelAccess({ OPENAI_API_KEY: "test-seulement" });
@@ -116,6 +116,56 @@ const inbox = (directory: string) => existsSync(join(directory, "inbox")) ? read
 /** Dernier message envoyé au modèle, avis de l'hôte compris. */
 const last = (input: string) => JSON.stringify(JSON.parse(input).at(-1));
 const say = (engine: { hub: EngineHub; peer: Peer }, text: string) => engine.hub.handle(engine.peer, JSON.stringify({ type: "send", id: `m${Math.random()}`, text }));
+
+test("une reprise pour envoi n'ouvre aucun tour avant la demande et ne perd pas le réveil déjà échu", limit, async t => {
+  const { clock, start, load } = setup(t);
+  const first = await start([{ code: "await schedule.at('2026-12-23T11:00:00Z', message='Relever le courrier')" }, "programmé"]);
+  say(first, "Prépare le rappel");
+  await first.turn(1);
+  await first.close();
+  clock.now = Date.parse("2026-12-23T11:01:00Z");
+  const resume = await load(first.id), generation = basename(resume.versionDirectory);
+  assert.equal(readyForSend(resume, generation), true);
+  assert.equal(readyForSend({ ...resume, running: null }, generation), false);
+  assert.equal(readyForSend({ ...resume, running: ["task"] }, generation), false);
+  assert.equal(readyForSend({ ...resume, skipped: ["value"] }, generation), false);
+  assert.equal(readyForSend({ ...resume, unreadableReceipt: true }, generation), false);
+  const resumed = await start(["demande reçue", "réveillé"], { resume, hub: { deferWakes: true } });
+  const second = new Peer();
+  resumed.hub.attach(second);
+  await settle();
+  assert.equal(resumed.inputs.length, 0, "le rattachement et les passages de l'horloge ne font rien");
+  const request = JSON.stringify({ type: "send", id: crypto.randomUUID(), text: "Reprends ici" });
+  resumed.hub.handle(resumed.peer, request);
+  resumed.hub.handle(second, request);
+  await resumed.turn(2);
+  await settle();
+  assert.equal(resumed.inputs.length, 2);
+  assert.match(last(resumed.inputs[0]!), /Reprends ici/);
+  assert.match(last(resumed.inputs[1]!), /Scheduled event.*Relever le courrier/);
+  assert.deepEqual(resumed.journal().filter(row => row.type === "turn_started").map(row => row.data.origin), [undefined, "event"]);
+});
+
+test("une reprise pour envoi garde les réveils suspendus après un échec et une interruption", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([down, { code: "import asyncio\nprint('actif', flush=True)\nawait asyncio.sleep(30)" }, "reçu", "réveillé"], { hub: { deferWakes: true } });
+  depositEvent(engine.log.directory, event("due"));
+  say(engine, "Premier essai");
+  assert.equal((await engine.turn(1)).ok, false);
+  clock.now += DAY;
+  await settle();
+  assert.equal(engine.inputs.length, 1);
+  say(engine, "Essai interrompu");
+  await until(() => engine.traces.some(row => row.type === "runtime_event" && (row.event as { event?: string }).event === "stdout"), "cellule du deuxième tour");
+  engine.hub.handle(engine.peer, JSON.stringify({ type: "interrupt", id: "stop" }));
+  assert.equal((await engine.turn(2)).ok, false);
+  clock.now += DAY;
+  await settle();
+  assert.equal(engine.inputs.length, 2);
+  say(engine, "Confirme");
+  await engine.turn(4);
+  assert.match(last(engine.inputs[3]!), /Contenu de due/);
+});
 
 test("une échéance créée en Python ouvre un seul tour au repos, présenté comme un événement et jamais comme un message", limit, async t => {
   const { clock, start } = setup(t);

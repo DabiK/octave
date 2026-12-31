@@ -22,7 +22,7 @@ import type { SlashCommand } from "../../lib/commands.ts";
 export function Composer({ engine, host, sessionId, bot, state, connection, client, onBtw, onSteered, takeReturnedSteers, takeDrafts, place, moving }: { /** Serveur vers lequel la session part. */ moving?: string | false; /** Où tourne la session, et de quoi la déplacer. */ place?: ComponentChildren; host?: string; engine: string; /** Connue par l'adresse avant la réponse du moteur. */ sessionId?: string; /** Bot dont c'est la conversation. */ bot?: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
   onBtw(): void; onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
   const session = state.session;
-  const draft = useDraft(session?.id ?? sessionId, bot, host);
+  const draft = useDraft(session?.id ?? sessionId, bot, host, { from: session?.resumedFrom });
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued" | "command">();
   // `raw` : texte d'une commande inconnue, que l'avis offre d'envoyer tel quel (« /tmp est plein » est un message),
   // tant que la saisie n'a pas changé.

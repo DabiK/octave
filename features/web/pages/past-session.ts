@@ -1,6 +1,7 @@
 // Page object d'une session passée, relue depuis son journal sans moteur : son fil, son avis de lecture, sa reprise.
 // La vue est le contenu principal nommé « Session passée ».
 import type { Locator, Page } from "playwright";
+import { OctavePage } from "./octave-page.ts";
 
 export class PastSessionView {
   readonly page: Page;
@@ -16,6 +17,23 @@ export class PastSessionView {
   }
 
   get title(): Locator { return this.root.getByRole("heading", { level: 1 }); }
+
+  get draft(): Locator { return this.root.getByRole("textbox", { name: "Continue session" }); }
+  get send(): Locator { return this.root.getByRole("button", { name: "Send", exact: true }); }
+  get failure(): Locator { return this.root.getByRole("alert"); }
+
+  async loseStartResponse() {
+    await this.page.route("**/api/start", async route => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+  }
+
+  async secondWindow() {
+    const page = await this.page.context().newPage();
+    await page.goto(this.page.url());
+    return { past: new PastSessionView(page), app: new OctavePage(page) };
+  }
 
   /** Fil relu du journal. */
   get thread(): Locator { return this.root.getByRole("region", { name: "Thread", exact: true }); }
