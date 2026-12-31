@@ -50,6 +50,9 @@ def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=
         excluded = (*excluded, 'observe')
     if _schedule_facade():
         excluded = (*excluded, 'schedule')
+    plugins = sys.modules.get('harness_plugins')
+    if plugins and _namespace().get('plugins') is plugins.plugins:
+        excluded = (*excluded, 'plugins')
     excluded = (*excluded, *_bot_facades())
     discovery = sys.modules.get('harness_discovery')
     if discovery and isinstance(_namespace().get('discover'), discovery.Discovery):

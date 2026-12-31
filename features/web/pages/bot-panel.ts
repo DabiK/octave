@@ -1,9 +1,9 @@
-// Page object du panneau d'un bot, à droite de sa conversation : mémoire, passages, objectifs, sessions, automatisations, activité, connexions, plugins, réglages.
+// Page object du panneau d'un bot, à droite de sa conversation : mémoire, passages, objectifs, sessions, automatisations, activité, canaux, réglages.
 import { expect } from "playwright/test";
 import type { Locator, Page } from "playwright";
 import { ModelPicker } from "./model-picker.ts";
 
-export type BotTab = "Memory" | "Consolidation" | "Goals" | "Sessions" | "Automations" | "Activity" | "Connections" | "Plugins" | "Settings";
+export type BotTab = "Memory" | "Consolidation" | "Goals" | "Sessions" | "Automations" | "Activity" | "Channels" | "Settings";
 const exact = true;
 
 export class BotPanelPage {
@@ -17,6 +17,7 @@ export class BotPanelPage {
     this.model = new ModelPicker(page, "Model");
   }
 
+  get obsoletePluginsTab(): Locator { return this.root.getByRole("button", { name: "Plugins", exact }); }
   tab(name: BotTab): Locator { return this.root.getByRole("navigation", { name: "Bot views" }).getByRole("button", { name: new RegExp(`^${name}`) }); }
   async show(name: BotTab): Promise<void> {
     await this.tab(name).click();
@@ -114,7 +115,7 @@ export class BotPanelPage {
   switch(label: string): Locator { return this.root.getByRole("switch", { name: label, exact }); }
   /** Ce que les réglages disent des messageries reliées. */
   get messaging(): Locator { return this.root.locator(".row").filter({ hasText: "Messaging apps" }); }
-  connection(name: string): Locator { return this.root.getByRole("list", { name: "Connections" }).locator("> li").filter({ hasText: name }); }
+  connection(name: string): Locator { return this.root.getByRole("list", { name: "Channels" }).locator("> li").filter({ hasText: name }); }
   connectionButton(app: string, name: string): Locator { return this.connection(app).getByRole("button", { name, exact }); }
   grant(app: string, name: string): Locator { return this.connection(app).getByRole("checkbox", { name }); }
   get qr(): Locator { return this.connection("WhatsApp").getByRole("img", { name: "WhatsApp (experimental) QR code" }); }
@@ -124,17 +125,5 @@ export class BotPanelPage {
     await this.field("Desktop client ID").fill("test-id");
     await this.field("Client secret").fill("test-secret");
   }
-  async importPlugins(json: string): Promise<void> {
-    await this.button("Import mcp.json").click();
-    await this.field("Or paste JSON · masked").fill(json);
-    await this.field("New recovery phrase").fill("fictional demo phrase");
-    await this.field("Repeat recovery phrase").fill("fictional demo phrase");
-    await this.button("Import").click();
-  }
-  pluginChoice(name: string, choice: RegExp): Locator { return this.plugin(name).getByRole("checkbox", { name: choice }); }
-  plugin(name: string): Locator { return this.root.getByRole("region", { name, exact }); }
-  pluginButton(plugin: string, name: string): Locator { return this.plugin(plugin).getByRole("button", { name, exact }); }
-  pluginQuery(name: string): Locator { return this.plugin(name).getByRole("textbox", { name: "Search for", exact }); }
-  pluginResults(name: string): Locator { return this.plugin(name).getByRole("status"); }
   destination(name: string): Locator { return this.root.getByRole("list", { name: "Destinations" }).getByRole("listitem").filter({ hasText: name }); }
 }

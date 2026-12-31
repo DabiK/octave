@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import { AgentRunError } from "../agent-run.ts";
 import type { BotStore } from "../bot/store.ts";
+export type PluginStore = Pick<BotStore, "directory" | "meta" | "setMeta" | "write">;
 import { privateEntry, publishPrivate } from "../private-entry.ts";
 import { systemVault, type PluginVault } from "./vault.ts";
 
@@ -19,7 +20,7 @@ function derive(phrase: unknown, salt: Buffer) {
 }
 
 export class PluginArchive {
-  private readonly store: BotStore;
+  private readonly store: PluginStore;
   private readonly vault: PluginVault;
   private readonly file: string;
   private key?: Buffer;
@@ -27,7 +28,7 @@ export class PluginArchive {
   private version?: string;
   damaged = false;
   cleanup = false;
-  constructor(store: BotStore, vault: PluginVault = systemVault) {
+  constructor(store: PluginStore, vault: PluginVault = systemVault) {
     this.store = store; this.vault = vault;
     this.file = resolve(store.directory, "plugins.enc");
   }

@@ -42,7 +42,10 @@ function windowRequest(value: Record<string, unknown>): WindowRequest {
   return { ...(typeof value.view === "string" && SESSION_ID.test(value.view) && !terminal && !value.bridge ? { view: value.view } : {}), ...(terminal === true ? { terminal } : value.bridge === true ? { bridge: true as const } : {}), ...(folder === undefined ? {} : { folder }), flags: parseGuiArgs(flags).engine, environment: environment as NodeJS.ProcessEnv, envFile };
 }
 
-export interface ServiceOptions { pluginVault?: import("../../src/plugins/vault.ts").PluginVault; settings?: string; /** Dossier de la page construite. */ page?: string; port?: number; release?: Release;
+export interface ServiceOptions {
+  /** Fournisseurs injectés pour les essais sans compte, ni moteur distant. */
+  pluginSessions?: () => string[]; gmail?: import("./bot-integrations.ts").Gmail;
+  pluginVault?: import("../../src/plugins/vault.ts").PluginVault; settings?: string; /** Dossier de la page construite. */ page?: string; port?: number; release?: Release;
   /** Version installée au moment de l'appel ; `octave update` la change sous un service qui dure. */ installed?: () => Release;
   /** Rouvrir les sessions du service précédent, et tenir leur liste pour le suivant. */ reopen?: boolean }
 
@@ -61,13 +64,13 @@ export async function startService(options: ServiceOptions = {}) {
     if (await serviceStatus(previous)) return undefined;
     withdrawService(directory, previous?.instance);
     if ((statSync(logPath(directory), { throwIfNoEntry: false })?.size ?? 0) > MAX_LOG) truncateSync(logPath(directory));
-    const service = await serve({ pluginVault: options.pluginVault, settings, directory, page, port: options.port, release: options.release ?? currentRelease(),
+    const service = await serve({ pluginSessions: options.pluginSessions, gmail: options.gmail, pluginVault: options.pluginVault, settings, directory, page, port: options.port, release: options.release ?? currentRelease(),
       installed: options.installed ?? (options.release ? () => options.release! : () => currentRelease()), held: () => !lost, reopen: options.reopen === true });
     return service;
   } finally { await release().catch(() => { /* Verrou déjà perdu. */ }); }
 }
 
-async function serve(options: { pluginVault?: ServiceOptions["pluginVault"]; settings: string; directory: string; page: string; port?: number; release: Release; installed: () => Release; held: () => boolean; reopen: boolean }) {
+async function serve(options: Pick<ServiceOptions, "pluginSessions" | "gmail"> & { pluginVault?: ServiceOptions["pluginVault"]; settings: string; directory: string; page: string; port?: number; release: Release; installed: () => Release; held: () => boolean; reopen: boolean }) {
   const { settings, directory } = options, instance = randomUUID(), token = randomBytes(32).toString("hex"), startedAt = new Date().toISOString();
   const windows = new Map<string, (event: WindowEvent) => void>();
   let engines: Engines | undefined, stopping: Promise<void> | undefined, bots: Promise<Bots> | undefined;
@@ -75,7 +78,9 @@ async function serve(options: { pluginVault?: ServiceOptions["pluginVault"]; set
   /** Ouverts au démarrage s'il y en a, sinon à la première demande d'une page. */
   const openBots = () => stopping ? Promise.reject(new Error("Octave is shutting down.")) : bots ??= (async () => {
     const [{ Bots }, { modelAsk }] = await Promise.all([import("./bots.ts"), import("./bot-model.ts")]);
-    const opened = new Bots({ pluginVault: options.pluginVault, settings, envFile, launch: (folder, flags, ended) => engines!.startBot(folder, flags, ended), session: (request, ended) => engines!.startFor(request, ended), ask: modelAsk({ settings, envFile }), trace: note });
+    const opened = new Bots({ gmail: options.gmail,
+      pluginSessions: () => options.pluginSessions?.().map(id => ({ id, name: "Local session" })) ?? engines!.pluginSessions(),
+      pluginVault: options.pluginVault, settings, envFile, launch: (folder, flags, ended) => engines!.startBot(folder, flags, ended), session: (request, ended) => engines!.startFor(request, ended), ask: modelAsk({ settings, envFile }), trace: note });
     await opened.start();
     return opened;
   })().catch(error => { bots = undefined; throw error; });
@@ -156,7 +161,8 @@ async function serve(options: { pluginVault?: ServiceOptions["pluginVault"]; set
 
   /** Les bots, pour un terminal : les demandes d'une page. Ouvrir rend la session à rejoindre, sans lien ni fenêtre. */
   async function botRequest({ window, ...request }: BotRequest & { window?: unknown }, response: ServerResponse): Promise<unknown> {
-    if (["plugin-unlock", "plugin-import", "plugin-remove", "plugin-inspect", "plugin-toggle"].includes(request.action)) throw new Error("Review plugins in the local GUI.");
+    if (/^plugin-/.test(String(request.action)) && request.action !== "plugin-tools" && request.action !== "plugin-call") throw new Error("Review plugins in the local GUI.");
+    if ("bot" in request && request.bot === "profile" && !("session" in request && typeof request.session === "string")) throw new Error("Select a session.");
     if (request.action === "plugins") request.active = true;
     const answer = await (await openBots()).request(request as BotRequest, () => !response.destroyed);
     if (!("engine" in answer)) return answer;
@@ -329,7 +335,7 @@ async function serve(options: { pluginVault?: ServiceOptions["pluginVault"]; set
     throw error;
   }
   note(`started pid=${process.pid} node=${process.version}`);
-  if (existsSync(join(settings, "bots"))) openBots().catch(() => note("bots unavailable"));
+  if (existsSync(join(settings, "bots")) || existsSync(join(settings, "plugins", "library.db"))) openBots().catch(() => note("bots unavailable"));
   return { stop, stopped, localBots: openBots };
 }
 

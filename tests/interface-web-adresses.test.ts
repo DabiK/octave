@@ -9,7 +9,7 @@ import { ENGINE_WORKER } from "../gui/server/engine-worker.ts";
 import { resolvePage, startGuiServer } from "../gui/server/static.ts";
 import type { EngineAccess } from "../gui/server/static.ts";
 import { createLauncher, takePending } from "../gui/src/protocol/launcher.ts";
-import { formatRoute, parseRoute } from "../gui/src/app/route.ts";
+import { BOT_VIEWS, formatRoute, parseRoute } from "../gui/src/app/route.ts";
 import { markReload, otherSessionStep } from "../gui/src/app/session-route.ts";
 
 const first = "11111111-1234-1234-1234-123456789abc";
@@ -32,6 +32,22 @@ test("chaque vue retrouve son adresse, sa section, son agent et son numéro de c
   }
   assert.deepEqual(parseRoute(`${base}/agents/${encoded}`, ""), { page: "session", view: "agents", sessionId: second, agentId: agent });
   assert.deepEqual(parseRoute(`${base}/cells/42`, `?agent=${encoded}`), { page: "session", view: "cells", sessionId: second, agentId: agent, cell: 42 });
+});
+
+test("Plugins est global, même depuis les anciens liens du panneau, sans changer les adresses des canaux", () => {
+  assert.ok(!BOT_VIEWS.some(view => String(view) === "plugins"));
+  assert.deepEqual(parseRoute("/plugins", ""), { page: "plugins" });
+  const iris = { page: "plugins", bot: "iris" } as const;
+  assert.deepEqual(parseRoute("/bots/iris/plugins", ""), iris);
+  assert.deepEqual(parseRoute(`${base}/bot/plugins`, ""), { page: "plugins", botSession: second });
+  assert.equal(formatRoute(iris), "/plugins?bot=iris");
+  assert.deepEqual(parseRoute("/plugins", "?bot=iris"), iris);
+  assert.equal(parseRoute("/plugins", "?bot=../bad").page, "unknown");
+  for (const path of ["/bots/iris/connections", `${base}/bot/connections/gmail`]) {
+    const route = parseRoute(path, "");
+    assert.notEqual(route.page, "unknown");
+    assert.equal(formatRoute(route), path);
+  }
 });
 
 test("une adresse mal formée ou une vue inconnue ne désigne aucune session", () => {

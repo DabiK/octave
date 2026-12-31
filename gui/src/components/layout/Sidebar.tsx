@@ -3,7 +3,7 @@ import type { SessionAction, SessionCollection } from "../../../session-id.ts";
 import type { ConnectionStatus } from "../../protocol/client.ts";
 import { ago, folderName } from "../../lib/format.ts";
 import type { AppState } from "../../store/state.ts";
-import { ArchiveBox, Book, Check, ChevronDown, ChevronRight, Close, Cloud, Gear, ListChecks, More, Pencil, Plus, Refresh, Search, Sliders, Trash } from "../content/icons.tsx";
+import { ArchiveBox, Book, Check, ChevronDown, ChevronRight, Close, Cloud, Gear, ListChecks, Plug, More, Pencil, Plus, Refresh, Search, Sliders, Trash } from "../content/icons.tsx";
 import type { Home, Launcher } from "../../protocol/launcher.ts";
 import { sidebarGroups, sidebarKey, folderOpen, SESSION_STATUS } from "../../store/sessions.ts";
 import type { SidebarGroup, SidebarEntry } from "../../store/sessions.ts";
@@ -53,11 +53,11 @@ function RenameSession({ draft, onChange, onCancel, onSave }: {
 const SORTS = { recent: "Most recent", title: "Title A–Z" } as const;
 const COLLECTIONS = { sessions: "Sessions", archived: "Archived", trashed: "Trash" } as const;
 
-export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, refreshError, onChanged, onHome, onSelect, onSettings, onIntroduction, pastOpen, onPast, bots, shownBot, creatingBot = false, onBot, onNewBot, onMove, servers = [] }: {
+export function Sidebar({ state, connection, selected, settingsOpen, pluginsOpen, collapsed, homeOpen, recent, launcher, refreshError, onChanged, onHome, onSelect, onPlugins, onSettings, onIntroduction, pastOpen, onPast, bots, shownBot, creatingBot = false, onBot, onNewBot, onMove, servers = [] }: {
   servers?: SavedServer[];
   /** Continuer une session sur un serveur. */ onMove?(target: MoveTarget): void;
-  state: AppState; connection: ConnectionStatus; selected: boolean; settingsOpen: boolean; collapsed: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher; refreshError?: string;
-  onChanged(): void; onHome?(): void; onSelect(): void; onSettings(): void; onIntroduction(): void;
+  state: AppState; connection: ConnectionStatus; selected: boolean; settingsOpen: boolean; pluginsOpen: boolean; collapsed: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher; refreshError?: string;
+  onChanged(): void; onHome?(): void; onSelect(): void; onPlugins(): void; onSettings(): void; onIntroduction(): void;
   pastOpen?: string; onPast?(sessionId: string): void;
   /** Bots persistants, et celui que la page montre. */
   bots?: BotsState; shownBot?: string; creatingBot?: boolean; onBot?(bot: string): void; onNewBot?(): void;
@@ -458,6 +458,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       <div class="grow" />
       {cwd && <div class="nav-foot" title={state.session?.cwd}>{cwd}</div>}
       <button class="nav-action plain" onClick={onIntroduction}><Book />How Octave works</button>
+      <button class={`nav-action plain ${pluginsOpen ? "on" : ""}`} aria-current={pluginsOpen ? "page" : undefined} onClick={onPlugins}><Plug />Plugins</button>
       <button class={`nav-action plain ${settingsOpen ? "on" : ""}`} aria-current={settingsOpen ? "page" : undefined} onClick={onSettings}><Gear />Settings</button>
     </nav>
   );

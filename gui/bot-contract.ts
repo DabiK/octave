@@ -284,16 +284,20 @@ export interface BotDetail extends BotSummary {
 
 import type { Plugin, PluginTool, PluginResult } from "../src/plugins/types.ts";
 
+import type { MailRequest, MailReplies } from "./plugin-mail-contract.ts";
 type PluginScope = { session: string; epoch: string; exchange: number };
 export type BotRequest =
-  | { action: "plugins"; bot: string; active?: boolean; scope?: PluginScope }
+  | MailRequest
+  | { action: "plugin-install"; bot: "profile"; plugin: string; remove?: boolean }
+  | { action: "plugin-grant"; bot: "profile"; plugin: string; session: string; enabled: boolean; revision: string }
+  | { action: "plugins"; bot: string; active?: boolean; scope?: PluginScope; session?: string }
   | { action: "plugin-unlock"; bot: string; phrase: string }
   | { action: "plugin-import"; bot: string; json: string; phrase?: string; replace?: string; revision?: string }
   | { action: "plugin-remove"; confirmed: true; bot: string; plugin: string; revision: string }
   | { action: "plugin-inspect"; bot: string; plugin: string; revision: string; bindings: Record<string, string>; consent: true }
   | { action: "plugin-toggle"; bot: string; plugin: string; enabled: boolean; revision?: string; tools?: string[] }
-  | { action: "plugin-tools"; revision?: string; scope?: PluginScope; bot: string; plugin: string }
-  | { action: "plugin-call"; revision: string; scope?: PluginScope; bot: string; plugin: string; tool: string; args: Record<string, unknown> }
+  | { action: "plugin-tools"; revision?: string; scope?: PluginScope; session?: string; bot: string; plugin: string }
+  | { action: "plugin-call"; revision: string; scope?: PluginScope; session?: string; bot: string; plugin: string; tool: string; args: Record<string, unknown> }
   | { action: "list" }
   /** Répond dès que `revision` change, ou après 25 secondes sans changement. `wait: false` répond tout de suite : un onglet masqué ne garde pas une connexion. */
   | { action: "watch"; revision: number; wait?: false }
@@ -342,8 +346,10 @@ export type BotRequest =
   /** Sans `ids`, toutes celles du bot, ou de tous les bots. */
   | { action: "read"; bot?: string; ids?: string[] };
 
-interface BotReplies {
-  plugins: { plugins: Plugin[]; storage?: "new" | "damaged" | "locked" | "saved"; cleanup?: boolean };
+interface BotReplies extends MailReplies {
+  "plugin-install": Record<string, never>;
+  "plugin-grant": Record<string, never>;
+  plugins: { plugins: Plugin[]; installed?: string[]; sessions?: { id: string; name: string }[]; storage?: "new" | "damaged" | "locked" | "saved"; cleanup?: boolean };
   "plugin-unlock": { plugins: Plugin[] };
   "plugin-import": { plugins: Plugin[] };
   "plugin-remove": { plugins: Plugin[] };

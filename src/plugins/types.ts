@@ -1,6 +1,10 @@
 /** Métadonnées éditoriales locales, jamais la description brute du serveur. */
 export interface Plugin {
   revision?: string;
+  granted?: string[];
+  publicPreset?: boolean;
+  /** Identité de l’accord Gmail, sur la fiche de gestion locale seulement. */
+  account?: string;
   id: string;
   label: string;
   source: string;

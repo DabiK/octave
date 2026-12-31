@@ -1,4 +1,4 @@
-// Connexions du bot. Le service décrit les messageries ; Gmail a ses propres permissions.
+// Canaux de réception du bot. Le service décrit les messageries ; Gmail a ses propres permissions.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { arrive, Confirm, Fields, Refusal, useRegain } from "../../components/bots/parts.tsx";
 import { useBotAct, useBotData, type BotAct } from "../../hooks/use-bots.ts";
@@ -51,11 +51,12 @@ export function Connections({ desk }: { desk: Desk }) {
   if (!data) return error ? <p class="bot-refusal bad-text" role="alert">{error} <button type="button" class="link" onClick={again}>Try again</button></p> : null;
   return (
     <div class="bot-page single channels connections" ref={root}>
-      <h2 class="settings-title">Connections</h2>
-      <p class="lead">Choose how {bot.name} can reach you and what it can do. Keep Octave running on this computer to receive messages and events.</p>
+      <h2 class="settings-title">Channels</h2>
+      <p class="lead">Messages and events reach {bot.name} here. Private messages and selected inbox events wake this bot. Keep Octave running to receive them.</p>
+      <p class="sub">For tools that a bot or session can use on request, open Plugins. Connecting a channel does not give other sessions access.</p>
       <p class="sub">Use a trusted computer and dedicated accounts. Bots run as your system user: code running under that account can read local connection files.</p>
       {!open && act.error && <Refusal act={act} name={act.error.name} />}
-      <ul aria-label="Connections">{[...data.connectors, gmailAccess].map(connector => {
+      <ul aria-label="Channels">{[...data.connectors, gmailAccess].map(connector => {
         const { type, label } = connector;
         if (open === type) return <li key={type}><Access desk={desk} connector={connector} act={act} close={close} /></li>;
         const link = bot.links.find(item => item.type === type), gmail = type === "gmail" ? bot.gmail : undefined;

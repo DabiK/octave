@@ -126,11 +126,20 @@ const review = shape<PluginReview>({
   keys: strings, sources: strings, inputs: strings, timeoutMs: number, allowedTools: maybe(strings), tools: maybe(tools),
 });
 const plugins = shape<BotAnswer<"plugins">>({
+  installed: maybe(strings), sessions: maybe(complete(shape<{ id: string; name: string }>({ id: text, name: text }))),
   storage: maybe(word({ new: true, damaged: true, locked: true, saved: true })), cleanup: maybe(flag),
   plugins: complete(shape<Plugin>({
-  id: text, revision: maybe(text), label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
+  id: text, revision: maybe(text), granted: maybe(strings), publicPreset: maybe(flag), account: maybe(text), label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
 })) });
 const readers: { [A in Action]: Read<BotAnswer<A>> } = {
+  "plugin-mail": shape<BotAnswer<"plugin-mail">>({
+    sources: complete(shape<BotAnswer<"plugin-mail">["sources"][number]>({ source: text, name: text, account: text, revision: text })),
+    connection: maybe(shape<NonNullable<BotAnswer<"plugin-mail">["connection"]>>({ account: text, source: maybe(text), revision: text, available: flag })),
+  }),
+  "plugin-mail-authorize": shape<BotAnswer<"plugin-mail-authorize">>({ id: text }),
+  "plugin-mail-authorization": shape<BotAnswer<"plugin-mail-authorization">>({ url: maybe(text), done: maybe(only(true)) }),
+  "plugin-mail-reuse": nothing, "plugin-mail-disconnect": nothing,
+  "plugin-install": nothing, "plugin-grant": nothing,
   plugins, "plugin-unlock": plugins, "plugin-import": plugins, "plugin-remove": plugins, "plugin-inspect": plugins, "plugin-toggle": plugins,
   "plugin-tools": shape<BotAnswer<"plugin-tools">>({ tools }),
   "plugin-call": shape<BotAnswer<"plugin-call">>({ result: shape<PluginResult>({

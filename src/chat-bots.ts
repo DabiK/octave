@@ -81,7 +81,7 @@ async function manage(host: BotHost, { id, name, unreadable }: BotSummary, shown
       ...(bot && !shown ? [{ value: "open", label: "Open the conversation", ...(talk > 0 ? { description: `${count(talk, "goal")} to discuss` } : {}) }] : []),
       ...(bot ? [{ value: "notifications", label: "Notifications", description: bot.unread ? `${bot.unread} new` : "" },
         bot.state === "stopped" || bot.state === "error" ? { value: "start", label: "Start" } : { value: "stop", label: "Stop", description: "It keeps its memory and wakes up for nothing" },
-        ...(bot.links ? [{ value: "links", label: "Connections", description: bot.links.map(({ label, state }) => state === "offline" ? `${label}, offline` : label).join(", ") || "Talk to it from a messaging app" }] : []), { value: "settings", label: "Settings", description: "Name, identity, model, folder, hours, webhooks" }] : []),
+        ...(bot.links ? [{ value: "links", label: "Channels", description: bot.links.map(({ label, state }) => state === "offline" ? `${label}, offline` : label).join(", ") || "Talk to it from a messaging app" }] : []), { value: "settings", label: "Settings", description: "Name, identity, model, folder, hours, webhooks" }] : []),
       { value: "remove", label: "Delete", description: "With its conversation, memory and goals" },
     ] });
     if (action === "open") { await open(bot!); return true; }
@@ -123,7 +123,7 @@ async function connections(ui: ChatUI, bots: BotDesk, { id, name }: BotDetail): 
   // Conserver le raccourci historique du terminal quand seule la connexion principale est utilisée.
   const primary = connectors.find(item => item.primary), simple = primary && bot.links.every(link => link.type === primary.type);
   const free = (simple ? [primary] : connectors).filter(({ type, qr }) => !qr && !bot.links.some(link => link.type === type));
-  const picked = bot.links.length + free.length === 1 ? bot.links[0]?.id ?? free[0]!.type : await ui.choose({ title: `Connections · ${name}`, items: [
+  const picked = bot.links.length + free.length === 1 ? bot.links[0]?.id ?? free[0]!.type : await ui.choose({ title: `Channels · ${name}`, items: [
     ...bot.links.map(link => ({ value: link.id, label: link.label, description: linkState(link) })), ...free.map(({ type, label }) => ({ value: type, label: `+ ${label}`, description: `Talk to ${name} from there` }))] });
   const known = bot.links.find(link => link.id === picked);
   let type = picked;
@@ -136,7 +136,7 @@ async function connections(ui: ChatUI, bots: BotDesk, { id, name }: BotDetail): 
   }
   const connector = connectors.find(item => item.type === type);
   if (!connector) return;
-  if (connector.qr) { ui.note("Use Connections in Octave to link a device by QR code."); return; }
+  if (connector.qr) { ui.note("Use Channels in Octave to link a device by QR code."); return; }
   const credentials: Record<string, string> = {}, steps = connector.steps.map((step, index) => `${index + 1}. ${step}`).join("\n");
   for (const { name: field, label, help, secret } of connector.fields) {
     const value = secret ? await ui.promptSecret({ title: `Connect ${name} to ${connector.label}`, about: `${steps}\n\n${help}`, label }) : await ui.promptText({ title: label, value: "" });
@@ -150,7 +150,7 @@ async function connections(ui: ChatUI, bots: BotDesk, { id, name }: BotDetail): 
 /** Montre le code, et se ferme seul une fois qu'il est reçu. */
 async function invited(ui: ChatUI, bots: BotDesk, bot: string, name: string, link: BotLink, invite: BotInvite): Promise<void> {
   const closed = new AbortController(), received = new AbortController();
-  const waiting = paired(async () => (await bots.ask({ action: "get", bot })).bot, link, invite, closed.signal).then(found => { if (!closed.signal.aborted) ui.note(found ? `${name} now answers you in ${link.label}.` : `This code no longer works. Ask for a new one in Connections.`); }, () => { /* Le code reste bon : seul son suivi s'arrête. */ }).finally(() => received.abort());
+  const waiting = paired(async () => (await bots.ask({ action: "get", bot })).bot, link, invite, closed.signal).then(found => { if (!closed.signal.aborted) ui.note(found ? `${name} now answers you in ${link.label}.` : `This code no longer works. Ask for a new one in Channels.`); }, () => { /* Le code reste bon : seul son suivi s'arrête. */ }).finally(() => received.abort());
   await ui.choose({ title: `Link your ${link.label} account`, about: inviteText(link, invite), items: [{ value: "close", label: "Close", description: "The code keeps working" }], signal: received.signal });
   closed.abort();
   await waiting;

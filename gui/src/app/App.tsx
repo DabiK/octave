@@ -14,6 +14,7 @@ import { useWorkflows } from "../store/workflows.ts";
 import { Composer } from "../components/thread/Composer.tsx";
 import { Onboarding, type OnboardingStep } from "../pages/onboarding/Onboarding.tsx";
 import { useRequest } from "../hooks/use-request.ts";
+import { Plugins } from "../pages/Plugins.tsx";
 import { Settings } from "../pages/settings/Settings.tsx";
 import { Introduction } from "../pages/introduction/Introduction.tsx";
 import { Tip, type TipNumber } from "../components/thread/Tip.tsx";
@@ -22,7 +23,7 @@ import { needsConnection } from "../store/reducer.ts";
 import { working } from "../store/state.ts";
 import { usePanelTabs, type PanelTab, type PanelView } from "./panel-tabs.ts";
 import { agentRows, continuesConversation, sessionCollection } from "../store/sessions.ts";
-import { Folder, PanelLeft, PanelRight, Prompt } from "../components/content/icons.tsx";
+import { Folder, PanelLeft, PanelRight, Plug, Prompt } from "../components/content/icons.tsx";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
 import { Questions } from "../components/thread/Questions.tsx";
@@ -86,6 +87,31 @@ function useSidebarChanges(store: Store) {
       }
     });
   }, [store]);
+}
+
+const openPlugins = () => navigate({ page: "plugins" });
+
+/** Les anciens liens restent des sélections, jamais des droits. Un lien inconnu ne doit pas ouvrir le profil par défaut. */
+function PluginEntry({ route, bots, launcher, session, from }: {
+  route: Extract<Route, { page: "plugins" }>; bots: BotsStore; launcher?: Launcher; session?: string; from?: Route;
+}) {
+  const { state } = bots;
+  const id = route.bot ?? (route.botSession && state.sessions[route.botSession]);
+  const bot = state.bots.find(item => item.id === id);
+  const linked = !!(route.bot || route.botSession);
+  const error = !launcher ? "Open Octave with the local launcher to use plugins."
+    : launcher.host ? "Plugins are unavailable in remote environments. Switch to a local session."
+    : state.phase === "absent" ? "This service does not support plugins."
+    : linked && !bot ? state.error ?? (state.phase === "ready" ? "This bot is not available in this profile." : undefined) : undefined;
+  useLayoutEffect(() => {
+    if (bot && !error) navigate({ page: "plugins", bot: bot.id }, { replace: true, automatic: true });
+  }, [bot?.id, error]);
+  const close = () => navigate(from ?? (bot && !error ? doorRoute(bot.id) : launcher ? { page: "home" } : { page: "root" }), { replace: true });
+  if (error || (linked && !bot)) return <div class="empty">
+    <p role={error ? "alert" : "status"}>{error ?? "Finding the bot…"}</p>
+    <button type="button" class="btn" onClick={close}>Close plugins</button>
+  </div>;
+  return <Plugins key={bot?.id} bots={bots} session={linked ? undefined : session} bot={bot?.id} close={close} />;
 }
 
 export function App(props: Props) {
@@ -257,11 +283,11 @@ export function App(props: Props) {
         <button class="icon-btn sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
           aria-controls="conversations-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}><PanelLeft /></button>
         <Boundary name="Agents">
-          <Sidebar servers={servers.state?.servers} state={state} connection={connection} selected={selected} settingsOpen={route.page === "settings"} collapsed={sidebarCollapsed}
+          <Sidebar servers={servers.state?.servers} state={state} connection={connection} selected={selected} pluginsOpen={route.page === "plugins"} settingsOpen={route.page === "settings"} collapsed={sidebarCollapsed}
             homeOpen={route.page === "home"} recent={home} launcher={launcher} refreshError={homeError} onChanged={readHome} onHome={launcher ? openHome : undefined}
             pastOpen={pastId} onPast={id => openThread(undefined, id)}
             bots={launcher && bots.state} shownBot={bot?.id} creatingBot={route.page === "new-bot"} onBot={id => openBot(id)} onNewBot={newBot}
-            onMove={launcher && servers.state && !servers.state.moveBlocked ? servers.choose : undefined} onSelect={returnToSession} onSettings={openSettings} onIntroduction={openIntroduction} />
+            onMove={launcher && servers.state && !servers.state.moveBlocked ? servers.choose : undefined} onSelect={returnToSession} onPlugins={openPlugins} onSettings={openSettings} onIntroduction={openIntroduction} />
         </Boundary>
       </div>
       {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
@@ -289,7 +315,7 @@ export function App(props: Props) {
 }
 
 /** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
-function Workspace({ engine, initialSession, store, client, launcher, theme, detailWidth, widgetScale, route, home, homeError,
+function Workspace({ engine, initialSession, store, client, launcher, bots, waiting: waitingForProject, theme, detailWidth, widgetScale, route, home, homeError,
   readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener, botMenu, servers, left, onHome }: Props & {
   servers: ServersControl; /** La session de la page a été fermée par un déplacement. */ left: boolean; onHome(): void;
   /** Bot à qui appartient la conversation du moteur affiché, quelle que soit la page montrée. */
@@ -370,7 +396,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const unconnected = needsConnection(state);
   useEffect(() => { if (!past && unconnected && !launcher?.host && !offered.current) { offered.current = true; setOnboarding("welcome"); } }, [unconnected, !!past]);
   const pageTitle = page === "past" ? pastName || past?.journal?.session.title || pastState?.title
-    : page === "settings" ? "Settings" : page === "introduction" ? "How Octave works" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : page === "new-bot" ? "New bot" : bot ? bot.name : title;
+    : page === "plugins" ? "Plugins" : page === "settings" ? "Settings" : page === "introduction" ? "How Octave works" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : page === "new-bot" ? "New bot" : bot ? bot.name : title;
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
@@ -391,6 +417,15 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
     : connection.phase === "offline" ? "Engine temporarily unavailable"
     : connection.phase === "replaying" ? "Replaying log…" : connection.phase === "connecting" ? "Connecting to engine…" : undefined;
   const introduction = route.page === "introduction";
+  // Seule la conversation locale réellement affichée peut être proposée, jamais le moteur d’attente, un journal ou un bot.
+  const beforePlugins = useRef<Route | undefined>(undefined);
+  if (route.page !== "plugins" && !introduction) beforePlugins.current = route;
+  const from = beforePlugins.current;
+  const pluginSession = from?.page === "session" && from.sessionId === state.session?.id && live && !left && !owner
+    && !launcher?.host && !waitingForProject && !home?.choosing && bots.state.phase === "ready" ? from.sessionId : undefined;
+  const mobilePlugins = <button type="button" class="icon-btn mobile-plugins" aria-label="Plugins" title="Plugins" onClick={openPlugins}>
+    <Plug /><span>Plugins</span>
+  </button>;
   const inaccessible = !!state.settings && !state.settings.available && !unconnected;
   const fallback = state.settings && inaccessible ? fallbackModel(state.settings) : undefined;
   // Ce qui manque se règle souvent hors de la page, comme démarrer Ollama : y revenir relit l'accès.
@@ -428,6 +463,11 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
     <div class="session-views" hidden={!!onboarding || introduction}>
       {page === "unknown" && <NotFound onReturn={returnToSession} />}
       {(page === "bot" || page === "new-bot") && <main class="main"><Boundary name="Bot">{botPage}</Boundary></main>}
+      {route.page === "plugins" && <main class="main" aria-label="Plugins">
+        <Boundary name="Plugins">
+          <PluginEntry route={route} bots={bots} launcher={launcher} session={pluginSession} from={from} />
+        </Boundary>
+      </main>}
       {route.page === "settings" && (
         <main class="main">
           <Boundary name="Sign in">
@@ -440,7 +480,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
       )}
       {page === "home" && launcher && (
         <main class="main">
-          {botMenu && <div class="home-bots">{botMenu}</div>}
+          <div class="home-bots">{mobilePlugins}{botMenu}</div>
           <Boundary name="Home">
             <Home servers={servers.state?.servers} launcher={launcher} client={client} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp} />
           </Boundary>
@@ -474,6 +514,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                   openThread();
                 }} />
                 <div class="panel-actions" hidden={panelOpen}>
+                  {mobilePlugins}
                   {launcher && <button class="icon-btn panel-open" aria-label="Open files" title="Open files" onClick={() => openView("files")}><Folder /></button>}
                   <button ref={panelButton} class="icon-btn panel-open" aria-label="Open session panel"
                     title="Open session panel" onClick={panel.reopen}>{bot ? <Prompt size={16} /> : <PanelRight />}</button>

@@ -16,7 +16,7 @@ import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirect
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { projectRouter } from "./routing/router.ts";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
 import { loadResume, readyForSend, resumeCompaction, resumeDelegation } from "./session-resume.ts";
@@ -133,6 +133,7 @@ async function main(): Promise<void> {
   const { subagents, maxDepth } = resumeDelegation(resumeBase?.transcript, resume && !parsed.subagentsExplicit ? undefined : parsed.subagents, parsed.maxDepth);
   const compactionMode = resumeCompaction(resumeBase?.transcript, parsed.compaction);
   const authDirectory = modelAuthDirectory();
+  const pluginProfile = process.env.OCTAVE_PLUGIN_PROFILE;
   const secrets = new Set<string>();
   let log: SessionLog | undefined;
   let session: AgentSession | undefined;
@@ -268,6 +269,8 @@ async function main(): Promise<void> {
       // Widgets : la façade `ui` et sa consigne ne vont qu'à un moteur qui les demande ; le lanceur de la GUI le fait.
       ...(widgets ? { widgets: true } : {}),
       ...(bot ? { extension: bot } : {}),
+      ...(serve && !bot && pluginProfile && isAbsolute(pluginProfile) && isAbsolute(authDirectory)
+        && resolve(pluginProfile) === resolve(authDirectory) ? { pluginProfile } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime, signal) }
         : pythons ? { onWorkerClosing: (agent, agentId, runtime) => pythons!.capture(agentId, agent, runtime, signal) } : {}),

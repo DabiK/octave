@@ -273,14 +273,14 @@ class Discovery:
         return name not in self._tags and family not in self._tags
 
     def _actions(self):
-        bot = sys.modules.get("harness_bot")
-        if bot is None or self._role not in ("main", "solo"):
+        if self._role not in ("main", "solo"):
             return {}
         return {
             op["name"]: {"name": op["name"], "signature": op.get("signature", "(name, **args)"), "async": True,
                          "fr": op.get("fr", ""),
                          "en": op["description"], "usage": op["usage"]}
-            for op in (*bot._operations(), *bot._plugin_operations())
+            for name in ("harness_bot", "harness_plugins") if (module := sys.modules.get(name)) is not None
+            for op in module._operations()
         }
 
     def __call__(self, intent=None, *, limit=3):

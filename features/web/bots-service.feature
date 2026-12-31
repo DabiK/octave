@@ -88,9 +88,10 @@ Fonctionnalité: Les bots avec le vrai service
     Et le réglage « Name » vaut « IRIS »
 
   Scénario: essayer une recherche dans les notes de démonstration puis retirer l’accès au bot
-    Quand j'ouvre la vue « Plugins » du bot
+    Quand j'ouvre les plugins globaux
+    Et je choisis le bot « Iris » dans mes plugins
     Alors le plugin « Notes » est désactivé et ses outils sont masqués
-    Et le panneau dit « Local MCP demo »
+    Et les plugins indiquent « Local MCP demo »
     Et le plugin « Gmail » ne peut pas être activé
     Quand j'active le plugin « Notes »
     Alors le plugin « Notes » propose ses outils sans lancer de recherche
@@ -102,7 +103,8 @@ Fonctionnalité: Les bots avec le vrai service
     Alors le plugin « Notes » est désactivé et ses outils sont masqués
 
   Scénario: distinguer l’accord de lancement d’un serveur local du droit d’utiliser son outil
-    Quand j'ouvre la vue « Plugins » du bot
+    Quand j'ouvre les plugins globaux
+    Et je choisis le bot « Iris » dans mes plugins
     Et j'importe le serveur local de notes de test
     Alors « city-local » attend mon accord avant le lancement
     Quand j'autorise l'inspection de « city-local »
@@ -117,3 +119,8 @@ Fonctionnalité: Les bots avec le vrai service
     Alors « city-local » conserve la sélection de recherche de villes
     Quand je supprime le serveur « city-local » après confirmation
     Alors la fiche « city-local » a disparu mais « Notes » reste au catalogue
+
+  Scénario: un ancien lien des plugins du bot ouvre sa sélection dans les plugins globaux
+    Quand j'ouvre l'ancien lien des plugins de la conversation du bot
+    Alors mes plugins sont ouverts pour le bot « Iris »
+    Et le plugin « Notes » est désactivé et ses outils sont masqués

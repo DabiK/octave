@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { Confirm, Fields } from "../../components/bots/parts.tsx";
 import type { BotAct } from "../../hooks/use-bots.ts";
 import type { Plugin, PluginReview, PluginTool } from "../../protocol/bots.ts";
-import type { Desk } from "./desk.ts";
+import type { PluginDesk as Desk } from "../Plugins.tsx";
 import { PluginEditor } from "./PluginEditor.tsx";
 
 // Quotes make empty args and whitespace visible. Do not let formatting characters reorder the review.
@@ -35,7 +35,7 @@ function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
     const data = new FormData(form);
     const bindings = Object.fromEntries(missing.map((name, index) => [name, String(data.get(`input${index}`))]));
     setConsent(false); form.reset();
-    if (!await act.run("inspect", { action: "plugin-inspect", plugin: plugin.id, bot: desk.bot.id, consent: true, revision: mcp.revision, bindings })) refresh();
+    if (!await act.run("inspect", { action: "plugin-inspect", plugin: plugin.id, bot: desk.target.id, consent: true, revision: mcp.revision, bindings })) refresh();
   };
   // Enter in a password input must never launch a program. Only the explicit button can inspect.
   return <details class="more" open={!mcp.tools && !plugin.enabled}>
@@ -52,7 +52,7 @@ function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
         </label>)}
         <label class="plugin-check">
           <input type="checkbox" checked={consent} onChange={event => setConsent(event.currentTarget.checked)} />
-          I approve {local ? "running this program" : "contacting this URL"} to inspect tools for {desk.bot.name}.
+          I approve {local ? "running this program" : "contacting this URL"} to inspect tools for {desk.target.name}.
         </label>
         <button type="button" class="btn" disabled={!consent} onClick={event => void inspect(event.currentTarget.form!)}>
           {act.busy === "inspect" ? "Inspecting…" : local ? "Run and inspect" : "Connect and inspect"}
@@ -66,12 +66,12 @@ function ToolGrant({ desk, plugin, mcp, tools, act, refresh }: Access & { tools:
   const [selected, setSelected] = useState<string[]>(mcp.selected ?? []);
   const grant = async () => {
     if (!selected.length || act.busy) return;
-    if (!await act.run("enable", { action: "plugin-toggle", bot: desk.bot.id, plugin: plugin.id, revision: mcp.revision, enabled: true, tools: selected })) refresh();
+    if (!await act.run("enable", { action: "plugin-toggle", bot: desk.target.id, plugin: plugin.id, revision: mcp.revision, enabled: true, tools: selected })) refresh();
   };
   if (!tools.length) return <p class="sub">No eligible tools. Check the filter or stop this server.</p>;
   return <div class="plugin-grant">
-    <strong>2 · Choose tools for {desk.bot.name}</strong>
-    <p class="sub">Only checked tools will be available to this bot. {mcp.manualRestart ? "This launcher requires inspection after every restart." : "Enabling also allows this server to restart with Octave."} Server claims, including read-only annotations, are not guarantees.</p>
+    <strong>2 · Choose tools for {desk.target.name}</strong>
+    <p class="sub">{desk.target.id === "profile" ? "Tools remain private until you share them." : "Only checked tools will be available to this bot."} {mcp.manualRestart ? "Inspect again after each restart." : "Enabling also allows this server to restart with Octave."} Server claims, including read-only annotations, are not guarantees.</p>
     <Fields busy={!!act.busy}>
       {tools.map(tool => <label class="plugin-check" key={tool.name}>
         <input type="checkbox" checked={selected.includes(tool.name)} onChange={event => setSelected(event.currentTarget.checked
@@ -86,7 +86,7 @@ function ToolGrant({ desk, plugin, mcp, tools, act, refresh }: Access & { tools:
 export function ServerReview(props: Access) {
   const { desk, plugin, mcp, act, refresh } = props;
   const [edit, setEdit] = useState<"form" | "json" | "remove">();
-  const request = { bot: desk.bot.id, plugin: plugin.id, revision: mcp.revision };
+  const request = { bot: desk.target.id, plugin: plugin.id, revision: mcp.revision };
   const stop = async () => {
     if (!await act.run("stop", { action: "plugin-toggle", ...request, enabled: false })) refresh();
   };
@@ -108,11 +108,11 @@ export function ServerReview(props: Access) {
     {ready && !edit && <Inspection {...props} />}
     {ready && !edit && !plugin.enabled && act.busy !== "inspect" && mcp.tools && <ToolGrant {...props} tools={mcp.tools} />}
     {!edit && <div class="plugin-actions">
-      {ready && <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("form")}>Edit</button>}
-      <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("json")}>Replace from JSON</button>
+      {ready && !plugin.publicPreset && <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("form")}>Edit</button>}
+      {!plugin.publicPreset && <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("json")}>Replace from JSON</button>}
       <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("remove")}>Remove</button>
     </div>}
-    {edit === "remove" && <Confirm text={`Delete ${plugin.label} from ${desk.bot.name}? This stops the server and permanently removes its settings and saved secrets. External data and shared connections are not deleted.`} yes="Remove server" busy={!!act.busy} onYes={remove} onNo={() => setEdit(undefined)} />}
+    {edit === "remove" && <Confirm text={`Delete ${plugin.label} from ${desk.target.name}? This stops the server and permanently removes its settings and saved secrets. External data and shared connections are not deleted.`} yes="Remove server" busy={!!act.busy} onYes={remove} onNo={() => setEdit(undefined)} />}
     {(edit === "form" || edit === "json") && <PluginEditor desk={desk} plugin={plugin} raw={edit === "json"} close={() => setEdit(undefined)} />}
   </>;
 }

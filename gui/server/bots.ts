@@ -27,6 +27,7 @@ import type { CommandGuard, EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { lineageRoot, publish } from "../../src/execution-store.ts";
 import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotSettingsChange, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
+import { ProfilePlugins } from "../../src/plugins/profile.ts";
 import { PluginRegistry } from "../../src/plugins/registry.ts";
 import { BotIntegrations, type Gmail } from "./bot-integrations.ts";
 import { BotLinks } from "./bot-links.ts";
@@ -52,6 +53,7 @@ const refuse = (message: string): never => { throw new AgentRunError(message); }
 
 export interface BotEngine { id: string; stop(): Promise<void>; /** Donne une commande au moteur, comme une page le ferait. */ command?(command: EngineControl, guard?: CommandGuard): Promise<EngineMessage[]> }
 export interface BotsOptions {
+  pluginSessions?: () => { id: string; name: string }[];
   pluginVault?: import("../../src/plugins/vault.ts").PluginVault;
   /** Transport remplaçable pour les essais hors ligne. */ gmail?: Gmail;
   settings: string;
@@ -135,6 +137,14 @@ export class Bots {
   /** Bots dont la base ne s'ouvre pas : ils restent dans la liste, pour être rouverts ou supprimés. */
   private readonly broken = new Set<string>();
   private readonly options: BotsOptions;
+  private library?: ProfilePlugins;
+  private profile() {
+    if (this.stop.signal.aborted) return refuse("Service unavailable.");
+    const options = this.options;
+    return this.library ??= new ProfilePlugins(options.settings, options.pluginSessions ?? (() => []),
+      () => [...this.bots.values()].filter(b => !b.removed).map(({ id, store, plugins }) => ({ id, store, name: store.settings.name, plugins })),
+      options.pluginVault, options.gmail);
+  }
   private readonly now: () => number;
   private readonly stop = new AbortController();
   private started = false;
@@ -166,6 +176,9 @@ export class Bots {
   async start(): Promise<void> {
     for (const id of existsSync(this.root) ? readdirSync(this.root).filter(name => /^b_[0-9a-f]{12}$/.test(name)).sort() : []) {
       try { this.load(id); } catch { this.broken.add(id); this.trace(`${id} unreadable`); }
+    }
+    if (existsSync(join(this.options.settings, "plugins", "library.db"))) {
+      try { this.profile(); } catch { this.trace("plugin storage unavailable"); }
     }
     // Un port refusé prive des hooks, pas des bots.
     await this.listen().catch(() => this.trace("hooks unavailable"));
@@ -217,6 +230,7 @@ export class Bots {
       seen: 0 };
     this.guard(bot, "load", () => { bot.seen = store.get<{ seq: number | null }>("SELECT max(seq) AS seq FROM notifications")!.seq ?? 0; });
     if (create) bot.recovered = true; else this.guard(bot, "recovery", () => this.recover(bot));
+    store.setMeta("pluginsShared", undefined);
     this.bots.set(id, bot);
     this.updateTimer();
     this.broken.delete(id);
@@ -396,8 +410,7 @@ export class Bots {
   }
 
   /** Une base a changé, par ce service ou par un moteur : les pages en attente reçoivent la nouvelle liste. */
-  private changed(): void {
-    let moved = false;
+  private changed(moved = false): void {
     this.each("state", bot => {
       const { revision } = bot.store, state = this.state(bot), mark = `${revision} ${state} ${bot.problem ?? ""} ${this.links.mark(bot)}`;
       if (mark === bot.revision) return;
@@ -580,12 +593,23 @@ export class Bots {
       if ((((error as { errcode?: number }).errcode ?? 0) & 255) === SQLITE_BUSY) refuse("This bot is busy. Try again in a moment.");
       throw error;
     }
-    finally { this.changed(); }
+    finally {
+      // Les consentements du profil doivent aussi réveiller les autres fenêtres sans bot.
+      this.changed(typeof request?.action === "string" && request.action.startsWith("plugin-") &&
+        !["plugin-tools", "plugin-call", "plugin-mail", "plugin-mail-authorize"].includes(request.action));
+    }
   }
 
   private async answer(request: BotRequest, connected = () => true): Promise<BotReply<BotRequest["action"]> | { engine: string }> {
     checkShape(request as unknown as Record<string, unknown>);
     switch (request.action) {
+      case "plugin-mail": case "plugin-mail-authorize": case "plugin-mail-authorization": case "plugin-mail-reuse": case "plugin-mail-disconnect":
+        if (request.bot !== "profile") return refuse("Select the local profile.");
+        return this.profile().mail.request(request);
+      case "plugin-install": case "plugin-grant": return this.profile().change(request);
+      case "plugins": case "plugin-unlock": case "plugin-import": case "plugin-inspect": case "plugin-remove": case "plugin-toggle": case "plugin-tools": case "plugin-call":
+        if (request.bot === "profile") return this.profile().request(request, connected);
+        break;
       case "list": this.changed(); return { revision: this.revision, bots: this.summaries() };
       case "watch": return this.watch(Number(request.revision), request.wait !== false);
       case "notifications": return this.notifications(request.bot, request.before);
@@ -616,6 +640,10 @@ export class Bots {
     switch (request.action) {
       case "plugins": case "plugin-unlock": case "plugin-import": case "plugin-inspect": case "plugin-remove": case "plugin-toggle": case "plugin-tools": case "plugin-call": {
         if (this.stop.signal.aborted || bot.removed) return refuse("Bot unavailable.");
+        if (this.library && ((request.action === "plugins" && (request.scope || request.active)) ||
+          ((request.action === "plugin-tools" || request.action === "plugin-call") && !bot.plugins.has(request.plugin)))) {
+          return this.library.forBot({ ...bot, name: store.settings.name }, request, connected);
+        }
         return bot.plugins.request(request, connected);
       }
       case "get": return { bot: this.detail(bot) };
@@ -782,7 +810,7 @@ export class Bots {
     this.server?.close();
     this.server?.closeAllConnections();
     for (const bot of this.bots.values()) bot.follower.close();
-    await Promise.all([this.links.close(), ...[...this.bots.values()].flatMap(bot => [bot.plugins.close(), bot.integrations.close()])]);
+    await Promise.all([this.library?.close(), this.links.close(), ...[...this.bots.values()].flatMap(bot => [bot.plugins.close(), bot.integrations.close()])]);
     await Promise.all([...this.bots.values()].map(bot => bot.flushing));
   }
   /** Une fois les moteurs sortis. */

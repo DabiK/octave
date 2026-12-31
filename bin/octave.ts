@@ -29,7 +29,7 @@ export const usage = `Usage: octave [--gui [options] | bot | plugins | move | se
       --port N, --resume [id] [--here], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level (same options as npm run gui)
                             Closing the window keeps its sessions open in the background
-  octave plugins list       List enabled plugins for OCTAVE_PLUGIN_BOT in HARNESS_AUTH_DIR
+  octave plugins list       List granted plugins for OCTAVE_PLUGIN_SESSION or OCTAVE_PLUGIN_BOT in HARNESS_AUTH_DIR
       ID tools              List tools; ID TOOL --help for arguments, ID TOOL --query TEXT to run
   octave bot                List your bots, their state and what waits for you
       create NAME           Create a bot and start it. Options: --folder PATH, --model provider/model, --effort level
