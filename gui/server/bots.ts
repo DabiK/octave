@@ -275,7 +275,7 @@ export class Bots {
   /** Conversation à rouvrir. Une reprise où personne n'a parlé n'a rien enregistré : tout est encore dans celle qu'elle reprenait. */
   private spoken(bot: Bot): string | undefined {
     const session = bot.store.meta("session"), inbox = bot.store.meta("inbox"), root = inbox && dirname(inbox);
-    return root ? conversationChain(root, session).find(id => resumable(join(root, id))) ?? session : session;
+    return root ? conversationChain(root, session).find(id => resumable(join(root, id), true)) ?? session : session;
   }
 
   private async engine(bot: Bot, folder: string, flags: readonly string[]): Promise<void> {

@@ -17,7 +17,7 @@ import { engineCommand } from "../../src/engine/command.ts";
 import type { CommandGuard, EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { EFFORT_LEVELS } from "../../src/models.ts";
-import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, resumePoint, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
+import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, resumable, resumePoint, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
 import type { Home, ResumePoint, SessionDefaults } from "./home.ts";
 import { sessionLogRoot } from "../../src/session-log.ts";
 import { readAttachment } from "../../src/move/attachment.ts";
@@ -154,11 +154,7 @@ export function reopenEnvironment(environment: NodeJS.ProcessEnv, platform: Node
     && /^(PATH|LANG|LANGUAGE|TZ|LC_[A-Z]+|OLLAMA_HOST|(OCTAVE|HARNESS)_[A-Z_]+)$/.test(entry[0]) && !/KEY|TOKEN|SECRET|PASS|CREDENTIAL/.test(entry[0])));
 }
 
-/** Vrai si cette session a une sauvegarde, ou au moins un message accepté avant sa première. */
-export function resumable(directory: string): boolean {
-  try { return existsSync(join(directory, "resume", "current.json")) || latestReceipt(directory) !== undefined; }
-  catch { return true; /* Reçu illisible : la reprise dira elle-même ce qui manque. */ }
-}
+export { resumable };
 
 const unanswered = (directory: string): boolean => { try { return latestReceipt(directory)?.unanswered === true; } catch { return false; } };
 
@@ -360,7 +356,7 @@ export class Engines implements Supervisor {
    */
   reopen(session: OpenSession): string | undefined {
     const { id, resumed, folder, root, environment, envFile } = session;
-    const saved = [id, resumed].find(item => item !== undefined && resumable(join(root, item)));
+    const saved = [id, resumed].find(item => item !== undefined && resumable(join(root, item), true));
     // Les sauvegardes sont le plus souvent dans le dossier : s'il manque, c'est lui la raison.
     if (!existsSync(folder)) return "its folder is missing";
     if (!saved) return "nothing was saved";
@@ -504,7 +500,7 @@ export class Engines implements Supervisor {
    */
   async startFor(request: { folder: string; resume?: string; model?: string; effort?: string; name: string }, ended: (requested: boolean) => void): Promise<BotSessionEngine> {
     const { name, resume, ...wanted } = request, folder = await resolveFolder(request.folder);
-    const from = resume === undefined ? undefined : await resumePoint(folder, resume, { saved: resumable, open: id => this.serving(id) !== undefined }, this.base.environment);
+    const from = resume === undefined ? undefined : await resumePoint(folder, resume, { saved: directory => resumable(directory, true), open: id => this.serving(id) !== undefined }, this.base.environment);
     if (resume !== undefined && !from) throw new Error(`${NOTHING_SAVED}.`);
     if (from && sessionCollection(this.options.settings, from.id)) throw new Error("The person archived or deleted this session. Only they can restore it, from the session list.");
     const engine = this.engines.get(await this.start({ ...wanted, folder, ...(from ? { resume: from.id } : {}) }, undefined, true));
@@ -618,7 +614,7 @@ export class Engines implements Supervisor {
       const attachment = readAttachment(directory);
       if (attachment && (attachment.folder !== folder || attachment.tip !== request.resume)) throw new Error("Unknown session in this folder.");
       const here = request.here || attachment !== undefined;
-      if (here ? !resumable(directory) : !await folderSession(folder, request.resume, context.environment)) throw new Error("Unknown session in this folder.");
+      if (here ? !resumable(directory, errand) : !await folderSession(folder, request.resume, context.environment)) throw new Error("Unknown session in this folder.");
       if (readMoved(directory, true)) throw new Error("This session has moved. Open it at its destination instead.");
       // Une session servie ou reprise par un moteur vivant de ce lanceur, même encore en démarrage, s'ouvre telle quelle :
       // deux moteurs ne reprennent jamais la même. La recherche et le lancement se suivent sans attente entre eux.
@@ -627,10 +623,12 @@ export class Engines implements Supervisor {
         if (!running.closing) { await running.ready; return running.id; }
         await running.exited;
       }
+      if (sessionCollection(this.options.settings, request.resume)) throw new Error("Restore this session before resuming it.");
+      // Un moteur vivant peut ne rien avoir sauvegardé. Après sa fermeture, revérifier avant tout lancement.
+      if (!resumable(directory, errand)) throw new Error(`${NOTHING_SAVED}.`);
       flags.push("--resume", request.resume);
       if (here) flags.push("--here");
     }
-    if (request.resume && sessionCollection(this.options.settings, request.resume)) throw new Error("Restore this session before resuming it.");
     const max = this.options.max ?? MAX_ENGINES;
     if ([...this.engines.values()].filter(item => item.id !== "principal" && !item.bot).length >= max)
       throw new Error(`Octave already has ${max} sessions open. Close one from the session list, or run octave service stop SESSION.`);

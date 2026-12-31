@@ -88,7 +88,7 @@ export function Composer({ engine, host, sessionId, bot, state, connection, clie
       return true;
     }
     setNotice(undefined);
-    if (slash.name === "help") { draft.set("/"); input.current?.focus(); return true; }
+    if (slash.name === "help") { if (!home || !latest.current) draft.set("/"); input.current?.focus(); return true; }
     // `/compact status` du chat du terminal : l'occupation du contexte, que le panneau donne.
     if (slash.name === "context" || (slash.name === "compact" && slash.args === "status")) {
       if (!home) draft.set("");

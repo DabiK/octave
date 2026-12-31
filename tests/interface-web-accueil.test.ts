@@ -8,7 +8,7 @@ import type { ChildProcess } from "node:child_process";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import WebSocket from "ws";
-import { readHome, rememberFolder, sessionDefaults } from "../gui/server/home.ts";
+import { readHome, readJournal, rememberFolder, sessionDefaults } from "../gui/server/home.ts";
 import { choiceFlags, Engines } from "../gui/server/launch.ts";
 import { createFolderPicker, folderDialogs, runDialog } from "../gui/server/pick-folder.ts";
 import type { DialogOutcome } from "../gui/server/pick-folder.ts";
@@ -18,6 +18,8 @@ import { parseHome } from "../gui/src/protocol/launcher.ts";
 import { pageAccess } from "../gui/src/protocol/access.ts";
 import { DEFAULT_MODEL } from "../src/models.ts";
 import { writePreferences } from "../src/preferences.ts";
+import { ExecutionStore } from "../src/execution-store.ts";
+import { loadResume } from "../src/session-resume.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 const timeout = { timeout: 60_000 };
@@ -223,6 +225,26 @@ test("un bot poursuit la suite que la personne a donnée à sa session, ou la pr
   assert.equal(tried.length, 2);
 });
 
+test("le journal et le lanceur reconnaissent un reçu accepté avant la première sauvegarde", async t => {
+  const root = temporary(t), settings = join(root, "auth"), environment = { HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
+  rememberFolder(settings, root);
+  const log = new SessionLog({ cwd: root, mode: "chat", model: selector, environment });
+  const sessionId = log.identity.sessionId;
+  log.finish("finished");
+  const journal = () => readJournal(settings, sessionId, environment);
+  assert.equal((await journal()).resumable, false);
+  const store = await ExecutionStore.open(log.directory);
+  try {
+    store.admit(crypto.randomUUID(), "Analyse", { schemaVersion: 1, sessionId, providerSessionId: "p", model: selector,
+      effort: "low", subagents: "enabled", maxDepth: 2 }, 1);
+  } finally { await store.close(); }
+  assert.equal((await journal()).resumable, true);
+  assert.equal((await loadResume(environment.HARNESS_SESSION_LOG_DIR, root, sessionId)).pending?.prompt, "Analyse");
+  const engines = new Engines({ origins: [], settings, environment });
+  engines.launch = (_folder, flags) => { assert.deepEqual(flags, ["--resume", sessionId]); throw new Error("Launch reached"); };
+  await assert.rejects(engines.start({ folder: root, resume: sessionId }), /Launch reached/);
+});
+
 test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec lui", { timeout: 120_000 }, async t => {
   const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet");
   mkdirSync(project);
@@ -252,22 +274,22 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   const first = children.get(id)!;
   first.process.kill("SIGTERM");
   await first.exited;
-  // Session sans tour, donc sans sauvegarde : le moteur refuse la reprise. Les deux demandes simultanées partagent un seul moteur et sa raison.
+  // Le journal sans sauvegarde reste lisible, mais deux demandes simultanées ne doivent lancer aucun moteur.
   const spawned = children.size, launch = engines.launch.bind(engines);
   let launches = 0;
   engines.launch = (...args) => { launches++; return launch(...args); };
   const [again, twice] = await Promise.allSettled([engines.start({ folder: project, resume: home.currentSession }), engines.start({ folder: project, resume: home.currentSession })]);
-  assert.equal(launches, 1, "deux reprises d'une session passée n'ouvrent qu'un moteur");
+  assert.equal(launches, 0, "aucun moteur pour un journal seul");
   for (const outcome of [again, twice]) {
     assert.equal(outcome.status, "rejected");
-    assert.match(String((outcome as PromiseRejectedResult).reason), /No saved session found to resume/, "la page reçoit la raison du moteur");
+    assert.match(String((outcome as PromiseRejectedResult).reason), /No saved session found to resume/, "la page reçoit la raison du lanceur");
   }
   await until(() => children.size === spawned);
   await engines.start({ folder: project });
   await engines.start({ folder: project });
   await assert.rejects(engines.start({ folder: project }), /already has 2 sessions open/);
   for (const engine of children.values()) pids.push(engine.process.pid);
-  // Le moteur refusé et le premier sont sortis ; restent le principal et deux sessions.
+  // Le premier moteur du projet est sorti ; restent le principal et deux sessions.
   assert.equal(new Set(pids).size, 3);
   principal.process.kill("SIGKILL");
   await principal.exited;

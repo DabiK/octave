@@ -458,6 +458,9 @@ test("reprendre ou renommer une session ne lit que son journal", async t => {
     log.finish("finished");
     return log.identity.sessionId;
   }) as [string, string, string];
+  const resume = join(environment.HARNESS_SESSION_LOG_DIR, resumed, "resume");
+  mkdirSync(resume, { mode: 0o700 });
+  writeFileSync(join(resume, "current.json"), JSON.stringify({ version: "1" }), { mode: 0o600 });
   const launcher = new Engines({ origins: [], settings, environment }), read = inspected(t);
   launcher.launch = () => { throw new Error("moteur lancé"); };
   await assert.rejects(launcher.start({ folder: root, resume: resumed }), /moteur lancé/);

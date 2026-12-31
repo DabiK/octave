@@ -72,7 +72,7 @@ export function takePending(engine: string, session: string): FirstMessage | und
 }
 
 /** Journal d'une session passée, relu sans moteur. */
-export interface Journal { session: RecentSession; events: unknown[]; truncated: boolean; /** Déplacée sur un serveur : `command` l'y rouvre. */ moved?: { host: string; at: string; command: string } }
+export interface Journal { session: RecentSession; resumable?: boolean; events: unknown[]; truncated: boolean; /** Déplacée sur un serveur : `command` l'y rouvre. */ moved?: { host: string; at: string; command: string } }
 
 export type FileContent = { text: string; version: string } | { image: string };
 export interface Change { path: string; status: string; staged: boolean }
@@ -115,8 +115,9 @@ export interface Launcher {
   /**
    * Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur.
    * `model` et `effort` ne valent que pour une nouvelle session : absents, le moteur prend ses réglages par défaut.
+   * `onOpened` : juste avant de présenter le fil, avec son identifiant (vide sur un ancien lien sans journal).
    */
-  open(folder: string | { live: string }, options?: { resume?: string; here?: boolean; restoreView?: boolean; message?: string; attachments?: DraftAttachment[]; model?: string; effort?: string }): Promise<void>;
+  open(folder: string | { live: string }, options?: { resume?: string; here?: boolean; restoreView?: boolean; onOpened?(sessionId: string): void; message?: string; attachments?: DraftAttachment[]; model?: string; effort?: string }): Promise<void>;
   /** Fenêtre de choix de dossier du système, ouverte par le lanceur. `undefined` : fenêtre annulée. `signal` abandonne la demande et ferme la fenêtre. */
   pickFolder(signal?: AbortSignal): Promise<string | undefined>;
 }
@@ -204,7 +205,7 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
         const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
         if (!fields(reply) || !session || session.id !== sessionId || !Array.isArray(reply.events)) throw new Error("Invalid launcher response.");
         const { moved } = reply;
-        return { session, events: reply.events, truncated: reply.truncated === true,
+        return { session, ...(typeof reply.resumable === "boolean" ? { resumable: reply.resumable } : {}), events: reply.events, truncated: reply.truncated === true,
           ...(fields(moved) && text(moved.host) && text(moved.at) && text(moved.command) ? { moved: { host: moved.host, at: moved.at, command: moved.command } } : {}) };
       },
       async pickFolder(signal) {
@@ -229,19 +230,25 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
         const remember = () => {
           const session = target.pathname.split("/")[2];
           const { message = "", attachments } = options;
+          // Un ancien moteur n'indique pas le journal : laisser l'accueil refuser une navigation qui perdrait la saisie.
+          if (!session && attachments?.length) throw new Error("Open this session first, then attach files.");
+          if (!session && parseSlash(message)?.name === "btw") throw new Error("Open this session first, then use /btw.");
+          options.onOpened?.(session ?? "");
           // Ni les fichiers ni les apartés ne transitent par le lanceur ou le stockage du navigateur.
-          if (attachments?.length) {
-            if (!session) throw new Error("Open this session first, then attach files.");
+          if (session && attachments?.length) {
             inMemory.set(session, { engine, message: { text: message.trim(), attachments } });
             return;
           }
           if (!message.trim()) return;
-          if (parseSlash(message)?.name === "btw") {
-            if (!session) throw new Error("Open this session first, then use /btw.");
+          if (session && parseSlash(message)?.name === "btw") {
             inMemory.set(session, { engine, message });
             return;
           }
-          try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, session, text: options.message })); } catch { /* Sans stockage, le message reste à renvoyer. */ }
+          try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, session, text: message })); }
+          catch {
+            if (!session) throw new Error("Open this session first, then send your message.");
+            inMemory.set(session, { engine, message });
+          }
         };
         // Précédent ou Suivant : conserver la vue et remplacer l'entrée sans effacer le reste de l'historique.
         if (current) {

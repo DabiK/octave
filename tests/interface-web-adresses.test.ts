@@ -177,7 +177,13 @@ test("le premier message est réservé au moteur et au journal lancés, même ap
   await launcher.open("/projet", { resume: second, restoreView: true });
   assert.equal(saved.size, 0);
   assert.deepEqual(takePending("m2", second), { text: "Lis", attachments });
+  t.mock.method(storage, "setItem", () => { throw new Error("Storage disabled"); });
+  await launcher.open("/projet", { message: "Sans stockage" });
+  assert.equal(takePending("m2", second), "Sans stockage");
+  assert.equal(takePending("m2", second), undefined);
   link = origin + "/?moteur=m2" + hash;
+  await assert.rejects(launcher.open("/projet", { message: "Premier", onOpened(id) { if (!id) throw new Error("Missing session"); } }), /Missing session/);
+  assert.equal(takePending("m2", second), undefined);
   await launcher.open("/projet");
   assert.deepEqual(calls.at(-1), [link, false]);
   link = "http://ailleurs.test" + base + hash;
