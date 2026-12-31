@@ -22,6 +22,12 @@ export function compactionNote(item: { trigger: string; before?: ContextGauge; a
 
 export const formatPercent = (percent: number) => `${number(percent, percent < 10 ? 1 : 0)}%`;
 
+/** Une mesure du journal peut précéder le changement de fenêtre. On conserve son total, pas son ancien dénominateur. */
+export function withinWindow<T extends ContextGauge>(gauge: T | undefined, window?: number): T | undefined {
+  if (!gauge || !window || window === gauge.window) return gauge;
+  return { ...gauge, window, percent: gauge.tokens / window * 100 };
+}
+
 /** Indicateur de la zone de saisie : jetons utilisés, fenêtre et part occupée ; le seul pourcentage si le journal n'a rien d'autre. */
 export function gaugeLabel(session: { gauge?: ContextGauge; contextPercent?: number }): string {
   const gauge = session.gauge;

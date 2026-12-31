@@ -1692,3 +1692,21 @@ test("la fin du tour ne réveille pas Pi et une reprise ne rejoue pas les effets
   assert.equal(next.session.runtime.hasBackground, false);
   assert.equal(calls, 2);
 });
+
+test("une reprise garde la fenêtre choisie sans réactiver la compaction", limit, async t => {
+  const { start, load } = setup(t);
+  const first = await start(model => reply(model, "OK"), { budget: { windowChoice: 70_000 } });
+  await first.session.runTurn("Premier tour");
+  first.session.configure({ windowChoice: 80_000 });
+  await first.session.waitForResumeSave();
+  await first.close();
+  const resume = await load(first.id);
+  assert.deepEqual(resume.transcript.budget, { windowChoice: 80_000 });
+  const next = await start(model => reply(model, String(model.contextWindow)), { resume, budget: { windowChoice: 100_000 } });
+  assert.equal(next.session.context().window, 80_000);
+  assert.throws(() => next.session.configure({ compactTarget: "90%" }), /disabled/);
+  assert.equal(await next.session.runTurn("Encore"), "80000");
+  const last = next.events().filter(event => event.type === "context_gauge").at(-1);
+  assert.equal(last?.data.tokens, next.session.context().tokens);
+  assert.equal(last?.data.window, 80_000);
+});

@@ -28,3 +28,17 @@ export class ContextPanel {
 
   text(text: string): Locator { return this.root.getByText(text); }
 }
+
+/** Les contrôles de budget sont les mêmes dans le panneau et dans les réglages. */
+export class ContextBudget {
+  readonly root: Locator;
+
+  constructor(page: Page) {
+    this.root = page.getByRole("group", { name: "Context budget", exact: true });
+  }
+
+  select(name: string): Locator { return this.root.getByRole("combobox", { name, exact: true }); }
+  get input(): Locator { return this.root.getByRole("textbox"); }
+  get apply(): Locator { return this.root.getByRole("button", { name: "Apply", exact: true }); }
+  text(text: string): Locator { return this.root.getByText(text); }
+}

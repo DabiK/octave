@@ -2,6 +2,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { PART_UNIT, compactionChoices, contextRows, formatPercent, formatTokens, gaugeLabel } from "../../lib/context.ts";
 import type { EngineClient } from "../../protocol/client.ts";
 import type { AppState } from "../../store/state.ts";
+import { BudgetControls } from "./BudgetControls.tsx";
 import { useRequest } from "../../hooks/use-request.ts";
 
 /** Choix du seuil de compactage automatique : le seuil d'origine, puis des paliers sous lui. */
@@ -34,7 +35,8 @@ function Ring({ percent }: { percent: number | undefined }) {
 /** Indicateur de contexte de la zone de saisie. Un clic ouvre la répartition du contexte du principal et le seuil du compactage automatique. */
 export function ContextGauge({ state, client, live, shown, setShown }: { state: AppState; client: EngineClient; live: boolean; shown: boolean; setShown(shown: boolean): void }) {
   const read = useRequest(client), change = useRequest(client);
-  const session = state.session, gauge = session?.gauge, context = state.context, policy = state.settings?.compaction;
+  const session = state.session, budget = state.settings?.budget, policy = state.settings?.compaction;
+  const gauge = session?.gauge, context = state.context;
   const turn = session?.activity === "turn";
   // Une seule lecture en vol. Relue à l'ouverture, puis à chaque nouvelle mesure du journal et à chaque changement d'activité.
   const inFlight = useRef(false);
@@ -42,7 +44,7 @@ export function ContextGauge({ state, client, live, shown, setShown }: { state: 
     if (!shown || !live || inFlight.current) return;
     inFlight.current = true;
     void read.run({ type: "context" }).finally(() => { inFlight.current = false; });
-  }, [shown, live, gauge?.tokens, session?.activity, policy?.compactAt]);
+  }, [shown, live, gauge?.tokens, session?.id, session?.activity, budget?.model, budget?.window, budget?.compactAt, policy?.compactAt]);
   useEffect(() => {
     if (!shown) return;
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") setShown(false); };
@@ -51,10 +53,10 @@ export function ContextGauge({ state, client, live, shown, setShown }: { state: 
   }, [shown]);
   if (!session) return <span class="meta push" />;
   const total = context ?? gauge, view = context && contextRows(context);
-  const threshold = context?.compaction.compactAt ?? policy?.compactAt;
+  const threshold = budget ? (budget.enabled ? budget.compactAt : undefined) : context?.compaction.compactAt ?? policy?.compactAt;
   return (
     <div class="ctx">
-      <button class={`chip ctx-toggle ${shown ? "on" : ""}`} aria-expanded={shown} title="Context sent to the model" onClick={() => setShown(!shown)}><Ring percent={gauge?.percent ?? session.contextPercent} />{gaugeLabel(session)}</button>
+      <button class={`chip ctx-toggle ${shown ? "on" : ""}`} aria-expanded={shown} title="Context sent to the model" onClick={() => setShown(!shown)}><Ring percent={gauge?.percent ?? session.contextPercent} />{gaugeLabel({ gauge, contextPercent: session.contextPercent })}</button>
       {shown && (
         <section class="ctx-panel" aria-label="Main agent context">
           <div class="ctx-head">
@@ -98,8 +100,15 @@ export function ContextGauge({ state, client, live, shown, setShown }: { state: 
               </>
             )}
             {read.error && <p class="sub" role="status">Breakdown unavailable: {read.error}</p>}
+            {budget && (
+              <>
+                <div class="sub">For this session only. Change the default in Settings.{turn && " Editable when the turn ends."}</div>
+                <BudgetControls key={`${session.id}:${budget.model}:${budget.source}`} budget={budget} disabled={!live || turn || change.busy}
+                  save={choice => change.run({ type: "configure", ...choice })} />
+              </>
+            )}
           </div>
-          <div class="ctx-foot">
+          {!budget && <div class="ctx-foot">
             {policy?.enabled && policy.automatic !== undefined ? (
               <>
                 <label class="grow-wide" for="contexte-seuil">Auto-compact at</label>
@@ -111,8 +120,8 @@ export function ContextGauge({ state, client, live, shown, setShown }: { state: 
               <span class="sub">{(policy ?? context!.compaction).enabled ? "This engine does not support adjusting the auto-compaction threshold."
                 : "Compaction is off for this session (--compaction off). There is no automatic threshold to set."}</span>
             ) : <span class="sub">This engine does not report its auto-compaction setting.</span>}
-            {change.error && <span class="sub bad-text ctx-wide" role="alert">{change.error}</span>}
-          </div>
+          </div>}
+          {change.error && <div class="ctx-foot sub bad-text" role="alert">{change.error}</div>}
         </section>
       )}
     </div>

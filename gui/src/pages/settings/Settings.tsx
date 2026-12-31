@@ -16,6 +16,7 @@ import type { EngineClient } from "../../protocol/client.ts";
 import type { ProviderAccess } from "../../protocol/frames.ts";
 import type { AppState } from "../../store/state.ts";
 import { Search } from "../../components/content/icons.tsx";
+import { BudgetControls } from "../../components/providers/BudgetControls.tsx";
 import { CompactSelect } from "../../components/providers/ContextPanel.tsx";
 import { EFFORT_CHOICES, EffortSelect, ModelSelect, MoreProviders, Provider, isFolded, matchesProvider, useJustDisconnected } from "../../components/providers/Providers.tsx";
 import { useRequest } from "../../hooks/use-request.ts";
@@ -38,7 +39,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
     return () => window.removeEventListener("focus", refresh);
   }, [client, live, section]);
   const request = useRequest(client);
-  const settings = state.settings, compaction = settings?.compaction;
+  const settings = state.settings, compaction = settings?.compaction, budget = settings?.defaultBudget;
   const originalAdvisor = settings?.originalAdvisor && (settings.models.find(model => model.id === settings.originalAdvisor)?.name || settings.originalAdvisor);
   const usage = useProviderUsage(state, client, live && section === "providers");
   // Le même ordre qu'au premier lancement : les abonnements, les clés, puis les modèles locaux.
@@ -125,7 +126,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
         {settings && section === "model" && (
           <>
             <h2 class="settings-heading">Model and effort</h2>
-            <p class="sub">Change this session’s model, effort and compaction threshold in the composer and its Context panel.</p>
+            <p class="sub">Change this session’s model, effort{budget && ", context window"} and compaction threshold in the composer and its Context panel.</p>
             <div class="provider row-like"><div class="provider-head">
               <div class="grow-wide"><label class="provider-name" for="defaut-modele">Default model</label><div class="sub">For future sessions in all projects.</div></div>
               <span class="pill plain">Global · {settings.storage}</span>
@@ -144,9 +145,16 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
                 <ModelSelect id="defaut-advisor" value={settings.defaults.advisor ?? ""} settings={settings} empty={`Original setting (${originalAdvisor})`} off="Off" disabled={request.busy || !live} onChange={advisor => request.run({ type: "set_default", advisor })} />
               </div></div>
             )}
-            <h2 class="settings-heading">Auto-compaction</h2>
-            {!compaction && <p class="sub pad-top">This engine does not report its auto-compaction setting.</p>}
-            {compaction && (
+            <h2 class="settings-heading">{budget ? "Context for future sessions" : "Auto-compaction"}</h2>
+            {budget && (
+              <div class="provider row-like">
+                <div class="sub">Global · {settings.storage} · These choices apply to future sessions in all projects, including automatically selected models.</div>
+                <BudgetControls key={`${budget.model}:${budget.source}`} budget={budget} future disabled={!live || request.busy}
+                  save={choice => request.run({ type: "set_default", ...choice })} />
+              </div>
+            )}
+            {!budget && !compaction && <p class="sub pad-top">This engine does not report its auto-compaction setting.</p>}
+            {!budget && compaction && (
               <div class="provider row-like"><div class="provider-head">
                 <div class="grow-wide"><label class="provider-name" for="defaut-seuil">Default threshold</label><div class="sub">For future sessions, up to the model’s context window.</div></div>
                 <span class="pill plain">Global · {settings.storage}</span>

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import type { AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { WebSocket as WsClient } from "ws";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { compactionChoices, contextRows, formatTokens, gaugeLabel } from "../gui/src/lib/context.ts";
@@ -355,4 +355,92 @@ test("le seuil de compactage préféré vaut pour les sessions suivantes", timeo
   assert.deepEqual(published({ defaults: {}, compaction: { enabled: false, window: 400_000 } })!.compaction, { enabled: false, window: 400_000 });
   assert.equal(published({ defaults: { compactAt: "x" } })!.compaction, undefined, "un moteur plus ancien ne publie pas la compaction");
   assert.deepEqual(published({ defaults: { compactAt: "x" } })!.defaults, {});
+});
+
+test("fenêtre et filet indépendants : le moteur reçoit le budget du modèle actif", timeout, async t => {
+  const f = compacting(t, 272_000), calls: number[] = [];
+  const astra = "openai/gpt-6.3-astra";
+  const access = { ...catalog, stream: ((model) => {
+    calls.push(model.contextWindow);
+    return respond(model, [{ type: "text", text: "OK" }], 100, "stop");
+  }) as StreamFn };
+  const session = await AgentSession.start(access, astra, undefined, { resourceDiscovery: "none",
+    compaction: interactiveCompaction(true, f.log.directory, "on", {})! });
+  f.sessions.push(session);
+  const authDirectory = join(f.root, "reglages");
+  const control = createEngineControl({ access, session: () => session, authDirectory, signal: new AbortController().signal });
+  assert.equal(session.context().window, 272_000);
+  await control.setDefault({ model: astra, windowChoice: "max", compactTarget: "90%" });
+  assert.equal((await control.settings()).defaultBudget?.window, 1_050_000);
+  assert.equal(session.context().window, 272_000);
+  await control.configure({ windowChoice: 500_000, compactTarget: "90%" });
+  await session.runTurn("Bonjour");
+  assert.deepEqual(calls, [500_000]);
+  assert.equal(session.context().window, 500_000);
+  assert.equal(session.compaction!.ceiling, 450_000);
+  assert.equal((await control.settings()).budget?.compactAt, 450_000);
+  assert.equal(catalog.resolve(astra).contextWindow, 272_000);
+  await control.configure({ model: selector, windowChoice: "max" });
+  assert.equal(session.context().window, catalog.resolve(selector).contextWindow);
+  await control.configure({ model: astra });
+  assert.equal(session.compaction!.ceiling, 922_000);
+  await assert.rejects(control.configure({ windowChoice: 1, compactTarget: "90%" }), AgentRunError);
+  assert.equal(session.context().window, 1_050_000);
+  await control.configure({ windowChoice: 0, compactTarget: 250_000 });
+  assert.equal(session.compaction!.ceiling, 250_000);
+  await control.configure({ compactTarget: 0 });
+  assert.equal(session.compaction!.ceiling, 231_200);
+});
+
+test("Astra par Codex : un changement de compte retire l’extension au tour suivant", timeout, async t => {
+  const f = compacting(t, 272_000), credentials = new InMemoryCredentialStore();
+  const provider = "openai-codex", slug = "gpt-6.3-astra";
+  let account = "fixture-1";
+  await credentials.modify(provider, async () => ({ type: "oauth", access: "test", refresh: "test", expires: Date.now() + 600_000 }));
+  const access = createModelAccess({}, { credentials, account: () => account, catalogFetch: async () => Response.json({ models: account === "fixture-1"
+    ? [{ slug, context_window: 272_000, max_context_window: 872_000, effective_context_window_percent: 95 }] : [] }) });
+  await access.initialize();
+  const stream: StreamFn = model => respond(model, [{ type: "text", text: String(model.contextWindow) }], 100, "stop");
+  const session = await AgentSession.start({ ...access, stream }, `${provider}/${slug}`, undefined, { resourceDiscovery: "none",
+    budget: { windowChoice: "max", compactTarget: "90%" }, onTrace: f.log.onTrace, compaction: interactiveCompaction(true, f.log.directory, "on", {}) });
+  f.sessions.push(session);
+  assert.equal(await session.runTurn("Un"), "872000");
+  assert.equal(session.compaction!.ceiling, 784_800);
+  const hub = new EngineHub(session, f.log), peer = new Peer();
+  t.after(() => hub.close("done"));
+  hub.bindControl(createEngineControl({ access, session: () => session, authDirectory: join(f.root, "settings"),
+    check: { state: "verified" }, signal: new AbortController().signal }));
+  hub.attach(peer);
+  await until(() => peer.frames.some(frame => frame.type === "settings" && frame.settings.budget?.window === 872_000));
+  account = "fixture-2";
+  hub.handle(peer, JSON.stringify({ type: "send", id: "two", text: "Deux" }));
+  await hub.waitForTurn();
+  await until(() => peer.frames.some(frame => frame.type === "settings" && frame.settings.budget?.compactAt === 244_800));
+  const state = initialState();
+  for (const wire of peer.frames) {
+    const frame = parseFrame(JSON.stringify(wire));
+    if (frame) reduce(state, frame);
+  }
+  assert.equal(state.session?.gauge?.window, 272_000);
+  assert.equal(state.settings?.budget?.window, 272_000);
+  assert.equal(state.settings?.budget?.compactAt, 244_800);
+  assert.equal(session.compaction!.ceiling, 244_800);
+  assert.match(session.budget.windowReason!, /No verified/);
+});
+
+test("Stop pendant la relecture du catalogue interdit tout envoi", timeout, async t => {
+  let release!: () => void;
+  const f = compacting(t, 272_000), gate = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0, waiting = false;
+  const access = { ...f.access(model => { ++calls; return respond(model, [], 0, "stop"); }),
+    async prepareContext() { if (waiting) await gate; } };
+  const session = await AgentSession.start(access, selector, undefined, { resourceDiscovery: "none", budget: { windowChoice: 90_000 } });
+  f.sessions.push(session);
+  waiting = true;
+  const turn = session.runTurn("Ne rien envoyer");
+  assert.throws(() => session.configure({ windowChoice: 0 }), /Wait/);
+  session.interrupt();
+  release();
+  await assert.rejects(turn, /Turn interrupted/);
+  assert.equal(calls, 0);
 });

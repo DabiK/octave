@@ -86,18 +86,30 @@ filet. `/model` recalcule les seuils sur la fenêtre du nouveau modèle, bornée
 par `OCTAVE_CONTEXT_WINDOW` si la variable est définie. Le filet utilise le
 nouveau seuil dès l’appel suivant.
 
-Depuis l’interface web, « Compactage automatique à … » abaisse le filet à un
-nombre de jetons choisi (10 000 au moins), pour la session ou par défaut
-(`compactAt` dans `preferences.json`). La fenêtre reste celle du modèle,
-l’invitation suit dans la même proportion, et un seuil plus haut que le filet
-d’origine est sans effet. Voir [l’interface web](interface-web.md).
+### Fenêtre et seuil dans l’interface web
+
+**Settings → Model, effort and context** fixe les choix des prochaines sessions interactives dans tous les projets. Cliquer sur la jauge de contexte permet de les modifier pour la session ouverte, entre deux tours. Les valeurs effectives, les limites et les raisons d’un plafonnement sont indiquées sous les menus.
+
+- **Context window** : fenêtre du modèle par défaut, 500 000 si pertinent, maximum confirmé ou nombre de jetons. Le modèle transmis à Pi, la jauge et la compaction utilisent la même fenêtre. Un choix personnalisé peut aussi réduire la fenêtre. La variable `OCTAVE_CONTEXT_WINDOW` ne l’augmente jamais.
+- **Auto-compact at** : automatique (85 % par défaut), 50, 70 ou 90 %, pourcentage entier personnalisé de 1 à 100 ou nombre de jetons. Les saisies en jetons vont de 10 000 à 10 000 000. Un pourcentage très bas est relevé à 10 000 jetons au plus, sans relever le seuil automatique des petits modèles. L’invitation suit le seuil effectif dans le rapport 60/85 par défaut. Avec `--compaction off`, seule la fenêtre reste réglable ; elle ne tronque pas l’historique et ne garantit pas qu’une demande trop longue passera.
+- Une reprise conserve les choix, y compris un retour explicite au défaut. Un ancien enregistrement sans ces champs reprend les préférences du lancement. Les limites sont recalculées pour le modèle et la connexion, jamais enregistrées comme des droits. L’ancien `compactAt` ne peut qu’abaisser le filet, comme auparavant ; choisir un nouveau seuil le remplace.
+
+**Attention :** une fenêtre plus grande ou un compactage plus tardif peut augmenter le prix, la consommation de quota et la latence. Le choix « Maximum » suit aussi les changements de modèle. Une limite publiée n’est pas une garantie d’admission pour une requête ou un abonnement particulier.
+
+### Sources et réserves
+
+- Le catalogue du connecteur Pi donne `contextWindow` et, s’il existe, un maximum explicite. Ni `maxTokens` (sortie), ni un palier tarifaire ne prouvent une extension. Pour Astra, les deux catalogues de Pi 1.11.0 indiquent 272 000 et 128 000 respectivement, sans maximum. Une limite manquante, contradictoire ou incompatible laisse le défaut comme plafond.
+- Pour `openai` **avec clé API** sur Responses à `api.openai.com/v1`, la [fiche officielle d’Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) indique 1 050 000 au total, 922 000 en entrée et 128 000 en sortie. Au-delà de 272 000 jetons en entrée, la tarification longue s’applique à **toute la requête**. Ces métadonnées documentées sont référencées par modèle dans `src/context-catalog.ts`. Elles ne sont pas appliquées à la connexion ChatGPT directe d’`openai`.
+- Pour le connecteur distinct `openai-codex` déjà connecté en OAuth, le moteur consulte le [catalogue de modèles Codex](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/endpoint/models.rs) de ce compte (`GET /backend-api/codex/models`, pas d’inférence). Il exige une entrée unique de même identifiant et de même fenêtre de base. Seules les métadonnées utiles sont gardées en mémoire pour cette connexion. Aucun besoin d’installer Codex, aucun accès à son cache ou à ses identifiants globaux. Un échec de lecture ne bloque pas la session.
+- Le [protocole Codex](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/openai_models.rs) distingue `context_window`, `max_context_window` et la part utilisable en entrée (`effective_context_window_percent`, 95 % par défaut). La [configuration de Codex](https://developers.openai.com/codex/config-reference/) a son propre seuil automatique, plafonné à 90 % par son client. Octave garde son propre filet : pour une fenêtre d’exemple de 500 000 à 95 %, 90 % donne 450 000, plafonné à 475 000 pour une demande à 100 %. On ne multiplie pas 90 % par 95 %.
+- Le plafond d’entrée et la réserve d’Octave couvrent en partie les mêmes besoins : le filet prend le minimum des plafonds, sans soustraction supplémentaire. Pi (`api/simple-options.js`) ajuste séparément la sortie à la place restante sur la fenêtre totale, avec sa marge d’estimation. Son adaptateur `openai-responses` omet `max_output_tokens` sur la connexion ChatGPT directe. La récupération après dépassement reste nécessaire.
 
 Après un refus, la prochaine tentative automatique attend une hausse
 d’occupation d’au moins 5 % de la fenêtre ou trois appels du principal. Une
 demande explicite de l’agent ou de l’utilisateur peut relancer une synthèse
 pendant ce délai. Le moteur évite aussi de répéter une tentative automatique sur une vue inchangée.
 
-La marge de sécurité vaut 10 % de la fenêtre, au maximum 8 192 jetons, ajustée si le seuil d’invitation est très haut. Le déclenchement automatique utilise la plus petite valeur entre le seuil configuré et la fenêtre moins cette réserve. La jauge se fonde sur le dernier usage connu, y compris si le modèle change. Les ajouts sont estimés par la longueur du JSON divisée par quatre. Une sortie très volumineuse peut dépasser la marge. Un contexte trop grand pour la synthèse est refusé.
+La marge de sécurité vaut 10 % de la fenêtre, au maximum 8 192 jetons. Pour un nouveau choix explicite sur une fenêtre d’au moins 10 000 jetons, elle est d’au moins 4 608 jetons : la marge fixe de Pi (4 096) laisse encore 512 jetons pour répondre à la limite estimée. Le déclenchement automatique utilise la plus petite valeur entre le seuil configuré et la fenêtre moins cette réserve. La jauge se fonde sur le dernier usage connu, y compris si le modèle change. Les ajouts sont estimés par la longueur du JSON divisée par quatre. Une sortie très volumineuse peut dépasser la marge. Un contexte trop grand pour la synthèse est refusé.
 
 Chaque synthèse publiée utilise un seul appel du modèle courant, décompté du quota de la session, avec l’effort de raisonnement de la session. Elle dispose de 180 secondes. En session interactive, elle demande au plus 32 768 jetons de sortie, dans la limite du modèle et de la moitié de la place estimée libre dans la fenêtre : chez la plupart des fournisseurs, le raisonnement compte dans cette sortie.
 

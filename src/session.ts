@@ -17,7 +17,8 @@ import { readMoved } from "./move/mark.ts";
 import { ExecutionStore } from "./execution-store.ts";
 import type { Receipt, RequestSource } from "./execution-store.ts";
 import { fileURLToPath } from "node:url";
-import { COMPACT_AT_INVALID, CompactionService, MIN_COMPACT_AT } from "./compaction/service.ts";
+import { choices, resolveBudget, validChoices, type BudgetChoices, type ContextBudget } from "./context-budget.ts";
+import { CompactionService } from "./compaction/service.ts";
 import { contextParts } from "./context-breakdown.ts";
 import type { ContextBreakdown } from "./context-breakdown.ts";
 import { COMPACTION_ARCHIVE_MISSING, parseWidgetRearm, PLATFORM, resumeNotice, widgetReport, withoutResumeNotice, type WidgetRearm, type WidgetRow } from "./resume-notice.ts";
@@ -232,6 +233,7 @@ export interface SessionOptions {
   discovery?: boolean;
   /** Standard automatic compaction for every agent. Manual requests and the archive are main-only. */
   compaction?: CompactionOptions;
+  budget?: BudgetChoices;
   resume?: ResumeBase;
   resumeSave?: ResumeSaveOptions;
   secrets?: Iterable<string>;
@@ -265,6 +267,14 @@ export interface SessionOptions {
   extension?: SessionExtension;
   /** Profil local explicite du lanceur. Les autorisations sont lues auprès du service à chaque appel. */
   pluginProfile?: string;
+}
+
+function sessionBudget(access: ModelAccess, original: Model<Api>, selection: BudgetChoices, options?: CompactionOptions) {
+  const policy = options?.percentages;
+  const budget = resolveBudget(original, access.contextLimits?.(original), selection, policy, options?.reserveTokens);
+  const model = budget.window === original.contextWindow ? original : { ...original, contextWindow: budget.window };
+  const percentages = policy && { ...policy, windowChoice: selection.windowChoice, compactAt: selection.compactAt, compactTarget: selection.compactTarget, inputLimit: budget.limit };
+  return { original, model, budget, selection, percentages };
 }
 
 function traceHooks(options: SessionOptions, agentId: string) {
@@ -324,6 +334,11 @@ export class AgentSession {
   readonly resources: AgentResources;
   private readonly access: ModelAccess;
   private model: Model<Api>;
+  private contextPlan: ReturnType<typeof sessionBudget>;
+  get budget(): ContextBudget { return this.contextPlan.budget; }
+  previewBudget(model: Model<Api>, defaults: BudgetChoices): ContextBudget {
+    return resolveBudget(model, this.access.contextLimits?.(model), defaults, this.options.compaction?.percentages ?? {});
+  }
   private effort: ModelThinkingLevel;
   private advisorChoice: string;
   get advisor() { return this.advisorChoice; }
@@ -354,8 +369,10 @@ export class AgentSession {
   get result(): TaskResult | undefined { return this.turn.completion.result; }
   get closed(): boolean { return this.stopped || !this.runtime.usable; }
 
-  private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources,
+  private constructor(runtime: PythonRuntime, access: ModelAccess, plan: ReturnType<typeof sessionBudget>, options: SessionOptions, resources: AgentResources,
     mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
+    this.contextPlan = plan;
+    const { model } = plan;
     this.options = options;
     this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event }), () => this.turn.events.wake()) : undefined;
     // Sans Python, le modèle n'a plus rien à faire : chaque appel de plus serait payé puis perdu.
@@ -432,16 +449,19 @@ export class AgentSession {
     if (options.resume) resumeCompaction(options.resume.transcript, options.compaction ? "on" : "off");
     const mailbox = new TeamMailbox(options.teamReminderEvery, options.onTrace && (event => options.onTrace?.(event)));
     // Résolution et accès configuré contrôlés avant tout kernel.
-    const model = access.resolve(selector, { requireAuth: !options.allowUnconfiguredModel });
+    const original = access.resolve(selector, { requireAuth: !options.allowUnconfiguredModel });
+    const selection = choices(options.resume?.transcript.budget ?? options.budget ?? options.compaction?.percentages ?? {});
+    if (selection.windowChoice || options.compaction?.percentages) await access.prepareContext?.(original.provider, signal);
+    const plan = sessionBudget(access, original, selection, options.compaction), { model } = plan;
     if (options.effort !== undefined && !EFFORT_LEVELS.includes(options.effort)) throw new AgentRunError("Invalid effort level.");
     signal?.throwIfAborted();
     let session: AgentSession | undefined;
     if (options.compaction?.contextWindow !== undefined && options.compaction.contextWindow > model.contextWindow) throw new AgentRunError("The compaction window exceeds the model's context window.");
-    if (!options.resume && (options.compaction?.percentages?.windowCap ?? 0) > model.contextWindow) {
+    if (!options.resume && (options.compaction?.percentages?.windowCap ?? 0) > (plan.budget.maxWindow ?? original.contextWindow)) {
       throw new AgentRunError("OCTAVE_CONTEXT_WINDOW cannot exceed the model's context window.");
     }
     const previous = options.compaction && options.resume ? readPreviousArchives(options.resume) : undefined;
-    const compaction = options.compaction ? new CompactionService({ ...options.compaction, contextWindow: options.compaction.contextWindow ?? model.contextWindow },
+    const compaction = options.compaction ? new CompactionService({ ...options.compaction, percentages: plan.percentages, contextWindow: options.compaction.contextWindow ?? model.contextWindow },
       [...environmentSecrets(process.env), ...(options.secrets ?? [])],
       checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal, { internal: Boolean(options.compaction?.percentages) }),
       (options.onTrace || extension) && (event => {
@@ -472,7 +492,7 @@ export class AgentSession {
     try {
       const resources = await loading;
       signal?.throwIfAborted();
-      session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
+      session = new AgentSession(runtime, access, plan, options, resources, mailbox, hooks.observe, compaction);
       if (options.resumeSave) {
         const opened = session, store = session.store = await ExecutionStore.open(options.resumeSave.directory);
         // Le lanceur a pu tester la marque avant qu’un déplacement ne prenne le verrou.
@@ -591,7 +611,7 @@ export class AgentSession {
   private settings(sessionId: string) {
     return { schemaVersion: 1 as const, sessionId, providerSessionId: this.agent.sessionId!,
       model: `${this.model.provider}/${this.model.id}`, effort: this.effort, advisor: this.advisor, subagents: this.subagents,
-      maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const,
+      budget: this.contextPlan.selection, maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const,
       // Tant que l'avis de reprise attend une réponse, l'agent en est resté au dossier précédent.
       place: this.resumeNotice ? this.options.resume?.transcript.place : this.place };
   }
@@ -634,37 +654,60 @@ export class AgentSession {
   get thinking() { return thinkingPolicy(this.model, this.effort); }
 
   /** Idle changes preserve the transcript, Python namespace and provider session identity. */
-  configure(settings: { model?: string; effort?: string; compactAt?: number; advisor?: string }): void {
+  configure(settings: BudgetChoices & { model?: string; effort?: string; advisor?: string }): void {
     if (this.active || this.agent.state.isStreaming || this.runtime.activeCellId || [...this.turn.workers.values()].some(child => child.status === "running")) {
       throw new AgentRunError("Wait for the current work to finish before changing the model, effort level, advisor or compaction threshold.");
     }
     if (this.stopped || !this.runtime.usable) throw new AgentRunError("Session closed.");
     if (settings.effort !== undefined && !EFFORT_LEVELS.includes(settings.effort as ModelThinkingLevel)) throw new AgentRunError(`Invalid effort level. Choose one of ${EFFORT_LEVELS.join(", ")}.`);
-    // Zéro rend le seuil d'origine. Tout est validé avant le premier changement.
-    const { compactAt } = settings;
-    if (compactAt !== undefined) {
-      if (!this.compaction?.thresholds.adjustable) throw new AgentRunError("Compaction is disabled for this session. There is no threshold to adjust.");
-      if (!Number.isSafeInteger(compactAt) || (compactAt !== 0 && compactAt < MIN_COMPACT_AT)) throw new AgentRunError(COMPACT_AT_INVALID);
-    }
-    const model = settings.model ? this.access.resolve(settings.model) : this.model;
+    const { compactAt, compactTarget, windowChoice } = settings;
+    if (!validChoices(settings)) throw new AgentRunError("Invalid context window or compaction threshold.");
+    if ((compactAt !== undefined || compactTarget !== undefined) && !this.compaction?.thresholds.adjustable)
+      throw new AgentRunError("Compaction is disabled for this session. There is no threshold to adjust.");
+    const original = settings.model ? this.access.resolve(settings.model) : this.contextPlan.original;
+    const previous = this.contextPlan.selection;
+    const selection = choices({ ...previous, ...(compactAt !== undefined || compactTarget !== undefined ? { compactAt, compactTarget } : {}),
+      windowChoice: windowChoice ?? previous.windowChoice });
     const advisor = settings.advisor === undefined ? this.advisor : this.resolveAdvisor(settings.advisor);
-    try {
-      if (model !== this.model) this.compaction?.configureModel(model.contextWindow);
-      if (compactAt !== undefined) this.compaction!.configureThreshold(compactAt || undefined);
-    } catch (error) { throw new AgentRunError((error as Error).message); }
+    const plan = sessionBudget(this.access, original, selection, this.options.compaction), { model } = plan;
+    this.applyPlan(plan);
     const effort = settings.effort as ModelThinkingLevel ?? this.effort;
     const changed = model.provider !== this.model.provider || model.id !== this.model.id || effort !== this.effort || advisor !== this.advisor;
     this.effort = effort;
     this.advisorChoice = advisor;
     this.useModel(model);
-    if (changed) this.saver?.settingsChanged();
+    if (changed || windowChoice !== undefined || compactTarget !== undefined || compactAt !== undefined) this.saver?.settingsChanged();
     if (settings.model || settings.effort) this.options.extension?.configured({ ...(settings.model ? { model: `${model.provider}/${model.id}` } : {}), ...(settings.effort ? { effort } : {}) });
   }
 
+  private applyPlan(plan: ReturnType<typeof sessionBudget>): void {
+    try { this.compaction?.configureModel(plan.model.contextWindow, plan.percentages); }
+    catch (error) { throw new AgentRunError((error as Error).message); }
+    this.contextPlan = plan;
+  }
+
+  /** Le catalogue ou la connexion peut changer entre deux tours, sans changement de nom. */
+  refreshBudgetIfIdle(): void {
+    if (!this.active && !this.stopped && !this.agent.state.isStreaming) this.refreshBudget(this.contextPlan.original);
+  }
+
+  private refreshBudget(original: Model<Api>): void {
+    const plan = sessionBudget(this.access, original, this.contextPlan.selection, this.options.compaction);
+    const changed = original !== this.contextPlan.original || plan.model.contextWindow !== this.model.contextWindow
+      || plan.budget.limit !== this.budget.limit || plan.budget.maxWindow !== this.budget.maxWindow;
+    this.applyPlan(plan);
+    if (changed) this.useModel(plan.model);
+  }
+
   private useModel(model: Model<Api>): void {
+    const resized = this.model.contextWindow !== model.contextWindow;
     this.model = model;
     this.agent.state.model = model;
     this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
+    if (resized && this.compaction) {
+      const { tokens, window, percent, source } = this.context();
+      this.options.onTrace?.({ type: "context_gauge", agentId: "main", tokens, window, percent, source });
+    }
     this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, advisor: this.advisor, ...this.thinking });
   }
 
@@ -728,11 +771,19 @@ export class AgentSession {
       }
       signal?.throwIfAborted();
       const model = this.access.resolve(`${this.model.provider}/${this.model.id}`);
-      // Un modèle local n'est décrit qu'une fois Ollama joint : la fenêtre et les niveaux d'effort suivent, sans nouveau choix.
-      if (model !== this.model) {
-        try { this.compaction?.configureModel(model.contextWindow); } catch (error) { throw new AgentRunError((error as Error).message); }
-        this.useModel(model);
+      if (this.access.prepareContext && (this.contextPlan.selection.windowChoice || this.options.compaction?.percentages)) {
+        const preparing = this.preparing = new AbortController();
+        try {
+          const stop = signal ? AbortSignal.any([signal, preparing.signal]) : preparing.signal;
+          await this.access.prepareContext(model.provider, stop);
+          stop.throwIfAborted();
+          if (this.stopped) throw new AgentRunError("Session closed.");
+        } catch (error) {
+          if (preparing.signal.aborted) throw new AgentRunError(TURN_INTERRUPTED);
+          throw error;
+        } finally { this.preparing = undefined; }
       }
+      this.refreshBudget(model);
       if (event && !this.events?.waiting(event.id)) throw new AgentRunError("This event is no longer pending.");
       // L'identifiant vient de l'événement et du rang de l'essai : même après une coupure, un essai n'ouvre qu'un tour. Admis d'abord, retiré de la boîte à la première réponse.
       const admission = admitted ? { row: admitted, duplicate: false } : this.admit(event ? this.events!.requestId(event.id) : randomUUID(), prompt, false, event ? "event" : source as "btw" | undefined);
@@ -811,6 +862,10 @@ export class AgentSession {
       signal?.removeEventListener("abort", abort);
       this.btwInbox.endTurn();
       try {
+        if (!this.compaction && this.options.onTrace && this.options.budget) {
+          const { tokens, window, percent, source } = this.context();
+          this.options.onTrace({ type: "context_gauge", agentId: "main", tokens, window, percent, source });
+        }
         if (turn.interrupted) this.options.onTrace?.({ type: "turn_interrupted", agentId: "main", reason: "Interruption requested." });
         this.options.onTrace?.({ type: "turn_settled", agentId: "main", durationMs: Date.now() - started, resultStatus: this.result?.status ?? null,
           reusable: !this.closed });
@@ -1346,6 +1401,7 @@ export class AgentSession {
       if (!advises || !(error instanceof AgentRunError)) throw error;
       throw new AgentRunError(`Advisor ${selector} is unavailable. ${error.message} Continue without it.`);
     }
+    if (model.provider === this.model.provider && model.id === this.model.id) model = this.model;
     const session = advises ? this.adviseOn(data.prompt, owner) : owner?.session;
     const child = new Worker({
       id: `child:${++this.sequence}`, name, cwd, parentCwd: guestCwd, parentId: owner?.id ?? "main", depth,
@@ -1424,7 +1480,8 @@ export class AgentSession {
     if (!this.options.compaction) return;
     return new CompactionService({ keeps, objective: "Complete the delegated mission.",
       contextWindow: child.assignment.model.contextWindow, useProviderUsage: true,
-      percentages: { ...this.options.compaction.percentages, compactAt: this.compaction?.thresholds.chosen } },
+      percentages: { ...this.options.compaction.percentages, ...this.contextPlan.selection,
+        compactAt: this.contextPlan.selection.compactAt, inputLimit: child.assignment.model === this.model ? this.budget.limit : undefined } },
       [...environmentSecrets(process.env), ...(this.options.secrets ?? [])],
       signal => inspectPythonNames(child.runtime!, signal, { internal: true }),
       this.options.onTrace && (event => this.options.onTrace?.({ ...event, agentId: child.id })),
