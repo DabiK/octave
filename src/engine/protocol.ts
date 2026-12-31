@@ -96,11 +96,19 @@ export type EngineMessage =
   | EngineResult
   | { type: "closing"; reason: string };
 
-export function parseCommand(text: string): EngineCommand | Extract<EngineMessage, { ok: false; id: string } | { type: "error" }> {
+export function parseCommand(text: string, current?: (link: string, association: number) => boolean): EngineCommand | Extract<EngineMessage, { ok: false; id: string } | { type: "error" }> {
   let value: Partial<EngineCommand> | null;
   try { value = JSON.parse(text); } catch { return { type: "error", reason: "Invalid JSON." }; }
   if (typeof value?.id !== "string") return { type: "error", reason: "Missing or invalid command ID." };
   const { id } = value;
+  // Une enveloppe distincte : un moteur sans ce contrôle doit refuser, jamais ignorer la condition.
+  const envelope = value as Record<string, unknown>;
+  if (envelope.type === "linked_command") {
+    const { link, association, command } = envelope;
+    if (typeof link !== "string" || typeof association !== "number" || !command || typeof command !== "object" ||
+        !current?.(link, association)) return { type: "ack", id, ok: false, reason: "This connection has changed." };
+    value = { ...command, id } as Partial<EngineCommand>;
+  }
   if (value.type === "answer" && typeof value.question === "string" && typeof value.text === "string")
     return { type: "answer", id, question: value.question, text: value.text };
   if (value.type === "background" && typeof value.agentId === "string" && typeof value.cellId === "string")

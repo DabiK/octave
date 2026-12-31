@@ -24,7 +24,8 @@ import { BotSessions } from "../src/bot/sessions.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { ConnectorError, splitText, unreached } from "../src/connectors/contract.ts";
 import type { Connector, Listening } from "../src/connectors/contract.ts";
-import type { EngineControl } from "../src/engine/command.ts";
+import { parseCommand } from "../src/engine/protocol.ts";
+import { engineCommand, type EngineControl } from "../src/engine/command.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { paired } from "../src/chat-bots.ts";
@@ -1228,4 +1229,39 @@ for (const change of ["réassociation", "désactivation"]) test(`envoi direct : 
   await says(/^Après le changement$/);
   assert.deepEqual(wire.sent.map(item => [item.to.conversation, item.text]), [[change === "réassociation" ? "c-7002" : "c-7001", "Après le changement"]]);
   assert.deepEqual(bot.out().filter(row => row.text === "Ancienne ligne").map(row => row.status), ["failed", "failed"]);
+});
+
+test("réassociation : contrôler la commande à l’ouverture de la socket et à son admission par le moteur", limit, async t => {
+  const sockets: { socket: EventTarget; sent: string[] }[] = [];
+  const { wire, linked, says } = await setup(t, { launch: async (_folder, _flags, ended) => ({
+    id: "fake", stop: async () => ended(true),
+    command: (command, guard) => engineCommand({ url: "ws://example.invalid", token: "fake" }, command, { guard, createSocket: () => {
+      const socket = new EventTarget(), sent: string[] = [];
+      sockets.push({ socket, sent });
+      return Object.assign(socket, { readyState: 1 as const, send: (text: string) => { sent.push(text); }, close() {} });
+    } }),
+  }) });
+  const bot = await linked(), links = new Links(bot.store);
+  const live = (at: number) => sockets[at]!.socket.dispatchEvent(new MessageEvent("message", { data: '{"type":"live"}' }));
+  const admit = (at: number) => {
+    const { sent, socket } = sockets[at]!, command = parseCommand(sent[0]!, (link, generation) => links.current(link, generation));
+    socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(command.type === "ack" ? command : { type: "ack", id: JSON.parse(sent[0]!).id, ok: true }) }));
+    return command.type;
+  };
+  wire.write("!compact ancien"); wire.write("!compact déjà en transit");
+  await until(() => sockets.length === 2, "deux commandes");
+  live(1);
+  wire.write(links.invite(bot.link).code, { from: AUTRE });
+  await until(() => links.get(bot.link)?.person?.id === AUTRE.id, "réassociation");
+  live(0);
+  const result = admit(1);
+  if (sockets[0]!.sent.length) admit(0);
+  assert.deepEqual(sockets[0]!.sent, []);
+  assert.equal(result, "ack");
+  wire.write("!compact nouveau", { from: AUTRE });
+  await until(() => sockets.length === 3, "commande légitime");
+  live(2);
+  assert.equal(admit(2), "compact");
+  await says(/summarized/);
+  assert.equal(wire.sent.filter(item => item.text.includes("summarized")).length, 1);
 });

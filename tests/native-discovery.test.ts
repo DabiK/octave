@@ -5,6 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { HOOK_SOURCE, Inbound } from "../src/bot/inbound.ts";
+import { Links } from "../src/bot/links.ts";
+import { telegram } from "../src/connectors/telegram.ts";
 import { BotRuntime } from "../src/bot/runtime.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { createModelAccess } from "../src/models.ts";
@@ -133,5 +135,41 @@ test("Only a recorded Gmail hook can read on an external turn; direct calls cann
   await assert.rejects(call("gmail.draft", ["hook"]));
   await assert.rejects(call("gmail.send"));
   assert.equal(calls.length, 2);
+  bot.settle("done", "ok", []);
+});
+
+for (const phase of ["avant ouverture", "en cours", "reprise"]) test(`réassociation : retirer les droits du tour de messagerie (${phase})`, async t => {
+  const { store, bot, root, calls } = fixture(t, ["read", "draft"]);
+  bot.start({ root, sessionId: "offline", resumed: false });
+  const links = new Links(store), inbound = new Inbound(store), link = links.connect(telegram.type, {}, { id: "bot", name: "Nova" });
+  const write = (id: string, user: string, text: string) => links.receive(link.id, telegram, inbound, [{ type: "message", direct: true,
+    id, at: store.iso(), text, sender: { id: user, name: "Camille" }, address: { conversation: user }, attachments: [] }]);
+  const pair = (id: string) => write(`pair${id}`, id, links.invite(link.id).code);
+  const open = (key: string) => {
+    const id = `${link.id}:${key}`, row = inbound.inbound(id)!;
+    bot.open({ prompt: "", source: { schemaVersion: 1, id, source: inbound.event(row), text: row.prompt, at: store.iso(), ifActive: "hold", ifIdle: "wake" } });
+  };
+  const names = () => (bot.handle({ type: "bot.integrations.operations" }, []) as { name: string }[]).map(item => item.name);
+  const read = async () => bot.handle({ type: "bot.integrations.call", name: "gmail.read", args: { id: "mail" } }, []);
+  pair("42"); write("a", "42", "Pour A");
+  if (phase === "avant ouverture") pair("77");
+  open("a");
+  if (phase === "en cours") {
+    assert.ok(names().includes("gmail.read"));
+    const pending = read(); pair("77");
+    await assert.rejects(pending);
+  } else if (phase === "reprise") {
+    pair("77"); bot.settle("withdrawn", undefined, []);
+    assert.ok(bot.withdrawn({ schemaVersion: 1, id: `${link.id}:a`, source: "channel:telegram", at: store.iso(), text: "Pour A", ifActive: "hold", ifIdle: "wake" }));
+    open("a");
+  }
+  assert.throws(() => bot.handle({ type: "bot.outbox.send", text: "Pour A" }, []), /connection has changed/);
+  assert.deepEqual(names(), []);
+  await assert.rejects(read());
+  bot.settle("done", "ignore", []);
+  write("b", "77", "Pour B"); open("b");
+  assert.ok(names().includes("gmail.draft"));
+  await read();
+  assert.equal(calls.length, phase === "en cours" ? 2 : 1);
   bot.settle("done", "ok", []);
 });

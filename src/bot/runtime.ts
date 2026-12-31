@@ -9,6 +9,7 @@ import { EXTENSION_NOTICE_PREFIX } from "../session-extension.ts";
 import type { SessionExtension } from "../session-extension.ts";
 import { invoke, operations } from "./actions.ts";
 import { forAgent, Goals } from "./goals.ts";
+import { Links } from "./links.ts";
 import { HOOK_SOURCE, Inbound } from "./inbound.ts";
 import type { AutomationRow, InboundRow } from "./inbound.ts";
 import { cleanSubject, factView, Memory, terms } from "./memory.ts";
@@ -28,7 +29,7 @@ const LATE_MS = 5000;
 const PASSING = new Set([5, 6, 8, 10, 13, 14]);
 type Section = "identity" | "essentials" | "goals" | "channels" | "open sessions";
 /** `request`, `label` et `from` : de quoi écrire l'échange à la fin du tour si la base l'a refusé au début. */
-interface Turn { exchange?: number; at: string; request: string; label: string; from: "owner" | "schedule" | "external"; origin: Origin; event?: string; gmail?: boolean; /** Messagerie où la personne lira la réponse. */ channel?: string }
+interface Turn { exchange?: number; at: string; request: string; label: string; from: "owner" | "schedule" | "external"; origin: Origin; event?: string; message?: string; gmail?: boolean; /** Messagerie où la personne lira la réponse. */ channel?: string }
 /** `shown` : souvenirs déjà montrés, à surveiller. `fresh` : ceux que le contexte contient encore, inutiles à rappeler. */
 interface Telling { told: Record<Section, string>; shown: string[]; fresh: string[]; at: string }
 
@@ -168,6 +169,7 @@ export class BotRuntime implements SessionExtension {
       if (this.late.length) throw Object.assign(new Error("Earlier writes are still waiting."), { code: "BUSY" });
       const found = event && this.inbound.inbound(event.id), row = found && !this.inbound.withdrawn(found.id) ? found : undefined;
       // Retiré pendant que ce tour s'ouvrait : son texte n'a plus de droits, et sa réponse ne part nulle part.
+      if (found?.origin === "channel") turn.message = found.id;
       if (found && !row) delete turn.event;
       // Sans sa ligne, personne ne sait qui a écrit une échéance : la conversation a pu être rouverte sans le bot.
       const channel = row?.origin === "channel" && event!.source === this.inbound.event(row);
@@ -293,6 +295,14 @@ export class BotRuntime implements SessionExtension {
   }
 
   /** Le service a pu retirer un message déjà déposé : la personne l'a arrêté, ou n'est plus reliée. */
+  currentLink(id: string, association: number): boolean {
+    return !this.closed && (this.safely(() => new Links(this.store).current(id, association)) ?? false);
+  }
+  private revoked(turn: Turn): boolean {
+    if (!turn.message && !turn.channel) return false;
+    const id = turn.message ?? turn.event, row = id && this.inbound.inbound(id);
+    return !row || this.inbound.withdrawn(row.id) || !this.inbound.destination(row);
+  }
   withdrawn({ id }: InboxEvent): boolean { return this.safely(() => this.inbound.withdrawn(id)) ?? false; }
   /** Le tour de cet événement n'a pas pu s'ouvrir. La personne qui l'a écrit l'apprend, et ses autres messages ne l'attendent pas. */
   deferred({ id }: InboxEvent): void { this.write(() => { if (this.inbound.inbound(id)?.status === "waiting") this.inbound.settle(id, "waiting", "I could not start on this. I will try again shortly."); }); }
@@ -320,7 +330,7 @@ export class BotRuntime implements SessionExtension {
   /** Même filtre avant la recherche et l'appel. Un nom d'événement seul ne prouve jamais son origine. */
   private actions(events: readonly string[]) {
     const turn = this.turn;
-    if (!turn || events.length || turn.from === "external" && !turn.gmail) return [];
+    if (!turn || events.length || this.revoked(turn) || turn.from === "external" && !turn.gmail) return [];
     return operations(this.store).filter(({ name }) => turn.from === "owner" || name === "gmail.read" || turn.from === "schedule" && name === "gmail.search");
   }
 
@@ -333,8 +343,9 @@ export class BotRuntime implements SessionExtension {
         if (!turn.event || typeof id !== "string" || !this.store.get("SELECT 1 FROM mail_seen WHERE event = ? AND id = ?", turn.event, id))
           throw new AgentRunError("Only messages from this notification can be read.");
       }
-      const result = await this.invoke(this.store, name, args);
-      if (this.closed || this.turn !== turn) throw new AgentRunError("The turn ended.");
+      const current = () => !this.closed && this.turn === turn && !this.revoked(turn);
+      const result = await this.invoke(this.store, name, args, current);
+      if (!current()) throw new AgentRunError("The turn ended.");
       // Les accords, la mémoire et les automatismes suivants tiennent compte de la provenance du résultat.
       if (name === "gmail.read" || name === "gmail.search") {
         if (!this.actions(events).some(op => op.name === name)) throw new AgentRunError("Access was revoked.");
@@ -350,7 +361,9 @@ export class BotRuntime implements SessionExtension {
   private dispatch(data: Record<string, unknown>, events: readonly string[]): unknown {
     const { memory, goals, outbox, sessions } = this, turn = this.turn?.origin ?? { trust: "external", author: "agent", label: "Between turns", session: this.sessionId } satisfies Origin;
     // Un événement extérieur remis en cours de tour a pu influencer la suite.
-    const origin: Origin = events.length ? { ...turn, trust: "external", label: `Event ${events[0]}` } : turn;
+    // Le travail local déjà engagé peut continuer sans droits de titulaire ni destinataire de retour.
+    const origin: Origin = events.length ? { ...turn, trust: "external", label: `Event ${events[0]}` }
+      : this.turn && this.revoked(this.turn) ? { ...turn, trust: "external" } : turn;
     const fact = (row: FactRow) => {
       const { id, text, subject, kind, trust, status, essential, createdAt, supersededBy } = factView(row);
       return { id, text, about: subject, kind, trust, status, essential, created_at: createdAt, ...(supersededBy ? { superseded_by: supersededBy } : {}) };
@@ -383,7 +396,7 @@ export class BotRuntime implements SessionExtension {
       case "bot.sessions.get": return sessions.forAgent(sessions.row(data.id), true);
       case "bot.sessions.list": return sessions.rows().map(row => sessions.forAgent(row));
       case "bot.sessions.stop": return sessions.forAgent(sessions.halt(data.id));
-      case "bot.outbox.send": { const { id, status, channel_name } = outbox.send(data.text, data.to ?? "gui", data.title, origin.trust, this.turn?.channel ? this.turn.event : undefined); return { id, to: channel_name, status }; }
+      case "bot.outbox.send": { const { id, status, channel_name } = outbox.send(data.text, data.to ?? "gui", data.title, origin.trust, this.turn?.message ?? (this.turn?.channel ? this.turn.event : undefined)); return { id, to: channel_name, status }; }
       case "bot.outbox.status": { const { id, status, channel_name, error } = outbox.row(data.id); return { id, to: channel_name, status, error }; }
       case "bot.outbox.channels": return outbox.channels().filter(item => item.enabled).map(item => item.name);
       case "schedule.at": case "schedule.cron": {

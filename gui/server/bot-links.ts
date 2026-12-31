@@ -3,6 +3,7 @@
 import { setTimeout as pause } from "node:timers/promises";
 import { access, forgetAccess, keepAccess } from "../../src/bot/access.ts";
 import { AgentRunError } from "../../src/agent-run.ts";
+import type { CommandGuard } from "../../src/engine/command.ts";
 import type { Inbound } from "../../src/bot/inbound.ts";
 import type { Link, Links, Outcome } from "../../src/bot/links.ts";
 import type { Outbox } from "../../src/bot/outbox.ts";
@@ -28,7 +29,7 @@ export interface LinkedBot { id: string; store: BotStore; inbound: Inbound; outb
 export interface LinkHost {
   connectors: readonly Connector[]; fetch: typeof fetch; now(): number; retryMs?: number;
   /** Étapes et identifiants, jamais un texte. */ trace(line: string): void;
-  /** `mark` : rang du dernier message que la commande a pu viser. */ controls(bot: LinkedBot, check: () => void, mark?: number): BotControls;
+  /** `mark` : rang du dernier message que la commande a pu viser. */ controls(bot: LinkedBot, guard: CommandGuard, mark?: number): BotControls;
   /** Vrai pendant et après sa suppression. */ removed(bot: LinkedBot): boolean;
   /** Ce qui attend une décision, à l'instant. */ asks(bot: LinkedBot): BotAsk[];
   quiet(bot: LinkedBot): boolean;
@@ -249,7 +250,7 @@ export class BotLinks {
     const current = () => !line.signal.aborted && !this.host.removed(bot) && bot.links.current(id, association);
     if (!current()) return;
     const check = () => { if (!current()) refuse("This connection has changed."); };
-    const controls = this.host.controls(bot, check, outcome.type === "command" ? outcome.mark : undefined), { name } = controls, { prefix } = connector;
+    const controls = this.host.controls(bot, { link: id, association, check }, outcome.type === "command" ? outcome.mark : undefined), { name } = controls, { prefix } = connector;
     const to = "address" in outcome ? outcome.address : undefined;
     const say = (reply: Reply) => {
       if (line.signal.aborted || this.host.removed(bot)) return;

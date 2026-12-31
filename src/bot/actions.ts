@@ -17,14 +17,14 @@ export function operations(store: BotStore) {
 }
 
 const denied = () => new AgentRunError("This operation is not authorized. Check Connections.");
-export async function invoke(store: BotStore, name: unknown, args: unknown): Promise<unknown> {
+export async function invoke(store: BotStore, name: unknown, args: unknown, allowed = () => true): Promise<unknown> {
   if (typeof name !== "string" || !operations(store).some(op => op.name === name)) throw denied();
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.values(args).some(value =>
     typeof value !== "string" || !value.trim() || value.includes("\0") || maskCredentialPatterns(value) !== value))
     throw new AgentRunError("Use non-empty text without credentials.");
   const data = args as Record<string, string>;
   if (name === "gmail.draft") return store.write(() => {
-    if (!operations(store).some(op => op.name === name)) throw denied();
+    if (!allowed() || !operations(store).some(op => op.name === name)) throw denied();
     const { to, subject, body } = data;
     if (Object.keys(data).length !== 3 || !to || !subject || !body || to.length > 254 || !/^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z0-9-]+$/i.test(to) ||
         subject.length > 200 || /[\p{Cc}\p{Cf}]/u.test(subject) || body.length > 50_000) throw new AgentRunError("Give one email address, a subject and a plain text body.");
@@ -36,7 +36,7 @@ export async function invoke(store: BotStore, name: unknown, args: unknown): Pro
   const row = store.get<{ credentials: string }>("SELECT credentials FROM integrations WHERE type = 'gmail' AND disabled = 0");
   if (!row || !operations(store).some(op => op.name === name)) throw denied();
   const sdk = await import("../connectors/gmail.ts");
-  const current = () => store.get("SELECT 1 FROM integrations WHERE type = 'gmail' AND disabled = 0 AND credentials = ?", row.credentials);
+  const current = () => allowed() && store.get("SELECT 1 FROM integrations WHERE type = 'gmail' AND disabled = 0 AND credentials = ?", row.credentials);
   if (!current()) throw denied();
   const changed = new AbortController();
   // Le service écrit dans la même base, dans un autre processus. Rien à surveiller hors appel.

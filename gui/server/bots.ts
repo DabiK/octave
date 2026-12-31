@@ -23,7 +23,7 @@ import type { Row } from "../../src/bot/store.ts";
 import type { BotControls } from "../../src/connectors/commands.ts";
 import { CONNECTORS, trackedFetch } from "../../src/connectors/index.ts";
 import type { Connector } from "../../src/connectors/index.ts";
-import type { EngineControl } from "../../src/engine/command.ts";
+import type { CommandGuard, EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { lineageRoot, publish } from "../../src/execution-store.ts";
 import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotSettingsChange, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
@@ -49,7 +49,7 @@ const KINDS: readonly NotificationKind[] = ["message", "approval", "goal", "memo
 const OWNER: Origin = { trust: "owner", author: "owner", label: "Written by you" };
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 
-export interface BotEngine { id: string; stop(): Promise<void>; /** Donne une commande au moteur, comme une page le ferait. */ command?(command: EngineControl): Promise<EngineMessage[]> }
+export interface BotEngine { id: string; stop(): Promise<void>; /** Donne une commande au moteur, comme une page le ferait. */ command?(command: EngineControl, guard?: CommandGuard): Promise<EngineMessage[]> }
 export interface BotsOptions {
   /** Transport remplaçable pour les essais hors ligne. */ gmail?: Gmail;
   settings: string;
@@ -152,7 +152,7 @@ export class Bots {
     this.root = join(options.settings, "bots");
     const known = (id: string) => this.find(id);
     this.links = new BotLinks({ connectors: options.connectors ?? CONNECTORS, fetch: options.fetch ?? trackedFetch, now: this.now, ...(options.retryMs ? { retryMs: options.retryMs[0] ?? 0 } : {}), trace: line => this.trace(line),
-      controls: ({ id }, check, mark) => this.controls(known(id), check, mark), removed: ({ id }) => this.bots.get(id)?.removed ?? !this.bots.has(id), asks: ({ id }) => this.asks(known(id)), quiet: ({ store }) => quiet(store.settings, this.now()),
+      controls: ({ id }, guard, mark) => this.controls(known(id), guard, mark), removed: ({ id }) => this.bots.get(id)?.removed ?? !this.bots.has(id), asks: ({ id }) => this.asks(known(id)), quiet: ({ store }) => quiet(store.settings, this.now()),
       idle: ({ id }) => { const bot = known(id), state = this.state(bot); return state === "stopped" ? `${bot.store.settings.name} is stopped.` : state === "error" ? `${bot.store.settings.name} cannot answer now. ${bot.problem ?? bot.store.meta("problem") ?? ""}`.trim() : undefined; },
       // Hors de l'appel en cours : un connecteur ne doit pas attendre la base d'un autre bot.
       moved: () => { setImmediate(() => { if (!this.stop.signal.aborted) this.tick(); }); } });
@@ -497,12 +497,13 @@ export class Bots {
   private asks(bot: Bot) { return asksOf({ id: bot.id, outbox: bot.outbox.pending(), proposals: bot.memory.proposals().map(factView), goals: bot.goals.list() }); }
 
   /** Ce que les commandes d'une messagerie peuvent faire. Elles passent par les mêmes demandes que la page et le terminal. */
-  private controls(bot: Bot, check: () => void, mark?: number): BotControls {
+  private controls(bot: Bot, guard: CommandGuard, mark?: number): BotControls {
+    const { check } = guard;
     const { name } = bot.store.settings;
     // Après une attente (modèles, demandes, arrêt…), la commande peut avoir perdu ses droits.
     const engine = async (command: EngineControl) => {
       check();
-      return (bot.engine?.command && !bot.stopping ? bot.engine : refuse(!this.wanted(bot) ? `${name} is stopped. Start it first.` : this.state(bot) === "error" ? `${name} cannot answer now. ${bot.problem ?? ""}`.trim() : `${name} is starting. Try again in a moment.`)).command!(command);
+      return (bot.engine?.command && !bot.stopping ? bot.engine : refuse(!this.wanted(bot) ? `${name} is stopped. Start it first.` : this.state(bot) === "error" ? `${name} cannot answer now. ${bot.problem ?? ""}`.trim() : `${name} is starting. Try again in a moment.`)).command!(command, guard);
     };
     const settings = async () => (await engine({ type: "settings" })).findLast(frame => frame.type === "settings")?.settings ?? refuse("The settings are unavailable. Try again in a moment.");
     return { name,

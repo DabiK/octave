@@ -206,7 +206,7 @@ export class Inbound {
     return this.store.run("UPDATE inbound SET status = 'failed' WHERE origin = 'channel' AND status = 'waiting' AND ref = coalesce(?, ref) AND rowid <= coalesce(?, rowid)", link ?? null, upTo ?? null);
   }
   /** Vrai pour un message retiré après son dépôt. */
-  withdrawn(id: string): boolean { return this.store.get("SELECT 1 FROM inbound WHERE id = ? AND (origin = 'channel' OR ref = 'gmail') AND status = 'failed'", id) !== undefined; }
+  withdrawn(id: string): boolean { return this.store.get("SELECT 1 FROM inbound WHERE id = ? AND ((origin = 'channel' AND (address IS NULL OR status = 'failed')) OR (ref = 'gmail' AND status = 'failed'))", id) !== undefined; }
 
   /** Source de l'événement déposé pour cette ligne. */
   event(row: InboundRow): string {
@@ -215,6 +215,11 @@ export class Inbound {
   inbound(id: string): InboundRow | undefined { return this.store.get<InboundRow>("SELECT * FROM inbound WHERE id = ?", id); }
   /** Personne ne lit ces tours en direct : un tour coupé ou en échec se signale. `reply` part d'où la demande est venue. */
   settle(id: string, status: InboundRow["status"], reply?: string): void {
+    // L’absence de réponse ne doit pas réarmer une entrée retirée pendant le tour.
+    if ((status === "waiting" || status === "working") && this.withdrawn(id)) {
+      this.store.run("UPDATE inbound SET status = 'failed' WHERE id = ? OR joined = ?", id, id);
+      return;
+    }
     const again = status === "waiting" && !!this.inbound(id)?.tried;
     this.store.run("UPDATE inbound SET status = ?, tried = max(tried, ?) WHERE id = ? OR joined = ?", status, status === "waiting" ? 1 : 0, id, id);
     const row = this.inbound(id);

@@ -244,7 +244,7 @@ async function main(): Promise<void> {
     const currentLog = log;
     if (serve) {
       const { EngineHub } = await import("./engine/hub.ts");
-      hub = new EngineHub(undefined, currentLog, { signal });
+      hub = new EngineHub(undefined, currentLog, { signal, currentLink: (id, association) => bot?.currentLink(id, association) ?? false });
       const { EnginePythons } = await import("./engine/pythons.ts");
       // La sauvegarde de reprise exécute une cellule dans le Python du principal juste après chaque tour.
       pythons = new EnginePythons(undefined, () => session?.waitForResumeSave() ?? Promise.resolve());
