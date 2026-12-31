@@ -86,3 +86,34 @@ Fonctionnalité: Les bots avec le vrai service
     Et je tape « IRIS » dans le réglage « Name » et je valide
     Alors le panneau refuse avec « A bot is already named IRIS. »
     Et le réglage « Name » vaut « IRIS »
+
+  Scénario: essayer une recherche dans les notes de démonstration puis retirer l’accès au bot
+    Quand j'ouvre la vue « Plugins » du bot
+    Alors le plugin « Notes » est désactivé et ses outils sont masqués
+    Et le panneau dit « Local MCP demo »
+    Et le plugin « Gmail » ne peut pas être activé
+    Quand j'active le plugin « Notes »
+    Alors le plugin « Notes » propose ses outils sans lancer de recherche
+    Quand j'explore les outils du plugin « Notes »
+    Alors le plugin « Notes » propose de chercher « Paris »
+    Quand je teste la recherche du plugin « Notes »
+    Alors le plugin « Notes » trouve « Paris · Book the train on Friday. »
+    Quand je désactive le plugin « Notes »
+    Alors le plugin « Notes » est désactivé et ses outils sont masqués
+
+  Scénario: distinguer l’accord de lancement d’un serveur local du droit d’utiliser son outil
+    Quand j'ouvre la vue « Plugins » du bot
+    Et j'importe le serveur local de notes de test
+    Alors « city-local » attend mon accord avant le lancement
+    Quand j'autorise l'inspection de « city-local »
+    Alors je dois choisir les outils de « city-local » avant toute utilisation
+    Quand j'accorde la recherche de villes à « city-local »
+    Et j'explore les outils du plugin « city-local »
+    Et j'essaie l'outil de « city-local » avec son exemple
+    Alors le plugin « city-local » trouve « Paris · Book the train on Friday. · stdio »
+    Quand je coupe le serveur « city-local »
+    Alors « city-local » attend mon accord avant le lancement
+    Quand je relance l’inspection de « city-local » sans ressaisie
+    Alors « city-local » conserve la sélection de recherche de villes
+    Quand je supprime le serveur « city-local » après confirmation
+    Alors la fiche « city-local » a disparu mais « Notes » reste au catalogue

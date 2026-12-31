@@ -21,7 +21,7 @@ export interface BotsState {
 }
 
 /** Demandes qui ne changent rien : les autres font relire la fiche du bot. */
-const READS = new Set<BotCall["action"]>(["list", "watch", "get", "memory", "page", "trace", "activity", "notifications", "open", "connectors"]);
+const READS = new Set<BotCall["action"]>(["list", "watch", "get", "memory", "page", "trace", "activity", "notifications", "open", "connectors", "plugins", "plugin-tools", "plugin-call"]);
 const RETRY_MS = 1000, MAX_RETRY_MS = 30_000;
 /** Entre deux lectures d'un onglet masqué, ou d'une page sans aucun bot. */
 const REST_MS = 5000;
@@ -167,6 +167,11 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
       // Pendant le QR ou le consentement OAuth, seule la confirmation change la fiche du bot.
       if (READS.has(request.action) || request.action === "authorize" || (request.action === "authorization" && !(answer as BotAnswer<"authorization">).done)) return answer;
       state.change++;
+      // Refresh the plugin list without caching credentials or waiting for an unrelated bot detail read.
+      if (request.action === "plugin-unlock" || request.action === "plugin-import" || request.action === "plugin-inspect" || request.action === "plugin-remove" || request.action === "plugin-toggle") {
+        notify();
+        return answer;
+      }
       const bot = "bot" in request ? request.bot : undefined;
       if (request.action === "remove" && bot) {
         requests.set(bot, (requests.get(bot) ?? 0) + 1);

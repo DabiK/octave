@@ -277,9 +277,10 @@ class Discovery:
         if bot is None or self._role not in ("main", "solo"):
             return {}
         return {
-            op["name"]: {"name": op["name"], "signature": "(name, **args)", "async": True,
+            op["name"]: {"name": op["name"], "signature": op.get("signature", "(name, **args)"), "async": True,
+                         "fr": op.get("fr", ""),
                          "en": op["description"], "usage": op["usage"]}
-            for op in bot._operations()
+            for op in (*bot._operations(), *bot._plugin_operations())
         }
 
     def __call__(self, intent=None, *, limit=3):

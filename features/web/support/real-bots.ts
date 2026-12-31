@@ -1,6 +1,7 @@
 // Le vrai service des bots (gui/server/bots.ts) derrière la page : vraie base, vraie route `/api/bots`, vrais liens. Seuls ses moteurs
 // sont ceux des scénarios, et le modèle des passages répond toujours qu'il n'y a rien à changer.
 import { After } from "@cucumber/cucumber";
+import { TestVault } from "../../../tools/plugins/test-vault.ts";
 import { Bots } from "../../../gui/server/bots.ts";
 import { BotStore } from "../../../src/bot/store.ts";
 import type { FakeEngine } from "./fake-engine.ts";
@@ -18,6 +19,7 @@ export class RealBots {
   constructor(world: OctaveWorld) {
     const launcher = homeLauncher(world);
     this.service = new Bots({
+      pluginVault: new TestVault(),
       settings: launcher.settings, tickMs: 50, retryMs: [1500, 1500], ask: async () => ({ text: '{"summary":"","operations":[]}' }),
       fetch: async () => { throw new Error("Aucun envoi réel dans un scénario."); },
       session: async () => { throw new Error("Aucune session lancée par un bot dans ces scénarios."); },

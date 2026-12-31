@@ -854,6 +854,7 @@ export class AgentSession {
   }
 
   private stopTurn(): void {
+    this.options.extension?.endCells?.();
     this.turn.stop();
     this.user.clear();
     this.agent.abort();
