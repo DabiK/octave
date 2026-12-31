@@ -28,11 +28,12 @@ type Access = { desk: Desk; plugin: Plugin; mcp: PluginReview; act: BotAct; refr
 
 function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
   const [consent, setConsent] = useState(false);
+  const missing = mcp.missing ?? mcp.inputs;
   const local = mcp.transport === "stdio";
   const inspect = async (form: HTMLFormElement) => {
     if (act.busy || !consent || !form.reportValidity()) return;
     const data = new FormData(form);
-    const bindings = Object.fromEntries(mcp.inputs.map((name, index) => [name, String(data.get(`input${index}`))]));
+    const bindings = Object.fromEntries(missing.map((name, index) => [name, String(data.get(`input${index}`))]));
     setConsent(false); form.reset();
     if (!await act.run("inspect", { action: "plugin-inspect", plugin: plugin.id, bot: desk.bot.id, consent: true, revision: mcp.revision, bindings })) refresh();
   };
@@ -45,7 +46,8 @@ function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
         : "Octave will contact this URL and send the configured headers. Use HTTPS, or HTTP on loopback only."}
         {" "}Only proceed if you trust the destination with your values. Inspection can have side effects.</p>
       <Fields busy={!!act.busy}>
-        {mcp.inputs.map((name, index) => <label key={index} class="name">{name}
+        {mcp.inputs.length > missing.length && <p class="sub">Saved values will be reused for this destination. Edit to replace them.</p>}
+        {missing.map((name, index) => <label key={index} class="name">{name}
           <input class="field" type="password" required name={`input${index}`} autoComplete="new-password" spellcheck={false} />
         </label>)}
         <label class="plugin-check">
@@ -61,7 +63,7 @@ function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
 }
 
 function ToolGrant({ desk, plugin, mcp, tools, act, refresh }: Access & { tools: PluginTool[] }) {
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(mcp.selected ?? []);
   const grant = async () => {
     if (!selected.length || act.busy) return;
     if (!await act.run("enable", { action: "plugin-toggle", bot: desk.bot.id, plugin: plugin.id, revision: mcp.revision, enabled: true, tools: selected })) refresh();
@@ -69,7 +71,7 @@ function ToolGrant({ desk, plugin, mcp, tools, act, refresh }: Access & { tools:
   if (!tools.length) return <p class="sub">No eligible tools. Check the filter or stop this server.</p>;
   return <div class="plugin-grant">
     <strong>2 · Choose tools for {desk.bot.name}</strong>
-    <p class="sub">Only checked tools will be available to this bot. Server claims, including read-only annotations, are not guarantees.</p>
+    <p class="sub">Only checked tools will be available to this bot. {mcp.manualRestart ? "This launcher requires inspection after every restart." : "Enabling also allows this server to restart with Octave."} Server claims, including read-only annotations, are not guarantees.</p>
     <Fields busy={!!act.busy}>
       {tools.map(tool => <label class="plugin-check" key={tool.name}>
         <input type="checkbox" checked={selected.includes(tool.name)} onChange={event => setSelected(event.currentTarget.checked
@@ -89,13 +91,15 @@ export function ServerReview(props: Access) {
     if (!await act.run("stop", { action: "plugin-toggle", ...request, enabled: false })) refresh();
   };
   const remove = async () => {
-    if (!await act.run("remove", { action: "plugin-remove", ...request })) refresh();
+    if (!await act.run("remove", { action: "plugin-remove", confirmed: true, ...request })) refresh();
   };
   const supported = mcp.transport === "stdio" || mcp.transport === "http";
   const ready = plugin.blocked === undefined && supported;
   const active = plugin.enabled || mcp.tools !== undefined;
   return <>
     <Target mcp={mcp} />
+    {mcp.reviewRequired && <p role="alert">The server changed or could not be verified. Review and inspect it again before enabling.</p>}
+    {!active && !!mcp.selected?.length && <p class="sub">Saved selection: {mcp.selected.join(", ")}. Inspect again to reactivate.</p>}
     {!supported && plugin.blocked === undefined && <p class="bad-text">Unsupported transport. Use stdio or Streamable HTTP.</p>}
     {active && <div class="plugin-actions">
       <button type="button" class="btn" disabled={!!act.busy} onClick={stop}>{plugin.enabled ? "Turn off and stop" : "Stop"}</button>
@@ -108,7 +112,7 @@ export function ServerReview(props: Access) {
       <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("json")}>Replace from JSON</button>
       <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("remove")}>Remove</button>
     </div>}
-    {edit === "remove" && <Confirm text={`Remove ${plugin.label} and revoke access for ${desk.bot.name}?`} yes="Remove server" busy={!!act.busy} onYes={remove} onNo={() => setEdit(undefined)} />}
+    {edit === "remove" && <Confirm text={`Delete ${plugin.label} from ${desk.bot.name}? This stops the server and permanently removes its settings and saved secrets. External data and shared connections are not deleted.`} yes="Remove server" busy={!!act.busy} onYes={remove} onNo={() => setEdit(undefined)} />}
     {(edit === "form" || edit === "json") && <PluginEditor desk={desk} plugin={plugin} raw={edit === "json"} close={() => setEdit(undefined)} />}
   </>;
 }

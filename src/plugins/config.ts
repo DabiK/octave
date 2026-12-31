@@ -7,8 +7,6 @@ import type { PluginReview } from "./types.ts";
 
 export interface Draft {
   id: string; label: string;
-  /** Document original complet, seulement en mémoire privée du service, jamais dans la vue. */
-  document: string;
   review: Omit<PluginReview, "revision" | "tools">;
   values: Record<string, string>;
   blocked?: string;
@@ -57,7 +55,7 @@ export function parseConfig(json: string): Draft[] {
   }
   return Object.entries(servers).map(([label, item]) => {
     if (!publicText(label) || !/^[\w.-]{1,48}$/.test(label)) return bad("Use public server names with letters, digits, dots, dashes or underscores.");
-    const draft: Draft = { id: alias(label), label, document: json, review: { transport: "unsupported", args: [], keys: [], sources: [], inputs: [], timeoutMs: 10000 }, values: {} };
+    const draft: Draft = { id: alias(label), label, review: { transport: "unsupported", args: [], keys: [], sources: [], inputs: [], timeoutMs: 10000 }, values: {} };
     const blocked = (reason: string) => ({ ...draft, blocked: reason });
     if (issue) return blocked(issue);
     if (!record(item)) return blocked("Expected a server object.");
@@ -71,7 +69,7 @@ export function parseConfig(json: string): Draft[] {
     if (!fields(item, ["type", "transport", "disabled", "enabled", "timeoutMs", "timeout", "allowedTools", ...(stdio ? ["command", "cwd", "args", "env"] : ["url", "headers"])]))
       return blocked("Unsupported server option. Use the documented fields only; automatic approval is never allowed.");
     if ("disabled" in item && "enabled" in item || "disabled" in item && typeof item.disabled !== "boolean" || "enabled" in item && typeof item.enabled !== "boolean") return blocked("Invalid enabled/disabled option.");
-    if (item.disabled === true || item.enabled === false) return blocked("Disabled in the file. Edit to request access.");
+
     if ("timeoutMs" in item && "timeout" in item) return blocked("Specify a single timeout.");
     const timeout = "timeoutMs" in item ? item.timeoutMs : "timeout" in item ? item.timeout : view.timeoutMs;
     if (typeof timeout !== "number" || !Number.isInteger(timeout) || timeout < 500 || timeout > 30000) return blocked("Use a timeout of 500–30000 milliseconds.");
@@ -116,6 +114,7 @@ export function parseConfig(json: string): Draft[] {
       view.keys.push(k); draft.values[k] = prompt ? "${env:" + k + "}" : v;
     }
     view.inputs = [...required];
+    if (item.disabled === true || item.enabled === false) return blocked("Disabled in the file. Edit to request access.");
     return draft;
   });
 }

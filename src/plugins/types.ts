@@ -23,6 +23,10 @@ export interface PluginReview {
   allowedTools?: string[];
   /** Après revue de la cible, une deuxième décision donne accès aux outils cochés. */
   tools?: PluginTool[];
+  selected?: string[];
+  missing?: string[];
+  reviewRequired?: boolean;
+  manualRestart?: boolean;
 }
 export interface PluginField {
   name: string;

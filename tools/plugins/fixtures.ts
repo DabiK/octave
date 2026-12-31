@@ -10,7 +10,7 @@ export const stdioFixture = { command: process.execPath, args: [join(import.meta
   cwd: import.meta.dirname, env: { NOTES_CODE: "${env:NOTES_CODE}" }, allowedTools: ["find-city"], timeoutMs: 8000 };
 
 export async function fixtures() {
-  const state = { requests: 0, redirected: false, authorized: 0, name: "look.up", suffix: " · HTTP" };
+  const state = { offline: false, delay: undefined as undefined | (() => Promise<void>), requests: 0, redirected: false, authorized: 0, name: "look.up", suffix: " · HTTP" };
   const http = createServer(async (request, response) => {
     state.requests++;
     if (request.url === "/redirect") { response.writeHead(307, { location: "/other" }).end(); return; }
@@ -18,6 +18,8 @@ export async function fixtures() {
     if (request.url !== "/mcp" || request.headers.authorization !== "Bearer demo-local" || request.headers["x-collection"] !== "cities") {
       response.writeHead(403).end(); return;
     }
+    if (state.offline) { response.writeHead(503).end(); return; }
+    if (state.delay) await state.delay();
     state.authorized++;
     if (request.method !== "POST") { response.writeHead(405).end(); return; }
     const server = demoServer(state.name, state.suffix);

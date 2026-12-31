@@ -287,8 +287,9 @@ import type { Plugin, PluginTool, PluginResult } from "../src/plugins/types.ts";
 type PluginScope = { session: string; epoch: string };
 export type BotRequest =
   | { action: "plugins"; bot: string; active?: boolean; scope?: PluginScope }
-  | { action: "plugin-import"; bot: string; json: string; replace?: string; revision?: string }
-  | { action: "plugin-remove"; bot: string; plugin: string; revision: string }
+  | { action: "plugin-unlock"; bot: string; phrase: string }
+  | { action: "plugin-import"; bot: string; json: string; phrase?: string; replace?: string; revision?: string }
+  | { action: "plugin-remove"; confirmed: true; bot: string; plugin: string; revision: string }
   | { action: "plugin-inspect"; bot: string; plugin: string; revision: string; bindings: Record<string, string>; consent: true }
   | { action: "plugin-toggle"; bot: string; plugin: string; enabled: boolean; revision?: string; tools?: string[] }
   | { action: "plugin-tools"; revision?: string; scope?: PluginScope; bot: string; plugin: string }
@@ -342,7 +343,8 @@ export type BotRequest =
   | { action: "read"; bot?: string; ids?: string[] };
 
 interface BotReplies {
-  plugins: { plugins: Plugin[] };
+  plugins: { plugins: Plugin[]; storage?: "new" | "damaged" | "locked" | "manual" | "saved"; cleanup?: boolean };
+  "plugin-unlock": { plugins: Plugin[] };
   "plugin-import": { plugins: Plugin[] };
   "plugin-remove": { plugins: Plugin[] };
   "plugin-inspect": { plugins: Plugin[] };

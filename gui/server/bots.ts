@@ -52,6 +52,7 @@ const refuse = (message: string): never => { throw new AgentRunError(message); }
 
 export interface BotEngine { id: string; stop(): Promise<void>; /** Donne une commande au moteur, comme une page le ferait. */ command?(command: EngineControl, guard?: CommandGuard): Promise<EngineMessage[]> }
 export interface BotsOptions {
+  pluginVault?: import("../../src/plugins/vault.ts").PluginVault;
   /** Transport remplaçable pour les essais hors ligne. */ gmail?: Gmail;
   settings: string;
   /** Clés et réglages que liront les moteurs, pour annoncer leur modèle par défaut. */
@@ -199,7 +200,7 @@ export class Bots {
     const directory = join(this.root, id), store = new BotStore(directory, { create, now: this.now, busyMs: BUSY_MS }), sessions = new BotSessions(store);
     const linked = { id, store, inbound: new Inbound(store), outbox: new Outbox(store), links: new Links(store) };
     const bot: Bot = { ...linked, directory, memory: new Memory(store), goals: new Goals(store), sessions,
-      plugins: new PluginRegistry(store),
+      plugins: new PluginRegistry(store, this.options.pluginVault),
       integrations: new BotIntegrations(linked, this.links, (type, account) => this.connectionOwner(id, type, account), this.options.gmail),
       follower: new SessionFollower({ sessions, name: () => store.settings.name, open: this.options.session, guard: (step, work) => this.guard(bot, step, work), changed: () => this.changed(), ...(this.options.connect ? { connect: this.options.connect } : {}) }),
       consolidation: new Consolidation(store, (...call) => this.options.ask(this.passModel(bot), ...call)), failures: 0, revision: store.revision,
@@ -602,7 +603,7 @@ export class Bots {
     }
     const bot = this.find(request.bot), { store, memory, goals, inbound, outbox, consolidation, sessions } = bot;
     switch (request.action) {
-      case "plugins": case "plugin-import": case "plugin-inspect": case "plugin-remove": case "plugin-toggle": case "plugin-tools": case "plugin-call": {
+      case "plugins": case "plugin-unlock": case "plugin-import": case "plugin-inspect": case "plugin-remove": case "plugin-toggle": case "plugin-tools": case "plugin-call": {
         if (this.stop.signal.aborted || bot.removed) return refuse("Bot unavailable.");
         return bot.plugins.request(request);
       }

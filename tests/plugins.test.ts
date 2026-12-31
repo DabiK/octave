@@ -25,7 +25,7 @@ test("Plugin commands never fall through to a model prompt", () => {
 test("A real kernel and octave plugins share native permissions and live stdio and HTTP tools", { timeout: 60_000 }, async t => {
   const profile = await offlineProfile();
   const demo = await fixtures();
-  const { local, store, bot, info, settings, directory } = profile;
+  const { store, bot, info, settings, directory } = profile;
   const runtime = new BotRuntime(directory);
   const model = "openai/gpt-4.1-mini";
   const log = new SessionLog({ root: join(settings, "sessions"), model, mode: "chat", environment: {} });
@@ -35,7 +35,7 @@ test("A real kernel and octave plugins share native permissions and live stdio a
     log.finish("finished");
     await profile.close(); demo.close();
   });
-  const gui = async <A extends BotRequest["action"]>(request: BotRequest & { action: A }) => await local.request(request) as BotReply<A>;
+  const gui = async <A extends BotRequest["action"]>(request: BotRequest & { action: A }) => await profile.local.request(request) as BotReply<A>;
   const cli = async (...args: string[]) => (await exec(process.execPath, ["bin/octave.ts", "plugins", ...args], {
     timeout: 10000, env: { PATH: process.env.PATH, HOME: settings, HARNESS_AUTH_DIR: settings, OCTAVE_PLUGIN_BOT: bot },
   })).stdout.trim();
@@ -60,7 +60,7 @@ test("A real kernel and octave plugins share native permissions and live stdio a
   runtime.open({ prompt: "Hello" });
   assert.deepEqual(JSON.parse(await cli("list")), []);
   await cell("assert plugins.list() == [] and 'plugins' not in discover()");
-  const imported = await gui({ action: "plugin-import", bot, json: demo.json });
+  const imported = await gui({ action: "plugin-import", bot, json: demo.json, phrase: "fictional demo phrase" });
   assert.equal(demo.state.requests, 0);
   assert.doesNotMatch(JSON.stringify(imported), /Bearer|cities|demo-local/);
   await assert.rejects(askBots(info, { action: "plugin-toggle", bot, plugin: "gmail", enabled: true }));
@@ -106,6 +106,27 @@ assert result.untrusted and (result.get('notes') or result.text) == ${JSON.strin
   }
   await cell("assert (await memory.note('A city', about='travel')).trust == 'external'");
   const generation = async () => (await gui({ action: "plugin-tools", bot, plugin: "city_http" })).tools[0]!.revision!;
+  const old = await generation();
+  const first = profile.info.instance;
+  await profile.restart();
+  assert.notEqual(profile.info.instance, first);
+  assert.deepEqual((await entry("city_local")).selected, ["find_city"]);
+  assert.notEqual(await generation(), old);
+  assert.deepEqual(JSON.parse(await cli("list")), ["notes", "gmail", "city_local", "city_http"]);
+  for (const [id, name] of [["city_local", "find_city"], ["city_http", "look_up"]] as const) {
+    const matches = JSON.parse(await cli(id, name, "--query", "Paris")).text;
+    await cell(`assert (await plugins.${id}.${name}(query='Paris')).text == ${JSON.stringify(matches)}`);
+  }
+  await cell(`
+assert (await plugins.gmail.search(query='is:unread')).ids == ${JSON.stringify(native.ids)}
+try:
+    await saved(query='Paris')
+except RuntimeError:
+    pass
+else:
+    raise AssertionError('a handle survived a service restart')
+saved = plugins.city_http.look_up
+`);
   const request = { action: "plugin-call", bot, revision: await generation(), plugin: "city_http", tool: "look_up", args: { query: "Paris" } } as const;
   await assert.rejects(gui({ ...request, bot: "b_000000000000" }));
   await assert.rejects(gui({ ...request, scope: { session: "other", epoch: store.meta("pluginsActive")! } }));
@@ -160,7 +181,7 @@ test("Unsupported options remain blocked and imports do not silently override se
     { url: "https://example.invalid/?token=secret" }, { headers: { Host: "other" } }, { headers: { Key: "${command:test}" } }]) {
     const json = JSON.stringify({ mcpServers: { sample: { url: "https://example.invalid/", ...options } } });
     const [draft] = parseConfig(json);
-    assert.ok(draft?.blocked); assert.equal(draft.document, json);
+    assert.ok(draft?.blocked); assert.equal("document" in draft, false);
   }
   assert.ok(parseConfig(JSON.stringify({ servers: { sample: {} }, inputs: [{ type: "command", id: "test" }] }))[0]?.blocked);
   assert.throws(() => parseConfig('{"servers":{"x":{"timeout":500,"timeout":1000}}}'));

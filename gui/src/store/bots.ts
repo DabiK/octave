@@ -168,7 +168,7 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
       if (READS.has(request.action) || request.action === "authorize" || (request.action === "authorization" && !(answer as BotAnswer<"authorization">).done)) return answer;
       state.change++;
       // Refresh the plugin list without caching credentials or waiting for an unrelated bot detail read.
-      if (request.action === "plugin-import" || request.action === "plugin-inspect" || request.action === "plugin-remove" || request.action === "plugin-toggle") {
+      if (request.action === "plugin-unlock" || request.action === "plugin-import" || request.action === "plugin-inspect" || request.action === "plugin-remove" || request.action === "plugin-toggle") {
         notify();
         return answer;
       }

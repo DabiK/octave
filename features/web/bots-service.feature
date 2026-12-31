@@ -113,3 +113,7 @@ Fonctionnalité: Les bots avec le vrai service
     Alors le plugin « city-local » trouve « Paris · Book the train on Friday. · stdio »
     Quand je coupe le serveur « city-local »
     Alors « city-local » attend mon accord avant le lancement
+    Quand je relance l’inspection de « city-local » sans ressaisie
+    Alors « city-local » conserve la sélection de recherche de villes
+    Quand je supprime le serveur « city-local » après confirmation
+    Alors la fiche « city-local » a disparu mais « Notes » reste au catalogue

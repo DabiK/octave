@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import type { BotReply, BotRequest } from "../gui/bot-contract.ts";
+import { askBots } from "../gui/server/service-client.ts";
+import { PluginArchive } from "../src/plugins/archive.ts";
+import { BotStore } from "../src/bot/store.ts";
+import { fixtures } from "../tools/plugins/fixtures.ts";
+import { offlineProfile } from "../tools/plugins/profile.ts";
+
+const phrase = "fictional demo phrase";
+const http = "city_http", local = "city_local";
+async function setup(t: test.TestContext) {
+  const profile = await offlineProfile(), demo = await fixtures();
+  t.after(async () => { await profile.close(); demo.close(); });
+  const { bot, directory, restart, vault, store } = profile;
+  const file = join(directory, "plugins.enc");
+  const gui = async <A extends BotRequest["action"]>(request: BotRequest & { action: A }) => await profile.local.request(request) as BotReply<A>;
+  const library = () => gui({ action: "plugins", bot });
+  const active = async () => (await askBots(profile.info, { action: "plugins", bot })).plugins.map(p => p.id);
+  const review = async (plugin: string) => (await library()).plugins.find(p => p.id === plugin)!.mcp!;
+  const current = async (plugin: string) => ({ bot, plugin, revision: (await review(plugin)).revision });
+  const add = (json = demo.json) => gui({ action: "plugin-import", bot, json, phrase });
+  const inspect = async (plugin: string, bindings: Record<string, string>) => gui({ action: "plugin-inspect", ...await current(plugin), consent: true, bindings });
+  const enable = async (plugin: string, bindings: Record<string, string>) => {
+    await inspect(plugin, bindings);
+    const { tools } = await review(plugin);
+    await gui({ action: "plugin-toggle", ...await current(plugin), enabled: true, tools: [tools![0]!.name] });
+  };
+  const remove = async (plugin: string) => gui({ action: "plugin-remove", ...await current(plugin), confirmed: true });
+  return { profile, bot, demo, file, restart, vault, store, gui, library, active, review, current, add, inspect, enable, remove };
+}
+
+test("Plugin settings survive service replacement; disabling keeps selection, deletion does not", async t => {
+  const { demo, bot, file, restart, vault, store, gui, active, review, current, library, add, inspect, enable, remove } = await setup(t);
+  await add();
+  await restart();
+  assert.deepEqual((await review(local)).args, demo.servers["city-local"].args);
+  assert.equal((await review(local)).timeoutMs, 8000);
+  assert.deepEqual((await review(local)).allowedTools, ["find-city"]);
+  assert.equal((await review(http)).url, demo.origin + "/mcp");
+  assert.equal(demo.state.requests, 0);
+  await inspect(http, { "input:code": "demo-local" });
+  const before = demo.state.requests;
+  await restart();
+  assert.deepEqual(await active(), []);
+  assert.equal(demo.state.requests, before, "inspecting did not grant permission to restart");
+  await enable(http, {});
+  await enable(local, { "env:NOTES_CODE": "demo-local" });
+  const off = await current(http);
+  await gui({ action: "plugin-toggle", ...off, enabled: false });
+  const count = demo.state.requests;
+  await restart();
+  assert.deepEqual(await active(), [local]);
+  assert.equal(demo.state.requests, count);
+  assert.deepEqual((await review(http)).selected, ["look_up"]);
+  assert.deepEqual((await review(http)).missing, []);
+  await enable(http, {});
+  await assert.rejects(gui({ action: "plugin-tools", ...off }));
+  assert.equal(vault.size, 1);
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+  const encrypted = readFileSync(file);
+  for (const value of [phrase, "demo-local", "cities", "Authorization", "City notes", "NOTES_CODE", demo.origin, "city-local", "servers"])
+    assert.equal(encrypted.includes(value), false);
+  assert.doesNotMatch(JSON.stringify(await library()), /demo-local|fictional demo phrase|Bearer|cities/);
+  await gui({ action: "plugin-toggle", bot, plugin: "gmail", enabled: true });
+  await assert.rejects(gui({ action: "plugin-remove", confirmed: true, bot, plugin: "gmail", revision: "x" }));
+  await assert.rejects(gui({ action: "plugin-remove", ...await current(http), confirmed: false as true }));
+  await remove(http);
+  await restart();
+  assert.deepEqual(await active(), ["gmail", local]);
+  assert.ok(!(await library()).plugins.some(p => p.id === http));
+  await remove(local);
+  assert.equal(vault.size, 0); assert.ok(!existsSync(file));
+  await restart();
+  assert.deepEqual((await library()).plugins.map(p => p.id), ["notes", "gmail"]);
+  assert.deepEqual(await active(), ["gmail"]);
+  store.setMeta("gmailEpoch", "changed");
+  await restart(); assert.deepEqual(await active(), []);
+  assert.ok(store.get("SELECT 1 FROM integrations WHERE type='gmail'"));
+});
+
+test("Without a system vault only the recovery phrase is required, and only in the local GUI", async t => {
+  const { profile, bot, demo, vault, gui, library, add, restart, active, enable, review, remove } = await setup(t);
+  vault.available = false;
+  await assert.rejects(gui({ action: "plugin-import", bot, json: demo.json }));
+  await add(); await enable(http, { "input:code": "demo-local" });
+  assert.equal((await library()).storage, "manual");
+  const count = demo.state.requests;
+  await restart();
+  assert.equal((await library()).storage, "locked"); assert.deepEqual(await active(), []);
+  await assert.rejects(askBots(profile.info, { action: "plugin-unlock", bot, phrase }));
+  await assert.rejects(gui({ action: "plugin-unlock", bot, phrase: phrase + "wrong" }));
+  assert.equal(demo.state.requests, count);
+  await gui({ action: "plugin-unlock", bot, phrase });
+  assert.deepEqual(await active(), [http]); assert.deepEqual((await review(local)).missing, ["env:NOTES_CODE"]);
+  assert.deepEqual((await review(http)).missing, []);
+  await remove(local); await remove(http);
+  assert.equal((await library()).cleanup, true);
+  vault.available = true; await restart();
+  assert.equal((await library()).cleanup, false); assert.deepEqual(await active(), []);
+});
+
+test("A changed schema or replacement cannot inherit permission to run", async t => {
+  const { bot, demo, gui, active, current, add, restart, enable, review } = await setup(t);
+  await add(); await enable(http, { "input:code": "demo-local" });
+  demo.state.name = "different";
+  await restart(); assert.deepEqual(await active(), []);
+  assert.equal((await review(http)).reviewRequired, true);
+  assert.equal((await review(http)).selected, undefined);
+  await enable(http, {});
+  const json = JSON.stringify({ mcpServers: { "city-http": { url: demo.origin + "/new-target" } } });
+  await gui({ action: "plugin-import", bot, replace: http, revision: (await current(http)).revision, json });
+  const count = demo.state.requests;
+  await restart(); assert.deepEqual(await active(), []);
+  assert.equal((await review(http)).url, demo.origin + "/new-target");
+  assert.equal(demo.state.requests, count);
+});
+
+test("Plugin state is private to the bot and profile; damaged or non-private files never authorize startup", async t => {
+  const { profile, demo, bot, file, restart, vault, library, active, add, enable } = await setup(t);
+  await add(); await enable(http, { "input:code": "demo-local" });
+  const second = await offlineProfile(vault); t.after(() => second.close());
+  const other = "b_000000000185";
+  const sibling = new BotStore(join(profile.settings, "bots", other), { create: true });
+  sibling.setMeta("wanted", "stopped"); sibling.close();
+  copyFileSync(file, join(second.directory, "plugins.enc"));
+  second.store.setMeta("pluginsChecksum", profile.store.meta("pluginsChecksum"));
+  await second.restart();
+  assert.deepEqual((await askBots(second.info, { action: "plugins", bot })).plugins, []);
+  await assert.rejects(second.local.request({ action: "plugin-unlock", bot, phrase }));
+  const count = demo.state.requests;
+  const encrypted = readFileSync(file);
+  writeFileSync(file, encrypted.subarray(0, 72));
+  await restart();
+  assert.deepEqual((await askBots(profile.info, { action: "plugins", bot: other })).plugins, []);
+  assert.equal((await library()).storage, "damaged"); assert.deepEqual(await active(), []);
+  await assert.rejects(add()); assert.equal(statSync(file).size, 72);
+  if (process.platform !== "win32") {
+    writeFileSync(file, encrypted); chmodSync(file, 0o644);
+    await restart(); assert.equal((await library()).storage, "damaged");
+  }
+  assert.equal(demo.state.requests, count);
+});
+
+test("Replacing a launcher argument file prevents even starting the approved command", async t => {
+  const { profile, demo, add, restart, enable, active, review } = await setup(t);
+  const program = join(profile.directory, "launcher.mjs"), marker = join(profile.directory, "ran");
+  const { args, ...server } = demo.servers["city-local"];
+  writeFileSync(program, `import ${JSON.stringify(new URL("../tools/plugins/stdio.ts", import.meta.url).href)};`);
+  await add(JSON.stringify({ servers: { "city-local": { ...server, args: [program, ...args.slice(1)] } } }));
+  await enable(local, { "env:NOTES_CODE": "demo-local" });
+  writeFileSync(program, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'should not run');`);
+  await restart();
+  assert.deepEqual(await active(), []);
+  assert.equal((await review(local)).reviewRequired, true);
+  assert.equal(existsSync(marker), false);
+});
+
+test("Interrupted publication finishes the authorized version, never rolls back a revocation", async t => {
+  const { profile, add, enable, current, gui, library, active, restart, store, file } = await setup(t);
+  await add(); await enable(http, { "input:code": "demo-local" });
+  const prior = readFileSync(file);
+  await gui({ action: "plugin-toggle", ...await current(http), enabled: false });
+  // État exact entre validation SQLite et renommage : ancien fichier et nouveau temporaire.
+  const stage = join(profile.directory, `.plugins-${store.meta("pluginsChecksum")}`);
+  renameSync(file, stage); writeFileSync(file, prior, { mode: 0o600 });
+  const stale = join(profile.directory, `.plugins-${createHash("sha256").update(prior).digest("hex")}`);
+  writeFileSync(stale, prior, { mode: 0o600 });
+  writeFileSync(join(profile.directory, `.plugins-${"b".repeat(64)}`), "", { mode: 0o600 });
+  await restart(); assert.deepEqual(await active(), []);
+  assert.equal(existsSync(stale), false);
+  assert.equal((await library()).storage, "saved"); assert.equal(existsSync(stage), false);
+  writeFileSync(file, prior); await restart();
+  assert.deepEqual(await active(), []); assert.equal((await library()).storage, "damaged");
+});
+
+test("Pending vault cleanup survives a second deletion and a bad normalized URL cannot poison the library", async t => {
+  const { add, enable, vault, remove, restart, library, active } = await setup(t);
+  await add(); await enable(http, { "input:code": "demo-local" });
+  await assert.rejects(add(JSON.stringify({ servers: { long: { url: "https://example.invalid/" + "é".repeat(400) } } })));
+  await restart(); assert.deepEqual(await active(), [http]);
+  vault.available = false;
+  await remove(local); await remove(http);
+  assert.equal(vault.size, 1);
+  await add(); await remove(local); await remove(http);
+  vault.available = true; await restart();
+  assert.equal((await library()).cleanup, false); assert.equal(vault.size, 0);
+});
+
+test("A temporary outage preserves earlier choices for a matching reinspection", async t => {
+  const { add, demo, review, enable, inspect, restart, active } = await setup(t);
+  await add(); await enable(http, { "input:code": "demo-local" });
+  demo.state.offline = true;
+  await restart(); assert.deepEqual(await active(), []);
+  demo.state.offline = false;
+  await inspect(http, {});
+  assert.deepEqual((await review(http)).selected, ["look_up"]);
+});
+
+test("An expired calling scope cannot disable an unrelated server", { timeout: 15000 }, async t => {
+  const { add, demo, bot, gui, store, review, enable, active, restart } = await setup(t);
+  await add(); await enable(http, { "input:code": "demo-local" });
+  await gui({ action: "plugin-toggle", bot, plugin: "notes", enabled: true });
+  store.setMeta("session", "fixture");
+  const scope = { session: "fixture", epoch: store.meta("pluginsActive")! };
+  const request = { action: "plugin-call", plugin: http, revision: (await review(http)).revision,
+    tool: "look_up", args: { query: "Paris" }, bot, scope } as const;
+  let signal!: () => void, resume!: () => void;
+  const arrived = new Promise<void>(resolve => { signal = resolve; });
+  const paused = new Promise<void>(resolve => { resume = resolve; });
+  demo.state.delay = async () => { signal(); await paused; };
+  const call = assert.rejects(gui(request));
+  await arrived;
+  try { await gui({ action: "plugin-toggle", bot, plugin: "notes", enabled: false }); }
+  finally { resume(); }
+  await call; assert.deepEqual(await active(), [http]);
+  await restart(); assert.deepEqual(await active(), [http]);
+});
+
+test("Indirect launchers retain preferences but require inspection after restart", async t => {
+  const { profile, demo, add, enable, current, gui, restart, inspect, review, active } = await setup(t);
+  const marker = join(profile.directory, "startup"), program = join(profile.directory, "relay.mjs");
+  const { args, ...server } = demo.servers["city-local"];
+  writeFileSync(program, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'started');
+    import ${JSON.stringify(new URL("../tools/plugins/stdio.ts", import.meta.url).href)};`);
+  await add(JSON.stringify({ servers: { "city-local": { ...server, command: "/usr/bin/env", args: [process.execPath, program, ...args.slice(1)] } } }));
+  await enable(local, { "env:NOTES_CODE": "demo-local" });
+  await gui({ action: "plugin-toggle", ...await current(local), enabled: false });
+  await inspect(local, {}); assert.deepEqual((await review(local)).selected, ["find_city"]);
+  await gui({ action: "plugin-toggle", ...await current(local), enabled: true, tools: ["find_city"] });
+  const archive = new PluginArchive(profile.store, profile.vault);
+  const rows = await archive.open() as { settings: { resume: boolean } }[];
+  archive.close();
+  assert.equal(rows[0]!.settings.resume, false, "no future restart consent was offered");
+  writeFileSync(marker, "stopped");
+  await restart(); assert.deepEqual(await active(), []);
+  assert.equal(readFileSync(marker, "utf8"), "stopped");
+});

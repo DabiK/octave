@@ -127,6 +127,8 @@ export class BotPanelPage {
   async importPlugins(json: string): Promise<void> {
     await this.button("Import mcp.json").click();
     await this.field("Or paste JSON · masked").fill(json);
+    await this.field("New recovery phrase").fill("fictional demo phrase");
+    await this.field("Repeat recovery phrase").fill("fictional demo phrase");
     await this.button("Import").click();
   }
   pluginChoice(name: string, choice: RegExp): Locator { return this.plugin(name).getByRole("checkbox", { name: choice }); }

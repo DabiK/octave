@@ -6,6 +6,24 @@ import type { Desk } from "./desk.ts";
 import { PluginEditor } from "./PluginEditor.tsx";
 import { ServerReview } from "./PluginReview.tsx";
 
+function Unlock({ desk }: { desk: Desk }) {
+  const act = useBotAct(desk.bots, `${desk.bot.id}/plugins/unlock`);
+  return <form class="sheet" method="post" autoComplete="off" onSubmit={e => {
+    e.preventDefault();
+    const phrase = String(new FormData(e.currentTarget).get("phrase"));
+    e.currentTarget.reset();
+    void act.run("unlock", { action: "plugin-unlock", bot: desk.bot.id, phrase });
+  }}>
+    <h3>Imported plugins are locked</h3>
+    <p>The system vault is unavailable. Unlock to resume previously enabled servers for {desk.bot.name} only. No need to import again.</p>
+    <Fields busy={!!act.busy}>
+      <label class="name">Recovery phrase<input class="field" type="password" name="phrase" required autoComplete="off" /></label>
+      <button class="btn primary" type="submit">Unlock and resume</button>
+    </Fields>
+    <Refusal act={act} />
+  </form>;
+}
+
 export function Plugins({ desk }: { desk: Desk }) {
   const { bots, bot } = desk;
   const [add, setAdd] = useState<"form" | "json">();
@@ -15,8 +33,13 @@ export function Plugins({ desk }: { desk: Desk }) {
     <div class="bot-page single">
       <h2 class="settings-title">Plugins</h2>
       <p class="lead">Choose which tools {bot.name} can use. Access applies to this bot only.</p>
-      <p class="sub plugin-notice">Imported MCP servers are kept in memory only. Their settings and access disappear when the service stops.</p>
-      {add ? <PluginEditor desk={desk} raw={add === "json"} close={() => setAdd(undefined)} />
+      <p class="sub plugin-notice">Enabled plugins resume after restart when their target can be verified. Turning off keeps your settings. Built-in plugins stay in the catalog.</p>
+      {data.cleanup && <p role="alert">Encrypted settings deleted. Vault key cleanup pending. Check your system vault before the next restart.</p>}
+      {data.storage === "manual" && <p role="status">System vault unavailable. Settings are encrypted. Keep your recovery phrase for the next restart.</p>}
+      {data.storage === "saved" && <p class="sub">Imported settings encrypted · Key saved in the system vault.</p>}
+      {data.storage === "locked" ? <Unlock desk={desk} /> : data.storage === "damaged" ?
+        <p class="bad-text" role="alert">Imported settings are damaged or not private. No imported servers will run. Check the local profile.</p>
+        : add ? <PluginEditor desk={desk} first={data.storage === "new"} raw={add === "json"} close={() => setAdd(undefined)} />
         : <div class="sheet-foot">
           <button class="btn" type="button" onClick={() => setAdd("form")}>Add server</button>
           <button class="btn" type="button" onClick={() => setAdd("json")}>Import mcp.json</button>

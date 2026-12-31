@@ -304,3 +304,22 @@ When("j'accorde la recherche de villes à {texte}", async function (this: Octave
 });
 When("j'essaie l'outil de {texte} avec son exemple", async function (this: OctaveWorld, name: string) { await panel(this).pluginButton(name, "Test tool").click(); });
 When("je coupe le serveur {texte}", async function (this: OctaveWorld, name: string) { await panel(this).pluginButton(name, "Turn off and stop").click(); });
+
+When("je relance l’inspection de {texte} sans ressaisie", async function (this: OctaveWorld, name: string) {
+  const page = panel(this);
+  await page.pluginChoice(name, /I approve running/).check();
+  await page.pluginButton(name, "Run and inspect").click();
+});
+Then("{texte} conserve la sélection de recherche de villes", async function (this: OctaveWorld, name: string) {
+  await expect(panel(this).pluginChoice(name, /find_city/)).toBeChecked();
+});
+When("je supprime le serveur {texte} après confirmation", async function (this: OctaveWorld, name: string) {
+  const page = panel(this);
+  await page.pluginButton(name, "Remove").click();
+  await expect(page.plugin(name)).toContainText("External data and shared connections are not deleted.");
+  await page.pluginButton(name, "Remove server").click();
+});
+Then("la fiche {texte} a disparu mais {texte} reste au catalogue", async function (this: OctaveWorld, name: string, builtin: string) {
+  await expect(panel(this).plugin(name)).toHaveCount(0);
+  await expect(panel(this).plugin(builtin)).toBeVisible();
+});

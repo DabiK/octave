@@ -122,13 +122,16 @@ const tools = complete(shape<PluginTool>({
 }));
 const review = shape<PluginReview>({
   revision: text, transport: text, command: maybe(text), args: strings, cwd: maybe(text), url: maybe(text),
+  selected: maybe(strings), missing: maybe(strings), reviewRequired: maybe(flag), manualRestart: maybe(flag),
   keys: strings, sources: strings, inputs: strings, timeoutMs: number, allowedTools: maybe(strings), tools: maybe(tools),
 });
-const plugins = shape<BotAnswer<"plugins">>({ plugins: complete(shape<Plugin>({
+const plugins = shape<BotAnswer<"plugins">>({
+  storage: maybe(word({ new: true, damaged: true, locked: true, manual: true, saved: true })), cleanup: maybe(flag),
+  plugins: complete(shape<Plugin>({
   id: text, label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
 })) });
 const readers: { [A in Action]: Read<BotAnswer<A>> } = {
-  plugins, "plugin-import": plugins, "plugin-remove": plugins, "plugin-inspect": plugins, "plugin-toggle": plugins,
+  plugins, "plugin-unlock": plugins, "plugin-import": plugins, "plugin-remove": plugins, "plugin-inspect": plugins, "plugin-toggle": plugins,
   "plugin-tools": shape<BotAnswer<"plugin-tools">>({ tools }),
   "plugin-call": shape<BotAnswer<"plugin-call">>({ result: shape<PluginResult>({
     source: text, untrusted: only(true), warning: text, notes: maybe(strings), ids: maybe(strings), text: maybe(strings),
