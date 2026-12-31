@@ -40,7 +40,8 @@ const KEYS = [
   ["Ctrl+L", "latest messages"],
   ["Ctrl+O", "last cell"],
   ["Ctrl+T", "show or hide its code"],
-  ["Ctrl+C", "stop the turn, twice to quit"],
+  ["Ctrl+C", "stop the turn, twice when idle to quit"],
+  ["Ctrl+D", "leave with an empty input"],
   ["Esc", "close, or go back to Main"],
 ] as const;
 const table = (rows: readonly (readonly [string, string])[]) => rows.map(([name, text]) => `${name.padEnd(11)}${text}`);

@@ -72,7 +72,11 @@ interface TuiOptions {
   /** Sessions du service d'arrière-plan. Sans elles, l'écran suit un seul moteur. */ sessions?: Sessions;
 }
 /** Ce que la personne laisse dans une session, ou chez un bot, en passant à une autre, et retrouve en y revenant. */
-interface Kept { title?: string; draft: string; unconfirmed?: { id: string; text: string }; unanswered: { question: string; text: string }[]; /** Ce qui a échoué ou n'est pas arrivé en y venant. */ missed: string[] }
+interface Kept {
+  title?: string; draft: string; workers: Map<string, string>; unsent: string[];
+  unconfirmed?: { id: string; text: string }; unanswered: { question: string; text: string }[]; steers: string[];
+  /** Ce qui a échoué ou n'est pas arrivé en y venant. */ missed: string[];
+}
 
 /** Suit un moteur, puis chaque session que la personne ouvre depuis cet écran, jusqu'à ce qu'elle parte. */
 export async function runEngineTui(info: EngineInfo, options: TuiOptions = {}): Promise<number> {
@@ -83,12 +87,14 @@ export async function runEngineTui(info: EngineInfo, options: TuiOptions = {}): 
       const next = await followEngine(shown, options, theme, kept);
       if (typeof next === "number") {
         // Un message commencé ailleurs ne vit que dans cet écran : le terminal le rend au lieu de le perdre sans un mot.
-        for (const { title, draft, unconfirmed, unanswered } of kept.values()) {
+        for (const { title, draft, workers, unsent, unconfirmed, unanswered, steers } of kept.values()) {
           const say = (state: string, text: string) => { if (text.trim()) (options.terminalAdapter ?? process.stdout)
             .write(`${clean(`${state} in ${title ? `"${title}"` : "a new session"}:\n${text}`).replace(/\r?\n/g, "\r\n")}\r\n`); };
           // Parti sans accusé, un message a pu arriver : le dire évite de l'envoyer deux fois.
           for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) say("Not confirmed", text);
-          if (draft !== unconfirmed?.text) say("Not sent", draft);
+          for (const text of steers) say("Not confirmed", text);
+          if (draft !== unconfirmed?.text && !steers.includes(draft)) say("Not sent", draft);
+          for (const text of [...unsent, ...workers.values()]) say("Not sent", text);
         }
         return next;
       }
@@ -122,8 +128,17 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
   const earlier = kept.get(bot ?? info.sessionId);
   kept.delete(bot ?? info.sessionId);
   let unconfirmed = earlier?.unconfirmed, unanswered = earlier?.unanswered ?? [];
+  // Un panneau peut masquer l'avis de refus pendant qu'un autre texte occupe déjà l'éditeur.
+  const unsent = earlier?.unsent ?? [];
+  function notSent(text: string, reason: string): void {
+    if (!ui.refused(text, reason)) unsent.push(text);
+  }
+  const uncertainSteers = new Set(earlier?.steers), workers = earlier?.workers ?? new Map<string, string>();
+  const pendingSteers = () => [...uncertainSteers, ...steers.values()];
+  // Une coupure garde la clé pour un nouvel essai, mais libère la saisie. Avant cela, on attend le reçu du moteur.
+  let sending = false;
   /** La session choisie pour prendre la place de celle-ci, si celle-ci a déjà reçu un message, et celle qu'elle reprend. */
-  let next: AttachedSession | undefined, opening = false, spoken = false, resumedFrom: string | undefined;
+  let next: AttachedSession | undefined, opening = false, spoken = false, receipt = false, resumedFrom: string | undefined;
   /** Nom du bot affiché, supprimé depuis cet écran : sa conversation ne se reprend plus. */
   let deleted: string | undefined;
   /** Commandes en cours, avec les fenêtres qu'elles ouvrent. */
@@ -163,7 +178,7 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
   const ui = new ChatUI({ journalUsage, source, output: options.output ?? process.stdout, terminal: true, terminalAdapter: options.terminalAdapter, theme, place: folder,
     ...(sessions ? { welcome: "Type / for commands, /sessions to open another session" } : {}),
     commands: sessions ? sharedCommands : commands, models: () => settings ? connectedModels() : [], logins: [...LOGIN_PROVIDERS, ...PROVIDERS.map(({ id }) => id).filter(id => !LOGIN_PROVIDERS.includes(id))],
-    inspectVariable: (agentId, key, request) => run(readVariable(agentId, key, request)), onInterrupt: finish, interruptPendingTurn() {
+    inspectVariable: (agentId, key, request) => run(readVariable(agentId, key, request)), onInterrupt: finish, onDetach: endInput, interruptPendingTurn() {
       if (activity !== "turn") return false;
       interrupt();
       return true;
@@ -176,6 +191,7 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
       }
       else if (/^\/steer(?:\s|$)/.test(command)) {
         const id = "steer-" + ++nextId, text = command.slice(6).trim();
+        if (sending && unconfirmed?.text.trim() === text) throw new AgentRunError("Waiting for confirmation. This message was already sent.");
         steers.set(id, text);
         // Rendu après une coupure puis renvoyé comme consigne, le message est parti : il ne doit pas revenir une seconde fois.
         if (unconfirmed?.text.trim() === text) unconfirmed = undefined;
@@ -338,10 +354,16 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
     "/logout": args => disconnectProvider(ui, access, args),
     async "/session"() {
       ui.showView("Session", [`Session ${info.sessionId}`, `Model ${settings?.model ?? models.get("main") ?? "unknown"}`, `Engine process ${info.pid}, started ${new Date(info.startedAt).toLocaleString("en-US")}`,
-        "", sessions ? `Leaving keeps it running. To come back, run octave --resume ${info.sessionId.slice(0, 8)} from ${folder}.` : "Leaving keeps it running. To come back, run octave --attach from the folder where the engine was started."].join("\n"));
+        ...(ui.lastSave ? [ui.lastSave.note] : []), "", sessions ? `Leaving keeps it running. To come back, run octave --resume ${info.sessionId.slice(0, 8)} from ${folder}.` : "Leaving keeps it running. To come back, run octave --attach from the folder where the engine was started."].join("\n"));
     },
     ...(sessions ? {
-      "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title) }),
+      "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: async (request, title) => {
+        try { await switchTo(sessions, () => sessions.open(request), request.resume ? "Opening the session" : "Starting a new session", title); }
+        catch (error) {
+          if (!request.resume || !(error instanceof Error) || !error.message.includes((await import("../session-resume.ts")).NOTHING_SAVED)) throw error;
+          ui.note(`${error.message} History only. From ${request.folder}, run: octave --session ${request.resume}`, "failed");
+        }
+      } }),
       "/bots": () => browseBots({ ui, theme, bots: sessions.bots, current: info.sessionId, shown: shownBot, models: async () => { await currentSettings(); return connectedModels(); }, open: ({ id, name }) => switchTo(sessions, () => sessions.bots.open(id, stop.signal), `Opening ${name}`, name, id), deleting: name => { deleted = name; } }),
       async "/new"(args) {
         if (!args && !spoken && !resumedFrom && activity !== "turn") { ui.note("This session is already new. Type your first message."); return; }
@@ -363,11 +385,11 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
   async function leave(): Promise<void> {
     closed = true;
     if (!shownBot || !joined) return finish(0);
-    const from = sessions!, id = shownBot, signing = login !== undefined, asked = [...steers.values()];
+    const from = sessions!, id = shownBot, signing = login !== undefined;
     connection?.close();
     cut();
-    // Une consigne rendue à la saisie suit avec elle. Les autres, et les réponses à des questions d'avant, n'ont plus de place.
-    missed.push(...[...asked.filter(text => text !== ui.draft()), ...unanswered.map(({ text }) => text)].map(text => `Not confirmed by the engine: ${text}`));
+    // Les réponses à des questions du moteur précédent n'ont plus de destinataire.
+    missed.push(...unanswered.map(({ text }) => `Not confirmed by the engine: ${text}`));
     // Un code collé trop tard tombe dans cette fenêtre, pas dans la conversation.
     if (signing) { await menus; await ui.choose({ title: "The sign-in stopped", about: "The engine closed before it finished. Use /login to start again.", items: [{ value: "ok", label: "Continue" }] }); }
     for (let said = false; ;) {
@@ -397,7 +419,10 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
   function pass(from: Sessions, opened: AttachedSession, title?: string, bot?: string): void {
     if (finished || opened.engine.sessionId === info.sessionId) return;
     const draft = ui.draft(), heading = ui.heading(), same = bot !== undefined && bot === shownBot, pending = same ? [] : [...unanswered, ...answers.values()];
-    if (draft || unconfirmed || pending.length || missed.length) kept.set(shownBot ?? info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending, missed });
+    for (const [id, text] of ui.takeWorkerDrafts()) workers.set(id, text);
+    const instructions = pendingSteers();
+    if (draft || workers.size || unsent.length || unconfirmed || pending.length || instructions.length || missed.length) kept.set(shownBot ?? info.sessionId,
+      { title: heading, draft, workers, unsent, unconfirmed, unanswered: pending, steers: instructions, missed });
     else if (!same && blank()) void from.leaveBlank(info.sessionId).catch(() => { /* Déjà fermée. */ });
     next = { ...(title ? { name: title } : {}), ...(bot ? { bot } : {}), ...opened };
     finish(0);
@@ -408,12 +433,9 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
 
   function finish(code: number): void {
     if (finished) return;
-    // Sans moteur pour l'accuser, le terminal rendu garde la saisie et les derniers avis : ce qui n'est pas confirmé s'y lit.
-    // En passant à une autre session, `kept` le garde.
-    if (!next && (!live || closed || code === 1)) for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) ui.refused(text, "Not confirmed by the engine.");
     exitCode = code; finished = true; attached(); stop.abort(); connection?.close(); ui.endInput();
   }
-  function endInput(): void { ui.endInput(); }
+  function endInput(): void { finish(0); }
   /** L'état au repos : la session finie, un accès au modèle qui manque, ou prête. */
   function ready(): void {
     ui.setReadyStatus(activity === "closed" ? "Session closed" : settings?.available !== false ? "Ready"
@@ -456,14 +478,20 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
     }
     // Relu, un worker garde son fil, son temps et sa fin : ceux qui travaillent encore se voient dès l'arrivée.
     const replayed = !live && id && id !== "main", at = Date.parse(event.at);
-    if (type === "worker_created" && replayed)
+    if (type === "worker_created" && replayed) {
       ui.trace({ type: "child_admitted", agentId: id, name: data.name ?? id, model: data.model ?? "", objective: journalText(data.objective) ?? "", at });
+      const draft = workers.get(id);
+      if (draft) { ui.setDraft(draft, id); workers.delete(id); }
+    }
     if (type === "agent_settled" && replayed) { ui.trace({ type, agentId: id, status: data.status, at }); agents.delete(id); models.delete(id); }
     if (type === "resume_saved" || type === "resume_checkpoint" || type === "resume_save_failed") {
       ui.trace({ ...data, type });
       return;
     }
-    if (type === "request_accepted" && unconfirmed && data.requestId === unconfirmed.id) { unconfirmed = undefined; spoken = true; }
+    if (type === "request_accepted") {
+      receipt = true;
+      if (unconfirmed && data.requestId === unconfirmed.id) { unconfirmed = undefined; sending = false; spoken = true; }
+    }
     if (type === "session_resumed") { if (typeof data.from === "string") resumedFrom = data.from; ui.showResume(data); return; }
     if (type === "assistant_message") journalUsage.add(data.usage, id ?? "main", data.stopReason);
     if (id !== "main") {
@@ -596,10 +624,11 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
           break;
         }
         const sent = unconfirmed?.id === message.id ? unconfirmed.text : undefined;
-        if (sent !== undefined) unconfirmed = undefined;
+        if (sent !== undefined) { unconfirmed = undefined; sending = false; }
         const steer = steers.get(message.id), answer = answers.get(message.id);
         steers.delete(message.id); answers.delete(message.id);
-        if (!message.ok) { if (answer) ui.answerRefused(answer.question, answer.text, message.reason); else if (steer !== undefined) ui.steerRefused(steer, message.reason); else if (sent !== undefined) ui.refused(sent, message.reason); else ui.note(message.reason, "failed"); }
+        if (message.ok && steer !== undefined) uncertainSteers.delete(steer);
+        if (!message.ok) { if (answer) ui.answerRefused(answer.question, answer.text, message.reason); else if (steer !== undefined) ui.steerRefused(steer, message.reason); else if (sent !== undefined) notSent(sent, message.reason); else ui.note(message.reason, "failed"); }
         break;
       }
       case "widget":
@@ -613,7 +642,7 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
 
   /** Plus de moteur au bout : ce qui attendait sa réponse n'en aura pas de lui. */
   function cut(): void {
-    live = false;
+    live = sending = false;
     ui.setOffline(true);
     rejoining = true;
     for (const { reject } of requests.values()) reject(new AgentRunError("Connection lost before the engine replied."));
@@ -623,7 +652,10 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
     login?.lost();
     ending?.finish();
     // Rien ne dit si la consigne est arrivée : elle revient à la personne, et le journal montrera celle que l'agent a lue.
-    for (const text of steers.values()) ui.steerRefused(text, "The connection dropped before the engine confirmed this message. Check the thread before sending it again.");
+    for (const text of steers.values()) {
+      uncertainSteers.add(text);
+      ui.steerRefused(text, "The connection dropped before the engine confirmed this message. Check the thread before sending it again.", true);
+    }
     steers.clear();
     // Chaque essai de reconnexion manqué repasse ici : ce qui attendait déjà reste.
     unanswered.push(...answers.values()); answers.clear(); reopened = new Set();
@@ -634,6 +666,8 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
   ui.start("");
   if (name) ui.setTitle(name);
   if (earlier?.draft) ui.setDraft(earlier.draft);
+  for (const text of unsent) ui.note(`Not sent: ${text}`, "failed");
+  for (const text of uncertainSteers) ui.note(`Not confirmed by the engine: ${text}`, "failed");
   if (earlier?.missed.length) ui.note(earlier.missed.join("\n"), "failed");
   sessions?.listen(line => ui.note(line));
   void sessions?.bots?.ask({ action: "list" }).then(({ bots }) => { shownBot ??= bots.find(bot => bot.sessionId === info.sessionId)?.id; }, () => { /* Un service trop ancien n'a pas de bots. */ });
@@ -652,13 +686,24 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
     for await (const line of ui.messages()) {
       if (typeof line !== "string" || !line.trim()) continue;
       // L'écran se ferme avec des messages encore en file : ils restent lisibles au lieu de disparaître.
-      if (finished) { if (!line.trimStart().startsWith("/")) ui.refused(line, "Engine connection unavailable."); continue; }
+      if (finished) { if (!line.trimStart().startsWith("/")) unsent.push(line); continue; }
       if (line.trimStart().startsWith("/")) { ui.note("Unknown command. Type /help for help."); continue; }
       await attachment;
-      if (!live) ui.refused(line, "Engine connection unavailable.");
-      else {
-        if (unconfirmed?.text !== line) unconfirmed = { id: randomUUID(), text: line };
-        if (!connection.send({ type: "send", ...unconfirmed })) ui.refused(line, "Engine connection unavailable.");
+      const retry = unsent.indexOf(line);
+      if (retry >= 0) unsent.splice(retry, 1);
+      if (finished) { unsent.push(line); ui.note("Engine connection unavailable.", "failed"); }
+      else if (!live) notSent(line, "Engine connection unavailable.");
+      else if (sending) {
+        if (unconfirmed?.text === line) ui.note("Waiting for confirmation. This message was already sent.");
+        else notSent(line, "Waiting for confirmation of the previous message.");
+      } else {
+        const previous = unconfirmed;
+        unconfirmed = { id: previous?.text === line ? previous.id : randomUUID(), text: line };
+        sending = true;
+        if (!connection.send({ type: "send", ...unconfirmed })) {
+          sending = false; unconfirmed = previous;
+          notSent(line, "Engine connection unavailable.");
+        }
       }
     }
     // Ctrl+D ou l'entrée fermée finissent la saisie seule : rien ne doit continuer derrière, ni une attente, ni une réouverture.
@@ -669,18 +714,44 @@ async function followEngine({ engine: info, folder, name, bot }: AttachedSession
     signals.off("SIGTERM", signalTerminate);
     signals.off("SIGHUP", signalHangup);
     input.off("end", endInput); input.off("close", endInput); input.pause();
+    if (!next) {
+      unsent.push(...workers.values(), ...ui.takeWorkerDrafts().values());
+      const draft = ui.draft();
+      if (draft.trim()) {
+        if (draft !== unconfirmed?.text && !uncertainSteers.has(draft)) unsent.push(draft);
+        ui.setDraft(""); // Éviter de rendre aussi un extrait tronqué dans le dernier dessin de l’écran.
+      }
+    }
     ui.close();
   }
   if (next) return next;
+  // F1 peut masquer tout le fil, et la saisie n'en montre que quelques lignes. Rendre les envois incertains
+  // après la sortie de l'écran alternatif. Lors d'un changement de session, c'est `kept` qui les garde.
+  const say = (line: string) => (options.terminalAdapter ?? process.stdout).write(`${clean(line).replace(/\r?\n/g, "\r\n")}\r\n`);
+  const pending = [...unanswered, ...answers.values(), ...(unconfirmed ? [unconfirmed] : [])];
+  for (const text of [...pending.map(item => item.text), ...pendingSteers()]) say(`Not confirmed by the engine: ${text}`);
+  for (const text of unsent) say(`Not sent: ${text}`);
   // Avant de rendre la main : la fenêtre du service se ferme juste après, et avec elle le droit de le demander. Quittée avant le
   // raccordement, la session n'a rien reçu non plus. Le service vérifie qu'elle est vierge, et garde celle que l'app a montrée. S'il ne répond
   // plus, elle n'a rien à reprendre.
-  const reachable = !closed && exitCode !== 1, left = reachable && blank() ? await sessions?.leaveBlank(info.sessionId).catch(() => true) : undefined;
+  const reachable = !closed && exitCode !== 1, left = reachable && !unsent.length && blank() ? await sessions?.leaveBlank(info.sessionId).catch(() => true) : undefined;
   // Une session sauvegardée sans nouveau message laisse celle qu'elle reprenait à reprendre.
-  const session = spoken || reachable ? info.sessionId : resumedFrom, state = closed ? "Session saved and closed. " : live || left === false ? "Session still running. " : "";
+  const save = ui.lastSave, noSave = closed && save?.failed && !save.turns;
+  const session = reachable || spoken ? info.sessionId : resumedFrom;
+  const state = closed ? (save?.failed ? `Session closed. ${save.note}. ` : "Session saved and closed. ")
+    : live || left === false ? "Session still running. " : "";
   const where = options.folder && options.folder !== folder ? `, from ${folder}` : "";
-  const last = deleted !== undefined ? `${deleted} is deleted.` : !sessions ? live && !closed ? `${state}Come back with: octave --attach` : undefined
-    : !left && session && (reachable || closed) ? `${state}Come back with: octave --resume ${session.slice(0, 8)}${where}` : undefined;
-  if (last) (options.terminalAdapter ?? process.stdout).write(`${clean(last)}\r\n`);
+  let last: string | undefined;
+  if (deleted !== undefined) last = `${deleted} is deleted.`;
+  else if (!sessions) {
+    if (closed && save?.failed) last = state.trim();
+    else if (live && !closed) last = `${state}Come back with: octave --attach`;
+  } else if (noSave) {
+    // Même avant le premier point de reprise, un reçu durable peut permettre une récupération sans rejouer la demande.
+    const recover = receipt ? info.sessionId : resumedFrom;
+    last = `${state}Inspect the log: octave --session ${info.sessionId}${where}`;
+    if (recover) last += `\nTry recovery: octave --resume ${recover.slice(0, 8)}${where}`;
+  } else if (!left && session && (reachable || closed)) last = `${state}Come back with: octave --resume ${session.slice(0, 8)}${where}`;
+  if (last) say(last);
   return exitCode;
 }

@@ -16,8 +16,13 @@ import type { UpdateOptions } from "./update.ts";
 export const usage = `Usage: octave [--gui [options] | bot | move | service | update | doctor | --help | engine options]
   octave [options]          Open the terminal chat in the current directory. Its sessions are shared with the desktop
                             app and keep running after you leave. /sessions lists, opens and manages them
+                            F1 or /help: commands. Ctrl+D on empty input: detach. Ctrl+C: interrupt the turn.
       --resume [id] [--here], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level
+  octave --attach [DIR]     Join a running engine (session log directory, latest here by default).
+                            With redirected input or output, send one line at a time instead of opening the TUI.
+  octave --sessions         List local logs, including sessions without a saved state
+  octave --session UUID [--worker NAME] [--tail N]   Inspect a local log as JSON without resuming
   octave --chat             Chat in this process only, without the background service (same as npm run chat)
   octave --chat --chatgpt   Same, using only ChatGPT accounts (same as npm run chatgpt)
   octave --gui [options]    Open the Octave desktop app with the first session in the current directory

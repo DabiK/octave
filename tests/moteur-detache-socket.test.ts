@@ -61,7 +61,7 @@ function temporary(t: TestContext): string {
 
 function readInfo(path: string): EngineInfo { return JSON.parse(readFileSync(path, "utf8")) as EngineInfo; }
 
-async function serverFixture(t: TestContext) {
+async function serverFixture(t: TestContext, answer?: (prompt: string) => string) {
   const root = mkdtempSync(join(tmpdir(), "harness-moteur-socket-"));
   const log = new SessionLog({ root, model: selector, mode: "chat", environment: {} });
   let server: Awaited<ReturnType<typeof startEngineServer>> | undefined;
@@ -72,7 +72,7 @@ async function serverFixture(t: TestContext) {
     }
   });
   const text = "réponse " + "x".repeat(SESSION_EXCERPT_CHARS + 10);
-  const hub = new EngineHub({ closed: false, async runTurn(prompt) { log.error(prompt); return text; }, interrupt() {} }, log);
+  const hub = new EngineHub({ closed: false, async runTurn(prompt) { log.error(prompt); return answer ? answer(prompt) : text; }, interrupt() {} }, log);
   server = await startEngineServer(hub, log);
   return { server, log, text, info: readInfo(server.path) };
 }
@@ -156,6 +156,50 @@ test("un journal impossible à relire ferme la connexion avec sa raison", timeou
   assert.deepEqual([event.code, event.reason], [1011, "Could not replay the log."]);
 });
 
+async function attachLines(t: TestContext, directory: string, lines: string) {
+  const home = temporary(t);
+  const child = spawn(process.execPath, ["src/cli.ts", "--attach", directory], { signal: t.signal,
+    env: { ...process.env, HOME: home, USERPROFILE: home, HARNESS_AUTH_DIR: join(home, "auth"), HARNESS_SESSION_LOG_DIR: dirname(directory) } });
+  const exited = once(child, "close", { signal: t.signal });
+  let stdout = "", stderr = "";
+  child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+  child.stdin.end(lines);
+  return { exit: await exited, stdout, stderr };
+}
+
+test("--attach en flux attend le refus de la dernière réponse avant de quitter", timeout, async t => {
+  const { log } = await serverFixture(t);
+  const { exit, stdout, stderr } = await attachLines(t, log.directory, "/answer q1 personne\n");
+  assert.deepEqual(exit, [1, null], stderr);
+  assert.match(stderr, /No pending question/);
+  assert.equal(stdout, "");
+});
+
+test("--attach en flux signale un tour en échec même si la ligne suivante réussit, sans pénaliser la relecture", timeout, async t => {
+  const { log } = await serverFixture(t, prompt => {
+    if (prompt === "erreur") throw new Error("détail privé");
+    return "réponse " + prompt;
+  });
+  const { exit, stdout, stderr } = await attachLines(t, log.directory, "erreur\nsuite\n");
+  assert.deepEqual(exit, [1, null], stderr);
+  assert.match(stderr, /Request failed/);
+  assert.doesNotMatch(stderr, /détail privé/);
+  assert.equal(stdout, "réponse suite\n");
+  const replay = await attachLines(t, log.directory, "");
+  assert.deepEqual(replay.exit, [0, null], replay.stderr);
+  assert.equal(replay.stdout, stdout);
+});
+
+test("--attach en flux distingue les commandes refusées des messages à envoyer", timeout, async t => {
+  const { log } = await serverFixture(t);
+  const { exit, stdout, stderr } = await attachLines(t, log.directory, "/answer\n/steer suite\n");
+  assert.deepEqual(exit, [1, null], stderr);
+  assert.match(stderr, /Usage: \/answer/);
+  assert.match(stderr, /Redirected input runs sequentially/);
+  assert.equal(stdout, "");
+});
+
 test("--attach affiche la réponse complète après la fin de l’entrée", timeout, async t => {
   const { log, text } = await serverFixture(t);
   const child = spawn(process.execPath, ["src/cli.ts", "--attach", log.directory], { signal: t.signal });
@@ -224,11 +268,15 @@ test("Le client ligne transmet une réponse saisie avant la connexion", timeout,
   await first.through("live", t.signal);
   first.ws.send(JSON.stringify({ type: "send", id: "1", text: "démarrer" }));
   await first.through("user", t.signal);
-  const child = spawn(process.execPath, ["src/cli.ts", "--attach", log.directory], { signal: t.signal });
-  const exited = once(child, "close", { signal: t.signal });
-  let stdout = "";
-  child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
-  child.stdin.end("/answer q1 réponse libre\n");
-  assert.deepEqual(await exited, [0, null]);
-  assert.equal(stdout, "reçu\n");
+  // La mauvaise réponse rend la main même si le tour attend toujours la bonne. Il ne doit pas être interrompu.
+  const steering = await attachLines(t, log.directory, "/steer suite\n");
+  assert.deepEqual(steering.exit, [1, null], steering.stderr);
+  assert.match(steering.stderr, /Redirected input runs sequentially/);
+  const refused = await attachLines(t, log.directory, "/answer q2 erreur\n");
+  assert.deepEqual(refused.exit, [1, null], refused.stderr);
+  assert.match(refused.stderr, /Unknown or expired question/);
+  assert.equal(refused.stdout, "");
+  const accepted = await attachLines(t, log.directory, "/answer q1 réponse libre\n");
+  assert.deepEqual(accepted.exit, [0, null], accepted.stderr);
+  assert.equal(accepted.stdout, "reçu\n");
 });

@@ -59,3 +59,15 @@ Fonctionnalité: Sessions partagées entre le terminal et l'app
     Alors une nouvelle session s'ouvre
     Quand une session reprise se ferme sans nouveau message
     Alors le terminal donne la commande qui reprend la session d'origine
+
+  Scénario: une session sans sauvegarde indique comment lire son historique sans quitter la conversation
+    Étant donné une conversation fermée sans point de reprise
+    Quand je la choisis dans /sessions
+    Alors la TUI donne la commande de consultation du journal dans son dossier
+    Et je peux continuer à écrire dans la conversation en cours
+
+  Scénario: Entrée ouvre le dossier saisi même si la liste de commandes est encore visible
+    Étant donné que la liste propose la commande /new
+    Quand je termine rapidement la ligne par un chemin puis Entrée
+    Alors le dossier choisi s’ouvre sans remplacer le chemin par une suggestion
+    Et aucun message ne part dans la conversation

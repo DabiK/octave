@@ -262,6 +262,10 @@ test("install.sh écrit une commande octave qui fige Node et le dépôt, utilisa
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /octave --gui \[options\]/);
   assert.match(help.stdout, /octave update/);
+  assert.match(help.stdout, /octave --attach \[.*\]/);
+  assert.match(help.stdout, /octave --session UUID/);
+  assert.match(help.stdout, /Ctrl\+D/);
+  assert.equal(help.stderr, "");
   const sessions = run(["--sessions"], { HARNESS_SESSION_LOG_DIR: "journaux" });
   assert.equal(sessions.status, 0, sessions.stderr);
   assert.equal(sessions.stdout.trim(), `No sessions in ${join(project, "journaux")}`);

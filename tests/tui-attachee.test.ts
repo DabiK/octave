@@ -13,7 +13,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Agent, AgentEvent, StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { Screen } from "./fixtures/terminal.ts";
 import { askBots } from "../gui/server/service-client.ts";
 import type { ServiceInfo } from "../gui/server/service-client.ts";
@@ -973,7 +972,7 @@ test("la perte du moteur rend le terminal après trois essais, avec la raison et
   // Ce qui reste à l'écran une fois l'écran secondaire quitté.
   const left = client.screen.raw.lastIndexOf("\x1b[?1049l");
   assert.ok(left >= 0);
-  const remaining = stripTerminalSequences(client.screen.raw.slice(left));
+  const remaining = client.screen.raw.slice(left);
   assert.match(remaining, /Could not reconnect to the engine after three attempts\./);
   assert.match(remaining, /brouillon non envoyé/);
 });
@@ -1035,7 +1034,7 @@ test("un message tapé avant la fin du raccordement attend le moteur, et revient
   lost.screen.type("message sans moteur");
   lost.screen.type("et sa suite");
   assert.equal(await lost.done, 1);
-  const remaining = stripTerminalSequences(lost.screen.raw.slice(lost.screen.raw.lastIndexOf("\x1b[?1049l")));
+  const remaining = lost.screen.raw.slice(lost.screen.raw.lastIndexOf("\x1b[?1049l"));
   assert.match(remaining, /message sans moteur/);
   assert.match(remaining, /Engine connection unavailable\./);
   assert.match(remaining, /Not sent: et sa suite/, "le second message en file ne disparaît pas");
@@ -1063,6 +1062,205 @@ for (const cut of [false, true]) test(`un message sans accusé laissé dans une 
   assert.doesNotMatch(client.screen.output, /Not sent in|Not confirmed by the engine/);
 });
 
+test("un second envoi avant confirmation reste dans la saisie, et quitter rend les deux textes", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = tui(), { screen } = client;
+  await client.ready();
+  const sent: EngineCommand[] = [];
+  client.sockets[0]!.socket.send = json => { sent.push(JSON.parse(json)); };
+  screen.type("message incertain");
+  await until(() => sent.some(command => command.type === "send"), "premier envoi");
+  const draft = Array.from({ length: 40 }, (_, index) => `ligne ${index}`).join("\n");
+  screen.input!(`\x1b[200~${draft}\x1b[201~`);
+  screen.input!("\r");
+  await until(() => sent.length > 1 || screen.output.includes("Waiting for confirmation"), "second envoi traité");
+  assert.deepEqual(sent.map(command => command.type), ["send"]);
+  screen.columns = 80; screen.rows = 24;
+  screen.input!("\x1bOP"); // F1 masque le fil sur cet écran.
+  await until(() => screen.output.includes("Octave help"), "aide au premier plan");
+  screen.ctrlC(); screen.ctrlC();
+  assert.equal(await client.done, 130);
+  const after = screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l"));
+  assert.match(after, /Not confirmed by the engine: message incertain/);
+  assert.doesNotMatch(after, /Not sent: message incertain/);
+  assert.ok(after.includes(`Not sent: ${draft.replaceAll("\n", "\r\n")}`));
+  assert.equal(after.split("ligne 39").length, 2);
+});
+
+test("un second message retenu pendant le raccordement survit à un troisième brouillon et à F1", timeout, async t => {
+  const { hub, tui } = await engine(t, model => response(model, [text("inattendu")]));
+  let connect: (() => void) | undefined;
+  const client = tui({ attach(peer: EnginePeer) { connect = () => hub.attach(peer); }, detach(peer: EnginePeer) { hub.detach(peer); } } as unknown as EngineHub);
+  const { screen } = client, sent: EngineCommand[] = [];
+  screen.columns = 80; screen.rows = 24;
+  client.sockets[0]!.socket.send = json => { const command = JSON.parse(json); if (command.type !== "settings") sent.push(command); };
+  screen.type("message A"); screen.type("message B"); screen.input!("brouillon C"); screen.input!("\x1bOP");
+  await until(() => !!connect && screen.output.includes("Octave help"), "aide ouverte pendant le raccordement");
+  connect!();
+  await until(() => sent.length > 0, "premier envoi");
+  screen.ctrlC(); screen.ctrlC();
+  assert.equal(await client.done, 130);
+  assert.deepEqual(sent.map(command => command.type === "send" ? command.text : command.type), ["message A"]);
+  const after = screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l"));
+  assert.match(after, /Not confirmed by the engine: message A/);
+  assert.match(after, /Not sent: message B/);
+  assert.match(after, /Not sent: brouillon C/);
+});
+
+test("une consigne identique au message en attente ne le double pas et n’empêche pas le prochain envoi", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = tui(), { screen } = client;
+  await client.ready();
+  const { socket } = client.sockets[0]!, sent: EngineCommand[] = [];
+  socket.send = json => { sent.push(JSON.parse(json)); };
+  screen.type("premier");
+  await until(() => sent.length === 1, "premier envoi");
+  screen.type("/steer premier");
+  socket.deliver({ type: "ack", id: sent[0]!.id, ok: true });
+  screen.input!("\x15");
+  screen.type("suite");
+  await until(() => sent.length >= 2, "saisie libérée après l’accusé");
+  assert.deepEqual(sent.map(command => command.type === "send" ? command.text : command.type), ["premier", "suite"]);
+});
+
+test("une consigne sans accusé reste lisible après un changement de session", timeout, async t => {
+  const { log, tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const sessions = { open: async () => ({ engine: { ...log.identity, sessionId: randomUUID(), url: "ws://127.0.0.1:49153/", token: secret }, folder: "/autre" }),
+    leaveBlank: async () => false, listen() {} } as unknown as Sessions;
+  const client = tui(undefined, undefined, sessions);
+  await client.ready();
+  let sent = false;
+  client.sockets[0]!.socket.send = json => { sent ||= JSON.parse(json).type === "steer"; };
+  client.screen.type("/steer à vérifier");
+  assert.ok(sent);
+  client.screen.type("/new ..");
+  await until(() => client.sockets.length === 2, "session suivante");
+  await client.ready();
+  client.screen.type("/exit");
+  assert.equal(await client.done, 0);
+  assert.match(client.screen.output, /Not confirmed in a new session:\r\nà vérifier\r\n/);
+});
+
+test("quitter pendant une coupure ne présente pas une consigne sans accusé comme non envoyée", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = tui(), { screen } = client;
+  await client.ready();
+  const { socket } = client.sockets[0]!;
+  socket.send = () => socket.close();
+  screen.type("/steer à vérifier");
+  await until(() => screen.output.includes("reconnecting"), "coupure");
+  screen.ctrlC(); screen.ctrlC();
+  assert.equal(await client.done, 130);
+  const after = screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l"));
+  assert.match(after, /Not confirmed by the engine: à vérifier/);
+  assert.doesNotMatch(after, /Not sent: à vérifier/);
+});
+
+test("quitter depuis le principal rend aussi le brouillon laissé dans la vue d’un worker", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = tui(), { screen } = client;
+  await client.ready();
+  const { socket } = client.sockets[0]!;
+  socket.deliver({ type: "trace", event: { type: "child_admitted", agentId: "child:1", name: "lecture", objective: "lire les notes", model: selector } });
+  screen.type("/agent lecture");
+  screen.input!("depuis la vue lecture");
+  screen.input!("\x1b");
+  screen.input!("\x04");
+  assert.equal(await client.done, 0);
+  assert.deepEqual(socket.commands, []);
+  assert.match(screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l")), /Not sent: depuis la vue lecture/);
+});
+
+test("Ctrl+D avant le raccordement rend le message sans le transmettre", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = tui({ attach() {}, detach() {} } as unknown as EngineHub);
+  client.screen.rows = 20;
+  const draft = Array.from({ length: 40 }, (_, index) => `avant connexion ${index}`).join("\n");
+  client.screen.input!(`\x1b[200~${draft}\x1b[201~`);
+  client.screen.input!("\r");
+  await delay(0); // La saisie a atteint la boucle des messages, le moteur n'a toujours pas répondu.
+  client.screen.input!("\x04");
+  assert.equal(await Promise.race([client.done, delay(500, "encore en attente", { ref: false })]), 0);
+  assert.deepEqual(client.sockets[0]!.socket.commands, []);
+  const after = client.screen.raw.slice(client.screen.raw.lastIndexOf("\x1b[?1049l"));
+  assert.ok(after.includes(`Not sent: ${draft.replaceAll("\n", "\r\n")}`));
+});
+
+test("une sauvegarde manquée ne promet pas une reprise à jour", timeout, t => failedSave(t, 2));
+test("après un premier échec de sauvegarde, la fermeture propose le journal plutôt qu’une reprise inexistante", timeout, t => failedSave(t, 0));
+test("un reçu avant le premier échec de sauvegarde permet de tenter une reprise prudente", timeout, t => failedSave(t, 0, true));
+test("l’attache directe laisse visible le dernier tour sauvegardé si le moteur ferme en échec", timeout, t => failedSave(t, 2, false, true));
+
+async function failedSave(t: TestContext, turns: number, receipt = false, direct = false) {
+  const { tui, log } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = direct ? tui() : tui(undefined, undefined, { listen() {} } as unknown as Sessions);
+  await client.ready();
+  const { socket } = client.sockets[0]!;
+  const event = { schemaVersion: 1, sessionId: log.identity.sessionId, turnId: null, at: new Date().toISOString(), agentId: "main" } as const;
+  if (receipt) socket.deliver({ type: "event", event: { ...event, seq: 99, type: "request_accepted", data: { requestId: randomUUID() } } });
+  socket.deliver({ type: "event", event: { ...event, seq: 100, type: "user_message", data: {} } });
+  socket.deliver({ type: "event", event: { ...event, seq: 101, type: "resume_save_failed", data: { turns } } });
+  client.screen.type("/session");
+  await until(() => client.screen.output.includes("Engine process"), "état de la session");
+  assert.ok(client.screen.output.includes(`Save failed. Last saved turn: ${turns}`));
+  client.screen.columns = 80;
+  client.screen.input!("\x1bOP");
+  await until(() => client.screen.output.includes("Octave help"), "aide ouverte");
+  socket.deliver({ type: "closing", reason: "Session closed." });
+  assert.equal(await client.done, 0);
+  assert.doesNotMatch(client.screen.output, /Session saved and closed/);
+  const after = client.screen.raw.slice(client.screen.raw.lastIndexOf("\x1b[?1049l"));
+  assert.ok(after.includes(`Session closed. Save failed. Last saved turn: ${turns}`));
+  if (direct) { assert.ok(after.endsWith(`Session closed. Save failed. Last saved turn: ${turns}.\r\n`)); return; }
+  if (!turns) {
+    assert.doesNotMatch(client.screen.output, /Come back with: octave --resume/);
+    assert.ok(client.screen.output.includes(`octave --session ${log.identity.sessionId}`));
+    assert.equal(client.screen.output.includes(`Try recovery: octave --resume ${log.identity.sessionId.slice(0, 8)}`), receipt);
+  } else assert.ok(client.screen.output.includes(`octave --resume ${log.identity.sessionId.slice(0, 8)}`));
+}
+
+test("une commande tapée rapidement ne lance pas la suggestion précédente", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = tui(), { screen } = client;
+  await client.ready();
+  for (const key of "/e") screen.input!(key);
+  await until(() => screen.output.includes("Choose the reasoning effort"), "suggestion /effort");
+  for (const key of "xit\r") screen.input!(key);
+  assert.equal(await Promise.race([client.done, delay(500, "encore ouvert", { ref: false })]), 0);
+  assert.deepEqual(client.sockets[0]!.socket.commands, []);
+});
+
+test("Entrée ouvre le dossier saisi même si la liste de commandes est encore visible", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  let folder: string | undefined;
+  const sessions = { listen() {}, async open(request: { folder: string }) { folder = request.folder; throw new Error("Fin de l’essai."); } } as unknown as Sessions;
+  const client = tui(undefined, undefined, sessions), { screen } = client;
+  await client.ready();
+  for (const key of "/new") screen.input!(key);
+  await until(() => screen.output.includes("Start another session"), "suggestion de commande");
+  // Aucun tour de boucle entre la fin du nom, le chemin et Entrée : les suggestions n'ont pas été actualisées.
+  for (const key of " ../autre\r") screen.input!(key);
+  assert.equal(folder, join(process.cwd(), "../autre"));
+  assert.deepEqual(client.sockets[0]!.socket.commands, []);
+});
+
+test("une session sans sauvegarde indique comment lire son historique sans quitter la conversation", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("toujours ici")]));
+  const id = randomUUID(), folder = "/autre/projet";
+  const sessions = { listen() {}, async list() { return { sessions: [{ id, folder, title: "Ancien fil", state: "saved", at: new Date().toISOString() }], archived: [], trashed: [] }; },
+    async open() { throw new Error("No saved session found to resume."); } } as unknown as Sessions;
+  const client = tui(undefined, undefined, sessions);
+  await client.ready();
+  client.screen.type("/sessions");
+  await until(() => client.screen.output.includes("Ancien fil"), "liste ouverte");
+  client.screen.type("Ancien");
+  await until(() => client.screen.output.includes("No saved session"), "reprise refusée");
+  assert.ok(client.screen.output.includes(`octave --session ${id}`));
+  assert.ok(client.screen.output.includes(folder));
+  client.screen.type("continue");
+  await until(() => client.screen.output.includes("toujours ici"), "session courante disponible");
+});
+
 test("un moteur qui s'arrête rend le message qu'il n'a pas confirmé", timeout, async t => {
   const { tui } = await engine(t, model => response(model, [text("inattendu")]));
   const client = tui();
@@ -1074,9 +1272,8 @@ test("un moteur qui s'arrête rend le message qu'il n'a pas confirmé", timeout,
   await until(() => gone, "message parti, sans accusé");
   socket.deliver({ type: "closing", reason: "Session closed." });
   assert.equal(await client.done, 0);
-  const remaining = stripTerminalSequences(screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l")));
-  assert.match(remaining, /Not confirmed by the engine\./);
-  assert.match(remaining, /│ +message incertain/);
+  const remaining = screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l"));
+  assert.match(remaining, /Not confirmed by the engine: message incertain/);
 });
 
 test("quitter pendant une coupure rend le message que le moteur n'a pas confirmé", timeout, async t => {
@@ -1089,9 +1286,8 @@ test("quitter pendant une coupure rend le message que le moteur n'a pas confirm�
   await until(() => screen.output.includes("reconnecting"), "coupure affichée");
   screen.type("/exit");
   assert.equal(await client.done, 0);
-  const remaining = stripTerminalSequences(screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l")));
-  assert.match(remaining, /Not confirmed by the engine\./);
-  assert.match(remaining, /│ +message incertain/);
+  const remaining = screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l"));
+  assert.match(remaining, /Not confirmed by the engine: message incertain/);
 });
 
 test("quitter quand le service ne répond plus ne prétend pas que la session continue", timeout, async t => {

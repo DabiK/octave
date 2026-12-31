@@ -269,6 +269,10 @@ export class ChatLayout implements Component {
       if (a.panel) this.focus("panel"); else this.openTab(this.ownCells().length ? "cells" : "agents");
       return;
     }
+    // Le menu est recalculé de façon asynchrone. Une frappe puis Entrée dans le même lot ne doit pas
+    // valider la suggestion précédente (/effort au lieu de /exit), ni remplacer /new et son chemin par « new ».
+    // Fermer la liste périmée ; l'éditeur en redemande une avec le nouveau préfixe. Garder les touches de sélection.
+    if (menu && editor.getText().trimStart().startsWith("/") && (/^[^\x00-\x1f\x7f]+$/.test(data) || decodePrintableKey(data) !== undefined)) editor.handleInput("\x1b");
     editor.handleInput(data);
     this.options.redraw();
   }

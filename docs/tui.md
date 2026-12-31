@@ -8,7 +8,10 @@ l’écran se ferme, et se retrouvent [d’un côté comme de l’autre](#sessio
 Le reste de cette page vaut aussi pour le chat local, qui garde son moteur dans son propre processus et s’arrête avec
 lui. `npm run chatgpt` ouvre une session ChatGPT sans clé API. La première connexion se fait avec `/login openai`. Le lancement général `npm run chat` ouvre la conversation persistante avec le Principal. Le fournisseur,
 le modèle et l’effort peuvent être réglés au repos avec les commandes ci-dessous.
-Le mode one-shot et l’entrée pipée restent disponibles.
+`octave --help` présente ces modes. Dans l’écran, **F1** ou `/help` rappelle les touches et les commandes disponibles.
+Avec une demande en argument (`octave "demande"`), la réponse va sur la sortie standard et les diagnostics sur la
+sortie d’erreur. Si l’entrée ou la sortie est redirigée, `octave` sans demande lit une ligne à la fois en chat local,
+sans ouvrir l’écran partagé. Pour écrire à un moteur déjà ouvert, voir [`--attach`](#rejoindre-un-moteur-détaché).
 
 Après fermeture, `npm run chat -- --resume` reprend la sauvegarde valide la plus
 récente pour ce dossier. Si une sauvegarde plus récente est écartée, le fil indique
@@ -37,10 +40,18 @@ l’ancienne sauvegarde reste disponible.
 | `/new` · `/new ../site` | Nouvelle session dans ce dossier, ou dans un autre |
 | `/bots` | Liste les [bots](bots.md#depuis-le-terminal), ouvre leur conversation, répond à leurs demandes |
 | `octave --resume ID` | Reprend une session dès le lancement ; sans identifiant, la dernière du dossier |
-| `/exit` · **Ctrl+D** | Quitte l’écran, la session continue |
+| `/session` | Identifiant, modèle et dernier état de sauvegarde signalé par le moteur |
+| `/exit` · **Ctrl+D** (saisie vide) | Quitte l’écran, la session continue |
 
-Chaque ligne dit si la session travaille (`running`), attend (`open`) ou est sauvegardée. **Archive and Trash**, en bas
-de la liste, montre les sessions rangées et les restaure. Passer d’une session à l’autre n’interrompt rien : un tour
+La liste distingue les sessions en cours de travail (`running`), ouvertes (`open`) et fermées. Une session fermée
+peut avoir un journal sans point de reprise. Dans ce cas, **Entrée** laisse la conversation courante ouverte et
+indique comment inspecter le journal : `octave --session UUID` dans le dossier concerné. `octave --sessions` liste
+les journaux de ce dossier, pas seulement les sessions reprenables. En cas d’échec de sauvegarde, vérifiez le dernier
+tour sauvegardé dans `/session` : la reprise peut être antérieure au dernier échange. Si la première sauvegarde
+échoue mais qu’un reçu de demande existe, la commande « Try recovery » permet de tenter une récupération ;
+elle ne garantit pas que l’état Python ait été enregistré.
+
+**Archive and Trash**, en bas de la liste, montre les sessions rangées et les restaure. Passer d’une session à l’autre n’interrompt rien : un tour
 continue et un message commencé attend votre retour. Si vous partez avant, le terminal le rend sous « Not sent »,
 ou « Not confirmed » s’il était parti sans que le moteur le confirme. Une
 session créée ici où rien n’a été dit se ferme quand vous la quittez. En sortant, le terminal donne la commande qui
@@ -99,7 +110,7 @@ l’attache. `/cells` consulte les cellules reçues en direct. Le code est limit
 une limite de 4 096 unités UTF-16. Les flux en cours fournissent des compteurs.
 
 Tout client peut envoyer le tour affiché. Si un tour est en cours à l’arrivée,
-Ctrl+C demande son interruption. Deux pressions au repos ou `/exit` ferment le
+Ctrl+C demande son interruption. Deux pressions au repos, **Ctrl+D** (saisie vide) ou `/exit` ferment le
 client en laissant le moteur tourner. SIGTERM et SIGHUP ferment aussi le client,
 restaurent le terminal et donnent respectivement les codes de sortie 143 et 129.
 En cas de coupure, la TUI signale la
@@ -107,7 +118,17 @@ reconnexion et reprend le journal et les résultats au dernier événement reçu
 Les traces de cellules et le texte en cours perdus pendant la coupure ne sont
 pas récupérés. Un message, une consigne ou une réponse que le moteur n’a pas confirmés
 reviennent dans la saisie, ou se lisent sous « Not sent » si un autre texte y est commencé.
-Renvoyer un message non confirmé ne le fait jamais traiter deux fois.
+À la sortie, le terminal restitue les brouillons en entier, y compris dans les vues de workers, même si un panneau masquait le fil.
+Au premier envoi, tant que le moteur n’a pas confirmé la demande, un second texte reste dans la saisie : il ne
+partira pas automatiquement. Une nouvelle tentative à l’identique après une coupure réutilise l’identifiant de la
+demande. Avant de renvoyer une consigne ou une réponse non confirmée, vérifiez le fil.
+
+Avec `octave --attach [dossier-du-journal]` sans terminal interactif, les demandes sont traitées successivement.
+Sans dossier explicite, Octave choisit le moteur vivant le plus récent parmi les journaux locaux. Les réponses,
+y compris celles rejouées à l’attache, vont sur la sortie standard. Les avis et erreurs vont sur la sortie d’erreur.
+Le client attend aussi la confirmation d’une dernière ligne `/answer q1 texte`. `/steer` nécessite le terminal
+interactif. Un refus ou un échec en direct donne un code de sortie **1**, même si une ligne suivante réussit ;
+un échec ancien simplement relu ne change pas le code de sortie.
 
 Les commandes sont celles du chat local : `/model`, `/effort`, `/advisor`, `/login`,
 `/logout`, `/compact`, `/vars`, `/context`, `/lots`, `/branches` et `/session` agissent
@@ -203,6 +224,7 @@ des coordonnées stables pour le clic et rend le terminal à la fermeture, avec 
 | Ctrl+O | Ouvrir la dernière cellule |
 | Ctrl+T | Montrer ou cacher son code dans le fil |
 | Ctrl+C | Arrêter le tour ; au repos, deux pressions quittent |
+| Ctrl+D | Quitter quand la saisie est vide ; dans le chat local, cela ferme aussi le moteur |
 | Échap | Fermer le panneau, puis revenir au principal |
 | F1 | Ouvrir l’aide sans perdre la saisie |
 
