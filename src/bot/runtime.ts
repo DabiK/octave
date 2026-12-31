@@ -383,7 +383,7 @@ export class BotRuntime implements SessionExtension {
       case "bot.sessions.get": return sessions.forAgent(sessions.row(data.id), true);
       case "bot.sessions.list": return sessions.rows().map(row => sessions.forAgent(row));
       case "bot.sessions.stop": return sessions.forAgent(sessions.halt(data.id));
-      case "bot.outbox.send": { const { id, status, channel_name } = outbox.send(data.text, data.to ?? "gui", data.title, origin.trust); return { id, to: channel_name, status }; }
+      case "bot.outbox.send": { const { id, status, channel_name } = outbox.send(data.text, data.to ?? "gui", data.title, origin.trust, this.turn?.channel ? this.turn.event : undefined); return { id, to: channel_name, status }; }
       case "bot.outbox.status": { const { id, status, channel_name, error } = outbox.row(data.id); return { id, to: channel_name, status, error }; }
       case "bot.outbox.channels": return outbox.channels().filter(item => item.enabled).map(item => item.name);
       case "schedule.at": case "schedule.cron": {

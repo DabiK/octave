@@ -983,3 +983,14 @@ test("un webhook qui porte déjà le nom d'une messagerie reste modifiable, et g
   assert.deepEqual([outbox.send("Bonjour", "telegram").decided_at, outbox.waiting()], [null, 1]);
   assert.throws(() => outbox.saveChannel({ name: "telegram", url }), /its own name/);
 });
+
+test("envoi direct : un tour de messagerie révoqué ne peut pas adresser son texte au titulaire suivant", limit, t => {
+  const { runtime, store, clock, call, event } = alone(t), { write, links, link, inbound } = messaging(store, clock);
+  write("Question privée");
+  const id = `${link.id}:m2`;
+  runtime.open({ prompt: "", source: event(id, inbound.event(inbound.inbound(id)!)) });
+  write("/start", links.invite(link.id).code, "77");
+  assert.throws(() => call("bot.outbox.send", { to: "Telegram", text: "Pour 42" }), /connection has changed/);
+  assert.throws(() => call("bot.outbox.send", { text: "À ne pas notifier" }), /connection has changed/);
+  assert.deepEqual(store.all("SELECT text FROM outbound"), []);
+});

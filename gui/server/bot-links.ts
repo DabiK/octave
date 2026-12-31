@@ -310,7 +310,8 @@ export class BotLinks {
         const link = bot.links.get(id), to = row.address ? JSON.parse(row.address) as Address : link?.address;
         if (!link || link.disabled || !to) throw new ConnectorError("refused", "Nobody is connected yet.");
         // À chaque morceau, avant même de créer les boutons. Un rappel de code n’a pas encore de titulaire.
-        if (((row.purpose === "command" || row.purpose === "notice") && row.association !== link.association) ||
+        // Les réponses aux tours ont une adresse d’origine. Un ancien envoi direct sans association, lui, n’a pas de destinataire prouvé.
+        if ((row.purpose !== "reply" && row.association !== link.association) ||
             (link.address && to.conversation !== link.address.conversation))
           throw new ConnectorError("refused", "This connection has changed.");
         // La nuit, seul ce que la personne vient de demander sonne : le résultat d'une session arrive quand il veut.

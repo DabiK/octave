@@ -1195,3 +1195,37 @@ for (const phase of ["préparation", "cache"]) test(`WhatsApp : révoquer bloque
   assert.equal(current.sent.filter(item => item.body.text.includes("You are connected")).length, 1);
   assert.ok(!current.sent.some(item => item.body.text.includes("Context: 12%")));
 });
+
+for (const change of ["réassociation", "désactivation"]) test(`envoi direct : ${change} entre la sélection et le verrou d’écriture`, limit, async t => {
+  const { wire, linked, close, open, says } = await setup(t), bot = await linked();
+  await close();
+  const service = new BotStore(bot.store.directory), links = new Links(service), previous = links.get(bot.link)!;
+  t.after(() => service.close());
+  const write = bot.store.write.bind(bot.store);
+  // Le service valide un changement juste avant le BEGIN IMMEDIATE du moteur, sans dépendre d’un délai.
+  bot.store.write = work => {
+    bot.store.write = write;
+    if (change === "désactivation") { links.disable(bot.link, true); links.disable(bot.link, false); }
+    else {
+      wire.write(links.invite(bot.link).code, { from: AUTRE });
+      const item = wire.waiting.at(-1)!;
+      links.receive(bot.link, wire.connector, new Inbound(service), [item.arrival], String(item.cursor));
+    }
+    return write(work);
+  };
+  assert.throws(() => bot.outbox.send("Pour A uniquement", "essai"), /connection has changed/);
+  assert.ok(!bot.out().some(row => row.text === "Pour A uniquement"));
+  const current = links.get(bot.link)!;
+  assert.notEqual(previous.association, current.association);
+  // Une ligne antérieure au marquage, et une autre portant la mauvaise génération, ne doivent pas emprunter la nouvelle route.
+  for (const association of [null, previous.association]) {
+    const stale = bot.outbox.send("Ancienne ligne", bot.link);
+    bot.store.run("UPDATE outbound SET association = ? WHERE id = ?", association, stale.id);
+  }
+  const good = bot.outbox.send("Après le changement", "essai");
+  assert.equal(good.association, current.association);
+  await open();
+  await says(/^Après le changement$/);
+  assert.deepEqual(wire.sent.map(item => [item.to.conversation, item.text]), [[change === "réassociation" ? "c-7002" : "c-7001", "Après le changement"]]);
+  assert.deepEqual(bot.out().filter(row => row.text === "Ancienne ligne").map(row => row.status), ["failed", "failed"]);
+});
