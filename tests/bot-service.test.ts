@@ -61,6 +61,30 @@ async function setup(t: TestContext, options: Partial<BotsOptions> = {}) {
   return { settings, clock, engines, sent, failures, open, create, get, ...service };
 }
 
+test("le battement ne tourne que de la création du premier bot au retrait du dernier", async t => {
+  const start = t.mock.method(globalThis, "setInterval"), stop = t.mock.method(globalThis, "clearInterval");
+  const tickMs = 12_345;
+  const live = () => start.mock.calls.filter(call => call.arguments[1] === tickMs && !stop.mock.calls.some(end => end.arguments[0] === call.result)).length;
+  const { ask, close, open } = await setup(t, { tickMs });
+  await ask({ action: "list" });
+  assert.equal(live(), 0);
+  const create = async (name: string) => (await ask({ action: "create", settings: { name } })).bot.id;
+  const first = await create("Nova"), next = await create("Lune");
+  assert.equal(live(), 1);
+  await ask({ action: "remove", bot: first });
+  assert.equal(live(), 1);
+  await ask({ action: "remove", bot: next });
+  assert.equal(live(), 0);
+  await create("Soleil");
+  assert.equal(live(), 1);
+  await close();
+  assert.equal(live(), 0);
+  const reopened = await open();
+  assert.equal(live(), 1);
+  await reopened.close();
+  assert.equal(live(), 0);
+});
+
 test("un bot créé démarre dans son dossier privé, s'arrête, repart avec sa conversation et se supprime", limit, async t => {
   const { settings, engines, ask, create, get } = await setup(t);
   const { id, store } = await create({ model: "openai/gpt-4.1-mini", effort: "low" });

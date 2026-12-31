@@ -220,6 +220,7 @@ export class ChatUI {
     // Un worker compte son temps depuis son départ, pas depuis sa dernière étape.
     if (view.active !== active) view.since = Date.now();
     view.status = status; view.active = active;
+    this.animate();
   }
   setReadyStatus(status: string): void {
     this.readyStatus = status; this.status(this.view("main"), status, false); this.render();
@@ -451,10 +452,14 @@ export class ChatUI {
     }
     this.animate();
   }
-  private animate(): void {
-    clearInterval(this.timer);
-    this.timer = setInterval(() => { if (this.running || [...this.agents.values()].some(a => a.active)) this.render(); }, this.theme.tick);
-    this.timer.unref();
+  private animate(restart = false): void {
+    if (!this.started || !this.tui) return;
+    const busy = this.running || [...this.agents.values()].some(a => a.active);
+    if (this.timer && (!busy || restart)) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+    if (busy && !this.timer) this.timer = setInterval(() => this.render(), this.theme.tick).unref();
   }
   /** Thème ou signes changés : les textes déjà colorés sont à refaire. */
   private repaint(): void {
@@ -807,7 +812,7 @@ export class ChatUI {
     if (!args.length && this.tui) { void this.pickSettings(); return; }
     if (args.length === 2 && name === "theme" && (value === "auto" || value === "dark" || value === "light")) theme.choice = value;
     else if (args.length === 2 && name === "symbols" && ["dots", "plain"].includes(value!)) theme.ascii = value === "plain";
-    else if (args.length === 2 && name === "motion" && ["on", "off"].includes(value!)) { theme.motion = value === "on"; if (this.started) this.animate(); }
+    else if (args.length === 2 && name === "motion" && ["on", "off"].includes(value!)) { theme.motion = value === "on"; this.animate(true); }
     else if (args.length === 2 && name === "tools" && ["on", "off"].includes(value!)) this.toolStatus = value === "on";
     else if (args.length === 2 && name === "cells" && ["expanded", "compact"].includes(value!)) {
       if (value === "expanded") this.showCells();
@@ -829,7 +834,7 @@ export class ChatUI {
       ] });
       if (picked === "theme") theme.choice = theme.choice === "auto" ? "dark" : theme.choice === "dark" ? "light" : "auto";
       else if (picked === "symbols") theme.ascii = !theme.ascii;
-      else if (picked === "motion") { theme.motion = !theme.motion; this.animate(); }
+      else if (picked === "motion") { theme.motion = !theme.motion; this.animate(true); }
       else if (picked === "tools") this.toolStatus = !this.toolStatus;
       else return;
       this.repaint();
@@ -1090,7 +1095,7 @@ export class ChatUI {
     this.render();
   };
   close(): void {
-    this.endInput(); this.closing.abort(); clearInterval(this.timer); this.cells.close(); this.interruptTurn = undefined; this.turn = undefined;
+    this.endInput(); this.closing.abort(); clearInterval(this.timer); this.timer = undefined; this.cells.close(); this.interruptTurn = undefined; this.turn = undefined;
     for (const view of this.agents.values()) { view.unsubscribe?.(); view.unsubscribe = undefined; view.active = false; }
     if (this.started) this.tui?.stop(); this.started = false;
   }
