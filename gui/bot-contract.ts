@@ -238,7 +238,7 @@ export interface BotChannel { id: string; type: "gui" | "webhook" | "link"; name
 // ---------------------------------------------------------------- Messageries
 
 /** Messagerie qu'Octave sait relier. Les écrans se font à partir d'ici : une nouvelle n'en demande pas d'autre. */
-export interface BotConnector { type: string; label: string; steps: string[]; fields: { name: string; label: string; help: string; secret?: true }[] }
+export interface BotConnector { primary?: true; mentions?: true; qr?: string; prefix?: string; type: string; label: string; steps: string[]; fields: { name: string; label: string; help: string; secret?: true }[] }
 export interface BotLink {
   id: string;
   type: string;
@@ -251,6 +251,9 @@ export interface BotLink {
   linkedAt?: string;
   /** Un code attend encore sa personne. */
   pairing?: true;
+  disabled?: true;
+  /** Les mentions du seul titulaire, en plus des messages privés. */
+  mentions?: true;
   /** `offline` : `problem` dit pourquoi. Octave réessaie, sauf si les identifiants sont refusés. */
   state: "connecting" | "online" | "offline";
   problem?: string;
@@ -268,6 +271,10 @@ export interface BotDetail extends BotSummary {
   automations: BotAutomation[];
   channels: BotChannel[];
   links: BotLink[];
+  gmail?: {
+    account: string; grants: string[]; filter: string; disabled?: true; problem?: string; lastSync?: string;
+    drafts: { id: string; to: string; subject: string; body: string }[];
+  };
   passes: BotPass[];
   /** Souvenirs que le bot propose pour l'essentiel. */
   proposals: BotFact[];
@@ -310,7 +317,11 @@ export type BotRequest =
   | { action: "channel-remove"; bot: string; id: string }
   | { action: "connectors" }
   /** Vérifie les identifiants auprès de la messagerie, les garde, puis attend la personne avec un code. */
-  | { action: "link"; bot: string; type: string; credentials: Record<string, string> }
+  | { action: "link"; bot: string; type: string; credentials: Record<string, string>; mentions?: boolean }
+  | { action: "integration"; bot: string; id: string; do: "enable" | "disable" | "test" | "ping" | "mentions-on" | "mentions-off" | "remove" }
+  | { action: "authorize"; bot: string; type: string; clientId?: string; clientSecret?: string; grants?: string[]; filter?: string }
+  | { action: "authorization"; bot: string; id: string; cancel?: boolean }
+  | { action: "draft"; bot: string; id: string; approve: boolean }
   /** Nouveau code, pour relier une autre personne ou après un code expiré. L'ancienne reste reliée jusque-là. */
   | { action: "link-invite" | "link-remove"; bot: string; id: string }
   /** `before` : identifiant de la dernière ligne reçue, ici et pour les notifications. */
@@ -353,6 +364,11 @@ interface BotReplies {
   link: { link: BotLink; invite?: BotInvite };
   "link-invite": { invite: BotInvite };
   "link-remove": Record<string, never>;
+  integration: { message: string };
+  draft: Record<string, never>;
+  authorize: { id: string };
+  /** Le lien OAuth et le QR ne figurent jamais sur la fiche du bot. */
+  authorization: { url?: string; qr?: string; done?: true; link?: BotLink; invite?: BotInvite };
   activity: { items: BotActivity[]; more: boolean };
   decide: { item: BotActivity };
   notifications: { items: (BotNotification & { bot: string })[]; more: boolean };

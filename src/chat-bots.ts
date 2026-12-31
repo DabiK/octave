@@ -39,7 +39,7 @@ export async function paired(read: () => Promise<BotDetail>, before: BotLink, { 
 }
 /** Comment relier son compte, dans les mots de l'écran et de `octave bot connect`. */
 export const inviteText = ({ label, account }: BotLink, { code, url }: BotInvite) => `${url ? `Open ${url}\nor send` : "Send"} ${code} to ${account} in ${label}.\nThe code works once, for 10 minutes. After that, only you can write to it there.`;
-export const linkState = ({ person, pairing, state, problem }: BotLink) => state === "offline" ? problem ?? "Offline" : !person ? pairing ? "Waiting for your code" : "Not linked to you yet" : `${state === "online" ? "Online" : "Connecting"}, for ${person}`;
+export const linkState = ({ person, pairing, state, problem, disabled }: BotLink) => disabled ? "Disabled" : state === "offline" ? problem ?? "Offline" : !person ? pairing ? "Waiting for your code" : "Not linked to you yet" : `${state === "online" ? "Online" : "Connecting"}, for ${person}`;
 
 const NEW = "new", PAIR_MS = 1000;
 
@@ -120,7 +120,9 @@ async function manage(host: BotHost, { id, name, unreadable }: BotSummary, shown
 /** Les messageries d'un bot : en relier une, changer ce qui la relie, ou l'enlever. Tout vient de ce que chacune demande. */
 async function connections(ui: ChatUI, bots: BotDesk, { id, name }: BotDetail): Promise<void> {
   const { connectors } = await bots.ask({ action: "connectors" }), { bot } = await bots.ask({ action: "get", bot: id });
-  const free = connectors.filter(({ type }) => !bot.links.some(link => link.type === type));
+  // Conserver le raccourci historique du terminal quand seule la connexion principale est utilisée.
+  const primary = connectors.find(item => item.primary), simple = primary && bot.links.every(link => link.type === primary.type);
+  const free = (simple ? [primary] : connectors).filter(({ type, qr }) => !qr && !bot.links.some(link => link.type === type));
   const picked = bot.links.length + free.length === 1 ? bot.links[0]?.id ?? free[0]!.type : await ui.choose({ title: `Connections · ${name}`, items: [
     ...bot.links.map(link => ({ value: link.id, label: link.label, description: linkState(link) })), ...free.map(({ type, label }) => ({ value: type, label: `+ ${label}`, description: `Talk to ${name} from there` }))] });
   const known = bot.links.find(link => link.id === picked);
@@ -134,6 +136,7 @@ async function connections(ui: ChatUI, bots: BotDesk, { id, name }: BotDetail): 
   }
   const connector = connectors.find(item => item.type === type);
   if (!connector) return;
+  if (connector.qr) { ui.note("Use Connections in Octave to link a device by QR code."); return; }
   const credentials: Record<string, string> = {}, steps = connector.steps.map((step, index) => `${index + 1}. ${step}`).join("\n");
   for (const { name: field, label, help, secret } of connector.fields) {
     const value = secret ? await ui.promptSecret({ title: `Connect ${name} to ${connector.label}`, about: `${steps}\n\n${help}`, label }) : await ui.promptText({ title: label, value: "" });

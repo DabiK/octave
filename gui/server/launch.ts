@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { privateEntry } from "../../src/private-entry.ts";
 import { killWindowsTree } from "../../src/infra/kill-windows-tree.ts";
 import { engineCommand } from "../../src/engine/command.ts";
-import type { EngineControl } from "../../src/engine/command.ts";
+import type { CommandGuard, EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { EFFORT_LEVELS } from "../../src/models.ts";
 import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, resumePoint, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
@@ -490,12 +490,12 @@ export class Engines implements Supervisor {
    * Moteur d'un bot, avec l'environnement neutre du service : il doit pouvoir repartir sans fenêtre. Il ne compte pas dans la limite
    * des sessions ouvertes. `ended` reçoit `true` si l'arrêt a été demandé par `stopSession`.
    */
-  async startBot(folder: string, flags: readonly string[], ended: (requested: boolean) => void): Promise<{ id: string; stop(): Promise<void>; command(command: EngineControl): Promise<EngineMessage[]> }> {
+  async startBot(folder: string, flags: readonly string[], ended: (requested: boolean) => void): Promise<{ id: string; stop(): Promise<void>; command(command: EngineControl, guard?: CommandGuard): Promise<EngineMessage[]> }> {
     const engine = Object.assign(this.launch(folder, flags, this.base, true), { bot: true as const });
     void engine.exited.then(() => ended(engine.closing === true));
     const timeout = setTimeout(() => this.close(engine), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
-    return { id: engine.id, stop: async () => { this.close(engine); await engine.exited; }, command: command => engineCommand(engine.access!, command) };
+    return { id: engine.id, stop: async () => { this.close(engine); await engine.exited; }, command: (command, guard) => engineCommand(engine.access!, command, { guard }) };
   }
 
   /**

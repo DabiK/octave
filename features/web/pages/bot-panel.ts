@@ -115,5 +115,14 @@ export class BotPanelPage {
   /** Ce que les réglages disent des messageries reliées. */
   get messaging(): Locator { return this.root.locator(".row").filter({ hasText: "Messaging apps" }); }
   connection(name: string): Locator { return this.root.getByRole("list", { name: "Connections" }).locator("> li").filter({ hasText: name }); }
+  connectionButton(app: string, name: string): Locator { return this.connection(app).getByRole("button", { name, exact }); }
+  grant(app: string, name: string): Locator { return this.connection(app).getByRole("checkbox", { name }); }
+  get qr(): Locator { return this.connection("WhatsApp").getByRole("img", { name: "WhatsApp (experimental) QR code" }); }
+  get google(): Locator { return this.connection("Gmail").getByRole("link", { name: "Open Google" }); }
+  get draft(): Locator { return this.connection("Gmail").getByRole("group", { name: "Proposed draft" }); }
+  async fillOAuth(): Promise<void> {
+    await this.field("Desktop client ID").fill("test-id");
+    await this.field("Client secret").fill("test-secret");
+  }
   destination(name: string): Locator { return this.root.getByRole("list", { name: "Destinations" }).getByRole("listitem").filter({ hasText: name }); }
 }

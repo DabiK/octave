@@ -7,6 +7,7 @@ import type { Address } from "../connectors/contract.ts";
 import { ConnectorError, CONNECTORS, trackedFetch, unreached } from "../connectors/index.ts";
 import { maskCredentialPatterns } from "../secrets.ts";
 import { Inbound } from "./inbound.ts";
+import { Links } from "./links.ts";
 import type { InboundRow } from "./inbound.ts";
 import { oneLine, shortId } from "./store.ts";
 import type { BotStore } from "./store.ts";
@@ -16,7 +17,7 @@ const PAGE = 50, MAX_CHANNELS = 32, TIMEOUT_MS = 20_000;
 const GUI: BotChannel = { id: "gui", type: "gui", name: "gui", enabled: true };
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 
-export interface OutboundRow { id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string;
+export interface OutboundRow { association: number | null; id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string;
   /** Confiance du tour qui l'a écrit. */
   trust: Trust;
   /** `send` : demandé par l'agent. `reply` : réponse à un message reçu. `notice`, `command` : écrits par Octave. */
@@ -32,14 +33,16 @@ export class Outbox {
   private readonly mask: (text: string) => string;
   constructor(store: BotStore, mask: (text: string) => string = text => text) { this.store = store; this.mask = mask; }
 
-  channels(): BotChannel[] {
+  /** L’association accompagne le choix du canal, sans changer les fiches de la page ou du modèle. */
+  private targets(): (BotChannel & { association?: number })[] {
     const webhooks = this.store.all<ChannelRow>("SELECT * FROM channels ORDER BY name"), taken = (name: string) => webhooks.some(item => item.name.toLowerCase() === name.toLowerCase());
-    return [GUI, ...this.store.all<{ id: string; type: string }>("SELECT id, type FROM links WHERE person IS NOT NULL ORDER BY type").map(({ id, type }): BotChannel => {
+    return [GUI, ...this.store.all<{ id: string; type: string; association: number }>("SELECT id, type, association FROM links WHERE disabled = 0 AND person IS NOT NULL ORDER BY type").map(({ id, type, association }) => {
       const name = CONNECTORS.find(item => item.type === type)?.label ?? type;
       // Un webhook créé avant les messageries peut porter ce nom : l'agent qui l'écrit vise toujours le webhook.
-      return { id, type: "link", name: taken(name) ? `${name} (you)` : name, enabled: true };
+      return { id, association, type: "link" as const, name: taken(name) ? `${name} (you)` : name, enabled: true };
     }), ...webhooks.map(({ enabled, ...row }): BotChannel => ({ ...row, type: "webhook", enabled: !!enabled }))];
   }
+  channels(): BotChannel[] { return this.targets().map(({ association: _, ...channel }) => channel); }
   saveChannel(input: { id?: string; name: unknown; url: unknown; enabled?: unknown }): BotChannel {
     const name = typeof input.name === "string" ? oneLine(input.name, 60) : "", url = typeof input.url === "string" ? URL.parse(input.url.trim()) : null;
     // Le nom d'une messagerie désigne la personne : un webhook qui le prendrait recevrait ses messages.
@@ -65,21 +68,25 @@ export class Outbox {
   }
 
   /** Message d'Octave à la personne, dans une messagerie : l'avis d'une demande, ou le résultat d'une commande. */
-  tell(link: { id: string; name: string }, { text, choices }: Reply, purpose: "notice" | "command", address?: Address): void {
+  tell(link: { id: string; name: string; association: number }, { text, choices }: Reply, purpose: "notice" | "command", address?: Address): void {
     const at = this.store.iso();
-    this.store.insert("outbound", { id: shortId("o"), at, channel: link.id, channel_name: link.name, text, status: "waiting", decided_at: at, changed_at: at, purpose, address: address ? JSON.stringify(address) : null, choices: choices?.length ? JSON.stringify(choices) : null });
+    this.store.insert("outbound", { id: shortId("o"), at, channel: link.id, channel_name: link.name, association: link.association, text, status: "waiting", decided_at: at, changed_at: at, purpose, address: address ? JSON.stringify(address) : null, choices: choices?.length ? JSON.stringify(choices) : null });
   }
 
   /** Demande de l'agent. Vers la personne, dans l'interface ou sa messagerie, il part sans accord. Vers l'interface, le message arrive tout de suite comme notification. */
-  send(text: unknown, to: unknown = "gui", title?: unknown, trust: Trust = "agent"): OutboundRow {
+  send(text: unknown, to: unknown = "gui", title?: unknown, trust: Trust = "agent", from?: string): OutboundRow {
     if (typeof text !== "string" || !text.trim() || text.length > MESSAGE_CHARS) return refuse(`A message must be 1 to ${MESSAGE_CHARS} characters long.`);
     if (maskCredentialPatterns(text) !== text || this.mask(text) !== text) return refuse("Outgoing messages refuse passwords, keys and tokens.");
-    const channel = this.channels().find(item => typeof to === "string" && (item.id === to || item.name.toLowerCase() === to.toLowerCase()))
+    const channel = this.targets().find(item => typeof to === "string" && (item.id === to || item.name.toLowerCase() === to.toLowerCase()))
       ?? refuse(`Unknown channel. Available channels: ${this.channels().filter(item => item.enabled).map(item => item.name).join(", ")}.`);
     if (!channel.enabled) refuse("The owner disabled this channel.");
     return this.store.write(() => {
+      // Le service peut avoir révoqué la source du tour ou la destination pendant que le moteur attendait le verrou.
+      if (from !== undefined && new Inbound(this.store).revoked(from)) refuse("This connection has changed.");
+      if (channel.type === "link" && (channel.association === undefined || !new Links(this.store).current(channel.id, channel.association)))
+        refuse("This connection has changed.");
       const id = shortId("o"), at = this.store.iso(), settings = this.store.settings, gui = channel.type === "gui", ask = channel.type === "webhook" && settings.outbox !== "allow";
-      this.store.insert("outbound", { id, at, channel: gui ? null : channel.id, channel_name: channel.name, text: text.trim(), status: gui ? "sent" : "waiting", decided_at: ask || gui ? null : at, changed_at: at, trust });
+      this.store.insert("outbound", { id, at, channel: gui ? null : channel.id, channel_name: channel.name, association: channel.association ?? null, text: text.trim(), status: gui ? "sent" : "waiting", decided_at: ask || gui ? null : at, changed_at: at, trust });
       if (gui) this.store.notify("message", typeof title === "string" && title.trim() ? title : settings.name, text, { view: "activity", id });
       else if (ask) this.store.notify("approval", `Send to ${channel.name}?`, `${text}${trust === "external" ? "\nWritten after an outside event. Check it before you send it." : ""}`, { view: "activity", id });
       return this.row(id);
@@ -183,11 +190,17 @@ export class Outbox {
       catch (error) { failure = error instanceof ConnectorError ? error : signal?.aborted ? new ConnectorError("retry", "Octave is stopping.") : new ConnectorError("unknown", "The connection was cut."); }
       // Identifiants refusés ou compte déjà pris : la personne va le régler, et ce message l'attend.
       const status = !failure ? "sent" : failure.kind === "unknown" ? "unknown" : failure.kind === "refused" ? "failed" : "waiting";
+      // Une révocation pendant la préparation est définitive. Ne pas ralentir le nouveau titulaire ni réarmer
+      // l’ancien envoi. Un départ incertain reste toutefois incertain, jamais à renvoyer.
+      let revoked = false;
       this.late.set(next.id, () => {
+        revoked = !kept();
+        if (revoked && status !== "unknown") return;
         if (status === "waiting") this.hold(next.id, done);
         else this.finish(next.id, status, failure && (status === "unknown" ? `${failure.message} Part of the message may have arrived.` : failure.message));
       });
       this.settle();
+      if (revoked) return undefined;
       if (failure) return { failure, ...(status === "waiting" ? { retryMs: failure.retryMs ?? (failure.kind === "retry" ? 5000 : 60_000) } : {}) };
     }
     return undefined;

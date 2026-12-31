@@ -182,7 +182,7 @@ Then("le réglage {texte} est coupé", async function (this: OctaveWorld, label:
 Then("le réglage {texte} est actif", async function (this: OctaveWorld, label: string) { await expect(panel(this).switch(label)).toBeChecked(); });
 When("j'arrête le bot", async function (this: OctaveWorld) { await panel(this).button("Stop").click(); });
 Given("un service qui sait aussi relier {texte}, avec {texte} et {texte}", function (this: OctaveWorld, label: string, first: string, second: string) {
-  fakeBots(this).connectors.push({ type: label.toLowerCase(), label, steps: ["Create an app.", "Copy its two tokens."], fields: [first, second].map((field, index) => ({ name: `key${index}`, label: field, help: "From the app page.", secret: true as const })) });
+  fakeBots(this).connectors.push({ type: label.toLowerCase(), label, ...(label === "Slack" ? { mentions: true as const, prefix: "!" } : {}), steps: ["Create an app.", "Copy its two tokens."], fields: [first, second].map((field, index) => ({ name: `key${index}`, label: field, help: "From the app page.", secret: true as const })) });
 });
 Given("le bot {texte} relié à {texte} pour {texte}, dont le jeton est refusé", function (this: OctaveWorld, name: string, app: string, person: string) { fakeBots(this).cut(name, app, person); });
 When("je demande à relier {texte}", async function (this: OctaveWorld, app: string) { await panel(this).connection(app).getByRole("button", { name: "Connect", exact: true }).click(); });
@@ -210,6 +210,25 @@ When("je déconnecte {texte}", async function (this: OctaveWorld, app: string) {
   await panel(this).connection(app).getByRole("button", { name: "Disconnect", exact: true }).click();
   await panel(this).confirm("Disconnect it");
 });
+When("je choisis {texte} pour la connexion {texte}", async function (this: OctaveWorld, button: string, app: string) { await panel(this).connectionButton(app, button).click(); });
+Then("la connexion {texte} bloque {texte}", async function (this: OctaveWorld, app: string, button: string) { await expect(panel(this).connectionButton(app, button)).toBeDisabled(); });
+Then("la connexion {texte} ne propose pas {texte}", async function (this: OctaveWorld, app: string, button: string) { await expect(panel(this).connectionButton(app, button)).toHaveCount(0); });
+When("je coche {texte} pour {texte}", async function (this: OctaveWorld, label: string, app: string) { await panel(this).grant(app, label).check(); });
+Then("la permission {texte} de {texte} est décochée", async function (this: OctaveWorld, label: string, app: string) { await expect(panel(this).grant(app, label)).not.toBeChecked(); });
+Then("le QR WhatsApp est affiché", async function (this: OctaveWorld) { await expect(panel(this).qr).toBeVisible(); });
+Then("le QR WhatsApp a disparu", async function (this: OctaveWorld) { await expect(panel(this).qr).toHaveCount(0); });
+When("le fournisseur confirme la connexion de {texte}", function (this: OctaveWorld, name: string) { fakeBots(this).authorize(name); });
+When("je renseigne le client OAuth de bureau", async function (this: OctaveWorld) { await panel(this).fillOAuth(); });
+When("je filtre les nouveaux mails par {texte}", async function (this: OctaveWorld, filter: string) { await panel(this).field("Event filter").fill(filter); });
+Then("le lien Google est affiché sans le secret du client", async function (this: OctaveWorld) {
+  await expect(panel(this).google).toHaveAttribute("href", /^https:\/\/accounts\.google\.com\//);
+  await expect(panel(this).field("Client secret")).toHaveCount(0);
+  await expect(panel(this).root).not.toContainText("test-secret");
+});
+Then("le brouillon proposé à {texte} a pour objet {texte} et pour texte {texte}", async function (this: OctaveWorld, to: string, subject: string, body: string) {
+  for (const value of [to, subject, body]) await expect(panel(this).draft.getByText(value, { exact: true })).toBeVisible();
+});
+When("le bot {texte} propose un autre brouillon", function (this: OctaveWorld, name: string) { fakeBots(this).proposeDraft(name); });
 When("j'ajoute la destination {texte} à l'adresse {texte}", async function (this: OctaveWorld, name: string, url: string) {
   await panel(this).button("Add a webhook").click();
   const form = panel(this).form("New destination");

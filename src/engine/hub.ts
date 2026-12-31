@@ -32,6 +32,7 @@ type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Pa
 /** Ce qui ouvre un tour sans message de la personne. */
 type TurnWake = "btw" | { event: InboxEvent } | WidgetWake;
 interface HubOptions {
+  currentLink?(link: string, association: number): boolean;
   maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string;
   /** Délai avant un tour réveillé par un widget, et intervalle minimal entre deux tels tours. Réglables pour les tests. */
   wakeSettleMs?: number; wakeIntervalMs?: number;
@@ -567,7 +568,7 @@ export class EngineHub {
   handle(peer: EnginePeer, text: string, rechecked = false): void {
     if (!this.peers.has(peer)) return;
     if (this.held && !rechecked) { this.held.push([peer, text]); return; }
-    const command = parseCommand(text);
+    const command = parseCommand(text, this.options.currentLink);
     if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
     // Ollama a pu démarrer depuis : l'accès se relit avant de refuser, puis la commande reprend, une seule fois.
     if (!rechecked && this.unavailableReason && !this.pending && ["send", "send_files", "btw_open", "btw_send", "btw_forward"].includes(command.type) && this.control?.mayRecover?.()) {

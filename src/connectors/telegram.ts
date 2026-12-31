@@ -84,7 +84,7 @@ const keyboard = (choices: Choice[]) => choices.reduce<{ text: string; callback_
 
 export const telegram: Connector = {
   type: "telegram", label: "Telegram", prefix: "/",
-  setup: {
+  setup: { primary: true,
     steps: ["In Telegram, open @BotFather and send /newbot.", "Choose a name, then a username that ends in bot.", "BotFather answers with a token. Give it to Octave."],
     fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }],
   },
@@ -118,7 +118,7 @@ export const telegram: Connector = {
     try { await call(line, "sendMessage", { ...body, text: html(markdown), parse_mode: "HTML" }); }
     catch (error) {
       // Une mise en forme que Telegram ne lit pas ne coûte pas le message : il n'est pas parti, il repart sans elle.
-      if (!(error instanceof ConnectorError) || error.kind !== "refused" || !/parse|entit|too long/i.test(error.message)) throw error;
+      if (line.signal.aborted || !(error instanceof ConnectorError) || error.kind !== "refused" || !/parse|entit|too long/i.test(error.message)) throw error;
       await call(line, "sendMessage", { ...body, text: markdown });
     }
   },

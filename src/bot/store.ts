@@ -70,6 +70,34 @@ ALTER TABLE outbound ADD COLUMN event TEXT;
 CREATE TABLE links (id TEXT PRIMARY KEY, type TEXT NOT NULL UNIQUE, credentials TEXT NOT NULL, account TEXT NOT NULL, person TEXT, linked_at TEXT, address TEXT, cursor TEXT,
   code TEXT, code_until TEXT, tries INTEGER NOT NULL DEFAULT 0, noticed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL) STRICT;
 CREATE TABLE choices (seq INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE, link TEXT NOT NULL, command TEXT NOT NULL) STRICT;
+`, `
+ALTER TABLE links ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE links ADD COLUMN mentions INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE receipts (link TEXT NOT NULL REFERENCES links(id) ON DELETE CASCADE, event TEXT NOT NULL, PRIMARY KEY(link,event)) STRICT;
+CREATE TABLE integrations (type TEXT PRIMARY KEY, account TEXT NOT NULL, credentials TEXT NOT NULL, grants TEXT NOT NULL,
+  disabled INTEGER NOT NULL DEFAULT 0, filter TEXT NOT NULL DEFAULT '', cursor TEXT NOT NULL DEFAULT '', last_sync TEXT, problem TEXT) STRICT;
+ALTER TABLE inbound ADD COLUMN route TEXT;
+ALTER TABLE choices ADD COLUMN route TEXT;
+CREATE TABLE mail_seen (id TEXT PRIMARY KEY, event TEXT) STRICT;
+CREATE INDEX mail_pending ON mail_seen(event);
+CREATE TABLE mail_drafts (id TEXT PRIMARY KEY, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL) STRICT;
+`, `
+-- Une incarnation de la liaison, même si la même personne revient au même instant. Les liaisons existantes commencent à zéro.
+ALTER TABLE links ADD COLUMN association INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE outbound ADD COLUMN association INTEGER;
+UPDATE outbound SET association = 0 WHERE purpose IN ('command','notice') AND status = 'waiting';
+`, `
+-- NULL : travail local. -1 : provenance désormais impossible à prouver. Ne jamais déduire celle d'un ancien réveil de la session actuelle.
+ALTER TABLE sessions ADD COLUMN association INTEGER;
+ALTER TABLE inbound ADD COLUMN link TEXT;
+ALTER TABLE inbound ADD COLUMN association INTEGER;
+UPDATE sessions SET association = -1 WHERE link IS NOT NULL OR status IN ('starting', 'working');
+UPDATE inbound SET association = -1 WHERE origin = 'session';
+-- En v3 une adresse de DM conservée appartient encore à la personne reliée. Ne la reprendre que pour la liaison initiale.
+UPDATE inbound SET link = ref, association = CASE WHEN EXISTS (
+  SELECT 1 FROM links WHERE id = inbound.ref AND address = inbound.address AND person IS NOT NULL AND disabled = 0 AND association = 0
+) THEN 0 ELSE -1 END WHERE origin = 'channel';
+UPDATE inbound SET status = 'failed' WHERE origin = 'channel' AND association = -1 AND status IN ('waiting', 'working');
 `];
 
 export type Row = Record<string, SQLInputValue>;

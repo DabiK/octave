@@ -11,9 +11,11 @@ import type { TestContext } from "node:test";
 import type { BotDetail, BotReply, BotRequest } from "../gui/bot-contract.ts";
 import { Bots } from "../gui/server/bots.ts";
 import type { BotsOptions } from "../gui/server/bots.ts";
+import { maskCredentialPatterns } from "../src/secrets.ts";
 import { AgentRunError } from "../src/agent-run.ts";
 import { Goals } from "../src/bot/goals.ts";
-import { Inbound } from "../src/bot/inbound.ts";
+import { HOOK_SOURCE, Inbound } from "../src/bot/inbound.ts";
+import { BotRuntime } from "../src/bot/runtime.ts";
 import { Links } from "../src/bot/links.ts";
 import type { InboundRow } from "../src/bot/inbound.ts";
 import { Memory } from "../src/bot/memory.ts";
@@ -22,11 +24,17 @@ import type { OutboundRow } from "../src/bot/outbox.ts";
 import { BotSessions } from "../src/bot/sessions.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { ConnectorError, splitText, unreached } from "../src/connectors/contract.ts";
-import type { Connector } from "../src/connectors/contract.ts";
-import type { EngineControl } from "../src/engine/command.ts";
+import type { Connector, Listening } from "../src/connectors/contract.ts";
+import { parseCommand } from "../src/engine/protocol.ts";
+import { engineCommand, type EngineControl } from "../src/engine/command.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { paired } from "../src/chat-bots.ts";
+import { discord } from "../src/connectors/discord.ts";
+import { telegram } from "../src/connectors/telegram.ts";
+import { whatsapp } from "../src/connectors/whatsapp.ts";
+import { TOKEN } from "./fixtures/telegram.ts";
+import { accounts, bot as phone, nextSocket, self, type Socket } from "./fixtures/baileys.ts";
 import { AUTRE, CAMILLE, CLE, messagerie } from "./fixtures/messagerie.ts";
 
 const limit = { timeout: 20_000 };
@@ -422,7 +430,7 @@ test("les messages du bot arrivent sans son la nuit, et ses envois vers la messa
   assert.equal(wire.sent.at(-1)!.quiet, undefined);
   // Le résultat d'une session, lui, arrive quand il veut.
   const { address } = bot.store.get<{ address: string }>("SELECT address FROM inbound WHERE id = ?", bot.rows()[0]!.id)!, link = (await get(bot.id)).links[0]!.id;
-  bot.store.insert("sessions", { id: "s_1", created_at: "", changed_at: "", title: "Relire", mission: "Relire", folder: "/", status: "done", trust: "agent", link, address });
+  bot.store.insert("sessions", { id: "s_1", created_at: "", changed_at: "", title: "Relire", mission: "Relire", folder: "/", status: "done", trust: "agent", link, address, association: new Links(bot.store).get(link)!.association });
   bot.inbound.receive({ id: "s_1:1", source: "Relire", origin: "session", ref: "s_1", prompt: "Fini", trust: "agent" });
   bot.inbound.settle("s_1:1", "answered", "Tout est relu");
   await says(/^Tout est relu$/);
@@ -492,7 +500,7 @@ for (const version of [1, 2]) test(`la base d'un bot créé en version ${version
     const store = new BotStore(directory);
     const [row] = store.all<InboundRow>("SELECT * FROM inbound"), outbox = new Outbox(store);
     assert.deepEqual([row!.status, row!.address, row!.joined, outbox.pending().map(item => item.text), outbox.row("o_1").purpose], ["waiting", null, null, ["bonjour"], "send"]);
-    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 3);
+    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 6);
     assert.deepEqual([store.all("SELECT * FROM links"), store.all("SELECT * FROM sessions")], [[], []]);
     store.close();
   }
@@ -763,4 +771,547 @@ test("aucun écran ni service ne demande quelle messagerie c'est", () => {
   } };
   for (const folder of ["src/", "gui/", "bin/"]) walk(folder);
   assert.deepEqual(found, []);
+});
+
+test("intégrations : désactiver coupe l’écoute, les droits et le chargement des identifiants sans perdre la personne", async t => {
+  const { ask, linked, create, wire, get, says } = await setup(t), bot = await linked(), other = await create("Lune");
+  const manage = (action: "disable" | "enable" | "test" | "ping", id = bot.id) => ask({ action: "integration", bot: id, id: bot.link, do: action });
+  await assert.rejects(manage("ping", other.id));
+  await manage("test");
+  assert.equal(wire.sent.length, 0);
+  await manage("ping");
+  await says(/test message/i);
+  await manage("disable");
+  const links = new Links(bot.store), calls = wire.calls.listen;
+  assert.equal((await get(bot.id)).links[0]!.disabled, true);
+  assert.deepEqual(links.get(bot.link)!.credentials, {});
+  assert.equal(bot.outbox.channels().some(channel => channel.id === bot.link), false);
+  await assert.rejects(manage("ping"));
+  await assert.rejects(manage("test"));
+  await pause(30);
+  assert.equal(wire.calls.listen, calls);
+  await manage("enable");
+  await until(() => wire.calls.listen > calls, "reprise");
+  assert.equal((await get(bot.id)).links[0]!.person, "@camille");
+});
+
+test("intégrations : mentions explicites du titulaire seulement, sans commande, sans double réveil et sans réponse au groupe", async t => {
+  const { create } = await setup(t), { store, inbound, rows, out } = await create(), links = new Links(store), { connector } = messagerie({ type: "slack" });
+  connector.strictDM = true;
+  const link = links.connect("slack", {}, { id: "A", name: "app" }), { code } = links.invite(link.id);
+  const receive = (id: string, text: string, sender = CAMILLE, direct = false, forwarded = false) => links.receive(link.id, connector, inbound, [{
+    type: "message", id, at: store.iso(), sender, text, direct, attachments: [], ...(forwarded ? { forwarded: true } : {}),
+    address: direct ? { conversation: "dm" } : { conversation: "group", thread: "parent" }, ...(!direct ? { mention: true } : {}) }]);
+  assert.deepEqual(receive("1", code, AUTRE, true, true), []);
+  assert.equal(receive("2", code, CAMILLE, true)[0]?.type, "paired");
+  assert.deepEqual(new Links(store).receive(link.id, connector, inbound, [{ type: "message", id: "2", at: store.iso(), sender: CAMILLE, text: code,
+    direct: true, address: { conversation: "dm" }, attachments: [] }]), []);
+  assert.deepEqual(receive("3", "no"), []);
+  links.mentions(link.id, true);
+  assert.deepEqual(receive("4", "hi", AUTRE), []);
+  assert.equal(receive("5", "!stop")[0]?.type, "message");
+  assert.deepEqual(receive("5", "!stop"), []);
+  assert.equal(rows().length, 1);
+  assert.match(rows()[0]!.prompt, /group.*parent/);
+  assert.equal(rows()[0]!.trust, "external");
+  const token = links.offer(link.id, [{ label: "Test", command: "stop" }], { conversation: "dm", thread: "a" })[0]!;
+  const choose = (thread: string) => links.receive(link.id, connector, inbound, [{ type: "choice", choice: token.id, id: thread,
+    at: store.iso(), sender: CAMILLE, address: { conversation: "dm", thread } }]);
+  assert.notEqual(choose("b")[0]?.type, "command");
+  assert.equal(choose("a")[0]?.type, "command");
+  assert.equal(receive("6", "DM", CAMILLE, true)[0]?.type, "message");
+  inbound.deposit(store.meta("inbox")!);
+  assert.equal(rows()[1]!.joined, null);
+  inbound.settle(rows()[0]!.id, "answered", "hello");
+  assert.equal(out()[0]!.address, JSON.stringify({ conversation: "dm" }));
+});
+
+test("intégrations : OAuth isolé, réveils Gmail groupés et dédupliqués, brouillon soumis à un accord unique", async t => {
+  let polls = 0, revoked = false;
+  const drafts: unknown[] = [];
+  const { ask, create, get, clock, traces } = await setup(t, { gmail: async () => ({
+    async authorize(_id, _secret, _grants, _signal, show) { show("https://accounts.google.com/"); return { account: "me@example.com", credentials: CLE, cursor: "initial" }; },
+    async check(secret, signal) { signal.throwIfAborted(); assert.equal(secret, CLE); return "me@example.com"; }, async revoke() { revoked = true; },
+    async poll(_credentials, cursor, filter) {
+      assert.equal(filter, "from:octave"); assert.equal(cursor, polls ? String(polls) : "initial");
+      return { ids: ["aa", "bb", "aa"], cursor: String(++polls) };
+    },
+    async execute(_credentials, op, args) { assert.equal(op, "draft"); drafts.push(args); },
+  }) });
+  const { operations, invoke } = await import("../src/bot/actions.ts");
+  const first = await create(), second = await create("Lune"), bot = first.id, { store } = first;
+  assert.deepEqual(operations(store), []);
+  const auth = { action: "authorize", type: "gmail", bot, clientId: "desktop", clientSecret: CLE, grants: ["events", "draft"], filter: "from:octave" } as const;
+  await assert.rejects(ask({ ...auth, grants: ["send"] }));
+  const { id } = await ask({ ...auth, grants: [...auth.grants] });
+  await assert.rejects(ask({ action: "authorization", bot: second.id, id }));
+  await until(async () => !!(await ask({ action: "authorization", bot, id })).done, "autorisation");
+  await until(() => first.rows().length === 1, "nouveaux mails");
+  const [event] = first.rows();
+  assert.equal(event!.trust, "external"); assert.match(event!.prompt, /aa.*bb/);
+  first.inbound.settle(event!.id, "answered");
+  clock.ahead += 600_000;
+  await until(() => polls > 1, "synchronisation");
+  assert.equal(first.rows().length, 1);
+  assert.deepEqual(operations(store).map(op => op.name), ["gmail.draft"]);
+  assert.deepEqual(operations(second.store), []);
+  assert.ok(!JSON.stringify([await get(bot), traces]).includes(CLE));
+  assert.ok(!JSON.stringify(store.all("SELECT * FROM integrations")).includes(CLE));
+  await assert.rejects(invoke(store, "gmail.read", { id: "aa" }));
+  const args = { to: "to@example.com", subject: "Hello", body: "World" };
+  const proposal = await invoke(store, "gmail.draft", args) as { id: string };
+  assert.deepEqual(drafts, []);
+  assert.deepEqual((await get(bot)).gmail!.drafts, [{ ...args, id: proposal.id }]);
+  const approval = { action: "draft", bot, id: proposal.id, approve: true } as const;
+  await assert.rejects(ask({ ...approval, bot: second.id }));
+  await ask(approval); await assert.rejects(ask(approval));
+  assert.deepEqual(drafts, [args]);
+  await ask({ action: "integration", bot, id: "gmail", do: "disable" });
+  assert.deepEqual(operations(store), []);
+  await assert.rejects(invoke(store, "gmail.draft", args));
+  const count = polls;
+  clock.ahead += 600_000; await pause(30); assert.equal(polls, count);
+  await ask({ action: "integration", bot, id: "gmail", do: "remove" });
+  assert.ok(revoked); assert.equal((await get(bot)).gmail, undefined);
+  const again = await ask({ ...auth, grants: [...auth.grants] });
+  await until(async () => !!(await ask({ action: "authorization", bot, id: again.id })).done, "réautorisation");
+  await ask({ action: "integration", bot, id: "gmail", do: "test" });
+});
+
+
+test("intégrations : un accès privé ne suit ni les copies SQLite ni les journaux, même après reprise", async t => {
+  const wire = messagerie(), secret = "xoxb-" + "fixture".repeat(4);
+  wire.connector.strictDM = true;
+  wire.connector.check = async ({ credentials }) => {
+    assert.equal(credentials.key, secret);
+    return { id: "public-id", name: "app" };
+  };
+  const { create, ask, traces, open, close } = await setup(t, { connectors: [wire.connector] });
+  const { id: bot, store } = await create();
+  const reply = await ask({ action: "link", type: "essai", bot, credentials: { key: secret } });
+  const { id } = reply.link;
+  assert.equal(JSON.stringify([reply, traces, store.all("SELECT * FROM links")]).includes(secret), false);
+  for (const file of readdirSync(store.directory).filter(name => name.startsWith("bot.db")))
+    assert.equal(readFileSync(join(store.directory, file)).includes(secret), false);
+  assert.equal(maskCredentialPatterns(secret), "[REDACTED]");
+  const folder = join(store.directory, "access");
+  assert.equal(readdirSync(folder).length, 1);
+  await close();
+  const back = await open();
+  await back.ask({ action: "integration", bot, id, do: "test" });
+  await back.ask({ action: "integration", bot, id, do: "disable" });
+  await back.ask({ action: "link-remove", bot, id });
+  assert.deepEqual(readdirSync(folder), []);
+});
+
+test("intégrations : seul le service crée le dossier d’un appareil, le QR ne traverse pas les fiches et l’annulation le retire", async t => {
+  const wire = messagerie({ type: "device" });
+  let directory = "", paired = false, revoked = false;
+  wire.connector.setup = { fields: [], steps: [], qr: "Unofficial" };
+  wire.connector.device = {
+    async pair(path, signal, show) {
+      directory = path; show("private-image");
+      if (!paired) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error(CLE))));
+      return { id: "device", name: "Phone" };
+    },
+    async revoke(path) { assert.equal(path, directory); revoked = true; },
+  };
+  const { create, ask, get, traces } = await setup(t, { connectors: [wire.connector] });
+  const { id: bot, store } = await create();
+  await assert.rejects(ask({ action: "link", bot, type: "device", credentials: { directory: store.directory } }));
+  const start = () => ask({ action: "authorize", bot, type: "device" });
+  const { id } = await start();
+  assert.equal((await ask({ action: "authorization", bot, id })).qr, "private-image");
+  assert.doesNotMatch(JSON.stringify([await get(bot), traces]), /private-image/);
+  await ask({ action: "authorization", bot, id, cancel: true });
+  assert.throws(() => readdirSync(directory));
+  paired = true;
+  const second = await start();
+  await until(async () => !!(await get(bot)).links.length, "appareil lié");
+  const reply = await ask({ action: "authorization", bot, id: second.id });
+  assert.ok(reply.invite && reply.link && reply.done);
+  assert.equal(reply.qr, undefined);
+  await ask({ action: "link-remove", bot, id: reply.link.id });
+  assert.equal(revoked, true); assert.throws(() => readdirSync(directory));
+});
+
+test("intégrations : le reste d’une entrée Gmail de 51 messages survit au redémarrage, sans second appel ni double réveil", async t => {
+  const ids = Array.from({ length: 51 }, (_, index) => `mail${index}`);
+  let calls = 0;
+  const { create, ask, clock, close, open } = await setup(t, { gmail: async () => ({
+    async authorize() { return { account: "one@example.org", credentials: CLE, cursor: "1" }; },
+    async poll() { calls++; return { ids, cursor: "2" }; }, async check() { return "one@example.org"; }, async execute() {}, async revoke() {},
+  }) });
+  const { id: bot, rows, inbound } = await create();
+  await ask({ action: "authorize", bot, type: "gmail", grants: ["events"], clientId: "test", clientSecret: CLE });
+  await until(() => rows().length === 1, "premier lot");
+  assert.doesNotMatch(rows()[0]!.prompt, /mail50/);
+  inbound.settle(rows()[0]!.id, "answered");
+  await close(); clock.ahead += 61_000; await open();
+  await until(() => rows().length === 2, "reste");
+  assert.match(rows()[1]!.prompt, /IDs: mail50$/); assert.equal(calls, 1);
+});
+
+
+test("Telegram : une base v3 reprend le même compte, la personne et le curseur sans nouveau code", t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-migration-")), dir = join(root, "ancien");
+  mkdirSync(dir, { mode: 0o700 });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(dir, "bot.db"));
+  for (const version of [1, 2, 3]) db.exec(readFileSync(new URL(`fixtures/bot-v${version}.sql`, import.meta.url), "utf8"));
+  db.exec("PRAGMA user_version = 3");
+  db.prepare("INSERT INTO links(id,type,credentials,account,person,address,cursor,created_at) VALUES (?,?,?,?,?,?,?,?)")
+    .run("old", "telegram", JSON.stringify({ token: CLE }), JSON.stringify({ id: "bot", name: "Nova" }), JSON.stringify(CAMILLE),
+      JSON.stringify({ conversation: "private" }), "1034", new Date().toISOString());
+  const old = db.prepare("INSERT INTO inbound(id,at,source,origin,ref,text,prompt,status,address) VALUES (?, '', 'Telegram', ?, ?, 'Texte', 'Texte', 'waiting', ?)");
+  old.run("dm", "channel", "old", JSON.stringify({ conversation: "private" }));
+  old.run("lost", "channel", "old", null);
+  old.run("work", "session", "s_1", null);
+  db.close();
+  const store = new BotStore(dir);
+  try {
+    const link = new Links(store).get("old")!;
+    assert.deepEqual([link.disabled, link.pairing, link.account.id, link.person, link.credentials, link.address, link.cursor],
+      [false, false, "bot", CAMILLE, { token: CLE }, { conversation: "private" }, "1034"]);
+    const inbound = new Inbound(store);
+    assert.equal(inbound.inbound("dm")!.status, "waiting");
+    assert.equal(inbound.destination(inbound.inbound("dm")!)?.association, link.association);
+    assert.ok(inbound.revoked("lost"));
+    assert.ok(inbound.revoked("work"));
+  } finally { store.close(); }
+});
+
+
+test("deux comptes distincts ne peuvent pas se partager la même écoute, même désactivée", async t => {
+  const wire = messagerie();
+  wire.connector.check = async ({ credentials }) => ({ id: credentials.key!, name: "App", reservation: "same-installation" });
+  const { create, ask, link } = await setup(t, { connectors: [wire.connector] });
+  const nova = await create(), lune = await create("Lune");
+  const first = await link(nova.id, "A");
+  await ask({ action: "integration", id: first.link.id, bot: nova.id, do: "disable" });
+  await assert.rejects(link(lune.id, "B"), /already uses/);
+  assert.equal(wire.calls.listen, 1);
+});
+
+// Les vrais décodeurs reçoivent un tableau getUpdates ou un unique messages.upsert. Seuls les transports sont simulés.
+for (const app of [telegram, whatsapp]) test(`${app.label} : réassociation en plein lot, commandes et accords du seul nouveau titulaire`, limit, async t => {
+  const { wire, create, link, ask, close, open, commands, posted, says } = await setup(t);
+  const bot = await create(), directory = bot.store.directory, cursors: (string | undefined)[] = [];
+  const address = (id: number) => app === telegram ? String(id) : `${id}@lid`;
+  type Batch = [number, string][];
+  let seq = 0, deliver: ((batch: Batch) => void) | undefined;
+  const push = async (...batch: Batch) => {
+    await until(() => deliver, "transport prêt");
+    deliver!(batch);
+  };
+  wire.connector.prefix = app.prefix;
+  if (app.strictDM) wire.connector.strictDM = true;
+  wire.connector.listen = async line => {
+    cursors.push(line.cursor);
+    if (app === telegram) {
+      const fetch: typeof globalThis.fetch = async (url, options) => {
+        assert.ok(String(url).endsWith("/getUpdates"));
+        const signal = options!.signal!;
+        let stop!: () => void;
+        const batch = await new Promise<Batch>((resolve, reject) => {
+          deliver = resolve;
+          stop = () => reject(Error("Arrêt"));
+          signal.addEventListener("abort", stop, { once: true });
+        }).finally(() => { deliver = undefined; signal.removeEventListener("abort", stop); });
+        const result = batch.map(([id, text]) => {
+          const from = { id, first_name: "Camille" }, chat = { id, type: "private" }, update_id = ++seq;
+          return text.startsWith("/choice ") ? { update_id, callback_query: { id: `q${seq}`, from, message: { chat }, data: text.slice(8) } }
+            : { update_id, message: { message_id: seq, from, chat, text } };
+        });
+        return Response.json({ ok: true, result });
+      };
+      return app.listen({ ...line, credentials: { token: TOKEN }, fetch });
+    }
+    accounts.set(directory, self);
+    const next = nextSocket(), listening = app.listen({ ...line, account: { id: phone, name: "Nova" }, credentials: { directory } });
+    const [socket] = await next;
+    socket.open();
+    deliver = batch => socket.push(batch.map(([id, text]) => ({ key: { id: String(++seq), remoteJid: address(id), fromMe: false },
+      message: { conversation: text }, messageTimestamp: 1700000000 })));
+    try { await listening; } finally { deliver = undefined; accounts.delete(directory); }
+  };
+  const { link: { id }, invite } = await link(bot.id), a = 7001, b = 7002;
+  await push([a, invite!.code]);
+  await says(/^You are connected/);
+  await ask({ action: "channel", bot: bot.id, name: "équipe", url: "https://exemple.test/hook", enabled: true });
+  bot.outbox.send("Détail privé 180", "équipe");
+  await says(/Détail privé/);
+  const old = wire.sent.at(-1)!.choices![0]!.id, before = bot.out().length, previous = new Links(bot.store).get(id)!;
+  wire.sent.length = 0;
+  const next = await ask({ action: "link-invite", bot: bot.id, id });
+  await push([a, "/pending"], [a, "/compact périmé"], [a, `/choice ${old}`], [b, next.invite.code], [b, "/pending"], [b, "/compact légitime"]);
+  await until(() => wire.sent.some(item => item.to.conversation === address(b) && /summarized/.test(item.text)), "commande légitime");
+  const current = new Links(bot.store).get(id)!;
+  assert.equal(current.person!.id, address(b));
+  assert.deepEqual({ stale: wire.sent.filter(item => item.to.conversation !== address(b)).map(item => item.text),
+    compact: commands.filter(item => item.type === "compact"), waiting: bot.outbox.waiting(), posted },
+    { stale: [], compact: [{ type: "compact", instructions: "légitime" }], waiting: 1, posted: [] });
+  assert.ok(bot.out().slice(before).every(row => !row.address || JSON.parse(row.address).conversation === address(b)));
+  const pending = wire.sent.filter(item => item.text.includes("Détail privé"));
+  assert.equal(pending.length, 1);
+  const send = pending[0]!.choices![0]!.id;
+  assert.ok(current.cursor);
+  await close();
+  // Même avec la bonne adresse, une réponse restée en file sous l’ancienne association ne doit pas repartir.
+  bot.outbox.tell({ id, name: app.label, association: previous.association }, { text: "Réponse périmée" }, "command", current.address);
+  await open();
+  await push([b, `/choice ${old}`], [a, "/pending"], [b, `/choice ${send}`]);
+  await says(/^Send: done/);
+  await until(() => posted.length, "un seul accord");
+  assert.deepEqual(cursors, [undefined, current.cursor]);
+  assert.equal(bot.out().find(row => row.text === "Réponse périmée")?.status, "failed");
+  assert.ok(wire.sent.every(item => item.to.conversation === address(b)));
+  assert.ok(wire.texts().some(text => text.includes("button is too old")));
+  assert.deepEqual(posted, ["https://exemple.test/hook Détail privé 180"]);
+});
+
+test("réassociation A → B → A : aucune reprise de commande suspendue, même si le titulaire revient", limit, async t => {
+  const { wire, linked, commands, posted, ask, says } = await setup(t);
+  let listen!: Listening;
+  const run = wire.connector.listen;
+  wire.connector.listen = line => { listen = line; return run(line); };
+  const bot = await linked(), links = new Links(bot.store);
+  await ask({ action: "channel", bot: bot.id, name: "équipe", url: "https://exemple.test/hook", enabled: true });
+  bot.outbox.send("Décision privée", "équipe");
+  await says(/Décision privée/);
+  const button = wire.sent.at(-1)!.choices![0]!.id, before = bot.out().length;
+  const receive = () => listen.receive(wire.waiting.splice(0).map(item => item.arrival));
+  wire.waiting.length = wire.sent.length = 0;
+  wire.write("!model essai/b"); wire.pressId(button); wire.write("!pending"); receive();
+  // Ces trois commandes sont suspendues sur settings ou asks ; aucun tour de boucle entre les deux codes.
+  for (const from of [AUTRE, CAMILLE]) { wire.write(links.invite(bot.link).code, { from }); receive(); }
+  wire.write("!status"); receive();
+  await says(/Context: 12%/);
+  assert.deepEqual(commands.filter(command => command.type === "configure"), []);
+  assert.equal(bot.outbox.waiting(), 1);
+  assert.deepEqual(posted, []);
+  assert.ok(bot.out().slice(before).every(row => !row.text.includes("Décision privée")));
+});
+
+test("réassociation pendant l’arrêt du moteur : une ancienne confirmation ne peut plus effacer la conversation", limit, async t => {
+  const { wire, linked, engines, says } = await setup(t);
+  let listen!: Listening;
+  const run = wire.connector.listen;
+  wire.connector.listen = line => { listen = line; return run(line); };
+  const bot = await linked(), links = new Links(bot.store), session = bot.store.meta("session");
+  wire.waiting.length = 0;
+  wire.write("!new yes");
+  listen.receive(wire.waiting.splice(0).map(item => item.arrival));
+  wire.write(links.invite(bot.link).code, { from: AUTRE });
+  listen.receive(wire.waiting.splice(0).map(item => item.arrival));
+  await until(() => engines() === 2, "reprise du moteur");
+  wire.write("!status", { from: AUTRE });
+  await says(/Context: 12%/);
+  assert.ok(session);
+  assert.equal(bot.store.meta("session"), session);
+  assert.ok(wire.sent.every(item => item.to.conversation === "c-7002"));
+});
+
+// Les SDK et le repli HTML sont réels. Le transport local livre délibérément sa réponse même après l’annulation.
+for (const app of [telegram, discord]) test(`${app.label} : révoquer pendant la préparation interdit tout nouvel envoi à l’ancien titulaire`, limit, async t => {
+  const a = "100000000000001", b = "100000000000002", deliveries: { to: string; text: string }[] = [];
+  let hold = false, resume: (() => void) | undefined, pending: AbortSignal | undefined;
+  const fetch: typeof globalThis.fetch = async (url, options) => {
+    const path = new URL(String(url)).pathname, channel = /\/channels\/(\d+)/.exec(path)?.[1];
+    const body = options?.body ? JSON.parse(String(options.body)) : {};
+    const to = channel ?? String(body.chat_id);
+    const get = options?.method === "GET";
+    if (hold && to === a && (get || body.parse_mode === "HTML")) {
+      hold = false;
+      pending = options?.signal ?? undefined;
+      await new Promise<void>(resolve => { resume = resolve; });
+      if (!get) return Response.json({ ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, { status: 400 });
+    }
+    if (get) return Response.json({ id: to, type: 1 });
+    deliveries.push({ to, text: body.content ?? body.text });
+    return Response.json({ ok: true, result: {} });
+  };
+  const { wire, create, ask, link } = await setup(t, { fetch }), bot = await create();
+  wire.connector.send = (line, to, message) => app.send({ ...line, credentials: { token: TOKEN } }, to, message);
+  const write = (from: string, text: string) => wire.write(text, { from: { id: from, name: "Camille" }, address: { conversation: from } });
+  const { link: { id }, invite } = await link(bot.id);
+  write(a, invite!.code);
+  await until(() => deliveries.length, "accueil initial");
+  await ask({ action: "channel", bot: bot.id, name: "équipe", url: "https://exemple.test/hook", enabled: true });
+  bot.outbox.send("Détail privé 180", "équipe");
+  await until(() => deliveries.some(item => item.text.includes("Détail privé")), "notification");
+  deliveries.length = 0;
+  const next = await ask({ action: "link-invite", bot: bot.id, id });
+  hold = true;
+  write(a, "!pending");
+  await until(() => resume, "GET Discord ou réponse HTML Telegram en attente");
+  try {
+    write(b, next.invite.code);
+    await until(() => new Links(bot.store).get(id)?.person?.id === b, "révocation");
+  } finally { resume!(); }
+  write(b, "!pending");
+  await until(() => deliveries.some(item => item.to === b && item.text.includes("Détail privé")), "réponse privée du nouveau titulaire");
+  assert.deepEqual(deliveries.map(item => item.to), [b, b]);
+  assert.equal(pending?.aborted, true);
+  assert.equal(wire.calls.listen, 1);
+  assert.equal(bot.out().find(row => row.purpose === "command" && row.text.includes("Détail privé"))?.status, "failed");
+});
+
+for (const phase of ["préparation", "cache"]) test(`WhatsApp : révoquer bloque aussi l’émission interne de Baileys (${phase})`, limit, async t => {
+  const { wire, create, link, ask } = await setup(t), bot = await create(), directory = bot.store.directory;
+  const a = "22222222222@lid", b = "33333333333@lid", sockets: Socket[] = [], cursors: (string | undefined)[] = [];
+  accounts.set(directory, self);
+  t.after(() => { accounts.delete(directory); });
+  const device = { credentials: { directory }, account: { id: phone, name: "Nova" } };
+  wire.connector.strictDM = true;
+  wire.connector.prefix = whatsapp.prefix;
+  wire.connector.listen = async line => {
+    cursors.push(line.cursor);
+    const next = nextSocket(), listening = whatsapp.listen({ ...line, ...device });
+    const [socket] = await next;
+    sockets.push(socket);
+    socket.open();
+    await listening;
+  };
+  wire.connector.send = (line, to, message) => whatsapp.send({ ...line, ...device }, to, message);
+  const { link: { id }, invite } = await link(bot.id);
+  await until(() => sockets.length, "socket de départ");
+  const first = sockets[0]!;
+  const dm = (id: string, remoteJid: string, conversation: string) => ({ key: { id, remoteJid, fromMe: false }, message: { conversation }, messageTimestamp: 1700000000 });
+  first.push([dm("pair", a, invite!.code)]);
+  await until(() => first.sent.length, "accueil initial");
+  const next = await ask({ action: "link-invite", bot: bot.id, id });
+  let resume: (() => void) | undefined;
+  if (phase === "préparation") first.prepare = () => new Promise<void>(resolve => { resume = resolve; });
+  first.push([dm("old", a, "/status")]);
+  const status = () => bot.out().find(row => row.text.includes("Context: 12%"))?.status;
+  await until(() => phase === "préparation" ? resume : status() === "sent", "ancienne réponse");
+  first.sent.length = 0;
+  const replacement = dm("pair2", b, next.invite.code);
+  first.push([replacement]);
+  const cursor = new Links(bot.store).get(id)!.cursor;
+  assert.ok(cursor);
+  if (phase === "préparation") { first.prepare = undefined; resume!(); }
+  else first.retry();
+  await until(() => sockets.some(socket => socket.sent.some(item => item.to === b)), "accueil du nouveau titulaire");
+  assert.ok(sockets.every(socket => socket.sent.every(item => item.to === b)), "aucune nouvelle émission vers A");
+  if (phase === "préparation") {
+    assert.ok(first.closed);
+    assert.deepEqual(cursors, [undefined, cursor]);
+    assert.equal(status(), "unknown");
+  }
+  const current = sockets.at(-1)!;
+  current.push([replacement, dm("new", b, "/help")]);
+  await until(() => current.sent.some(item => item.body.text.includes("commands act on Octave")), "commande de B");
+  assert.equal(current.sent.filter(item => item.body.text.includes("You are connected")).length, 1);
+  assert.ok(!current.sent.some(item => item.body.text.includes("Context: 12%")));
+});
+
+for (const change of ["réassociation", "désactivation"]) test(`envoi direct : ${change} entre la sélection et le verrou d’écriture`, limit, async t => {
+  const { wire, linked, close, open, says } = await setup(t), bot = await linked();
+  await close();
+  const service = new BotStore(bot.store.directory), links = new Links(service), previous = links.get(bot.link)!;
+  t.after(() => service.close());
+  const write = bot.store.write.bind(bot.store);
+  // Le service valide un changement juste avant le BEGIN IMMEDIATE du moteur, sans dépendre d’un délai.
+  bot.store.write = work => {
+    bot.store.write = write;
+    if (change === "désactivation") { links.disable(bot.link, true); links.disable(bot.link, false); }
+    else {
+      wire.write(links.invite(bot.link).code, { from: AUTRE });
+      const item = wire.waiting.at(-1)!;
+      links.receive(bot.link, wire.connector, new Inbound(service), [item.arrival], String(item.cursor));
+    }
+    return write(work);
+  };
+  assert.throws(() => bot.outbox.send("Pour A uniquement", "essai"), /connection has changed/);
+  assert.ok(!bot.out().some(row => row.text === "Pour A uniquement"));
+  const current = links.get(bot.link)!;
+  assert.notEqual(previous.association, current.association);
+  // Une ligne antérieure au marquage, et une autre portant la mauvaise génération, ne doivent pas emprunter la nouvelle route.
+  for (const association of [null, previous.association]) {
+    const stale = bot.outbox.send("Ancienne ligne", bot.link);
+    bot.store.run("UPDATE outbound SET association = ? WHERE id = ?", association, stale.id);
+  }
+  const good = bot.outbox.send("Après le changement", "essai");
+  assert.equal(good.association, current.association);
+  await open();
+  await says(/^Après le changement$/);
+  assert.deepEqual(wire.sent.map(item => [item.to.conversation, item.text]), [[change === "réassociation" ? "c-7002" : "c-7001", "Après le changement"]]);
+  assert.deepEqual(bot.out().filter(row => row.text === "Ancienne ligne").map(row => row.status), ["failed", "failed"]);
+});
+
+test("réassociation : contrôler la commande à l’ouverture de la socket et à son admission par le moteur", limit, async t => {
+  const sockets: { socket: EventTarget; sent: string[] }[] = [];
+  const { wire, linked, says } = await setup(t, { launch: async (_folder, _flags, ended) => ({
+    id: "fake", stop: async () => ended(true),
+    command: (command, guard) => engineCommand({ url: "ws://example.invalid", token: "fake" }, command, { guard, createSocket: () => {
+      const socket = new EventTarget(), sent: string[] = [];
+      sockets.push({ socket, sent });
+      return Object.assign(socket, { readyState: 1 as const, send: (text: string) => { sent.push(text); }, close() {} });
+    } }),
+  }) });
+  const bot = await linked(), links = new Links(bot.store);
+  const live = (at: number) => sockets[at]!.socket.dispatchEvent(new MessageEvent("message", { data: '{"type":"live"}' }));
+  const admit = (at: number) => {
+    const { sent, socket } = sockets[at]!, command = parseCommand(sent[0]!, (link, generation) => links.current(link, generation));
+    socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(command.type === "ack" ? command : { type: "ack", id: JSON.parse(sent[0]!).id, ok: true }) }));
+    return command.type;
+  };
+  wire.write("!compact ancien"); wire.write("!compact déjà en transit");
+  await until(() => sockets.length === 2, "deux commandes");
+  live(1);
+  wire.write(links.invite(bot.link).code, { from: AUTRE });
+  await until(() => links.get(bot.link)?.person?.id === AUTRE.id, "réassociation");
+  live(0);
+  const result = admit(1);
+  if (sockets[0]!.sent.length) admit(0);
+  assert.deepEqual(sockets[0]!.sent, []);
+  assert.equal(result, "ack");
+  wire.write("!compact nouveau", { from: AUTRE });
+  await until(() => sockets.length === 3, "commande légitime");
+  live(2);
+  assert.equal(admit(2), "compact");
+  await says(/summarized/);
+  assert.equal(wire.sent.filter(item => item.text.includes("summarized")).length, 1);
+});
+
+for (const action of ["disable", "remove"] as const) for (const phase of ["tour sans réponse", "lecture en cours", "lecture du titulaire"]) test(`Gmail : révocation durable (${action}, ${phase})`, async t => {
+  const { create, ask } = await setup(t, { gmail: async () => ({
+    async authorize() { return { account: "offline@example.test", credentials: CLE, cursor: "initial" }; },
+    async poll() { return { ids: ["aa"], cursor: "next" }; }, async check() { return "offline@example.test"; }, async revoke() {}, async execute() {},
+  }) });
+  const { id: bot, store, rows } = await create();
+  const authorize = async () => {
+    const { id } = await ask({ action: "authorize", type: "gmail", bot, clientId: "fixture", clientSecret: CLE, grants: ["events", "read"] });
+    await until(async () => !!(await ask({ action: "authorization", bot, id })).done, "autorisation locale");
+  };
+  await authorize();
+  await until(() => rows().length === 1, "notification");
+  const row = rows()[0]!, source = { schemaVersion: 1, source: HOOK_SOURCE, id: row.id, text: row.prompt, at: row.at, ifActive: "hold", ifIdle: "wake" } as const;
+  let resume!: (text: string) => void, calls = 0;
+  const pending = new Promise<string>(resolve => { resume = resolve; });
+  const runtime = new BotRuntime(store.directory, { invoke: async () => ++calls === 1 ? pending : "nouvelle lecture" });
+  const read = async () => runtime.handle({ type: "bot.integrations.call", name: "gmail.read", args: { id: "aa" } }, []);
+  try {
+    runtime.open({ prompt: "", ...(phase === "lecture du titulaire" ? {} : { source }) });
+    const result = phase === "tour sans réponse" ? undefined : read();
+    if (result) assert.equal(calls, 1);
+    await ask({ action: "integration", bot, id: "gmail", do: action });
+    if (action === "disable") await ask({ action: "integration", bot, id: "gmail", do: "enable" });
+    else await authorize();
+    if (result) {
+      resume("ancien contenu");
+      await assert.rejects(result);
+      assert.deepEqual(runtime.handle({ type: "bot.integrations.operations" }, []), []);
+      await assert.rejects(read());
+    }
+    runtime.settle("withdrawn", undefined, []);
+    assert.equal(rows()[0]!.status, "failed");
+    assert.ok(runtime.withdrawn(source));
+    runtime.open({ prompt: "Nouveau tour" });
+    resume("nouvelle lecture");
+    assert.equal(await read(), "nouvelle lecture");
+    runtime.settle("done", "OK", []);
+  } finally { runtime.close(); }
 });

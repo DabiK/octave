@@ -125,7 +125,7 @@ export class SessionEvents {
   }
 
   /** Vrai si l'événement attend encore : il a pu être annulé pendant la préparation de son tour. */
-  waiting(id: string): boolean { return this.inbox.pending().some(event => event.id === id); }
+  waiting(id: string): boolean { return this.inbox.pending().some(event => event.id === id && !this.withdrawn?.(event)); }
 
   /** Le tour demandé pour cet événement n'a pas pu s'ouvrir. Faux s'il n'attend plus : annulé entre-temps, il ne retarde pas les autres. */
   defer(id: string): boolean {

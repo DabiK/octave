@@ -9,7 +9,7 @@ export interface Address { conversation: string; thread?: string }
 export interface Person { id: string; name: string; handle?: string }
 interface Arrival { /** Unique et stable : le même message reçu deux fois ne compte qu'une fois. */ id: string; at: string; sender: Person }
 export type Incoming =
-  | Arrival & { type: "message"; address: Address; /** Conversation privée entre cette personne et le bot. */ direct: boolean; text: string; /** Écrit par quelqu'un d'autre, que cette personne transmet. */ forwarded?: true; /** Code apporté par le lien d'association, quand la personne l'a suivi. */ code?: string;
+  | Arrival & { type: "message"; address: Address; /** Conversation privée entre cette personne et le bot. */ direct: boolean; /** Mention explicite du bot dans un espace partagé, jamais une commande. */ mention?: true; text: string; /** Écrit par quelqu'un d'autre, que cette personne transmet. */ forwarded?: true; /** Code apporté par le lien d'association, quand la personne l'a suivi. */ code?: string;
       /** Genres des pièces jointes que le connecteur ne lit pas : « photo », « voice message ». */ attachments: string[] }
   /** La personne a choisi une réponse proposée. `choice` : identifiant donné à l'envoi. */
   | Arrival & { type: "choice"; choice: string; /** Où elle l'a choisie. */ address?: Address };
@@ -21,10 +21,12 @@ export interface Outgoing { /** Markdown simple, déjà à la taille d'un messag
 export type Credentials = Record<string, string>;
 export interface Field { name: string; label: string; help: string; /** Jamais montré ni écrit dans un journal. */ secret?: true }
 /** Le compte que le bot tient sur cette messagerie. */
-export type Account = Person;
+/** Une source d’événements partagée ne peut pas être répartie entre deux bots. Empreinte interne, jamais affichée. */
+export type Account = Person & { reservation?: string };
 /** Ce que reçoit chaque appel. `fetch` est remplacé dans les essais. */
 export interface Line { credentials: Credentials; account: Account; signal: AbortSignal; fetch: typeof fetch }
 export interface Listening extends Line {
+  /** Permission explicite : recevoir les mentions dans les espaces partagés. */ mentions?: boolean;
   /** Rendu par le dernier `receive`, pour reprendre où l'écoute s'était arrêtée. */ cursor?: string;
   /** La messagerie répond. À redire à chaque échange : une panne passée s'efface. */ online(): void;
   /** Enregistre les arrivées et le curseur d'un seul geste. Une fois rendue, le connecteur peut les confirmer à la messagerie ; si elle échoue, il ne le doit pas. */
@@ -34,15 +36,20 @@ export interface Listening extends Line {
 export interface Connector {
   /** Nom court, en minuscules : `octave bot connect NOVA telegram`. */ type: string;
   label: string;
-  /** Ce que la personne doit fournir, et comment l'obtenir. Les écrans sont faits à partir d'ici. */ setup: { steps: string[]; fields: Field[] };
+  /** Ce que la personne doit fournir, et comment l'obtenir. Les écrans sont faits à partir d'ici. */ /** Appairage d'un appareil, répertoire créé par le service et jamais saisi sur un écran. */
+  device?: { pair(directory: string, signal: AbortSignal, qr: (url: string) => void): Promise<Account>; revoke(directory: string): Promise<void> };
+  /** Identité et DM stables ; ne jamais répondre à un inconnu. */
+  strictDM?: true;
+  setup: { primary?: true; mentions?: true; qr?: string; steps: string[]; fields: Field[] };
   /** Ce que l'agent doit savoir de l'écran où sa réponse sera lue. */ style: string;
   /** Ce qui ouvre une commande. Slack garde « / » pour les siennes. */ prefix: string;
   /** Vérifie les identifiants sans rien changer sur la messagerie. */
   check(line: Omit<Line, "account">): Promise<Account>;
   /** Écoute jusqu'à l'arrêt de `signal`, ou jusqu'à une panne : l'hôte décide alors quand recommencer. */
   listen(line: Listening): Promise<void>;
-  /** Envoie un message d'un morceau. Une `ConnectorError` dit s'il est parti. */
-  send(line: Line, to: Address, message: Outgoing): Promise<void>;
+  /** Envoie un morceau. `signal` expire aussi au changement de titulaire : le vérifier après chaque préparation et
+   * avant toute nouvelle tentative. `listener` identifie l’écoute qui, elle, peut continuer. Une `ConnectorError` dit si le morceau est parti. */
+  send(line: Line & { listener?: AbortSignal }, to: Address, message: Outgoing): Promise<void>;
   /** Coupe un texte à la taille d'un message. */
   split(text: string): string[];
   /** Lien qui ouvre la conversation et envoie le code d'association. */

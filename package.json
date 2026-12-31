@@ -39,10 +39,17 @@
     "@earendil-works/pi-coding-agent": "1.11.0",
     "@earendil-works/pi-schema": "1.11.0",
     "@earendil-works/pi-tui": "1.11.0",
+    "@googleapis/gmail": "22.2.0",
     "@playwright/cli": "0.1.26",
+    "@slack/socket-mode": "3.2.1",
+    "@slack/web-api": "8.10.0",
+    "@whiskeysockets/baileys": "7.3.1",
     "croner": "11.2.0",
+    "discord.js": "14.29.0",
+    "google-auth-library": "11.4.1",
     "proper-lockfile": "4.1.2",
-    "ws": "8.23.1"
+    "qrcode": "1.5.4",
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@cucumber/cucumber": "13.3.0",
@@ -51,6 +58,7 @@
     "@types/hast": "3.0.5",
     "@types/node": "24.19.4",
     "@types/proper-lockfile": "4.1.4",
+    "@types/qrcode": "1.5.6",
     "@types/ws": "8.18.2",
     "lowlight": "3.3.0",
     "playwright": "1.66.0-alpha-2026-12-10",

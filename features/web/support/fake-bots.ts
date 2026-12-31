@@ -250,7 +250,18 @@ export class FakeBots {
 
   /** Messageries que ce service sait relier. */
   readonly connectors: BotConnector[] = [{ type: "telegram", label: "Telegram", steps: ["In Telegram, open @BotFather and send /newbot.", "BotFather answers with a token. Give it to Octave."],
-    fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }] }];
+    fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }] },
+    { type: "discord", mentions: true, prefix: "!", label: "Discord", steps: [], fields: [{ name: "token", label: "Bot token", help: "From Discord.", secret: true }] },
+    { type: "whatsapp", qr: "I understand that Baileys is unofficial and I risk account suspension. I will link a separate WhatsApp account dedicated to this bot.", label: "WhatsApp (experimental)", steps: ["Use a dedicated number."], fields: [] }];
+  private readonly setups = new Map<string, { id: string; type: string; grants: string[]; filter: string; confirmed: boolean }>();
+  authorize(name: string): void {
+    const setup = this.setups.get(this.named(name).bot.id) ?? refuse("No setup pending.");
+    setup.confirmed = true;
+  }
+  proposeDraft(name: string): void {
+    this.named(name).bot.gmail!.drafts.push({ id: "another", to: "lea@example.org", subject: "Projet", body: "Bonjour" });
+    this.touch();
+  }
   /** Messagerie déjà reliée, puis refusée. */
   cut(name: string, label: string, person: string): void {
     const { bot, notifications } = this.named(name);
@@ -259,7 +270,7 @@ export class FakeBots {
     bot.links = [{ id, type: label.toLowerCase(), label, account: "@nova_essai_bot", person, linkedAt: BOT_NOW, state: "offline", problem: `${label} refused this token.` }];
     this.touch();
   }
-  private invite() { return { code: "ABCDE23456", until: "2099-01-01T00:00:00.000Z", url: "https://t.me/nova_essai_bot?start=ABCDE23456" }; }
+  private invite(type?: string) { return { code: "ABCDE23456", until: "2099-01-01T00:00:00.000Z", ...(type === "telegram" && { url: "https://t.me/nova_essai_bot?start=ABCDE23456" }) }; }
   /** La personne a envoyé son code depuis sa messagerie. */
   pair(name: string, person: string): void {
     const { bot } = this.named(name), [link] = bot.links;
@@ -320,12 +331,53 @@ export class FakeBots {
         return { fact } satisfies BotAnswer<"fact">;
       }
       case "link": {
-        if (!/^\d+:/.test(body.credentials.token ?? "")) refuse("This is not a Telegram bot token. BotFather gives one that looks like 123456:ABC-DEF.");
-        const link: BotLink = { id: `l_${++this.made}`, type: body.type, label: "Telegram", account: "@nova_essai_bot", pairing: true, state: "online" };
-        bot.links = [link];
-        return { link, invite: this.invite() } satisfies BotAnswer<"link">;
+        if (body.type === "telegram" && !/^\d+:/.test(body.credentials.token ?? "")) refuse("This is not a Telegram bot token. BotFather gives one that looks like 123456:ABC-DEF.");
+        const label = this.connectors.find(item => item.type === body.type)!.label;
+        const link: BotLink = { id: `l_${++this.made}`, type: body.type, label, account: "@nova_essai_bot", pairing: true, state: "online", ...(body.mentions && { mentions: true }) };
+        bot.links = [link, ...bot.links.filter(item => item.type !== body.type)];
+        return { link, invite: this.invite(link.type) } satisfies BotAnswer<"link">;
       }
-      case "link-invite": return { invite: this.invite() } satisfies BotAnswer<"link-invite">;
+      case "authorize": {
+        if (this.setups.has(bot.id)) refuse("Cancel the previous setup first.");
+        if (body.type === "gmail" && (!body.grants?.length || !body.clientId || !body.clientSecret)) refuse("Missing access.");
+        const id = `setup_${++this.made}`;
+        this.setups.set(bot.id, { id, type: body.type, grants: body.grants ?? [], filter: body.filter ?? "", confirmed: false });
+        return { id } satisfies BotAnswer<"authorize">;
+      }
+      case "authorization": {
+        const setup = this.setups.get(bot.id) ?? refuse("Unknown setup.");
+        if (setup.id !== body.id) refuse("Unknown setup.");
+        if (body.cancel || setup.confirmed) this.setups.delete(bot.id);
+        if (body.cancel) return {};
+        if (!setup.confirmed) return setup.type === "gmail" ? { url: "https://accounts.google.com/o/oauth2/v2/auth?test" }
+          : { qr: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+        if (setup.type === "gmail") {
+          bot.gmail = { account: "bot@example.org", grants: setup.grants, filter: setup.filter, lastSync: BOT_NOW,
+            drafts: setup.grants.includes("draft") ? [{ id: "first", to: "camille@example.org", subject: "Projet", body: "Salut !" }] : [] };
+          return { done: true };
+        }
+        const link: BotLink = { id: `l_${++this.made}`, type: "whatsapp", label: "WhatsApp (experimental)", account: "Bot", pairing: true, state: "online" };
+        bot.links.unshift(link);
+        return { done: true, link, invite: this.invite() } satisfies BotAnswer<"authorization">;
+      }
+      case "integration": {
+        const link = bot.links.find(item => item.id === body.id);
+        const target = (body.id === "gmail" ? bot.gmail : link) ?? refuse("No connection.");
+        if (body.do === "disable") target.disabled = true;
+        if (body.do === "enable") delete target.disabled;
+        if (body.do === "remove" && body.id === "gmail") delete bot.gmail;
+        if (body.do === "mentions-on" && link) link.mentions = true;
+        if (body.do === "mentions-off" && link) delete link.mentions;
+        if (body.do === "ping") return { message: `Test sent to ${link?.person}.` };
+        return { message: body.do === "test" ? "Access verified." : "Updated." };
+      }
+      case "draft": {
+        const gmail = bot.gmail ?? refuse("No Gmail connection.");
+        if (body.approve !== (body.id === "another")) refuse("Unexpected draft decision.");
+        gmail.drafts = gmail.drafts.filter(item => item.id !== body.id);
+        return {};
+      }
+      case "link-invite": return { invite: this.invite(bot.links.find(link => link.id === body.id)?.type) } satisfies BotAnswer<"link-invite">;
       case "link-remove": bot.links = bot.links.filter(link => link.id !== body.id); return {};
       case "consolidate": {
         if (bot.passes.some(pass => pass.status === "running")) refuse("A pass is already running.");
