@@ -18,7 +18,7 @@ interface WAMessage {
 }
 interface Socket {
   user?: Identity; ev: import("node:events").EventEmitter;
-  end(reason?: Error): void; logout(): Promise<void>;
+  end(reason?: Error): Promise<void>; logout(): Promise<void>;
   sendMessage(to: string, body: { text: string; linkPreview: null }): Promise<unknown>;
 }
 interface Baileys {
@@ -31,7 +31,7 @@ const invalid = () => new ConnectorError("credentials", "Link the dedicated What
 const interrupted = () => new ConnectorError("retry", "WhatsApp disconnected. Waiting to reconnect.");
 const conflict = () => new ConnectorError("conflict", "Another connection is using this WhatsApp device.");
 const busy = new Set<string>();
-const active = new Map<string, { socket: Socket; account: Account; signal: AbortSignal; disconnected: AbortSignal }>();
+const active = new Map<string, { socket: Socket; account: Account; signal: AbortSignal; disconnected: AbortSignal; interrupt(): void }>();
 
 // Identité donnée par le transport uniquement. Ni nom de profil, ni JID alternatif, ni auteur de la citation.
 function direct(jid?: string | null) {
@@ -95,6 +95,8 @@ async function connect(directory: string, signal: AbortSignal, purpose: Purpose)
       } else if (state.creds.me) throw invalid();
       signal.throwIfAborted();
       const socket = makeWASocket({ auth: state, logger: silent, syncFullHistory: false, shouldSyncHistoryMessage: () => false,
+        // Pas de réémission autonome sur reçu de nouvelle tentative : seul l’hôte connaît le titulaire actuel.
+        enableRecentMessageCache: false, getMessage: async () => undefined,
         shouldIgnoreJid: jid => /@(g\.us|broadcast|newsletter)$/.test(jid),
         autoImportGroupHistory: false, markOnlineOnConnect: false, fireInitQueries: false, connectTimeoutMs: 20_000, defaultQueryTimeoutMs: 20_000 });
       const lifetime = new AbortController();
@@ -109,7 +111,11 @@ async function connect(directory: string, signal: AbortSignal, purpose: Purpose)
           if (error) reject(error); else resolve(account);
         };
       });
-      const abort = () => finish(interrupted());
+      // Baileys ne prend pas de signal dans sendMessage. end() met immédiatement le transport en fermeture,
+      // avant son premier await : une préparation suspendue ne peut plus écrire. L’hôte reprendra au curseur validé.
+      let ending: Promise<void> | undefined;
+      const end = () => ending ??= socket.end(undefined);
+      const abort = () => { finish(interrupted()); void end(); };
       const credentials = () => {
         if (!closed) writing = writing.then(saveCreds).catch(() => { failed = true; finish(invalid()); });
       };
@@ -138,7 +144,7 @@ async function connect(directory: string, signal: AbortSignal, purpose: Purpose)
         if (!id || purpose.kind === "listen" && id !== purpose.line.account.id) return finish(invalid());
         const account = { id, name: "WhatsApp" };
         if (purpose.kind === "listen") {
-          active.set(directory, { account, socket, signal, disconnected: lifetime.signal });
+          active.set(directory, { account, socket, signal, disconnected: lifetime.signal, interrupt: abort });
           purpose.line.online();
         } else if (purpose.kind === "logout") {
           void socket.logout().then(() => finish(undefined, account), () => finish(interrupted()));
@@ -155,7 +161,7 @@ async function connect(directory: string, signal: AbortSignal, purpose: Purpose)
         socket.ev.off("messages.upsert", messages);
         socket.ev.off("connection.update", update);
         socket.ev.off("creds.update", credentials);
-        try { await socket.end(undefined); } finally { await writing; }
+        try { await end(); } finally { await writing; }
       }
       if (failed) throw invalid();
       if (account) return account;
@@ -207,7 +213,7 @@ export const whatsapp: Connector = {
     const text = [message.text, ...(message.choices ?? []).map(({ id, label }) => `${label}: /choice ${id}`)].join("\n");
     const signal = AbortSignal.any([line.signal, live.disconnected, AbortSignal.timeout(30_000)]);
     let cancel!: () => void;
-    const stopped = new Promise<never>((_, reject) => { cancel = () => reject(); });
+    const stopped = new Promise<never>((_, reject) => { cancel = () => { live.interrupt(); reject(); }; });
     signal.addEventListener("abort", cancel, { once: true });
     try {
       // Ne pas faire charger au SDK un lien provenant d’un message ou d’une réponse du modèle.

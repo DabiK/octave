@@ -32,7 +32,7 @@ import { discord } from "../src/connectors/discord.ts";
 import { telegram } from "../src/connectors/telegram.ts";
 import { whatsapp } from "../src/connectors/whatsapp.ts";
 import { TOKEN } from "./fixtures/telegram.ts";
-import { accounts, bot as phone, nextSocket, self } from "./fixtures/baileys.ts";
+import { accounts, bot as phone, nextSocket, self, type Socket } from "./fixtures/baileys.ts";
 import { AUTRE, CAMILLE, CLE, messagerie } from "./fixtures/messagerie.ts";
 
 const limit = { timeout: 20_000 };
@@ -1144,4 +1144,54 @@ for (const app of [telegram, discord]) test(`${app.label} : révoquer pendant la
   assert.equal(pending?.aborted, true);
   assert.equal(wire.calls.listen, 1);
   assert.equal(bot.out().find(row => row.purpose === "command" && row.text.includes("Détail privé"))?.status, "failed");
+});
+
+for (const phase of ["préparation", "cache"]) test(`WhatsApp : révoquer bloque aussi l’émission interne de Baileys (${phase})`, limit, async t => {
+  const { wire, create, link, ask } = await setup(t), bot = await create(), directory = bot.store.directory;
+  const a = "22222222222@lid", b = "33333333333@lid", sockets: Socket[] = [], cursors: (string | undefined)[] = [];
+  accounts.set(directory, self);
+  t.after(() => { accounts.delete(directory); });
+  const device = { credentials: { directory }, account: { id: phone, name: "Nova" } };
+  wire.connector.strictDM = true;
+  wire.connector.prefix = whatsapp.prefix;
+  wire.connector.listen = async line => {
+    cursors.push(line.cursor);
+    const next = nextSocket(), listening = whatsapp.listen({ ...line, ...device });
+    const [socket] = await next;
+    sockets.push(socket);
+    socket.open();
+    await listening;
+  };
+  wire.connector.send = (line, to, message) => whatsapp.send({ ...line, ...device }, to, message);
+  const { link: { id }, invite } = await link(bot.id);
+  await until(() => sockets.length, "socket de départ");
+  const first = sockets[0]!;
+  const dm = (id: string, remoteJid: string, conversation: string) => ({ key: { id, remoteJid, fromMe: false }, message: { conversation }, messageTimestamp: 1700000000 });
+  first.push([dm("pair", a, invite!.code)]);
+  await until(() => first.sent.length, "accueil initial");
+  const next = await ask({ action: "link-invite", bot: bot.id, id });
+  let resume: (() => void) | undefined;
+  if (phase === "préparation") first.prepare = () => new Promise<void>(resolve => { resume = resolve; });
+  first.push([dm("old", a, "/status")]);
+  const status = () => bot.out().find(row => row.text.includes("Context: 12%"))?.status;
+  await until(() => phase === "préparation" ? resume : status() === "sent", "ancienne réponse");
+  first.sent.length = 0;
+  const replacement = dm("pair2", b, next.invite.code);
+  first.push([replacement]);
+  const cursor = new Links(bot.store).get(id)!.cursor;
+  assert.ok(cursor);
+  if (phase === "préparation") { first.prepare = undefined; resume!(); }
+  else first.retry();
+  await until(() => sockets.some(socket => socket.sent.some(item => item.to === b)), "accueil du nouveau titulaire");
+  assert.ok(sockets.every(socket => socket.sent.every(item => item.to === b)), "aucune nouvelle émission vers A");
+  if (phase === "préparation") {
+    assert.ok(first.closed);
+    assert.deepEqual(cursors, [undefined, cursor]);
+    assert.equal(status(), "unknown");
+  }
+  const current = sockets.at(-1)!;
+  current.push([replacement, dm("new", b, "/help")]);
+  await until(() => current.sent.some(item => item.body.text.includes("commands act on Octave")), "commande de B");
+  assert.equal(current.sent.filter(item => item.body.text.includes("You are connected")).length, 1);
+  assert.ok(!current.sent.some(item => item.body.text.includes("Context: 12%")));
 });

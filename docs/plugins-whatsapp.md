@@ -10,6 +10,8 @@
 
 Seule la capacité **Messaging** est prévue. Octave lit le texte des nouveaux messages privés, pas les pièces jointes, l’historique, les citations, les groupes, les diffusions, les transferts signalés par WhatsApp ou les messages du compte dédié lui-même. Le nom de profil ne fait jamais foi. Si WhatsApp change l’identifiant de conversation (numéro ou LID), renouveler l’association du titulaire plutôt que deviner son identité. Pas de garantie de rattrapage après une coupure : les lots d’historique ne sont pas rejoués. Le service relance l’écoute après une panne et déduplique les arrivées récentes ; une livraison incertaine ne doit pas être renvoyée automatiquement.
 
+Octave désactive le cache de réémission de Baileys : une demande de retransmission d’un appareil ne peut pas contourner une révocation. Si le titulaire change pendant un envoi, Octave ferme la socket puis se reconnecte avec le même appareil et le curseur sauvegardé. Un message déjà transmis ne peut pas être rappelé. En cas de doute, vérifier la livraison avant toute nouvelle demande.
+
 ## Gestion et diagnostic
 
 - Le service crée un dossier privé distinct par appairage, hors dépôt. Il contient les clés de l’appareil : ne pas le copier, le publier, l’envoyer au modèle ou le partager entre bots. Le client Baileys et l’encodeur de QR sont importés à la demande, sans service de génération de QR distant.
