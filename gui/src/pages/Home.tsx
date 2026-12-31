@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { folderName, plural } from "../lib/format.ts";
 import type { EngineClient } from "../protocol/client.ts";
 import type { Settings } from "../protocol/frames.ts";
@@ -9,6 +9,8 @@ import { LogoBerth, Passage } from "../particles/Particles.tsx";
 import { ChevronDown, Folder, Send } from "../components/content/icons.tsx";
 import { AttachButton, AttachmentList, useAttachments } from "../components/thread/Attachments.tsx";
 import type { SavedServer } from "../protocol/servers.ts";
+import { parseSlash } from "../lib/commands.ts";
+import { keepDraft } from "../hooks/index.ts";
 import { FolderChoice } from "./FolderChoice.tsx";
 
 /** Premiers messages proposés à qui n'a encore rien demandé : nom, ce qu'on y voit, message. */
@@ -20,6 +22,31 @@ const STARTERS = [
   ["Send two workers", "Shows delegation. Each worker has its own Python and uses your quota too.",
     "Start two workers: one reads the tests, the other reads the code they cover. Compare what they find."],
 ] as const;
+
+// Un changement de vue démonte l'accueil. Le projet et sa saisie restent ensemble dans cet onglet.
+type HomeDraft = { host: string; folder: string; message: string };
+const joinMessages = (first: string, next: string) => first && next ? `${first}\n${next}` : first || next;
+const ordinary = (text: string) => text.split("\n").some(line => parseSlash(line)?.name === "btw") ? "" : text;
+const HOME_DRAFT = "octave:home-draft";
+function restoreHome(): (HomeDraft & { visible: string }) | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(HOME_DRAFT) ?? "null");
+    if (typeof value?.host === "string" && typeof value.folder === "string" && typeof value.message === "string") return { ...value, visible: value.message };
+  } catch { /* Stockage indisponible ou brouillon illisible. */ }
+}
+let unfinished = restoreHome();
+function saveHome(draft?: HomeDraft, first = "") {
+  // La restauration après échec réaffiche les deux textes ensemble : garder leur séparation pour le stockage.
+  const message = joinMessages(first, draft?.message ?? "");
+  const visible = unfinished?.message === message ? unfinished.visible
+    : joinMessages(unfinished?.message === first ? unfinished.visible : ordinary(first), ordinary(draft?.message ?? ""));
+  unfinished = draft && { ...draft, message, visible };
+  // Changer d'environnement dans l'historique recharge la page. Ni fichiers ni apartés dans le stockage.
+  try {
+    if (draft && visible) sessionStorage.setItem(HOME_DRAFT, JSON.stringify({ ...draft, message: visible }));
+    else sessionStorage.removeItem(HOME_DRAFT);
+  } catch { /* Le brouillon reste en mémoire dans cet onglet. */ }
+}
 
 const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
 
@@ -33,7 +60,7 @@ export function Home({ launcher: active, client, home: current, settings: curren
   launcher: Launcher; client: EngineClient; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp: boolean;
 }) {
   const enabled = servers.filter(server => server.enabled && !server.root);
-  const [host, choose] = useState("");
+  const [host, choose] = useState(unfinished?.host ?? "");
   const launcher = active.at?.(host) ?? active;
   const [other, setOther] = useState<{ source: Launcher; data?: HomeData; error?: string }>();
   const [refresh, retry] = useState(0);
@@ -49,14 +76,19 @@ export function Home({ launcher: active, client, home: current, settings: curren
   const home = active === launcher ? current : selected?.data;
   const settings = active === launcher ? currentSettings : undefined;
   const error = active === launcher ? currentError : selected?.error;
-  const [folder, setFolder] = useState(home?.current ?? "");
-  const [message, setMessage] = useState("");
+  const [folder, setFolder] = useState(unfinished?.folder ?? home?.current ?? "");
+  const [message, setMessage] = useState(unfinished?.message ?? "");
+  const opening = useRef<{ first: string; next: string } | undefined>(undefined);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [menu, setMenu] = useState(false);
   const [typing, setTyping] = useState(false);
   const [busy, setBusy] = useState<"new" | "pick">();
-  const attachments = useAttachments(busy === "new");
+  const attachments = useAttachments(busy === "new", "home");
+  useLayoutEffect(() => {
+    const first = opening.current?.first;
+    saveHome(first || message || attachments.files.length ? { host, folder, message } : undefined, first);
+  }, [host, folder, message, attachments.files]);
   const [failure, setFailure] = useState<string>();
   const picker = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -102,11 +134,30 @@ export function Home({ launcher: active, client, home: current, settings: curren
   };
   const submit = async () => {
     setMenu(false);
-    if (!folder.trim() || busy || !attachments.canSend(message)) return;
-    setBusy("new"); setFailure(undefined);
-    try { await launcher.open(folder.trim(), { message, attachments: attachments.files, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }); }
-    catch (cause) { setFailure(reason(cause, "Could not start session.")); }
-    finally { setBusy(undefined); }
+    if (!folder.trim() || busy || opening.current || !attachments.canSend(message)) return;
+    const draft = opening.current = { first: message, next: "" };
+    setMessage(""); setBusy("new"); setFailure(undefined);
+    input.current?.focus();
+    try {
+      await launcher.open(folder.trim(), { message, attachments: attachments.files, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        onOpened(sessionId) {
+          if (!sessionId && draft.next) throw new Error("This launcher cannot transfer your draft. Your text is still here.");
+          keepDraft(sessionId, draft.next, launcher.host);
+          opening.current = undefined;
+          saveHome();
+          attachments.replace([]);
+        },
+      });
+    } catch (cause) {
+      // Même un lien d'ancien lanceur peut encore échouer au moment de réserver le premier message.
+      opening.current = draft;
+      setFailure(reason(cause, "Could not start session."));
+    } finally {
+      // Une navigation peut annuler l'ouverture sans erreur, y compris sans démonter la page.
+      if (opening.current) setMessage(joinMessages(draft.first, draft.next));
+      opening.current = undefined;
+      setBusy(undefined);
+    }
   };
 
   if (choosing) return <FolderChoice folders={home.folders} picking={busy === "pick"} failure={failure} unread={error} onRetry={onRefresh} onPick={() => void pick()}
@@ -170,7 +221,7 @@ export function Home({ launcher: active, client, home: current, settings: curren
           {typing && (
             <>
               <label class="sr-only" for="accueil-chemin">Folder path</label>
-              <input id="accueil-chemin" ref={path} class="home-path" value={folder} spellcheck={false} placeholder={host ? "Existing folder on the server" : "/path/to/project or ~/project"}
+              <input id="accueil-chemin" ref={path} class="home-path" disabled={busy === "new"} value={folder} spellcheck={false} placeholder={host ? "Existing folder on the server" : "/path/to/project or ~/project"}
                 onInput={event => setFolder(event.currentTarget.value)} />
             </>
           )}
@@ -178,8 +229,12 @@ export function Home({ launcher: active, client, home: current, settings: curren
         <div class={`composer home-input${attachments.dragging ? " dropping" : ""}`} {...attachments.dropZone}>
           <AttachmentList selection={attachments} />
           <label class="sr-only" for="accueil-message">First message (optional)</label>
-          <textarea id="accueil-message" ref={input} onPaste={attachments.paste} rows={3} value={message} placeholder="What would you like to do?"
-            onInput={event => setMessage(event.currentTarget.value)}
+          <textarea id="accueil-message" ref={input} onPaste={attachments.paste} rows={3} value={message} placeholder={busy === "new" ? "Draft your next message…" : "What would you like to do?"}
+            onInput={event => {
+              const text = event.currentTarget.value;
+              if (opening.current) opening.current.next = text;
+              setMessage(text);
+            }}
             onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(); } }} />
           <div class="composer-bar">
             <AttachButton selection={attachments} />

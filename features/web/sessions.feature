@@ -130,6 +130,7 @@ Fonctionnalité: Sessions dans la barre latérale
 
   Scénario: la page relit une session passée depuis son journal sans lancer de moteur
     Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
+    Et le reçu du message « Résume le dépôt » avant la première sauvegarde
     Et l'interface ouverte sur la session
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et j'ouvre la session « Résume le dépôt » dans la liste des sessions
@@ -377,3 +378,10 @@ Fonctionnalité: Sessions dans la barre latérale
     Alors la liste des sessions marque la session « Revue du parseur » « open »
     Quand je ferme la session « Revue du parseur » depuis son menu
     Alors la session « Revue du parseur » n'est plus ouverte
+
+  Scénario: le journal d'une session vide reste lisible sans proposer de reprise
+    Étant donné un journal vide dans le dossier « projet »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Session without messages » dans la liste des sessions
+    Alors la session passée est en lecture seule sans possibilité de reprise

@@ -145,3 +145,54 @@ Then("la fenêtre annonce la perte d’accès et propose de relancer Octave", as
   await expect(access(this).advice).toBeVisible();
   await expect(this.app.composer.message).toHaveCount(0);
 });
+
+Given("un lanceur qui attend avant de créer la session", function (this: OctaveWorld) {
+  homeLauncher(this).beforeStart = async () => {
+    this.engine.open("starting");
+    if (await Promise.race([this.engine.wait("refused").then(() => true), this.engine.wait("start").then(() => false)])) throw new Error("Start failed.");
+  };
+});
+
+When("je tape {texte} pendant le démarrage", async function (this: OctaveWorld, text: string) {
+  await this.engine.wait("starting");
+  const panel = home(this);
+  await expect(panel.root.getByRole("status")).toHaveText("Starting session…");
+  await panel.message.pressSequentially(text);
+  await panel.message.press("Enter");
+});
+
+When("le lanceur termine la création", function (this: OctaveWorld) { this.engine.open("start"); });
+
+When("le lanceur refuse la création", async function (this: OctaveWorld) {
+  this.engine.open("refused");
+  await expect(home(this).root.getByRole("alert")).toBeVisible();
+});
+
+Then("l'accueil garde {texte} puis {texte} sur deux lignes", async function (this: OctaveWorld, first: string, second: string) {
+  await expect(home(this).message).toHaveValue(`${first}\n${second}`);
+});
+
+Then("la saisie de l'accueil est vide", async function (this: OctaveWorld) { await expect(home(this).message).toHaveValue(""); });
+
+Then("le seul message envoyé dans le fil est {texte}", async function (this: OctaveWorld, message: string) {
+  await expect(this.app.thread.userMessages).toHaveCount(1);
+  await expect(this.app.thread.userMessage(message)).toBeVisible();
+});
+
+When("je crée une session sans premier message depuis l'accueil", async function (this: OctaveWorld) { await home(this).start.click(); });
+
+Then("le fil ne contient aucun message envoyé", async function (this: OctaveWorld) {
+  await expect(this.app.thread.userMessages).toHaveCount(0);
+});
+
+When("je recharge l'accueil", async function (this: OctaveWorld) { await home(this).page.reload(); });
+
+Then("la première commande {texte} est refusée", async function (this: OctaveWorld, command: string) {
+  await expect(this.app.composer.alert(`Unknown command: ${command}`)).toBeVisible();
+});
+
+When("je vide le brouillon de l'aparté", async function (this: OctaveWorld) { await this.app.composer.message.clear(); });
+
+Then("la saisie de l'accueil contient {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(home(this).message).toHaveValue(text);
+});

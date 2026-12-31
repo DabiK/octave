@@ -12,6 +12,7 @@ import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "../../src/model
 import type { ModelAccess } from "../../src/models.ts";
 import { readAttachment } from "../../src/move/attachment.ts";
 import { readMoved, resumeThere } from "../../src/move/mark.ts";
+import { latestReceipt } from "../../src/execution-store.ts";
 import { readPreferences } from "../../src/preferences.ts";
 import { inspectSession, sessionLogRoot, sourceFolder } from "../../src/session-log.ts";
 
@@ -484,8 +485,18 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
     ...(currentCollection && currentCollection !== "sessions" ? { currentCollection } : {}), ...(currentName ? { currentName } : {}) };
 }
 
+/** Présence d'un point de reprise ou d'un premier message accepté, pas seulement d'un journal.
+ * Comme le moteur, tenir compte de la génération précédente si le dernier pointeur manque.
+ * Les recherches automatiques passent `unreadable` pour ne pas sauter un reçu illisible et reprendre
+ * silencieusement un tour plus ancien. Le moteur indiquera alors l'erreur. */
+export function resumable(directory: string, unreadable = false): boolean {
+  if (existsSync(join(directory, "resume", "current.json")) || existsSync(join(directory, "resume", "previous.json"))) return true;
+  try { return latestReceipt(directory) !== undefined; }
+  catch { return unreadable; }
+}
+
 /** `moved` : la session a été déplacée sur un serveur, et `command` l'y rouvre. */
-export interface PastJournal { session: RecentSession; events: unknown[]; truncated: boolean; moved?: { host: string; at: string; command: string } }
+export interface PastJournal { session: RecentSession; resumable: boolean; events: unknown[]; truncated: boolean; moved?: { host: string; at: string; command: string } }
 
 /** Au-delà, seuls les derniers événements d'un journal sont relus : la page reste rapide sur une longue session. */
 export const JOURNAL_BYTES = 8 * 1024 * 1024;
@@ -523,5 +534,5 @@ export async function readJournalIn(root: string, id: string): Promise<PastJourn
   const events: unknown[] = [];
   for (const line of lines) { if (!line.trim()) continue; try { events.push(JSON.parse(line)); } catch { /* Ligne incomplète : ignorée. */ } }
   const moved = readMoved(join(root, id));
-  return { session, events, truncated: start > 0, ...(moved ? { moved: { host: moved.host, at: moved.at, command: resumeThere(moved, id) } } : {}) };
+  return { session, events, resumable: !moved && resumable(join(root, id)), truncated: start > 0, ...(moved ? { moved: { host: moved.host, at: moved.at, command: resumeThere(moved, id) } } : {}) };
 }

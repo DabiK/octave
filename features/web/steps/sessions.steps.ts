@@ -430,3 +430,17 @@ Then("la barre des conversations reste en place avec la recherche {texte}", asyn
   await expect(list(this).root).toHaveAttribute("data-original-sidebar", "true", { timeout: 1000 });
   await expect(list(this).search).toHaveValue(query);
 });
+
+Given("un journal vide dans le dossier {texte}", function (this: OctaveWorld, folder: string) {
+  homeLauncher(this).pastSession(folder, {});
+});
+
+Then("la session passée est en lecture seule sans possibilité de reprise", async function (this: OctaveWorld) {
+  await expect(past(this).notice).toBeVisible();
+  await expect(past(this).resumeButton).toHaveCount(0);
+  await expect(past(this).root).toContainText("No saved session to resume.");
+});
+
+Given("le reçu du message {texte} avant la première sauvegarde", async function (this: OctaveWorld, message: string) {
+  await homeLauncher(this).accept(message);
+});
