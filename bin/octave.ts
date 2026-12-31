@@ -13,7 +13,7 @@ import { SKIP_LIST, SKIP_OPTIONS, internalOption, rememberedSkip } from "./prepa
 import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFallback } from "./update.ts";
 import type { UpdateOptions } from "./update.ts";
 
-export const usage = `Usage: octave [--gui [options] | bot | move | service | update | doctor | --help | engine options]
+export const usage = `Usage: octave [--gui [options] | bot | plugins | move | service | update | doctor | --help | engine options]
   octave [options]          Open the terminal chat in the current directory. Its sessions are shared with the desktop
                             app and keep running after you leave. /sessions lists, opens and manages them
                             F1 or /help: commands. Ctrl+D on empty input: detach. Ctrl+C: interrupt the turn.
@@ -29,6 +29,8 @@ export const usage = `Usage: octave [--gui [options] | bot | move | service | up
       --port N, --resume [id] [--here], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level (same options as npm run gui)
                             Closing the window keeps its sessions open in the background
+  octave plugins list       List enabled plugins for OCTAVE_PLUGIN_BOT in HARNESS_AUTH_DIR
+      ID tools              List tools; ID TOOL --help for arguments, ID TOOL --query TEXT to run
   octave bot                List your bots, their state and what waits for you
       create NAME           Create a bot and start it. Options: --folder PATH, --model provider/model, --effort level
       open NAME             Talk to it in this terminal. /bots does the same from any session
@@ -63,6 +65,7 @@ export type OctaveCommand =
   | { kind: "move"; args: string[] }
   | { kind: "service"; args: string[]; action: ServiceCommand["action"] }
   | { kind: "bot"; args: string[] }
+  | { kind: "plugins"; args: string[] }
   | { kind: "gui"; args: string[] }
   | { kind: "chat"; args: string[] }
   | { kind: "cli"; args: string[] };
@@ -149,6 +152,7 @@ export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
     if (unknown !== undefined) throw new UsageError(`Unknown option "${unknown}". octave ${kind} only accepts ${SKIP_LIST}.`);
     return { kind, skip };
   }
+  if (args[0] === "plugins") return { kind: "plugins", args: args.slice(1) };
   if (args[0] === "service") return { kind: "service", args: args.slice(1), action: parseServiceArgs(args.slice(1)).action };
   // Au pluriel aussi : le mot partirait sinon au modèle comme une demande.
   if (args[0] === "bot" || args[0] === "bots") { parseBotArgs(args.slice(1)); return { kind: "bot", args: args.slice(1) }; }
@@ -230,6 +234,10 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
   if (command.kind === "service") {
     if ((command.action === "start" || command.action === "restart") && runtime.window(home) === "ready") runtime.ensurePage(home, say, node);
     runtime.handOver({ file: node, args: [join(home, "bin/service.ts"), ...command.args], env: environment });
+    return 0;
+  }
+  if (command.kind === "plugins") {
+    runtime.handOver({ file: node, args: [join(home, "bin/plugins.ts"), ...command.args], env: environment });
     return 0;
   }
   if (command.kind === "bot") {

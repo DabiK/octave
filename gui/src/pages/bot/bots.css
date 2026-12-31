@@ -44,7 +44,7 @@
 .bot-panel .panel-select svg { flex: none; width: 16px; height: 16px; }
 .bot-panel .panel-tab.selected .panel-select { padding-right: 12px; }
 @container tools (width < 800px) { .bot-panel .panel-tab:not(.selected) .tab-label { display: none; } }
-@container tools (width < 440px) { .bot-panel .panel-select { padding: 0 5px; } .bot-panel .panel-bar > .bot-mark { display: none; } }
+@container tools (width < 515px) { .bot-panel .panel-select { padding: 0 5px; } .bot-panel .panel-bar > .bot-mark { display: none; } }
 
 /* En-tête de la conversation : le nom et l'état d'abord, la capsule de mise à jour prend moins de place au centre. */
 .session-tools:has(> .bot-id) { min-height: 34px; grid-template-columns: minmax(0, 1fr) min(420px, 28%) minmax(0, 1fr); }
@@ -306,6 +306,41 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
 .flow > :first-child { color: var(--faint); font-family: var(--mono); }
 .flow .sub { display: block; white-space: normal; }
 .flow > :last-child { font-size: 12.5px; color: var(--muted); text-align: right; white-space: nowrap; } .flow time { display: block; }
+
+/* Plugins */
+.plugin { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-block: 18px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.plugin-head { display: flex; align-items: center; gap: 9px; }
+.plugin-head h3 { margin: 0 auto 0 0; }
+.plugin .switch[aria-disabled] { opacity: .5; }
+.plugin form { margin-top: 14px; padding-top: 14px; background: var(--dots-top); }
+.plugin .sheet-foot { margin-top: 10px; }
+.plugin-results { display: grid; gap: 5px; margin-top: 14px; padding: 12px; border-radius: 10px; background: var(--bg); }
+.plugin-results ul { margin: 4px 0 0; padding-inline-start: 18px; max-height: 35vh; overflow-y: auto; }
+.plugin-results li { white-space: pre-wrap; }
+.plugin-notice { margin-top: 8px; max-width: 62ch; }
+.plugin .btn { white-space: normal; }
+.plugin .sub { line-height: 1.5; }
+.plugin-actions, .plugin-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 6px; }
+.plugin-actions .sub { flex: 1 1 180px; }
+.plugin-target { display: grid; grid-template-columns: minmax(0, 30%) minmax(0, 1fr); gap: 6px 12px; padding: 12px; margin: 4px 0; border-radius: 10px; background: var(--bg); font-size: 13px; }
+.plugin-target dt { color: var(--muted); }
+.plugin-target dd { margin: 0; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; unicode-bidi: isolate; }
+.plugin .more { margin-top: 6px; }
+.plugin .more form { margin-top: 0; background: none; }
+.plugin-check { display: flex; align-items: baseline; gap: 8px; margin-block: 10px; cursor: pointer; }
+.plugin-check input { flex: none; margin: 0; accent-color: var(--text); }
+.plugin-grant { margin-top: 6px; padding-top: 14px; background: var(--dots-top); }
+.plugin-caution { border-inline-start: 3px solid var(--line-strong); padding-inline-start: 10px; }
+.plugin-editor h3 { margin: 0; }
+.plugin-editor .name { margin-top: 6px; }
+.plugin-editor input[type=file] { display: block; width: 100%; }
+.plugin-editor .plugin-mode { min-width: 0; padding: 0; border: 0; margin: 0; }
+.plugin-rows { margin: 10px 0 6px; }
+.plugin-row { align-items: flex-end; margin-bottom: 8px; }
+.plugin-row .name { flex: 1 1 128px; min-width: 0; margin: 0; }
+.plugin-row .link { align-self: flex-end; line-height: 38px; }
+.plugin-editor textarea.plugin-json { -webkit-text-security: disc; field-sizing: fixed; }
+@supports not (-webkit-text-security: disc) { .plugin-editor textarea.plugin-json { color: transparent; caret-color: var(--text); } }
 
 /* Réglages */
 .bot-settings .settings-heading { margin-top: 28px; }

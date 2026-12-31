@@ -156,6 +156,8 @@ async function serve(options: { settings: string; directory: string; page: strin
 
   /** Les bots, pour un terminal : les demandes d'une page. Ouvrir rend la session à rejoindre, sans lien ni fenêtre. */
   async function botRequest({ window, ...request }: BotRequest & { window?: unknown }): Promise<unknown> {
+    if (["plugin-import", "plugin-remove", "plugin-inspect", "plugin-toggle"].includes(request.action)) throw new Error("Review plugins in the local GUI.");
+    if (request.action === "plugins") request.active = true;
     const answer = await (await openBots()).request(request as BotRequest);
     if (!("engine" in answer)) return answer;
     // La fenêtre quitte la session qu'elle montrait : une autre peut la reprendre.
@@ -328,7 +330,7 @@ async function serve(options: { settings: string; directory: string; page: strin
   }
   note(`started pid=${process.pid} node=${process.version}`);
   if (existsSync(join(settings, "bots"))) openBots().catch(() => note("bots unavailable"));
-  return { stop, stopped };
+  return { stop, stopped, localBots: openBots };
 }
 
 /** Le processus du service : il prévient par IPC celui qui l'a lancé, puis ne dépend plus de lui. */

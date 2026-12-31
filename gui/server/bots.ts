@@ -27,6 +27,7 @@ import type { CommandGuard, EngineControl } from "../../src/engine/command.ts";
 import type { EngineMessage } from "../../src/engine/protocol.ts";
 import { lineageRoot, publish } from "../../src/execution-store.ts";
 import type { BotDetail, BotNotification, BotReply, BotRequest, BotSettings, BotSettingsChange, BotState, BotSummary, NotificationKind } from "../bot-contract.ts";
+import { PluginRegistry } from "../../src/plugins/registry.ts";
 import { BotIntegrations, type Gmail } from "./bot-integrations.ts";
 import { BotLinks } from "./bot-links.ts";
 import { resolveFolder, sessionDefaults } from "./home.ts";
@@ -67,6 +68,7 @@ export interface BotsOptions {
   now?: () => number; fetch?: typeof fetch; /** Messageries connues, remplacées dans les essais. */ connectors?: readonly Connector[]; tickMs?: number; retryMs?: readonly number[]; watchMs?: number;
 }
 interface Bot {
+  plugins: PluginRegistry;
   integrations: BotIntegrations;
   id: string; directory: string; store: BotStore; memory: Memory; goals: Goals; inbound: Inbound; outbox: Outbox; links: Links; sessions: BotSessions; follower: SessionFollower; consolidation: Consolidation;
   engine?: BotEngine; startedAt?: number; starting?: Promise<void>; stopping?: Promise<void>; problem?: string;
@@ -197,6 +199,7 @@ export class Bots {
     const directory = join(this.root, id), store = new BotStore(directory, { create, now: this.now, busyMs: BUSY_MS }), sessions = new BotSessions(store);
     const linked = { id, store, inbound: new Inbound(store), outbox: new Outbox(store), links: new Links(store) };
     const bot: Bot = { ...linked, directory, memory: new Memory(store), goals: new Goals(store), sessions,
+      plugins: new PluginRegistry(store),
       integrations: new BotIntegrations(linked, this.links, (type, account) => this.connectionOwner(id, type, account), this.options.gmail),
       follower: new SessionFollower({ sessions, name: () => store.settings.name, open: this.options.session, guard: (step, work) => this.guard(bot, step, work), changed: () => this.changed(), ...(this.options.connect ? { connect: this.options.connect } : {}) }),
       consolidation: new Consolidation(store, (...call) => this.options.ask(this.passModel(bot), ...call)), failures: 0, revision: store.revision,
@@ -599,6 +602,10 @@ export class Bots {
     }
     const bot = this.find(request.bot), { store, memory, goals, inbound, outbox, consolidation, sessions } = bot;
     switch (request.action) {
+      case "plugins": case "plugin-import": case "plugin-inspect": case "plugin-remove": case "plugin-toggle": case "plugin-tools": case "plugin-call": {
+        if (this.stop.signal.aborted || bot.removed) return refuse("Bot unavailable.");
+        return bot.plugins.request(request);
+      }
       case "get": return { bot: this.detail(bot) };
       case "start":
         store.setMeta("wanted", undefined);
@@ -713,6 +720,7 @@ export class Bots {
       bot.removed = true;
       try {
         this.guard(bot, "stop", () => bot.store.setMeta("wanted", "stopped"));
+        await bot.plugins.close();
         await bot.integrations.close(true);
         await this.links.drop(bot);
         await this.halt(bot);
@@ -761,7 +769,7 @@ export class Bots {
     this.server?.close();
     this.server?.closeAllConnections();
     for (const bot of this.bots.values()) bot.follower.close();
-    await Promise.all([this.links.close(), ...[...this.bots.values()].map(bot => bot.integrations.close())]);
+    await Promise.all([this.links.close(), ...[...this.bots.values()].flatMap(bot => [bot.plugins.close(), bot.integrations.close()])]);
     await Promise.all([...this.bots.values()].map(bot => bot.flushing));
   }
   /** Une fois les moteurs sortis. */

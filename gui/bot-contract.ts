@@ -282,7 +282,17 @@ export interface BotDetail extends BotSummary {
   outbox: Extract<BotActivity, { type: "out" }>[];
 }
 
+import type { Plugin, PluginTool, PluginResult } from "../src/plugins/types.ts";
+
+type PluginScope = { session: string; epoch: string };
 export type BotRequest =
+  | { action: "plugins"; bot: string; active?: boolean; scope?: PluginScope }
+  | { action: "plugin-import"; bot: string; json: string; replace?: string; revision?: string }
+  | { action: "plugin-remove"; bot: string; plugin: string; revision: string }
+  | { action: "plugin-inspect"; bot: string; plugin: string; revision: string; bindings: Record<string, string>; consent: true }
+  | { action: "plugin-toggle"; bot: string; plugin: string; enabled: boolean; revision?: string; tools?: string[] }
+  | { action: "plugin-tools"; revision?: string; scope?: PluginScope; bot: string; plugin: string }
+  | { action: "plugin-call"; revision: string; scope?: PluginScope; bot: string; plugin: string; tool: string; args: Record<string, unknown> }
   | { action: "list" }
   /** Répond dès que `revision` change, ou après 25 secondes sans changement. `wait: false` répond tout de suite : un onglet masqué ne garde pas une connexion. */
   | { action: "watch"; revision: number; wait?: false }
@@ -332,6 +342,13 @@ export type BotRequest =
   | { action: "read"; bot?: string; ids?: string[] };
 
 interface BotReplies {
+  plugins: { plugins: Plugin[] };
+  "plugin-import": { plugins: Plugin[] };
+  "plugin-remove": { plugins: Plugin[] };
+  "plugin-inspect": { plugins: Plugin[] };
+  "plugin-toggle": { plugins: Plugin[] };
+  "plugin-tools": { tools: PluginTool[] };
+  "plugin-call": { result: PluginResult };
   list: { revision: number; bots: BotSummary[] };
   watch: { revision: number; bots: BotSummary[]; /** Notifications arrivées depuis `revision`, pour l'affichage du système. */ fresh: (BotNotification & { bot: string; desktop: boolean })[] };
   create: { bot: BotDetail };

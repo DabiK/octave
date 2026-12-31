@@ -1,6 +1,7 @@
 // Étapes des objectifs, des automatisations, de l'activité et des réglages d'un bot.
 import { Given, Then, When } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
+import { stdioFixture } from "../../../tools/plugins/fixtures.ts";
 import { homeLauncher } from "../support/home-launcher.ts";
 import { fakeBots } from "../support/fake-bots.ts";
 import type { OctaveWorld } from "../support/world.ts";
@@ -248,3 +249,58 @@ When("j'écris le nom {texte} et je supprime le bot", async function (this: Octa
   await panel(this).button("Delete").click();
   await expect(bots(this).row(name)).toHaveCount(0);
 });
+
+// ---------------------------------------------------------------- Plugins
+
+Then("le plugin {texte} est désactivé et ses outils sont masqués", async function (this: OctaveWorld, name: string) {
+  const page = panel(this);
+  await expect(page.switch(name)).toBeVisible();
+  await expect(page.switch(name)).not.toBeChecked();
+  await expect(page.pluginButton(name, "Explore tools")).toBeHidden();
+  await expect(page.pluginQuery(name)).toBeHidden();
+  await expect(page.pluginResults(name)).toBeHidden();
+});
+Then("le plugin {texte} ne peut pas être activé", async function (this: OctaveWorld, name: string) { await expect(panel(this).switch(name)).toBeDisabled(); });
+When("j'active le plugin {texte}", async function (this: OctaveWorld, name: string) { await panel(this).switch(name).click(); });
+Then("le plugin {texte} propose ses outils sans lancer de recherche", async function (this: OctaveWorld, name: string) {
+  await expect(panel(this).switch(name)).toBeChecked();
+  await expect(panel(this).pluginButton(name, "Explore tools")).toBeVisible();
+  await expect(panel(this).pluginQuery(name)).toBeHidden();
+});
+When("j'explore les outils du plugin {texte}", async function (this: OctaveWorld, name: string) { await panel(this).pluginButton(name, "Explore tools").click(); });
+Then("le plugin {texte} propose de chercher {texte}", async function (this: OctaveWorld, name: string, query: string) {
+  await expect(panel(this).pluginQuery(name)).toHaveValue(query);
+  await expect(panel(this).pluginResults(name)).toBeHidden();
+});
+When("je teste la recherche du plugin {texte}", async function (this: OctaveWorld, name: string) { await panel(this).pluginButton(name, "Test search").click(); });
+Then("le plugin {texte} trouve {texte}", async function (this: OctaveWorld, name: string, text: string) { await expect(panel(this).pluginResults(name)).toContainText(text); });
+When("je désactive le plugin {texte}", async function (this: OctaveWorld, name: string) { await panel(this).switch(name).click(); });
+
+When("j'importe le serveur local de notes de test", async function (this: OctaveWorld) {
+  await panel(this).importPlugins(JSON.stringify({ mcpServers: { "city-local": stdioFixture } }));
+});
+Then("{texte} attend mon accord avant le lancement", async function (this: OctaveWorld, name: string) {
+  const page = panel(this);
+  await expect(page.pluginButton(name, "Run and inspect")).toBeDisabled();
+  await expect(page.pluginChoice(name, /I approve running/)).not.toBeChecked();
+  await expect(page.pluginButton(name, "Explore tools")).toBeHidden();
+  await expect(page.pluginResults(name)).toBeHidden();
+});
+When("j'autorise l'inspection de {texte}", async function (this: OctaveWorld, name: string) {
+  const page = panel(this);
+  await page.field("env:NOTES_CODE").fill("demo-local");
+  await page.pluginChoice(name, /I approve running/).check();
+  await page.pluginButton(name, "Run and inspect").click();
+});
+Then("je dois choisir les outils de {texte} avant toute utilisation", async function (this: OctaveWorld, name: string) {
+  const page = panel(this);
+  await expect(page.pluginButton(name, "Enable selected tools")).toBeDisabled();
+  await expect(page.pluginButton(name, "Explore tools")).toBeHidden();
+});
+When("j'accorde la recherche de villes à {texte}", async function (this: OctaveWorld, name: string) {
+  const page = panel(this);
+  await page.pluginChoice(name, /find_city/).check();
+  await page.pluginButton(name, "Enable selected tools").click();
+});
+When("j'essaie l'outil de {texte} avec son exemple", async function (this: OctaveWorld, name: string) { await panel(this).pluginButton(name, "Test tool").click(); });
+When("je coupe le serveur {texte}", async function (this: OctaveWorld, name: string) { await panel(this).pluginButton(name, "Turn off and stop").click(); });

@@ -4,7 +4,7 @@ import type { AutomationTrigger, BotActivity, BotAutomation, BotChannel, BotConn
   BotRequest, BotSession, BotSettings, BotState, BotSummary, FactKind, FactStatus, GoalReview, GoalStatus, MemoryView, NotificationKind, OutboundStatus, PassKind,
   PassOperation, Trust } from "../../bot-contract.ts";
 
-import { text, flag, number, record, maybe, word, list, shape, either, only } from "./shape.ts";
+import { text, flag, number, record, maybe, word, list, shape, either, only, refuse } from "./shape.ts";
 import type { Read } from "./shape.ts";
 
 export type * from "../../bot-contract.ts";
@@ -21,6 +21,10 @@ export type BotAnswer<A extends Action> = BotReply<A>;
 type Of<A extends Action, C = BotRequest> = C extends { action: infer X } ? A extends X ? Omit<C, "action"> : never : never;
 export type CallOf<A extends Action> = { action: A } & Of<A>;
 export type SettingsChange = CallOf<"update">["change"];
+export type Plugin = BotAnswer<"plugins">["plugins"][number];
+export type PluginTool = BotAnswer<"plugin-tools">["tools"][number];
+export type PluginReview = NonNullable<Plugin["mcp"]>;
+export type PluginResult = BotAnswer<"plugin-call">["result"];
 
 // ------------------------------------------------------------ Lecture des réponses
 
@@ -109,7 +113,26 @@ const detail = shape<Bot>({ ...summaryFields, settings, goals: list(goal), sessi
 const withBot = shape<{ bot: Bot }>({ bot: detail });
 const nothing: Read<Record<string, never>> = value => { record(value); return {}; };
 
+// Do not silently drop a malformed argument, permission or field from a consent screen.
+const complete = <T>(read: Read<T>): Read<T[]> => value => Array.isArray(value) ? value.map(item => read(item)) : refuse();
+const strings = complete(text);
+const tools = complete(shape<PluginTool>({
+  revision: maybe(text), name: text, original: text, description: text, signature: text, example: text,
+  fields: complete(shape<PluginTool["fields"][number]>({ name: text, original: text, type: text, required: flag, choices: maybe(strings) })),
+}));
+const review = shape<PluginReview>({
+  revision: text, transport: text, command: maybe(text), args: strings, cwd: maybe(text), url: maybe(text),
+  keys: strings, sources: strings, inputs: strings, timeoutMs: number, allowedTools: maybe(strings), tools: maybe(tools),
+});
+const plugins = shape<BotAnswer<"plugins">>({ plugins: complete(shape<Plugin>({
+  id: text, label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
+})) });
 const readers: { [A in Action]: Read<BotAnswer<A>> } = {
+  plugins, "plugin-import": plugins, "plugin-remove": plugins, "plugin-inspect": plugins, "plugin-toggle": plugins,
+  "plugin-tools": shape<BotAnswer<"plugin-tools">>({ tools }),
+  "plugin-call": shape<BotAnswer<"plugin-call">>({ result: shape<PluginResult>({
+    source: text, untrusted: only(true), warning: text, notes: maybe(strings), ids: maybe(strings), text: maybe(strings),
+  }) }),
   list: shape<BotAnswer<"list">>({ revision: number, bots: list(summary) }),
   watch: shape<BotAnswer<"watch">>({ revision: number, bots: list(summary), fresh: list(shape<FreshNotification>({ ...notificationFields, bot: text, desktop: flag })) }),
   create: withBot, get: withBot, start: withBot, stop: withBot, update: withBot, remove: nothing,

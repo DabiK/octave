@@ -1,9 +1,9 @@
-// Page object du panneau d'un bot, à droite de sa conversation : mémoire, passages, objectifs, sessions, automatisations, activité, connexions, réglages.
+// Page object du panneau d'un bot, à droite de sa conversation : mémoire, passages, objectifs, sessions, automatisations, activité, connexions, plugins, réglages.
 import { expect } from "playwright/test";
 import type { Locator, Page } from "playwright";
 import { ModelPicker } from "./model-picker.ts";
 
-export type BotTab = "Memory" | "Consolidation" | "Goals" | "Sessions" | "Automations" | "Activity" | "Connections" | "Settings";
+export type BotTab = "Memory" | "Consolidation" | "Goals" | "Sessions" | "Automations" | "Activity" | "Connections" | "Plugins" | "Settings";
 const exact = true;
 
 export class BotPanelPage {
@@ -124,5 +124,15 @@ export class BotPanelPage {
     await this.field("Desktop client ID").fill("test-id");
     await this.field("Client secret").fill("test-secret");
   }
+  async importPlugins(json: string): Promise<void> {
+    await this.button("Import mcp.json").click();
+    await this.field("Or paste JSON · masked").fill(json);
+    await this.button("Import").click();
+  }
+  pluginChoice(name: string, choice: RegExp): Locator { return this.plugin(name).getByRole("checkbox", { name: choice }); }
+  plugin(name: string): Locator { return this.root.getByRole("region", { name, exact }); }
+  pluginButton(plugin: string, name: string): Locator { return this.plugin(plugin).getByRole("button", { name, exact }); }
+  pluginQuery(name: string): Locator { return this.plugin(name).getByRole("textbox", { name: "Search for", exact }); }
+  pluginResults(name: string): Locator { return this.plugin(name).getByRole("status"); }
   destination(name: string): Locator { return this.root.getByRole("list", { name: "Destinations" }).getByRole("listitem").filter({ hasText: name }); }
 }

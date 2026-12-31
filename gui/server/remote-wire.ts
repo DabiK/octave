@@ -11,7 +11,7 @@ export const secret = (value: unknown): value is string => typeof value === "str
 
 /** Même contrôle aux deux extrémités, avant toute ouverture de page ou de socket. */
 export function allowed(path: string, body: Record<string, unknown>, session: string): boolean {
-  return paths.has(path) && record(body) && !("launcher" in body) && sessionId(session) && (path !== "/api/attach" || !session);
+  return paths.has(path) && record(body) && !(path === "/api/bots" && /^plugins?$|^plugin-/.test(String(body.action))) && !("launcher" in body) && sessionId(session) && (path !== "/api/attach" || !session);
 }
 export const opens = (path: string, body: Record<string, unknown>) => path === "/api/attach" || path === "/api/start" || path === "/api/bots" && body.action === "open";
 
