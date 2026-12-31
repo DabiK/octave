@@ -32,6 +32,8 @@ type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Pa
 /** Ce qui ouvre un tour sans message de la personne. */
 type TurnWake = "btw" | { event: InboxEvent } | WidgetWake;
 interface HubOptions {
+  /** Reprise pour un envoi : laisser la priorité à sa première demande explicite. */
+  deferWakes?: boolean;
   currentLink?(link: string, association: number): boolean;
   maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string;
   /** Délai avant un tour réveillé par un widget, et intervalle minimal entre deux tels tours. Réglables pour les tests. */
@@ -88,10 +90,12 @@ export class EngineHub {
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
   /** Attente du prochain tour réveillé par un widget. */
   private wakeTimer?: ReturnType<typeof setTimeout>;
+  private deferWakes: boolean;
 
   constructor(session: EngineSession | undefined, log: SessionLog, options: HubOptions = {}) {
     this.log = log;
     this.options = options;
+    this.deferWakes = !!options.deferWakes;
     this.diagnosticSignal = options.signal ? AbortSignal.any([options.signal, this.diagnostics.signal]) : this.diagnostics.signal;
     if (session) this.bindSession(session, options.unavailableReason);
     else this.unavailableReason = options.unavailableReason;
@@ -687,14 +691,14 @@ export class EngineHub {
    * la sauvegarde, la fin du tour reprend le réveil. Le texte reste dans la boîte éphémère. */
   private wakeBtw(): void {
     const session = this.session;
-    if (this.activity !== "idle" || this.unavailableReason || !session?.btwInbox?.takeWake()) return;
+    if (this.deferWakes || this.activity !== "idle" || this.unavailableReason || !session?.btwInbox?.takeWake()) return;
     this.startTurn(session, "Reply to the request forwarded via BTW in the main chat.", undefined, "btw");
   }
 
   /** Un événement attend un tour. Rien n'est consommé tant que le moteur ne peut pas l'ouvrir. */
   private wakeEvent(): void {
     const session = this.session;
-    if (this.activity !== "idle" || this.unavailableReason) return;
+    if (this.deferWakes || this.activity !== "idle" || this.unavailableReason) return;
     const event = session?.events?.next();
     if (event) this.startTurn(session!, eventPrompt(event), undefined, { event });
   }
@@ -716,7 +720,7 @@ export class EngineHub {
    */
   private wake(): void {
     const session = this.session, widgets = session?.widgets;
-    if (!session || !widgets?.wakePending || this.wakeTimer || this.activity !== "idle" || this.unavailableReason) return;
+    if (this.deferWakes || !session || !widgets?.wakePending || this.wakeTimer || this.activity !== "idle" || this.unavailableReason) return;
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = undefined;
       if (this.activity !== "idle" || this.unavailableReason || this.session !== session) return;
@@ -771,6 +775,8 @@ export class EngineHub {
       if (mark) this.log.markWake(undefined);
       if (this.command?.attachments) this.log.markAttachments();
     }
+    // Un refus ou une interruption ne donne pas le feu vert aux réveils de la reprise.
+    if (!wake && result.ok) this.deferWakes = false;
     const seq = this.log.lastSeq;
     const previous = this.results.get(seq);
     if (previous) previous.push(result);

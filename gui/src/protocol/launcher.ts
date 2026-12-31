@@ -72,7 +72,7 @@ export function takePending(engine: string, session: string): FirstMessage | und
 }
 
 /** Journal d'une session passée, relu sans moteur. */
-export interface Journal { session: RecentSession; resumable?: boolean; events: unknown[]; truncated: boolean; /** Déplacée sur un serveur : `command` l'y rouvre. */ moved?: { host: string; at: string; command: string } }
+export interface Journal { continuation?: string; session: RecentSession; resumable?: boolean; events: unknown[]; truncated: boolean; /** Déplacée sur un serveur : `command` l'y rouvre. */ moved?: { host: string; at: string; command: string } }
 
 export type FileContent = { text: string; version: string } | { image: string };
 export interface Change { path: string; status: string; staged: boolean }
@@ -112,20 +112,22 @@ export interface Launcher {
   changes(): Promise<string>;
   workflows(): Promise<Workflows>;
   journal(sessionId: string): Promise<Journal>;
+  viewed?(sessionId: string, signal: AbortSignal): void;
+  retain?(signal: AbortSignal): Promise<string> | undefined;
   /**
    * Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur.
    * `model` et `effort` ne valent que pour une nouvelle session : absents, le moteur prend ses réglages par défaut.
    * `onOpened` : juste avant de présenter le fil, avec son identifiant (vide sur un ancien lien sans journal).
    */
-  open(folder: string | { live: string }, options?: { resume?: string; here?: boolean; restoreView?: boolean; onOpened?(sessionId: string): void; message?: string; attachments?: DraftAttachment[]; model?: string; effort?: string }): Promise<void>;
+  open(folder: string | { live: string }, options?: { continuation?: "review" | { generation: string; text: string }; resume?: string; here?: boolean; restoreView?: boolean; onOpened?(sessionId: string): void; message?: string; attachments?: DraftAttachment[]; model?: string; effort?: string }): Promise<void>;
   /** Fenêtre de choix de dossier du système, ouverte par le lanceur. `undefined` : fenêtre annulée. `signal` abandonne la demande et ferme la fenêtre. */
   pickFolder(signal?: AbortSignal): Promise<string | undefined>;
 }
 
 export interface LaunchAccess { host: string; secret: string; url?: string; token?: string; waiting?: true; worker?: string }
-export type OpenSession = (link: string, replace: boolean, engine: string, signal: AbortSignal, remember: () => void, bot?: string, access?: LaunchAccess) => void | Promise<void>;
+export type OpenSession = (link: string, replace: boolean, engine: string, signal: AbortSignal, remember: () => void, bot?: string, access?: LaunchAccess, first?: { from: string; text: string }) => void | Promise<void>;
 
-export function createLauncher(secret: string, navigate: OpenSession, begin = () => new AbortController().signal, active = "", session?: string): Launcher {
+export function createLauncher(secret: string, navigate: OpenSession, begin = () => new AbortController().signal, active = "", session?: string, retain?: Launcher["retain"]): Launcher {
   const local = async (path: string, body: object, signal?: AbortSignal) => {
     const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ launcher: secret, ...body }), cache: "no-store", ...(signal ? { signal } : {}) });
     if (!response.ok) throw new Refusal((await response.text().catch(() => "")) || "Launcher unavailable.", response.status);
@@ -166,7 +168,7 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
     const bots = createBotsClient(post);
     const project = <T>(op: string, params = {}) => post("/api/project", { op, ...params }) as Promise<T>;
     return {
-      bots, host, at, servers, attach: restore => attach(undefined, restore), past: attach,
+      bots, host, at, servers, retain, attach: restore => attach(undefined, restore), past: attach,
       async openBot(bot) {
         const signal = begin();
         if (host) {
@@ -200,12 +202,16 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
         if (!fields(reply) || !text(reply.changes)) throw new Error("Invalid launcher response.");
         return reply.changes;
       },
+      viewed(sessionId, signal) {
+        if (!host) void post("/api/view", { session: sessionId }, signal).catch(() => { /* Lanceur ancien ou déjà fermé. */ });
+      },
       async journal(sessionId) {
         const reply = await post("/api/journal", { session: sessionId });
         const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
         if (!fields(reply) || !session || session.id !== sessionId || !Array.isArray(reply.events)) throw new Error("Invalid launcher response.");
         const { moved } = reply;
-        return { session, ...(typeof reply.resumable === "boolean" ? { resumable: reply.resumable } : {}), events: reply.events, truncated: reply.truncated === true,
+        return { session, ...(text(reply.continuation) ? { continuation: reply.continuation } : {}),
+          ...(typeof reply.resumable === "boolean" ? { resumable: reply.resumable } : {}), events: reply.events, truncated: reply.truncated === true,
           ...(fields(moved) && text(moved.host) && text(moved.at) && text(moved.command) ? { moved: { host: moved.host, at: moved.at, command: moved.command } } : {}) };
       },
       async pickFolder(signal) {
@@ -217,7 +223,13 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
       async open(folder, options = {}) {
         const signal = begin();
         const current = options.restoreView ? location.href : undefined;
-        const reply = await post("/api/start", typeof folder === "object" ? folder : { folder, ...(options.resume ? { resume: options.resume } : {}), ...(options.here ? { here: true } : {}),
+        const first = options.continuation !== "review" ? options.continuation : undefined;
+        if (first && (host || !options.resume || !first.text.trim() || parseSlash(first.text))) throw new Error("Resume this session before sending.");
+        if (options.continuation && !host) {
+          await retain?.(signal);
+          if (signal.aborted) return;
+        }
+        const reply = await post("/api/start", typeof folder === "object" ? folder : { folder, ...(options.resume ? { resume: options.resume } : {}), ...(options.continuation ? { continuation: first?.generation ?? "review" } : {}), ...(options.here ? { here: true } : {}),
           ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) }, signal)
           .catch(cause => { if (!signal.aborted) throw cause; });
         if (signal.aborted) return;
@@ -258,7 +270,9 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
             target.search = location.search;
           }
         }
-        await navigate(target.href, !!current, engine, signal, remember, undefined, opened?.access);
+        // Le texte ne passe ni par le service ni par la file de messages de l'accueil.
+        await navigate(target.href, !!current, engine, signal, remember, undefined, opened?.access,
+          first && options.resume ? { from: options.resume, text: first.text } : undefined);
       },
     };
   };

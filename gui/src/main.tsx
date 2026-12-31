@@ -4,6 +4,7 @@ import "@fontsource-variable/geist-mono";
 import "./styles.css";
 import "./pages/bot/bots.css";
 import { App } from "./app/App.tsx";
+import { resumingDraft } from "./hooks/index.ts";
 import { beginOpening, cancelOpening, navigate } from "./app/history.ts";
 import { formatRoute, parseRoute } from "./app/route.ts";
 import { doorRoute, talkRoute } from "./app/bot-door.ts";
@@ -85,6 +86,7 @@ async function anchor(secret: string, signal: AbortSignal) {
   if (!reply.ok) throw new Error("Could not prepare the local launcher.");
   const { engine, link } = await reply.json();
   const url = new URL(link), access = await authorize(engine, url.hash.slice(5), signal);
+  signal.throwIfAborted();
   if (!access?.waiting || !access.launcher) throw new Error("Could not access the local launcher.");
   remember("moteur", engine);
   remember("session", url.pathname.split("/")[2] ?? "");
@@ -103,7 +105,14 @@ function prepare(id: string, granted: Access, session?: string, host = "") {
     createSocket: session && !host ? url => workerSocket(session, url) : undefined,
     onFrame: frame => store.receive(frame), onStatus: status => store.setConnection(status), onReset: () => store.reset(),
   });
-  const launcher = granted.launcher ? createLauncher(granted.launcher, switchSession, beginOpening, host, granted.waiting ? undefined : session) : undefined;
+  // Si le moteur de cette page a disparu, garder un accès au lanceur avant de demander sa suite.
+  // Le rechargement peut alors retrouver la saisie même si la réponse à /api/start se perd.
+  let pending: Promise<string> | undefined;
+  const retain = (signal: AbortSignal) => {
+    if (granted.waiting || host || client.status.phase === "live") return;
+    return pending ??= anchor(granted.launcher!, signal).catch(error => { pending = undefined; throw error; });
+  };
+  const launcher = granted.launcher ? createLauncher(granted.launcher, switchSession, beginOpening, host, granted.waiting ? undefined : session, retain) : undefined;
   return { engine: id, store, client, launcher, waiting: granted.waiting };
 }
 
@@ -127,12 +136,13 @@ function show(next: ReturnType<typeof prepare>, initialSession?: string, matched
 
 // Préparer le prochain fil hors écran. Aucun événement n'atteint l'ancien store.
 // Une navigation concurrente ou une connexion en échec laisse la page utilisable.
-const switchSession: OpenSession = async (link, replace, id, signal, remember, bot, access) => {
+const switchSession: OpenSession = async (link, replace, id, signal, remember, bot, access, first) => {
   const target = new URL(link);
   const route = parseRoute(target.pathname, target.search);
   const openingKey = /^#cle=([0-9a-f]{64})$/.exec(target.hash)?.[1];
   const host = access?.host ?? "";
   if (!openingKey && !host) throw new Error("Invalid session link.");
+  if (first && (route.page !== "session" || host || access?.waiting)) throw new Error("Cannot verify this session. No message was sent.");
   if (route.page !== "session" && !access?.waiting) {
     // Compatibilité avec un moteur ancien dont le lanceur ignore encore le journal.
     remember();
@@ -156,7 +166,7 @@ const switchSession: OpenSession = async (link, replace, id, signal, remember, b
       };
       const stop = next.store.subscribe(() => {
         const phase = next.client.status.phase;
-        if (phase === "live" || phase === "offline" || phase === "stopped") done();
+        if (phase === "live" && (!first || next.store.state.settings) || phase === "offline" || phase === "stopped") done();
       });
       const timeout = setTimeout(done, 15_000);
       signal.addEventListener("abort", done, { once: true });
@@ -165,6 +175,24 @@ const switchSession: OpenSession = async (link, replace, id, signal, remember, b
     if (signal.aborted) return;
     if (next.client.status.phase !== "live" || sessionId && next.store.state.session?.id !== sessionId) {
       throw new Error("Could not connect to the requested session. Try again.");
+    }
+    // Pas de file différée : envoyer une seule fois sur ce direct vérifié. Le brouillon de la page
+    // précédente n'est libéré qu'après l'accusé ; une coupure ne déclenche jamais un autre envoi.
+    if (first) {
+      const state = next.store.state;
+      if (state.session?.resumedFrom !== first.from || state.session.activity !== "idle" || !state.settings?.available)
+        throw new Error("This session is not ready. Resume it explicitly to review its status. No message was sent.");
+      const cancel = () => next.client.close();
+      signal.addEventListener("abort", cancel, { once: true });
+      const timeout = setTimeout(cancel, 15_000);
+      try {
+        const outcome = await next.client.send(first.text);
+        if (!outcome.ok) throw new Error(outcome.reason + (outcome.uncertain ? " Check the thread before sending again." : ""));
+        if (signal.aborted) return;
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", cancel);
+      }
     }
     // La conversation d'un bot s'ouvre derrière son panneau : garder la vue que la personne y lit à cet instant.
     const here = replace ? parseRoute(location.pathname, location.search) : undefined;
@@ -195,6 +223,12 @@ if (!key && (recordedHost() || !matched && asked !== named) && last && last !== 
   if (granted) [engine, session, other] = [last, lastSession, true];
 }
 granted ??= await authorize(asked, key);
+// Lancement effectué mais réponse perdue avant l'échange de clé : repartir du moteur autorisé
+// de cet onglet. La route rejoint le direct via le lanceur ; elle ne répète jamais le démarrage.
+if (!granted && !key && !recordedHost() && matched && last && last !== asked && lastSession && resumingDraft()) {
+  granted = await authorize(last);
+  if (granted) [engine, session, other] = [last, lastSession, true];
+}
 if (!granted) render(<Gate />, root);
 else {
   // La politique de la page ne permet que le moteur proposé : un autre se joint par son worker, comme en changeant de session.
@@ -217,7 +251,7 @@ else {
     await restore();
   } else {
     const initial = prepare(engine, granted, other ? session : undefined);
-    show(initial, session, matched);
+    show(initial, session, matched && !other);
     initial.client.start();
   }
 }

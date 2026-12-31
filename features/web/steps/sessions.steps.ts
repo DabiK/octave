@@ -367,10 +367,67 @@ Then("la session passée {texte} s'ouvre sur son worker {texte}", async function
   await expect(agents.readOnly).toBeVisible();
 });
 
-Then("la session passée se lit sans zone de saisie, avec le bouton {texte}", async function (this: OctaveWorld, button: string) {
+Given("la session passée {texte} a une sauvegarde complète", function (this: OctaveWorld, message: string) {
+  const launcher = homeLauncher(this);
+  launcher.saved = launcher.pastId(message);
+});
+
+When("la session affichée s'arrête après sa sauvegarde", async function (this: OctaveWorld) {
+  const launcher = homeLauncher(this);
+  launcher.track(this.engine);
+  launcher.saved = this.engine.log.identity.sessionId;
+  await this.engine.stop();
+});
+
+Given("le modèle de la session reprise est inaccessible", function (this: OctaveWorld) {
+  homeLauncher(this).denyResumedModel = true;
+});
+
+Then("le journal signale que le message n'est pas parti", async function (this: OctaveWorld) {
+  await expect(past(this).failure).toContainText("No message was sent");
+});
+
+Given("le lanceur refuse la reprise car le fil a changé", function (this: OctaveWorld) {
+  homeLauncher(this).refuseContinuation = true;
+});
+
+When("je prépare le brouillon {texte} dans le journal", async function (this: OctaveWorld, message: string) {
+  await past(this).draft.fill(message);
+});
+
+When("la réponse du lanceur se perd après le démarrage du moteur", async function (this: OctaveWorld) {
+  await past(this).loseStartResponse();
+});
+
+Then("le journal signale la coupure de la reprise", async function (this: OctaveWorld) {
+  await expect(past(this).failure).toBeVisible();
+});
+
+When("une deuxième fenêtre reprend le même journal et envoie {texte}", async function (this: OctaveWorld, text: string) {
+  const other = await past(this).secondWindow();
+  await other.past.draft.fill(text);
+  await other.past.send.click();
+  await expect(other.app.thread.answer(`Réponse à ${text}`)).toBeVisible();
+});
+
+When("j'envoie le brouillon depuis le journal", async function (this: OctaveWorld) {
+  await past(this).draft.press("Enter");
+});
+
+Then("le journal conserve le brouillon {texte} sans le publier", async function (this: OctaveWorld, message: string) {
+  await expect(past(this).draft).toHaveValue(message);
+  await expect(past(this).userMessage(message)).toHaveCount(0);
+});
+
+Then("le journal signale que le fil a changé", async function (this: OctaveWorld) {
+  await expect(past(this).failure).toContainText("This thread changed");
+});
+
+Then("la session passée propose un brouillon sans envoi et le bouton {texte}", async function (this: OctaveWorld, button: string) {
   await expect(past(this).notice).toBeVisible();
   await expect(past(this).root.getByRole("button", { name: button, exact: true })).toBeEnabled();
-  await expect(this.app.composer.message).toBeHidden();
+  await expect(past(this).draft).toBeEditable();
+  await expect(past(this).send).toBeDisabled();
 });
 
 Then("la session passée montre la cellule {int} {texte} et la délégation à {texte}", async function (this: OctaveWorld, number: number, state: string, worker: string) {

@@ -66,7 +66,7 @@ export function resumedTrace(resumed: Resumed) {
 export interface ListedSession { title?: string; folder: string; startedAt: string; live?: boolean; running?: boolean; status?: string }
 
 /** Demande de lancement reçue de la page, telle que le lanceur la lit. */
-export interface StartRequest { folder: string; resume?: string; model?: string; effort?: string }
+export interface StartRequest { folder: string; resume?: string; continuation?: string; model?: string; effort?: string }
 
 export class HomeLauncher implements Supervisor {
   readonly root = realpathSync(mkdtempSync(join(tmpdir(), "octave-bdd-lanceur-")));
@@ -85,6 +85,10 @@ export class HomeLauncher implements Supervisor {
   private readonly served = new Map<string, { engine: FakeEngine; session: RecentSession }>();
   private readonly open: SessionLog[] = [];
   private readonly tracked = new Set<string>();
+  /** La sauvegarde est simulée, le journal et le protocole sont réels. */
+  saved?: string;
+  refuseContinuation = false;
+  denyResumedModel = false;
   /** Sessions passées écrites par le scénario, par premier message. */
   private readonly byMessage = new Map<string, string>();
   /** Journaux retenus par le scénario : leur lecture ou leur renommage attend `release`, et la page reste « en lecture ». */
@@ -197,7 +201,18 @@ export class HomeLauncher implements Supervisor {
     return row;
   }
 
-  changes(): string { return JSON.stringify(this.rows.map(({ session, live, running }) => [session.id, live, running])); }
+  changes(): string { return JSON.stringify([this.world.engine.stopped, ...this.rows.map(({ session, live, running }) => [session.id, live, running])]); }
+
+  private waiting?: FakeEngine;
+  async anchor(): Promise<string> {
+    if (!this.waiting) {
+      this.waiting = new FakeEngine({ cwd: this.root });
+      this.world.engines.set("attente", this.waiting);
+      const access = await this.waiting.start(this.world.gui!.origins);
+      access.waiting = true;
+    }
+    return "attente";
+  }
 
   async closeSession(id: string): Promise<void> {
     const row = this.rows.find(item => item.session.id === id && item.live);
@@ -249,6 +264,7 @@ export class HomeLauncher implements Supervisor {
   async journal(sessionId: string): Promise<unknown> {
     await this.held.get(sessionId)?.answered;
     const row = this.rows.find(item => item.session.id === sessionId);
+    if (sessionId === this.saved) return { ...await readJournal(this.settings, sessionId, this.environment), resumable: true, continuation: "1" };
     if (!row?.log) return readJournal(this.settings, sessionId, this.environment);
     const events = readFileSync(row.log.path, "utf8").split("\n").filter(line => line.trim()).map(line => JSON.parse(line) as unknown);
     return { session: row.session, events, truncated: false };
@@ -285,12 +301,15 @@ export class HomeLauncher implements Supervisor {
     await this.beforeStart?.();
     if (request.resume) {
       const id = this.world.engineForSession(request.resume);
+      if (id && request.continuation && request.continuation !== "review") throw new Error("This thread changed. Check the latest session before sending.");
       if (id) return id;
     }
-    if (request.resume !== undefined && !this.tracked.has(request.resume)) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
+    if (request.resume && request.resume === this.saved && this.refuseContinuation) throw new Error("This thread changed. Check the latest session before sending.");
+    if (request.resume !== undefined && request.resume !== this.saved && !this.tracked.has(request.resume)) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
     const engine = new FakeEngine({ cwd: request.folder, ...(request.resume ? { resumedFrom: request.resume } : {}) });
     if (request.resume) engine.trace(resumedTrace({ from: request.resume, turns: 1, messages: 2, restored: 0 }));
     const control = new FakeControl(this.world, request.model ?? this.defaults?.model ?? MODEL, { ...connectionsOf(this.world) ?? { openai: "oauth", "opencode-go": "key" } });
+    if (request.resume && this.denyResumedModel) control.denied.add("openai");
     control.effort = request.effort ?? this.defaults?.effort ?? control.effort;
     engine.hub.bindControl(control);
     const id = `m${this.served.size + 1}`;
@@ -332,6 +351,7 @@ export class HomeLauncher implements Supervisor {
   async close(): Promise<void> {
     for (const id of [...this.held.keys()]) this.release(id);
     for (const log of this.open) try { log.finish("cancelled"); } catch { /* Journal déjà fermé. */ }
+    await this.waiting?.close();
     for (const { engine } of this.served.values()) await engine.close().catch(() => {});
     rmSync(this.root, { recursive: true, force: true });
   }

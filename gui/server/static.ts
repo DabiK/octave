@@ -34,7 +34,7 @@ export interface Supervisor {
   projectFolder?(engine: string): string | undefined;
   workflows?(engine: string): Promise<unknown>;
   /** Lance un moteur dans `folder`, avec le modèle et l'effort choisis, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
-  start(request: { folder: string; resume?: string; here?: true; model?: string; effort?: string }, window?: string): Promise<string>;
+  start(request: { folder: string; resume?: string; continuation?: string; here?: true; model?: string; effort?: string }, window?: string): Promise<string>;
   /** Ouvre la fenêtre de choix de dossier du système. Rend le dossier choisi, ou `undefined` si elle est annulée ou si `signal` la ferme. */
   pickFolder?(engine: string, signal: AbortSignal, window?: string): Promise<string | undefined>;
   /** Bots persistants (`gui/bot-contract.ts`). `open` rend l'identifiant du moteur à ouvrir. */
@@ -43,6 +43,7 @@ export interface Supervisor {
   servers?(request: ServerRequest, window?: string): Promise<unknown>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
   journal(sessionId: string, window?: string): Promise<unknown>;
+  viewed?(sessionId: string, window?: string): void;
   /** Marque qui change quand une session s'ouvre, se ferme, travaille ou est rangée, d'où que vienne le geste. */
   changes?(): string;
   /** Sauvegarde et ferme une session ouverte. Refuse si un tour est en cours. */
@@ -88,13 +89,15 @@ export function resolvePage(url: URL, options: EngineDirectory) {
   const session = prefix === "sessions" && requested && SESSION_ID.test(requested) ? requested : undefined;
   const named = url.searchParams.get("moteur") || undefined, legacy = url.pathname === "/" ? named : undefined;
   // L'accueil d'une fenêtre sans projet nomme son moteur d'attente : celui par défaut peut être la session d'une autre fenêtre.
-  const target = session ? options.engineForSession?.(session) : url.pathname === "/sessions/new" ? named : undefined;
+  // Après mise à jour, un journal peut s'ouvrir sur un moteur d'attente distinct de celui d'une autre fenêtre.
+  const waiting = session && named && options.engine(named)?.waiting ? named : undefined;
+  const target = waiting ?? (session ? options.engineForSession?.(session) : url.pathname === "/sessions/new" ? named : undefined);
   const selected = target ? options.engine(target) : undefined;
   const access = legacy ? options.engine(legacy) : selected ?? options.engine();
   const id = legacy ?? access?.id ?? (selected && target) ?? "principal";
   const served = access?.sessionId && SESSION_ID.test(access.sessionId) ? access.sessionId : "";
   const redirect = served && url.pathname === "/" ? `/sessions/${served}`
-    : served && session && selected && served !== session ? url.pathname.replace(session, served) + url.search : undefined;
+    : served && session && selected && !waiting && served !== session ? url.pathname.replace(session, served) + url.search : undefined;
   const meta = `<meta name="octave-moteur" content="${escapeAttribute(id)}">
 <meta name="octave-session" content="${escapeAttribute(served)}">
 <meta name="octave-correspondance" content="${session === served ? "vivante" : "defaut"}">`;
@@ -240,7 +243,7 @@ function createGuiApplication(options: GuiOptions, port: number, origins: string
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "remote" | "anchor" | "project" | "home" | "changes" | "close" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick" | "bots" | "servers"): Promise<void> {
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "remote" | "anchor" | "project" | "home" | "changes" | "close" | "rename" | "manage-sessions" | "start" | "journal" | "view" | "workflows" | "pick" | "bots" | "servers"): Promise<void> {
     const fields = await body(request, response, action === "project" || action === "remote" ? 7 * 1024 * 1024 : action === "bots" || action === "servers" ? MAX_BOT_BODY : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, secret = find(pages, fields.launcher), page = secret === undefined ? undefined : pages.get(secret);
@@ -330,6 +333,12 @@ function createGuiApplication(options: GuiOptions, port: number, origins: string
         json(response, {});
         return;
       }
+      if (action === "view") {
+        if (typeof fields.session !== "string" || !SESSION_ID.test(fields.session)) { refuse(response, 400, "Invalid session."); return; }
+        supervisor.viewed?.(fields.session, page.window);
+        json(response, {});
+        return;
+      }
       if (action === "journal") {
         if (typeof fields.session !== "string") { refuse(response, 400, "Invalid session."); return; }
         json(response, await supervisor.journal(fields.session, page.window));
@@ -347,7 +356,11 @@ function createGuiApplication(options: GuiOptions, port: number, origins: string
       // Le lanceur valide chaque valeur et bâtit lui-même la commande.
       const optional = (name: string) => fields[name] === undefined || typeof fields[name] === "string";
       if (typeof fields.folder !== "string" || !optional("resume") || !optional("model") || !optional("effort")) { refuse(response, 400, "Invalid folder, session, model or effort."); return; }
-      const engine = await supervisor.start({ folder: fields.folder, ...(fields.here === true && fields.resume ? { here: true } : {}), ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
+      const continuation = fields.continuation;
+      if (continuation !== undefined && (typeof continuation !== "string" || continuation !== "review" && !/^[1-9]\d*$/.test(continuation) || !fields.resume || fields.here)) {
+        refuse(response, 400, "Invalid continuation."); return;
+      }
+      const engine = await supervisor.start({ folder: fields.folder, ...(continuation ? { continuation } : {}), ...(fields.here === true && fields.resume ? { here: true } : {}), ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
         fields[name] === undefined ? chosen : { ...chosen, [name]: fields[name] as string }, {}) }, page.window);
       json(response, { engine, link: mint(engine, String(request.headers.origin), undefined, page.window) });
     } catch (error) {
@@ -429,6 +442,7 @@ function createGuiApplication(options: GuiOptions, port: number, origins: string
       else if (pathname === "/api/start") await supervise(request, response, "start");
       else if (pathname === "/api/rename") await supervise(request, response, "rename");
       else if (pathname === "/api/manage-sessions") await supervise(request, response, "manage-sessions");
+      else if (pathname === "/api/view") await supervise(request, response, "view");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
       else if (pathname === "/api/bots") await supervise(request, response, "bots");
       else if (pathname === "/api/servers") await supervise(request, response, "servers");

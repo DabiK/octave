@@ -21,13 +21,13 @@ export interface ServiceInfo { version: 1; instance: string; pid: number; url: s
 /** `waiting` : moteur d'attente, sans projet ; `running` : un tour est en cours. */
 export interface ServiceSession { id?: string; folder: string; pid: number; running: boolean; /** Arrêt demandé, sauvegarde en cours. */ closing?: true; waiting?: true; /** Un bot : il revient avec le service, sans qu'on le rouvre. */ bot?: true }
 export interface ServiceStatus { instance: string; pid: number; startedAt: string; release: Release; /** Port de la page. */ port: number;
-  stopping: boolean; windows: number; sessions: ServiceSession[]; /** Ce service sait garder la liste de ses sessions pour le suivant. */ reopens?: true }
+  stopping: boolean; windows: number; sessions: ServiceSession[]; /** Dernier fil local montré, jamais une demande de reprise. */ view?: string; /** Ce service sait garder la liste de ses sessions pour le suivant. */ reopens?: true }
 
 /** Session ouverte pour un terminal. `directory` : le dossier privé de son journal, où le moteur publie son accès. */
 export interface OpenedSession { id: string; folder: string; directory: string; name?: string }
 
 /** Ce qu'une fenêtre demande au service. Son environnement ne sert qu'aux sessions qu'elle lance elle-même. */
-export interface WindowRequest { /** Une fenêtre SSH : l’interface est servie sur l’autre machine. */ bridge?: true; /** Un terminal : il rejoint le moteur lui-même, sans la page. */ terminal?: true; /** Absent : la page demandera un dossier. */ folder?: string; flags: string[]; environment: NodeJS.ProcessEnv; envFile: string }
+export interface WindowRequest { view?: string; /** Une fenêtre SSH : l’interface est servie sur l’autre machine. */ bridge?: true; /** Un terminal : il rejoint le moteur lui-même, sans la page. */ terminal?: true; /** Absent : la page demandera un dossier. */ folder?: string; flags: string[]; environment: NodeJS.ProcessEnv; envFile: string }
 /** Ce que le service répond à une fenêtre, une ligne JSON par événement, tant qu'elle reste ouverte. */
 export type WindowEvent = { type: "opened"; window: string } | { type: "log"; line: string } | { type: "link"; link: string } | { type: "session"; session: OpenedSession } | { type: "error"; message: string } | { type: "stopping" };
 
@@ -180,6 +180,18 @@ export async function serviceStatus(info: ServiceInfo | undefined): Promise<Serv
   }
 }
 
+/** Options du moteur sans la reprise demandée, avec ou sans identifiant de session. */
+export function withoutResume(flags: readonly string[]): string[] {
+  return flags.filter((arg, index) => arg !== "--resume" && arg !== "--here" && !(flags[index - 1] === "--resume" && !arg.startsWith("--")));
+}
+
+/** Les anciennes versions ne savent pas distinguer deux fils ouverts. Ne pas en choisir un au hasard. */
+export function lastView(status: ServiceStatus): string | undefined {
+  if (status.view && SESSION_ID.test(status.view)) return status.view;
+  const local = status.sessions.filter(item => !item.waiting && !item.bot && !item.closing);
+  return local.length === 1 ? local[0]?.id : undefined;
+}
+
 export interface Joined { info: ServiceInfo; status: ServiceStatus; /** Lancé par cet appel : il n'a encore servi personne d'autre. Faux par systemd, où il peut rouvrir des sessions. */ started: boolean }
 /** Lance le service autrement qu'en processus détaché. Rend la raison d'un échec, et cesse de le suivre quand `signal` se ferme. */
 export type ServiceLauncher = (signal: AbortSignal) => Promise<string | undefined>;
@@ -247,7 +259,7 @@ export class ServiceBusy extends Error {}
 
 /** `force` : interrompre tout tour en cours ; `interrupt` : seulement ceux de ces sessions ; `kill` : ne pas attendre les sauvegardes ;
  * `reopen` : garder la liste des sessions, que rouvre un service lancé par systemd. */
-export interface StopOptions { force?: boolean; interrupt?: string[]; unused?: string; kill?: boolean; reopen?: boolean; timeoutMs?: number }
+export interface StopOptions { windows?: number; force?: boolean; interrupt?: string[]; unused?: string; kill?: boolean; reopen?: boolean; timeoutMs?: number }
 
 /**
  * Demande l'arrêt. Le service refuse si un tour non accepté est en cours. `unused` : l'arrêter seulement si aucune autre fenêtre

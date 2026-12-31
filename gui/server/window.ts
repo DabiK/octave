@@ -6,11 +6,11 @@ import { UpdateRefusal, type UpdatePlan } from "../../bin/update.ts";
 import { installAndRestart, reportUpdateFailure } from "./restart.ts";
 import { currentRelease, HOME, sameRelease } from "./release.ts";
 import type { Release } from "./release.ts";
-import { ServiceBusy, ensureService, openWindow, serviceDirectory, serviceStatus, stopService } from "./service-client.ts";
+import { ServiceBusy, ensureService, lastView, openWindow, serviceDirectory, serviceStatus, stopService } from "./service-client.ts";
 import type { Joined, ServiceInfo, ServiceLauncher, ServiceStatus } from "./service-client.ts";
 
 /** Ce que la fenêtre peut demander, et la question que ce processus lui pose. Un lien reste une simple chaîne. */
-export interface OutdatedService { type: "outdated"; sessions: number; running: number; windows: number; /** Le nouveau service les rouvrira. */ reopens?: true; /** Autre dépôt d'Octave, s'il ne vient pas de celui-ci. */ otherHome?: string }
+export interface OutdatedService { type: "outdated"; sessions: number; running: number; windows: number; /** Autre dépôt d'Octave, s'il ne vient pas de celui-ci. */ otherHome?: string }
 export type OutdatedChoice = "restart" | "keep" | "cancel";
 
 export interface WindowOptions { port?: number; chooseFolder?: true; engine: string[]; cwd?: string; environment?: NodeJS.ProcessEnv;
@@ -24,7 +24,7 @@ const runningIn = (status: ServiceStatus | undefined) => (status?.sessions ?? []
 
 export async function runWindow(options: WindowOptions): Promise<number> {
   const cwd = options.cwd ?? process.cwd(), directory = options.directory ?? serviceDirectory();
-  const { OCTAVE_WINDOW_DIALOGS, ...environment } = options.environment ?? process.env;
+  const { OCTAVE_WINDOW_DIALOGS, OCTAVE_RESTART_VIEW, ...environment } = options.environment ?? process.env;
   const closed = new AbortController(), stream = new AbortController();
   const close = () => { closed.abort(); stream.abort(); };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, close);
@@ -54,8 +54,7 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     }
     else if (type === "unreachable") { abandoned = true; close(); }
   });
-  /** Le service suivant (Windows ou systemd) sait rouvrir la liste que celui-ci lui laisse. */
-  const reopens = (status: ServiceStatus) => (process.platform === "win32" || options.launch !== undefined && options.port === undefined) && status.reopens === true;
+  let view = OCTAVE_RESTART_VIEW;
   const tell = (message: unknown) => { if (process.connected) process.send!(message, () => { /* Fenêtre déjà partie. */ }); };
 
   /** `confirm` : la fenêtre doit redemander l'accord, un tour a commencé depuis sa question. */
@@ -94,13 +93,19 @@ export async function runWindow(options: WindowOptions): Promise<number> {
           answer = done;
           if (closed.signal.aborted) done("cancel");
           closed.signal.addEventListener("abort", () => done("cancel"), { once: true });
-          tell({ type: "outdated", sessions: sessions.length, running: running.length, windows: joined.status.windows, ...(reopens(joined.status) ? { reopens: true as const } : {}), ...(otherHome ? { otherHome } : {}) } satisfies OutdatedService);
+          tell({ type: "outdated", sessions: sessions.length, running: running.length, windows: joined.status.windows, ...(otherHome ? { otherHome } : {}) } satisfies OutdatedService);
         });
       }
       if (choice === "keep") return joined;
       if (choice === "cancel") return undefined;
       // Un tour commencé pendant la question n'a pas été montré : le service refuse, et la question revient avec le nouveau compte.
-      try { await stopService(directory, joined.info, { interrupt: running, reopen: reopens(joined.status) }); }
+      try {
+        const current = await serviceStatus(joined.info);
+        if (!current || current.stopping || current.windows !== joined.status.windows || sessionsOf(current).length !== sessions.length) continue;
+        if (!await stopService(directory, joined.info, { interrupt: running, windows: joined.status.windows, reopen: false }))
+          throw new Error("The background service did not stop. Try again when it has finished saving.");
+        view = joined.info.release.home === release.home && !options.engine.length ? lastView(current) : undefined;
+      }
       catch (error) { if (!(error instanceof ServiceBusy)) throw error; }
     }
   }
@@ -127,7 +132,7 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     if (options.chooseFolder && options.engine.includes("--resume")) say("--resume needs a project folder. Choose one, then open the session from the sidebar.");
     // Les clés du dépôt, jamais celles du projet ouvert, même lancé sans la commande octave.
     const envFile = environment.OCTAVE_ENV_FILE?.trim() ? resolve(cwd, environment.OCTAVE_ENV_FILE.trim()) : join(HOME, ".env.local");
-    for await (const event of openWindow(info, { ...(options.chooseFolder ? {} : { folder: cwd }), flags: options.engine, environment, envFile }, stream.signal)) {
+    for await (const event of openWindow(info, { ...(options.chooseFolder || view && view === OCTAVE_RESTART_VIEW ? {} : { folder: cwd }), flags: options.engine, view, environment, envFile }, stream.signal)) {
       if (event.type === "opened") window = event.window;
       else if (event.type === "log") { say(event.line); if (event.line.startsWith("[error] ")) shown = event.line; }
       else if (event.type === "link") tell(event.link);

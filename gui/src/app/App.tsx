@@ -182,7 +182,18 @@ export function App(props: Props) {
   });
   // Déplacée ou fermée par un déplacement, la session de la page n'a plus de moteur : la page relit son journal.
   const [gone, setGone] = useState<string>();
-  const left = gone !== undefined && gone === sessionId && connection.phase !== "live";
+  // Une coupure seule n'est pas un arrêt : le lanceur doit aussi avoir constaté la disparition du moteur.
+  // Un déplacement ferme le moteur avant de publier la destination. Attendre sa décision, puis relire le journal.
+  const stopped = !!sessionId && !!launcher && !launcher.host && !owner && (connection.phase === "stopped" || connection.phase === "offline")
+    && servers.target?.session !== sessionId && servers.move?.session !== sessionId
+    && !!home && !home.live.includes(sessionId) && home.sessions.some(item => item.id === sessionId && item.status !== "active");
+  useEffect(() => {
+    if (!stopped) return;
+    const controller = new AbortController();
+    void launcher?.retain?.(controller.signal)?.catch(() => { /* Réessayer à l'envoi. */ });
+    return () => controller.abort();
+  }, [stopped, launcher]);
+  const left = stopped || gone !== undefined && gone === sessionId && connection.phase !== "live";
   const reopen = async (id: string, host?: string, savedFolder?: string) => {
     if (host && savedFolder && launcher?.at) return launcher.at(host).open(savedFolder, { resume: id, here: true });
     const folder = home?.sessions.find(row => row.id === id)?.folder ?? state.session?.cwd;
@@ -306,6 +317,16 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const missingAgent = threadAgent && threadAgent !== "main" && source && !Object.hasOwn(source.agents, threadAgent);
   const unknown = missingAgent || past?.unknown || (route.page === "home" && !launcher) || ((route.page === "bot" || route.page === "new-bot") && !botPage);
   const page = unknown ? "unknown" : past ? "past" : route.page === "root" ? "session" : route.page;
+  // Indiquer le fil présenté, pas une autorisation hors écran ni une lecture d'historique.
+  const shown = page === "past" ? past?.journal?.session.id : page === "session" && !owner ? state.session?.id : undefined;
+  useEffect(() => {
+    if (!shown || !launcher?.viewed || launcher.host) return;
+    const pending = new AbortController();
+    const report = () => launcher.viewed?.(shown, pending.signal);
+    report();
+    window.addEventListener("focus", report);
+    return () => { pending.abort(); window.removeEventListener("focus", report); };
+  }, [shown, launcher]);
   // Le fil masqué garde son agent, son défilement et ses widgets pendant la consultation d'une autre page.
   const lastSession = useRef<SessionRoute | undefined>(undefined);
   if (route.page === "session" && page === "session") lastSession.current = route;
@@ -347,7 +368,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const live = connection.phase === "live";
   // Premier lancement : sans aucun fournisseur connecté, la page propose la connexion une fois.
   const unconnected = needsConnection(state);
-  useEffect(() => { if (unconnected && !launcher?.host && !offered.current) { offered.current = true; setOnboarding("welcome"); } }, [unconnected]);
+  useEffect(() => { if (!past && unconnected && !launcher?.host && !offered.current) { offered.current = true; setOnboarding("welcome"); } }, [unconnected, !!past]);
   const pageTitle = page === "past" ? pastName || past?.journal?.session.title || pastState?.title
     : page === "settings" ? "Settings" : page === "introduction" ? "How Octave works" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : page === "new-bot" ? "New bot" : bot ? bot.name : title;
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
@@ -428,7 +449,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
       {page === "past" && launcher && past && (
         <main class="main" aria-label="Past session">
           <Boundary name="Past session">
-            {past.journal && pastState ? <Past name={pastName} collection={pastCollection} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent} agentsOpen={route.page === "session" && route.view === "agents"} terminal={servers.state?.terminal ?? false}
+            {past.journal && pastState ? <Past key={past.id} name={pastName} collection={pastCollection} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent} agentsOpen={route.page === "session" && route.view === "agents"} terminal={servers.state?.terminal ?? false}
               onAgents={openAgents} onCloseAgents={() => openThread(undefined, past.id)} onClose={left ? onHome : returnToSession} />
               : <div class="empty"><div>{past.error ?? "Reading log…"}</div>
                 {past.error && <button class="btn" onClick={left ? onHome : returnToSession}>Close</button>}</div>}

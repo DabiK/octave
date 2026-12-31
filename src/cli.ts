@@ -19,7 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
-import { loadResume, resumeCompaction, resumeDelegation } from "./session-resume.ts";
+import { loadResume, readyForSend, resumeCompaction, resumeDelegation } from "./session-resume.ts";
 import type { EngineHub } from "./engine/hub.ts";
 
 const usage = `Usage: npm --silent start -- "request"
@@ -124,6 +124,12 @@ async function main(): Promise<void> {
   let resumeBase = resume ? await loadResume(sessionRoot, process.cwd(), resume.id, (id, reason) => {
     skippedResumes.push(`Skipped snapshot ${id}. ${reason}`);
   }, resume.here) : undefined;
+  // Envoi depuis un journal : contrôler la génération réellement chargée, sans repli silencieux.
+  const journal = serve && resume?.id && process.env.OCTAVE_JOURNAL_RESUME;
+  delete process.env.OCTAVE_JOURNAL_RESUME;
+  const expected = journal !== "review" && journal;
+  if (expected && (!resumeBase || !readyForSend(resumeBase, expected)))
+    throw new AgentRunError("The save is incomplete or changed. Review the session and resume it explicitly before sending.");
   const { subagents, maxDepth } = resumeDelegation(resumeBase?.transcript, resume && !parsed.subagentsExplicit ? undefined : parsed.subagents, parsed.maxDepth);
   const compactionMode = resumeCompaction(resumeBase?.transcript, parsed.compaction);
   const authDirectory = modelAuthDirectory();
@@ -244,7 +250,7 @@ async function main(): Promise<void> {
     const currentLog = log;
     if (serve) {
       const { EngineHub } = await import("./engine/hub.ts");
-      hub = new EngineHub(undefined, currentLog, { signal, currentLink: (id, association) => bot?.currentLink(id, association) ?? false });
+      hub = new EngineHub(undefined, currentLog, { signal, deferWakes: !!journal, currentLink: (id, association) => bot?.currentLink(id, association) ?? false });
       const { EnginePythons } = await import("./engine/pythons.ts");
       // La sauvegarde de reprise exécute une cellule dans le Python du principal juste après chaque tour.
       pythons = new EnginePythons(undefined, () => session?.waitForResumeSave() ?? Promise.resolve());
@@ -253,6 +259,7 @@ async function main(): Promise<void> {
     // Chargé pour un bot seulement : sa base dépend du module SQLite de Node.
     bot = serve?.bot ? new (await import("./bot/runtime.ts")).BotRuntime(serve.bot, { mask: text => currentLog.mask(text), report: diagnostic }) : undefined;
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
+    let complete = false;
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents,
       routing: subagents === "enabled" ? projectRouter(process.cwd()) : undefined, maxDepth, childLimits: limits, effort, advisor, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
       childKernel: await childSandbox(sandbox.session),
@@ -266,6 +273,8 @@ async function main(): Promise<void> {
         : pythons ? { onWorkerClosing: (agent, agentId, runtime) => pythons!.capture(agentId, agent, runtime, signal) } : {}),
       onTrace(event) {
         currentLog.onTrace(event); ui?.trace(event); hub?.onTrace(event);
+        if (event.type === "session_resumed") complete = Array.isArray(event.failed) && !event.failed.length
+          && !event.widgetsLost && !event.widgetHandlersLost && !event.compactionArchive;
         if (event.type === "agent_created" && ((!chat && !serve) || debug)) diagnostic(`[reasoning] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limitation=${event.thinkingLimitation}` : ""}`);
       },
       onAgent(agent, agentId, runtime) {
@@ -274,6 +283,7 @@ async function main(): Promise<void> {
         hub?.onAgent(agent, agentId);
         pythons?.attach(agentId, agent, runtime);
       } });
+    if (expected && !complete) throw new AgentRunError("Some saved state could not be restored. Resume explicitly to review it before sending.");
     if ((!chat && !serve) || debug) diagnostic(`[model] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
     if (!chat && !serve) session.user.connect(event => {
       process.stderr.write(terminalText(currentLog.mask(renderUserEvent(event))) + "\n");

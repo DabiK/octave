@@ -8,7 +8,7 @@ import { closePrivateHelper } from "../../src/windows-private.ts";
 import { parentRunning } from "../../desktop/rules.mjs";
 import { lockUpdate, type UpdatePlan } from "../../bin/update.ts";
 import { HOME } from "./release.ts";
-import { readService, serviceStatus, stopService } from "./service-client.ts";
+import { lastView, readService, serviceStatus, stopService, withoutResume } from "./service-client.ts";
 import type { ServiceInfo } from "./service-client.ts";
 
 interface Restart {
@@ -22,6 +22,7 @@ export async function installAndRestart(options: Restart): Promise<void> {
   const { directory, info, window, plan, cwd, environment, args } = options;
   if (info.release.home !== HOME) throw new Error("The background service is running from another copy of Octave. Restart it first.");
   const parent = process.ppid;
+  let view: string | undefined;
   // Même verrou que startService. Le processus enfant fait le travail synchrone pour laisser battre le verrou.
   const release = await lockfile.lock(directory, { lockfilePath: join(directory, "start.lock"), stale: 10_000 });
   try {
@@ -30,8 +31,10 @@ export async function installAndRestart(options: Restart): Promise<void> {
   } finally { await release(); }
 
   async function replaceInstallation() {
-    if (readService(directory)?.instance !== info.instance || !await stopService(directory, info, { unused: window }))
+    const status = await serviceStatus(info);
+    if (!status || status.stopping || readService(directory)?.instance !== info.instance || !await stopService(directory, info, { unused: window, reopen: false }))
       throw new Error("The background service did not stop. No update was installed.");
+    view = lastView(status);
     options.quit();
     for (let i = 0; parentRunning(parent) && i < 200; i++) await sleep(50);
     if (parentRunning(parent) || readService(directory)) throw new Error("Octave is still running.");
@@ -41,8 +44,8 @@ export async function installAndRestart(options: Restart): Promise<void> {
     const [code] = await once(child, "exit");
     if (code !== 0) throw new Error("The installation did not complete.");
   }
-  const app = spawn(process.execPath, [join(HOME, "desktop/start.mjs"), ...args], {
-    cwd, detached: true, windowsHide: true, stdio: "ignore", env: { ...environment, OCTAVE_HOME: HOME, OCTAVE_NODE: process.execPath },
+  const app = spawn(process.execPath, [join(HOME, "desktop/start.mjs"), ...withoutResume(args)], {
+    cwd, detached: true, windowsHide: true, stdio: "ignore", env: { ...environment, OCTAVE_RESTART_VIEW: view, OCTAVE_HOME: HOME, OCTAVE_NODE: process.execPath },
   });
   await once(app, "spawn");
   app.unref();

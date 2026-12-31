@@ -488,7 +488,10 @@ test("après une mise à jour, l'app demande avant de remplacer un service qui a
 
   box.env.OCTAVE_DESKTOP_ANSWER = "Restart Service";
   const restarted = await launch(t, box);
-  assert.notEqual((await threadPage(restarted.app)).url(), address);
+  const journal = await restarted.app.firstWindow();
+  await journal.getByRole("main", { name: "Past session" }).waitFor({ timeout: 30_000 });
+  assert.equal(new URL(journal.url()).pathname, new URL(address).pathname);
+  assert.deepEqual((await serviceStatus(readService(box.directory))).sessions.map(item => item.waiting), [true]);
   assert.notEqual(readService(box.directory).instance, info.instance);
   assert.deepEqual(await allGone(kept.map(row => row.pid)), []);
 });

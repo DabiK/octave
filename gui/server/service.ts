@@ -39,7 +39,7 @@ function windowRequest(value: Record<string, unknown>): WindowRequest {
   const { folder, flags, environment, envFile, terminal } = value;
   if (folder !== undefined && !text(folder) || !Array.isArray(flags) || !flags.every(text) || !text(envFile) || !environment || typeof environment !== "object"
     || Array.isArray(environment) || !Object.values(environment).every(text)) throw new Error("Invalid window request.");
-  return { ...(terminal === true ? { terminal } : value.bridge === true ? { bridge: true as const } : {}), ...(folder === undefined ? {} : { folder }), flags: parseGuiArgs(flags).engine, environment: environment as NodeJS.ProcessEnv, envFile };
+  return { ...(typeof value.view === "string" && SESSION_ID.test(value.view) && !terminal && !value.bridge ? { view: value.view } : {}), ...(terminal === true ? { terminal } : value.bridge === true ? { bridge: true as const } : {}), ...(folder === undefined ? {} : { folder }), flags: parseGuiArgs(flags).engine, environment: environment as NodeJS.ProcessEnv, envFile };
 }
 
 export interface ServiceOptions { settings?: string; /** Dossier de la page construite. */ page?: string; port?: number; release?: Release;
@@ -92,7 +92,8 @@ async function serve(options: { settings: string; directory: string; page: strin
     const known = session === undefined ? undefined : await bots?.catch(() => undefined), bot = known?.owner(session!);
     return bot && (await known!.request({ action: "open", bot }) as { engine: string }).engine;
   }
-  const start = async (request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string) => await botEngine(request.resume, window) ?? engines!.start(request, window);
+  const start = async (request: { folder: string; resume?: string; continuation?: string; model?: string; effort?: string }, window?: string) =>
+    (request.continuation ? undefined : await botEngine(request.resume, window)) ?? engines!.start(request, window);
 
   const page = await startGuiServer({ root: options.page, port: options.port, keepPage: true, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
@@ -106,6 +107,7 @@ async function serve(options: { settings: string; directory: string; page: strin
       rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
       manageSessions: (action, ids, window) => engines!.manageSessions(action, ids, window),
       workflows: engine => engines!.workflows(engine), start, changes: () => engines!.changes(), closeSession: id => engines!.closeSession(id),
+      viewed: (id, window) => { if (window && windows.has(window)) engines!.view = id; },
       journal: async (id, window) => {
         // Le début de la conversation d'un bot, avant ses reprises : son dossier n'est pas un projet de la personne.
         const known = SESSION_ID.test(id) ? (await bots?.catch(() => undefined))?.conversation(id) : undefined;
@@ -133,7 +135,7 @@ async function serve(options: { settings: string; directory: string; page: strin
   }
 
   const status = (): ServiceStatus => ({ instance, pid: process.pid, startedAt, release, port: page.port,
-    stopping: stopping !== undefined, windows: windows.size, sessions: engines!.sessions(), reopens: true });
+    stopping: stopping !== undefined, windows: windows.size, sessions: engines!.sessions(), view: engines!.view, reopens: true });
 
   function reply(response: ServerResponse, code: number, body: unknown): void {
     response.writeHead(code, { "Content-Type": typeof body === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8", "Cache-Control": "no-store" })
@@ -163,7 +165,7 @@ async function serve(options: { settings: string; directory: string; page: strin
 
   /** La réponse reste ouverte autant que la fenêtre. Sa fermeture oublie la fenêtre et son environnement, pas ses moteurs. */
   async function openWindow(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const { folder, flags, environment, envFile, terminal, bridge } = windowRequest(await read(request)), id = randomUUID();
+    const { folder, flags, environment, envFile, terminal, bridge, view } = windowRequest(await read(request)), id = randomUUID();
     response.on("error", () => { /* Fenêtre partie pendant une écriture. */ });
     response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
     const send = (event: WindowEvent) => { if (!response.writableEnded && !response.destroyed) response.write(`${JSON.stringify(event)}\n`); };
@@ -177,6 +179,14 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (stopping) { send({ type: "stopping" }); response.end(); return; }
     try {
       if (!terminal && !bridge) release = { ...code, page: await appPage() };
+      if (view && !flags.includes("--resume")) {
+        const restored = await engines!.restoreView(id, view, folder);
+        if (restored) {
+          send({ type: "link", link: page.mintLink(restored.engine, restored.address, id) });
+          return;
+        }
+        log("The last local thread is unavailable here. Open it from the sidebar.");
+      }
       const at = flags.indexOf("--resume"), bot = await botEngine(at >= 0 && !flags[at + 1]?.startsWith("--") ? flags[at + 1] : undefined, id);
       if (bot) {
         engines!.opened(bot, id);
@@ -229,7 +239,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (request.method === "POST" && ["/sessions", "/open", "/leave", "/rename", "/manage"].includes(request.url!)) return sessions(request, response);
     if (request.method === "POST" && request.url === "/bots") return reply(response, 200, await botRequest(await read(request) as unknown as BotRequest));
     if (request.method === "POST" && request.url === "/stop") {
-      const { session, force, interrupt, unused, kill, reopen } = await read(request);
+      const { session, force, interrupt, unused, kill, reopen, windows: agreedWindows } = await read(request);
       if (kill === true) {
         keepOpenList(false);
         const count = engines!.kill();
@@ -248,11 +258,12 @@ async function serve(options: { settings: string; directory: string; page: strin
         return reply(response, 200, {});
       }
       // Fenêtre qui n'a pas pu s'ouvrir : le service qu'elle vient de lancer ne reste que si une autre l'a rejoint.
+      if (agreedWindows !== undefined && agreedWindows !== windows.size) return reply(response, 409, "The number of open windows changed.");
       if (unused !== undefined && [...windows.keys()].some(id => id !== unused)) return reply(response, 409, "Another window uses the background service.");
       reply(response, 200, {});
       // La personne ferme ses sessions : le prochain démarrage ne les rouvre pas, même si le service s'arrêtait déjà pour repartir.
-      // Une relance les garde, comme la fenêtre qui met Octave à jour (`unused`) : elle ne dit rien des sessions.
-      const keep = reopen === true || unused !== undefined && options.reopen;
+      // Le redémarrage en ligne de commande les garde ; une mise à jour de la fenêtre demande explicitement le contraire.
+      const keep = reopen === true || reopen !== false && unused !== undefined && options.reopen;
       if (!stopping || !keep && unused === undefined) keepOpenList(keep);
       void stop("request");
       return;
