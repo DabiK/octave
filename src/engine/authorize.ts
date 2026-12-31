@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
-type UpgradeAuthorization = { ok: true; since: number } | { ok: false; status: 400 | 401 | 403; reason: string };
+type UpgradeAuthorization = { ok: true; since: number; replayJsonl?: true } | { ok: false; status: 400 | 401 | 403; reason: string };
 const digest = (token: string) => createHash("sha256").update(token).digest();
 
 export function authorizeUpgrade({ url, headers }: { url?: string; headers: { host?: string | string[]; origin?: string | string[] } },
@@ -21,5 +21,5 @@ export function authorizeUpgrade({ url, headers }: { url?: string; headers: { ho
   if (cursor !== null && (!/^\d+$/.test(cursor) || !Number.isSafeInteger(since))) {
     return { ok: false, status: 400, reason: "Invalid since parameter." };
   }
-  return { ok: true, since };
+  return params.get("replay") === "jsonl" ? { ok: true, since, replayJsonl: true } : { ok: true, since };
 }

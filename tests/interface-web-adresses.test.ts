@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { runInNewContext } from "node:vm";
+import { ENGINE_WORKER } from "../gui/server/engine-worker.ts";
 import { resolvePage, startGuiServer } from "../gui/server/static.ts";
 import type { EngineAccess } from "../gui/server/static.ts";
 import { createLauncher, takePending } from "../gui/src/protocol/launcher.ts";
@@ -224,6 +226,31 @@ test("sans stockage de session, la page ne recharge jamais vers une autre sessio
 
 test("l'ancienne adresse de l'agent principal revient au fil sans le dupliquer", () => {
   assert.equal(formatRoute(parseRoute(`${base}/agents/main`, "")), base);
+});
+
+test("la connexion déléguée conserve le curseur et restitue chaque message, groupé ou non", () => {
+  const batches: string[][] = [];
+  const self = {} as { onmessage(event: { data: string }): void };
+  let socket: FakeSocket;
+  class FakeSocket {
+    url: URL;
+    constructor(url: string) { this.url = new URL(url); socket = this; }
+    onmessage!: (event: { data: string }) => void;
+    onclose!: () => void;
+  }
+  runInNewContext(ENGINE_WORKER, { self, WebSocket: FakeSocket, URL, setTimeout, clearTimeout,
+    postMessage(value: string[] | string) { if (Array.isArray(value)) batches.push([...value]); } });
+  self.onmessage({ data: "ws://127.0.0.1:5002/?token=test&since=7" });
+  assert.equal(socket!.url.searchParams.get("since"), "7");
+  assert.equal(socket!.url.searchParams.get("token"), "test");
+  assert.equal(socket!.url.searchParams.get("replay"), "jsonl");
+  const events = Array.from({ length: 65 }, (_, i) => JSON.stringify({ type: "event", event: { seq: i + 8, text: "été\nsuite" } }));
+  socket!.onmessage({ data: events[0]! });
+  socket!.onmessage({ data: events.slice(1).join("\n") });
+  const live = JSON.stringify({ type: "live", seq: 72 });
+  socket!.onmessage({ data: live });
+  socket!.onclose();
+  assert.deepEqual(batches, [events.slice(0, 64), [events[64], live]]);
 });
 
 test("la connexion déléguée ne peut joindre que le moteur de la session demandée", async t => {
