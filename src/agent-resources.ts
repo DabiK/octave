@@ -52,14 +52,30 @@ function realPath(path: string): string | undefined {
   catch { return undefined; }
 }
 
+// Pi 1.11 réexporte ces fonctions telles quelles. Son index charge aussi les outils et les modes
+// interactifs, inutiles à chaque démarrage. Les deux chemins ne sont pas une API stable : si Pi
+// change de disposition, revenir à son entrée publique. Le test vérifie l'identité des réexports.
+async function projectLoaders(): Promise<PiResourceLoaders> {
+  const entry = import.meta.resolve("@earendil-works/pi-coding-agent");
+  const context = new URL("./core/resource-loader.js", entry), skills = new URL("./core/skills.js", entry);
+  if (existsSync(context) && existsSync(skills)) {
+    const [{ loadProjectContextFiles }, { loadSkillsFromDir, formatSkillsForPrompt }] = await Promise.all([
+      import(context.href), import(skills.href),
+    ]);
+    if (typeof loadProjectContextFiles === "function" && typeof loadSkillsFromDir === "function" && typeof formatSkillsForPrompt === "function") {
+      return { loadProjectContextFiles, loadSkillsFromDir, formatSkillsForPrompt };
+    }
+  }
+  return import(entry);
+}
+
 export async function loadAgentResources(cwd: string, discovery: ResourceDiscovery, team = true): Promise<AgentResources> {
   // Benchmarks select this before any Pi import, filesystem discovery or settings resolution.
   if (discovery === "none") return { prompt: "", skills: [] };
 
   // DefaultResourceLoader.reload() also resolves packages and reads other resource types.
   // Use its exported context and skill loaders directly instead of starting that pipeline.
-  const piModule = import.meta.resolve("@earendil-works/pi-coding-agent");
-  const { loadProjectContextFiles, loadSkillsFromDir, formatSkillsForPrompt }: PiResourceLoaders = await import(piModule);
+  const { loadProjectContextFiles, loadSkillsFromDir, formatSkillsForPrompt } = await projectLoaders();
   const directory = realpathSync(cwd);
   const { scopes } = projectScopes(directory);
   const root = scopes[0]!;
