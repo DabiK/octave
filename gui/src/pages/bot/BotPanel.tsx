@@ -4,7 +4,7 @@ import { BOT_VIEWS } from "../../app/route.ts";
 import type { BotPanel as Panel, BotView } from "../../app/route.ts";
 import { BotMark } from "../../components/bots/BotMark.tsx";
 import { Pending } from "../../components/bots/parts.tsx";
-import { Bell, Branch, Clock, Expand, Flag, Gear, Layers, Memory as Dots, Moon, PanelRight, Plug, Restore } from "../../components/content/icons.tsx";
+import { Bell, Branch, Chat, Clock, Expand, Flag, Gear, Memory as Dots, Moon, PanelRight, Restore } from "../../components/content/icons.tsx";
 import { Boundary } from "../../components/layout/Boundary.tsx";
 import { useNow, useStore } from "../../hooks/index.ts";
 import { plural } from "../../lib/format.ts";
@@ -23,12 +23,11 @@ import type { DecisionKind } from "./Decisions.tsx";
 import { Goals } from "./Goals.tsx";
 import { Memory } from "./Memory.tsx";
 import { Passes } from "./Passes.tsx";
-import { Plugins } from "./Plugins.tsx";
 import { Sessions } from "./Sessions.tsx";
 import type { Desk } from "./desk.ts";
 
 const TABS: Record<BotView, [label: string, icon: () => ComponentChildren]> = {
-  memory: ["Memory", Dots], passes: ["Consolidation", Moon], goals: ["Goals", Flag], sessions: ["Sessions", Branch], automations: ["Automations", Clock], activity: ["Activity", Bell], connections: ["Connections", Plug], plugins: ["Plugins", Layers], settings: ["Settings", Gear] };
+  memory: ["Memory", Dots], passes: ["Consolidation", Moon], goals: ["Goals", Flag], sessions: ["Sessions", Branch], automations: ["Automations", Clock], activity: ["Activity", Bell], connections: ["Channels", Chat], settings: ["Settings", Gear] };
 
 /**
  * Tout ce qu'un bot garde et fait, à droite de sa conversation. Il vit au-dessus du moteur : relancer le bot ne le ferme pas.
@@ -91,7 +90,7 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
           {!desk ? <Pending error={bots.state.failures[summary.id]} onRetry={() => void bots.refresh(summary.id)} />
             : view === "memory" ? <Memory desk={desk} /> : view === "passes" ? <Passes desk={desk} /> : view === "goals" ? <Goals desk={desk} />
             : view === "sessions" ? <Sessions desk={desk} /> : view === "automations" ? <Automations desk={desk} /> : view === "activity" ? <Activity desk={desk} />
-            : view === "connections" ? <Connections desk={desk} /> : view === "plugins" ? <Plugins desk={desk} /> : <BotSettings desk={desk} defaults={defaults} onRemoved={onRemoved} />}
+            : view === "connections" ? <Connections desk={desk} /> : <BotSettings desk={desk} defaults={defaults} onRemoved={onRemoved} />}
         </Boundary>
       </div>
     </aside>

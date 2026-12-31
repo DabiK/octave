@@ -7,14 +7,14 @@ import { AgentRunError } from "../agent-run.ts";
 import { ensurePrivateDirectory, privateEntry, publishPrivate } from "../private-entry.ts";
 import type { BotStore } from "./store.ts";
 
-const failure = () => new AgentRunError("Private connection storage is unavailable. Reconnect in Connections.");
-function path(store: BotStore, ref: string) {
+const failure = () => new AgentRunError("Private connection storage is unavailable. Reconnect in Channels.");
+function path(store: Pick<BotStore, "directory">, ref: string) {
   if (!/^[0-9a-f-]{36}$/.test(ref)) throw failure();
   const folder = join(store.directory, "access");
   privateEntry(folder, true);
   return join(folder, ref);
 }
-export function keepAccess(store: BotStore, secret: string): string {
+export function keepAccess(store: Pick<BotStore, "directory">, secret: string): string {
   try {
     ensurePrivateDirectory(join(store.directory, "access"));
     const ref = randomUUID(), target = path(store, ref), temp = target + ".new";
@@ -25,13 +25,13 @@ export function keepAccess(store: BotStore, secret: string): string {
     return ref;
   } catch { throw failure(); }
 }
-export function access(store: BotStore, ref: string): string {
+export function access(store: Pick<BotStore, "directory">, ref: string): string {
   try {
     const file = path(store, ref);
     privateEntry(file, false);
     return readFileSync(file, "utf8");
   } catch { throw failure(); }
 }
-export function forgetAccess(store: BotStore, ref: string): void {
+export function forgetAccess(store: Pick<BotStore, "directory">, ref: string): void {
   try { rmSync(path(store, ref), { force: true }); } catch { throw failure(); }
 }

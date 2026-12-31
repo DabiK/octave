@@ -15,32 +15,51 @@ function card(id: string, tool: PluginTool) {
 
 /** Le moteur principal connaît le dossier de son propre bot. Jamais de secret du service dans le noyau. */
 export async function agentPlugin(store: BotStore, session: string, exchange: number | undefined, signal: AbortSignal | undefined, request: Record<string, unknown>, allowed: (id: string) => boolean) {
-  const listing = request.type === "bot.plugins.list" || request.type === "bot.plugins.discover";
-  try {
-    const epoch = store.meta("pluginsActive"), bot = basename(store.directory);
+  return queryPlugin(request, () => {
+    const active = () => store.meta("pluginsActive") ?? store.meta("pluginsShared");
+    const epoch = active(), bot = basename(store.directory);
     if (!exchange || !signal || signal.aborted || !epoch || !allowed("") || !/^b_[0-9a-f]{12}$/.test(bot)) throw new Error();
     if (store.meta("pluginExchange") !== String(exchange)) store.setMeta("pluginExchange", String(exchange));
+    return { profile: dirname(dirname(store.directory)), target: { bot, scope: { session, epoch, exchange } },
+      signal, allowed: id => allowed(id) && active() === epoch };
+  });
+}
+
+type Access = {
+  profile: string;
+  target: { bot: "profile"; session: string } | { bot: string; scope: { session: string; epoch: string; exchange: number } };
+  signal: AbortSignal;
+  allowed: (id: string) => boolean;
+};
+
+/** Seul l’hôte fournit la cible. Le noyau ne choisit ni le profil, ni la session, ni l’échange. */
+export async function queryPlugin(request: Record<string, unknown>, access: () => Access) {
+  const type = typeof request.type === "string" ? request.type.replace(/^bot\./, "") : "";
+  const listing = type === "plugins.list" || type === "plugins.discover";
+  try {
+    const { profile, target, signal, allowed } = access();
+    const current = (id: string) => !signal.aborted && allowed(id);
+    if (!current("")) throw new Error();
     const { readService, serviceDirectory, askBots } = await import("../../gui/server/service-client.ts");
-    const info = readService(serviceDirectory(dirname(dirname(store.directory))));
+    const info = readService(serviceDirectory(profile));
     if (!info) throw new Error();
-    const scope = { session, epoch, exchange }, current = (id: string) => allowed(id) && store.meta("pluginsActive") === epoch;
-    const tools = async (plugin: string) => (await askBots(info, { action: "plugin-tools", bot, scope, plugin }, undefined, signal)).tools;
+    const tools = async (plugin: string) => (await askBots(info, { action: "plugin-tools", ...target, plugin }, undefined, signal)).tools;
     if (listing) {
-      const { plugins } = await askBots(info, { action: "plugins", bot, scope }, undefined, signal);
-      const ids = plugins.map(p => p.id).filter(current);
-      if (request.type === "bot.plugins.list") return ids;
+      const { plugins } = await askBots(info, { action: "plugins", ...target }, undefined, signal);
+      const ids = plugins.filter(p => p.enabled && !p.blocked).map(p => p.id).filter(current);
+      if (type === "plugins.list") return ids;
       const cards = await Promise.all(ids.map(async id => (await tools(id)).map(t => card(id, t))));
       return cards.flatMap((rows, index) => current(ids[index]!) ? rows : []);
     }
     const { plugin, name, args, revision } = request;
     if (typeof plugin !== "string" || !current(plugin)) throw new Error();
-    if (request.type === "bot.plugins.tools") {
+    if (type === "plugins.tools") {
       const result = await tools(plugin);
       if (!current(plugin)) throw new Error();
       return result;
     }
-    if (request.type !== "bot.plugins.call" || typeof name !== "string" || typeof revision !== "string" || !args || typeof args !== "object" || Array.isArray(args)) throw new Error();
-    const { result } = await askBots(info, { action: "plugin-call", bot, scope, plugin, tool: name, revision, args: args as Record<string, unknown> }, undefined, signal);
+    if (type !== "plugins.call" || typeof name !== "string" || typeof revision !== "string" || !args || typeof args !== "object" || Array.isArray(args)) throw new Error();
+    const { result } = await askBots(info, { action: "plugin-call", ...target, plugin, tool: name, revision, args: args as Record<string, unknown> }, undefined, signal);
     if (!current(plugin)) throw new Error();
     return result;
   } catch {

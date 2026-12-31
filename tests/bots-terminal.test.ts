@@ -431,7 +431,7 @@ test("l'écran /bots relie Telegram, attend le code, puis le retire", timeout, a
   type("/bots");
   await see(/New bot/);
   press(TAB);
-  await see(/Connections/);
+  await see(/Channels/);
   press(DOWN, DOWN, ENTER);
   await see(/Connect Nova to Telegram[^]*Bot token: hidden while you type/);
   press(...TOKEN, ENTER);
@@ -450,7 +450,7 @@ test("l'écran /bots relie Telegram, attend le code, puis le retire", timeout, a
   type("/bots");
   await see(/New bot/);
   press(TAB);
-  await see(/Connections/);
+  await see(/Channels/);
   press(DOWN, DOWN, ENTER);
   await see(/Telegram · @nova_bot[^]*Online, for @camille/);
   press(DOWN, DOWN, ENTER);

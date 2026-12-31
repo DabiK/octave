@@ -1,21 +1,21 @@
 import { useState } from "preact/hooks";
-import { Fields, Pending, Refusal, Switch } from "../../components/bots/parts.tsx";
-import { useBotAct, useBotData } from "../../hooks/use-bots.ts";
+import { Fields, Refusal, Switch } from "../../components/bots/parts.tsx";
+import { useBotAct } from "../../hooks/use-bots.ts";
 import type { Plugin, PluginResult, PluginTool } from "../../protocol/bots.ts";
-import type { Desk } from "./desk.ts";
-import { PluginEditor } from "./PluginEditor.tsx";
+import type { PluginDesk as Desk } from "../Plugins.tsx";
+import { PluginMail } from "./PluginMail.tsx";
 import { ServerReview } from "./PluginReview.tsx";
 
-function Unlock({ desk }: { desk: Desk }) {
-  const act = useBotAct(desk.bots, `${desk.bot.id}/plugins/unlock`);
+export function Unlock({ desk }: { desk: Desk }) {
+  const act = useBotAct(desk.bots, `${desk.target.id}/plugins/unlock`);
   return <form class="sheet" method="post" autoComplete="off" onSubmit={e => {
     e.preventDefault();
     const phrase = String(new FormData(e.currentTarget).get("phrase"));
     e.currentTarget.reset();
-    void act.run("unlock", { action: "plugin-unlock", bot: desk.bot.id, phrase });
+    void act.run("unlock", { action: "plugin-unlock", bot: desk.target.id, phrase });
   }}>
     <h3>Imported plugins are locked</h3>
-    <p>Restore access to your system vault first. Your phrase can then recover the key and resume previously enabled servers for {desk.bot.name} only.</p>
+    <p>Restore access to your system vault first. Your phrase can then recover the key and resume previously enabled servers for {desk.target.name} only.</p>
     <Fields busy={!!act.busy}>
       <label class="name">Recovery phrase<input class="field" type="password" name="phrase" required autoComplete="off" /></label>
       <button class="btn primary" type="submit">Unlock and resume</button>
@@ -24,38 +24,13 @@ function Unlock({ desk }: { desk: Desk }) {
   </form>;
 }
 
-export function Plugins({ desk }: { desk: Desk }) {
-  const { bots, bot } = desk;
-  const [add, setAdd] = useState<"form" | "json">();
-  const { data, error, again, stale } = useBotData(bots, `${bot.id}/plugins`, () => bots.call({ action: "plugins", bot: bot.id }));
-  if (error || !data || stale) return <Pending error={error} onRetry={again} />;
-  return (
-    <div class="bot-page single">
-      <h2 class="settings-title">Plugins</h2>
-      <p class="lead">Experimental · Choose which tools {bot.name} can use. Access applies to this bot only.</p>
-      <p class="sub plugin-notice">Enabled plugins resume after restart when their target can be verified. Turning off keeps your settings. Built-in plugins stay in the catalog.</p>
-      {data.cleanup && <p role="alert">Encrypted settings deleted. Vault key cleanup pending. Check your system vault before the next restart.</p>}
-      {data.storage === "saved" && <p class="sub">Imported settings encrypted · Key saved in the system vault.</p>}
-      {data.storage === "locked" ? <Unlock desk={desk} /> : data.storage === "damaged" ?
-        <p class="bad-text" role="alert">Imported settings are damaged or not private. No imported servers will run. Check the local profile.</p>
-        : add ? <PluginEditor desk={desk} first={data.storage === "new"} raw={add === "json"} close={() => setAdd(undefined)} />
-        : <div class="sheet-foot">
-          <button class="btn" type="button" onClick={() => setAdd("form")}>Add server</button>
-          <button class="btn" type="button" onClick={() => setAdd("json")}>Import mcp.json</button>
-        </div>}
-      {!data.plugins.length && <p class="bot-none">No plugins available.</p>}
-      {data.plugins.map(plugin => <PluginCard key={plugin.id} desk={desk} plugin={plugin} refresh={again} />)}
-    </div>
-  );
-}
-
 type Card = { desk: Desk; plugin: Plugin; refresh(): void };
 
-function PluginCard({ desk, plugin, refresh }: Card) {
+export function PluginCard({ desk, plugin, refresh }: Card) {
   const { id, label, enabled, blocked, mcp } = plugin;
-  const act = useBotAct(desk.bots, `${desk.bot.id}/plugins/${id}/access`);
+  const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${id}/access`);
   const toggle = async (on: boolean) => {
-    if (!await act.run("toggle", { action: "plugin-toggle", bot: desk.bot.id, plugin: id, enabled: on, revision: plugin.revision })) refresh();
+    if (!await act.run("toggle", { action: "plugin-toggle", bot: desk.target.id, plugin: id, enabled: on, revision: plugin.revision })) refresh();
   };
   // A new revision must not inherit consent, passwords, tool selections or test output.
   const version = JSON.stringify([plugin.revision, mcp?.revision, enabled, blocked, !!mcp?.tools]);
@@ -68,9 +43,11 @@ function PluginCard({ desk, plugin, refresh }: Card) {
       </div>
       <p class="sub">Source: {plugin.source}</p>
       <p>{plugin.access}</p>
-      {blocked !== undefined && <p class="bad-text" role="alert">Blocked: {blocked || "Access denied."}</p>}
-      {id === "gmail" && <p class="sub">Requires the “Search mail” permission in <button type="button" class="link" onClick={() => desk.go({ view: "connections" })}>Connections</button>. Turning off this plugin leaves your connection and permissions unchanged.</p>}
+      {id !== "gmail" && blocked !== undefined && <p class="bad-text" role="alert">Blocked: {blocked || "Access denied."}</p>}
+      {id === "gmail" && !blocked && <p class="sub">Search with <bdi>{plugin.account}</bdi>. Turning search off keeps the connection.</p>}
+      {id === "gmail" && <PluginMail key={version} account={plugin.account} bots={desk.bots} bot={desk.target.id} refresh={refresh} />}
       {mcp && <ServerReview key={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} />}
+      {enabled && desk.target.id === "profile" && <Access desk={desk} plugin={plugin} refresh={refresh} />}
       <Refusal act={act} />
       {enabled && blocked === undefined && !act.busy && <Tools key={`tools:${version}`} desk={desk} plugin={plugin} refresh={refresh} />}
     </section>
@@ -80,10 +57,10 @@ function PluginCard({ desk, plugin, refresh }: Card) {
 /** Seul le bouton demande les outils. Fermer la fiche ou couper le plugin oublie la recherche et ses résultats. */
 function Tools({ desk, plugin, refresh }: Card) {
   const [tools, setTools] = useState<PluginTool[]>();
-  const act = useBotAct(desk.bots, `${desk.bot.id}/plugins/${plugin.id}`);
+  const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${plugin.id}`);
   const explore = async () => {
     if (tools) { setTools(undefined); return; }
-    const reply = await act.run("tools", { action: "plugin-tools", bot: desk.bot.id, plugin: plugin.id, revision: plugin.mcp?.revision });
+    const reply = await act.run("tools", { action: "plugin-tools", bot: desk.target.id, plugin: plugin.id, revision: plugin.revision });
     if (!act.here()) return;
     if (reply) setTools(reply.tools); else refresh();
   };
@@ -137,7 +114,7 @@ function Parameter({ field, value, search, change }: { field: Field; value: stri
 function TryTool({ desk, plugin, tool, refresh }: Card & { tool: PluginTool }) {
   const [values, setValues] = useState(() => tool.fields.map(field => initialValue(field, tool.example)));
   const [result, setResult] = useState<PluginResult>();
-  const act = useBotAct(desk.bots, `${desk.bot.id}/plugins/${plugin.id}/${tool.name}`);
+  const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${plugin.id}/${tool.name}`);
   const search = !plugin.mcp && tool.fields[0]?.name === "query";
   const supported = tool.fields.every(field => ["boolean", "string", "integer", "number"].includes(field.type));
   const entries = tool.fields.map((field, index) => [field.name, argument(field, values[index]!)] as const);
@@ -147,7 +124,7 @@ function TryTool({ desk, plugin, tool, refresh }: Card & { tool: PluginTool }) {
     if (!ready || !tool.revision) return;
     setResult(undefined);
     const args = Object.fromEntries(entries.filter(([, value]) => value !== undefined));
-    const reply = await act.run("test", { action: "plugin-call", bot: desk.bot.id, plugin: plugin.id, tool: tool.name, revision: tool.revision, args });
+    const reply = await act.run("test", { action: "plugin-call", bot: desk.target.id, plugin: plugin.id, tool: tool.name, revision: tool.revision, args });
     if (!act.here()) return;
     if (reply) setResult(reply.result); else refresh();
   };
@@ -183,4 +160,29 @@ function Results({ result }: { result: PluginResult }) {
       {matches.length ? <ul>{matches.map((text, index) => <li key={index} dir="auto">{text}</li>)}</ul> : <p>No matches.</p>}
     </div>
   );
+}
+
+function Access({ desk, plugin, refresh }: Card) {
+  const { bots, sessions, current } = desk;
+  const act = useBotAct(bots, `profile/share/${plugin.id}`);
+  const granted = plugin.granted ?? [];
+  const toggle = async (session: string, enabled: boolean) => {
+    if (!plugin.revision) return;
+    if (!await act.run("grant", { action: "plugin-grant", bot: "profile", plugin: plugin.id, session, enabled, revision: plugin.revision })) refresh();
+  };
+  const people = [...sessions, ...(!plugin.mcp ? [] : bots.state.bots.filter(bot => !bot.unreadable).map(bot => ({ id: bot.id, name: `Bot · ${bot.name}` })))];
+  return <div class="plugin-access">
+    <strong>Who can use this?</strong>
+    {!sessions.some(s => granted.includes(s.id)) && <p>No sessions have access.</p>}
+    {!sessions.length && <p class="sub">Open a local session, then return here to allow it.</p>}
+    {people.map(({ id, name }) => {
+      const title = id === current ? `This session · ${name}` : name;
+      return <div class="plugin-head" key={id}>
+        <span>{title} <small class="sub">{id.slice(0, 8)}</small></span>
+        <Switch label={`Allow ${plugin.label} for ${title} (${id})`} on={granted.includes(id)} disabled={!!act.busy} onChange={enabled => void toggle(id, enabled)} />
+      </div>;
+    })}
+    {!!people.length && <p class="sub">Access ends when the session closes, the service restarts or the tools change. Tests below use your access, not a session’s.</p>}
+    <Refusal act={act} />
+  </div>;
 }

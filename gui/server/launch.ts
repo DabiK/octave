@@ -102,7 +102,7 @@ export async function conversationWorkflows(folder: string, sessionId: string | 
 }
 
 /** `sessionId` : la session que le moteur écrit ; `sessionsRoot` : racine réelle de ses journaux ; `resumed` : celle qu'il a reprise, qui ne doit pas l'être une seconde fois. */
-interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; sessionsRoot?: string; resumed?: string; /** Début d'identifiant demandé à `--resume`, tant que le moteur n'a pas dit quelle session il reprend. */ resuming?: string; ready: Promise<EngineAccess>; exited: Promise<number>;
+interface Engine { pluginProfile?: string; id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; sessionsRoot?: string; resumed?: string; /** Début d'identifiant demandé à `--resume`, tant que le moteur n'a pas dit quelle session il reprend. */ resuming?: string; ready: Promise<EngineAccess>; exited: Promise<number>;
   /** Moteur d'attente : il sert la page tant qu'aucun dossier n'est choisi. */ waiting?: true;
   /** Moteur d'un bot persistant : le service le garde ouvert. Une fenêtre qui s'ouvre ne le choisit jamais. */ bot?: true;
   /** Arrêt demandé : il sauvegarde, puis sort. Aucune fenêtre ne doit plus le choisir. */ closing?: true;
@@ -277,6 +277,11 @@ export class Engines implements Supervisor {
     return live.find(item => item.sessionId === sessionId) ?? live.find(item => item.resumed === sessionId);
   }
 
+  pluginSessions() {
+    return this.live.flatMap(e => e.pluginProfile && e.access && e.sessionId && !e.bot && !e.waiting && !e.closing && !e.errand
+      ? [{ id: e.sessionId, name: sessionName(this.options.settings, e.sessionId) || basename(e.folder) }] : []);
+  }
+
   engineForSession(sessionId: string): string | undefined {
     return this.serving(sessionId)?.access?.id;
   }
@@ -287,8 +292,10 @@ export class Engines implements Supervisor {
     // Un bot ne prend jamais la place du premier moteur : c'est vers lui que va une page sans session.
     const id = bot ? `b${++this.botSequence}` : this.sequence ? `m${this.sequence}` : "principal";
     if (!bot) this.sequence++;
+    const profile = resolve(this.options.settings), auth = context.environment.HARNESS_AUTH_DIR?.trim();
+    const pluginProfile = !bot && !context.environment.HARNESS_NETWORK_MODE && (!auth || resolve(auth) === profile) ? profile : "";
     const child = spawn(process.execPath, engineArgs(context.envFile, this.cli, this.options.origins, flags),
-      { cwd: folder, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...context.environment, OCTAVE_JOURNAL_RESUME: continuation } });
+      { cwd: folder, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...context.environment, OCTAVE_PLUGIN_PROFILE: pluginProfile, OCTAVE_JOURNAL_RESUME: continuation } });
     child.stdin!.on("error", () => { /* Moteur déjà sorti. */ });
     // Les erreurs du moteur vont au terminal ; la dernière explique à la page un démarrage refusé.
     // Seule cette fonction est retenue : l'environnement de la fenêtre ne survit pas au lancement.
@@ -310,7 +317,7 @@ export class Engines implements Supervisor {
     let resolveReady!: (access: EngineAccess) => void, rejectReady!: (error: Error) => void;
     const ready = new Promise<EngineAccess>((ok, fail) => { resolveReady = ok; rejectReady = fail; });
     const resumeAt = flags.indexOf("--resume"), resumed = resumeAt >= 0 && SESSION_ID.test(flags[resumeAt + 1] ?? "") ? flags[resumeAt + 1] : undefined;
-    const engine: Engine = { id, folder, process: child, ready, exited, opened: ++this.openings, settings: launchSettings(context),
+    const engine: Engine = { pluginProfile, id, folder, process: child, ready, exited, opened: ++this.openings, settings: launchSettings(context),
       context: { environment: reopenEnvironment(context.environment), envFile: context.envFile }, ...(resumed ? { resumed } : {}),
       ...(resumeAt >= 0 && !resumed && !flags[resumeAt + 1]?.startsWith("--") ? { resuming: flags[resumeAt + 1] } : {}) };
     this.protect(engine.context);

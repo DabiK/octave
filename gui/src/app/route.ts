@@ -3,7 +3,7 @@ import { SESSION_ID } from "../../session-id.ts";
 export type Section = "setup" | "providers" | "model" | "workers" | "discovery" | "sandbox" | "servers" | "appearance" | "updates";
 export type View = "thread" | "panel" | "btw" | "agents" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files" | "bot";
 /** Vues du panneau d'un bot, dans l'ordre des onglets. */
-export const BOT_VIEWS = ["memory", "passes", "goals", "sessions", "automations", "activity", "connections", "plugins", "settings"] as const;
+export const BOT_VIEWS = ["memory", "passes", "goals", "sessions", "automations", "activity", "connections", "settings"] as const;
 export type BotView = typeof BOT_VIEWS[number];
 /** Ce que montre le panneau d'un bot. `item` : le souvenir, le passage, l'objectif ou l'automatisation ouverte. */
 export type BotPanel = { view: BotView; item?: string; subject?: string };
@@ -13,12 +13,16 @@ export type Route =
   | { page: "root"; engine?: string }
   | { page: "home" }
   | { page: "settings"; section?: Section }
+  /** `botSession` vient uniquement d’une ancienne adresse du panneau ; ce n’est jamais une session à autoriser. */
+  | { page: "plugins"; bot?: string; botSession?: string }
   | { page: "introduction"; agents?: true }
   | SessionRoute
   | { page: "new-bot" }
   /** Bot dont la conversation n'est pas ouverte : il démarre, il est arrêté ou il n'a pas pu démarrer. */
   | { page: "bot"; bot: string; panel?: BotPanel }
   | { page: "unknown"; address: string };
+
+const BOT_ID = /^[\w-]{1,64}$/;
 
 /** `memory/fait?subject=chemin`, commun aux deux adresses d'un bot. Faux si l'adresse ne se lit pas. */
 function parsePanel(view: string | undefined, item: string | undefined, query: URLSearchParams): BotPanel | false {
@@ -34,14 +38,20 @@ export function parseRoute(pathname: string, search: string): Route {
   const query = new URLSearchParams(search);
   if (pathname === "/") return { page: "root", engine: query.get("moteur") ?? undefined };
   if (pathname === "/sessions/new") return { page: "home" };
+  if (pathname === "/plugins") {
+    const bot = query.get("bot");
+    return bot === null ? { page: "plugins" } : BOT_ID.test(bot) ? { page: "plugins", bot } : unknown;
+  }
   if (pathname === "/bots/new") return { page: "new-bot" };
   const [start, group, id, view, detail, item, extra] = pathname.split("/");
   if (start !== "" || extra !== undefined) return unknown;
-  if (group === "bots" && id && /^[\w-]{1,64}$/.test(id) && item === undefined) {
+  if (group === "bots" && id && BOT_ID.test(id) && item === undefined) {
+    if (view === "plugins") return { page: "plugins", bot: id };
     const panel = view === undefined ? undefined : parsePanel(view, detail, query);
     return panel === false ? unknown : { page: "bot", bot: id, ...(panel ? { panel } : {}) };
   }
   if (group === "sessions" && id && SESSION_ID.test(id) && view === "bot") {
+    if (detail === "plugins") return { page: "plugins", botSession: id };
     const bot = parsePanel(detail, item, query);
     return bot ? { page: "session", sessionId: id, view, bot } : unknown;
   }
@@ -82,6 +92,7 @@ export function formatRoute(route: Route): string {
     case "root": return route.engine === undefined ? "/" : `/?moteur=${encodeURIComponent(route.engine)}`;
     case "home": return "/sessions/new";
     case "settings": return route.section ? `/settings/${route.section}` : "/settings";
+    case "plugins": return route.bot ? `/plugins?bot=${encodeURIComponent(route.bot)}` : route.botSession ? `/sessions/${route.botSession}/bot/plugins` : "/plugins";
     case "introduction": return route.agents ? "/introduction/agents" : "/introduction";
     case "new-bot": return "/bots/new";
     case "bot": return `/bots/${route.bot}${route.panel ? formatPanel(route.panel) : ""}`;

@@ -1,6 +1,6 @@
 # language: fr
-# Connexions d'un bot : les messageries d'où la personne lui écrit, reliées sans quitter l'app.
-Fonctionnalité: Connexions d'un bot
+# Canaux de réception d'un bot : les messageries d'où la personne lui écrit, reliées sans quitter l'app.
+Fonctionnalité: Canaux de réception d'un bot
   Un bot se relie à une messagerie depuis son propre onglet : ce qu'il faut préparer, le jeton à coller, puis le code qui
   réserve le bot à une seule personne. Les champs des messageries viennent du service. Chaque capacité supplémentaire reste facultative.
 
@@ -8,7 +8,9 @@ Fonctionnalité: Connexions d'un bot
     Étant donné le bot « Nestor » qui travaille depuis deux semaines
 
   Scénario: écrire au bot depuis une messagerie
-    Étant donné la vue « Connections » du bot « Nestor » ouverte
+    Étant donné la vue « Channels » du bot « Nestor » ouverte
+    Alors le panneau dit « Messages and events reach Nestor here. »
+    Et le panneau du bot ne propose pas de plugins
     Quand je relie « Telegram » avec le jeton « 123456:jeton-essai »
     Alors la messagerie « Telegram » dit « ABCDE23456 »
     Et la messagerie « Telegram » dit « Waiting for your code. »
@@ -20,15 +22,15 @@ Fonctionnalité: Connexions d'un bot
     Alors la messagerie « Telegram » dit « Connect »
 
   Scénario: un jeton refusé garde le formulaire ouvert
-    Étant donné la vue « Connections » du bot « Nestor » ouverte
+    Étant donné la vue « Channels » du bot « Nestor » ouverte
     Quand je relie « Telegram » avec le jeton « rien »
     Alors le panneau refuse avec « This is not a Telegram bot token. BotFather gives one that looks like 123456:ABC-DEF. »
 
-  Scénario: les réglages mènent aux connexions
+  Scénario: les réglages mènent aux canaux de réception
     Étant donné la vue « Settings » du bot « Nestor » ouverte
     Alors les réglages disent « No messaging app yet. »
-    Quand je choisis « Open connections » dans le panneau
-    Alors la vue « Connections » du bot est affichée
+    Quand je choisis « Open channels » dans le panneau
+    Alors la vue « Channels » du bot est affichée
     Quand je relie « Telegram » avec le jeton « 123456:jeton-essai »
     Et « @camille » envoie le code de « Nestor »
     Et j'ouvre la vue « Settings » du bot
@@ -36,24 +38,24 @@ Fonctionnalité: Connexions d'un bot
 
   Scénario: une messagerie de plus se relie sans que la page la connaisse
     Étant donné un service qui sait aussi relier « Relais », avec « App token » et « Bot token »
-    Et la vue « Connections » du bot « Nestor » ouverte
+    Et la vue « Channels » du bot « Nestor » ouverte
     Quand je demande à relier « Relais »
     Alors le formulaire de « Relais » demande « App token » puis « Bot token »
 
   Scénario: une messagerie coupée se voit et se répare
     Étant donné le bot « Nestor » relié à « Telegram » pour « @camille », dont le jeton est refusé
     Et la vue « Settings » du bot « Nestor » ouverte
-    Alors l'onglet « Connections » signale une messagerie coupée
+    Alors l'onglet « Channels » signale une messagerie coupée
     Et les réglages disent « Telegram is offline. Telegram refused this token. »
     Quand j'ouvre la vue « Activity » du bot
     Et j'ouvre la notification « Telegram is disconnected »
-    Alors la vue « Connections » du bot est affichée
+    Alors la vue « Channels » du bot est affichée
     Et la messagerie « Telegram » dit « Telegram refused this token. »
     Et la messagerie « Telegram » dit « Change its access »
 
   Scénario: recevoir mes mentions Slack et vérifier chaque sens de la connexion
     Étant donné un service qui sait aussi relier « Slack », avec « App token » et « Bot token »
-    Et la vue « Connections » du bot « Nestor » ouverte
+    Et la vue « Channels » du bot « Nestor » ouverte
     Quand je demande à relier « Slack »
     Alors le formulaire de « Slack » demande « App token » puis « Bot token »
     Et la permission « My channel mentions » de « Slack » est décochée
@@ -76,14 +78,14 @@ Fonctionnalité: Connexions d'un bot
     Alors la messagerie « Slack » dit « Turn on mentions »
 
   Scénario: ne pas écouter les mentions Discord par défaut
-    Étant donné la vue « Connections » du bot « Nestor » ouverte
+    Étant donné la vue « Channels » du bot « Nestor » ouverte
     Quand je relie « Discord » avec le jeton « essai »
     Alors la messagerie « Discord » dit « Turn on mentions »
     Quand je choisis « Turn on mentions » pour la connexion « Discord »
     Alors la messagerie « Discord » dit « Turn off mentions »
 
   Scénario: accepter le risque WhatsApp avant le QR et réserver le bot à une seule personne
-    Étant donné la vue « Connections » du bot « Nestor » ouverte
+    Étant donné la vue « Channels » du bot « Nestor » ouverte
     Quand je demande à relier « WhatsApp »
     Alors la messagerie « WhatsApp » dit « unofficial »
     Et la messagerie « WhatsApp » dit « suspension »
@@ -104,7 +106,7 @@ Fonctionnalité: Connexions d'un bot
     Alors la messagerie « WhatsApp » dit « Only @camille can write to it. »
 
   Scénario: choisir les droits Gmail, filtrer les réveils et décider de chaque brouillon
-    Étant donné la vue « Connections » du bot « Nestor » ouverte
+    Étant donné la vue « Channels » du bot « Nestor » ouverte
     Quand je demande à relier « Gmail »
     Et je renseigne le client OAuth de bureau
     Alors la connexion « Gmail » bloque « Connect »

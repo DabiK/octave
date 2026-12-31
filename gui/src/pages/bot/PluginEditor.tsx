@@ -2,7 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import { Fields, Refusal } from "../../components/bots/parts.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
 import type { Plugin } from "../../protocol/bots.ts";
-import type { Desk } from "./desk.ts";
+import type { PluginDesk as Desk } from "../Plugins.tsx";
 
 const limit = 64 * 1024;
 const tooLarge = "Use an mcp.json file or configuration of at most 64 KiB.";
@@ -92,7 +92,7 @@ function Guided({ plugin }: { plugin?: Plugin }) {
       <fieldset class="plugin-mode" hidden={!restrict} disabled={!restrict}>
         <Rows kind="tool" label="Tool" initial={mcp?.allowedTools} />
       </fieldset>
-      <p class="sub">You will still choose which tools the bot may use after inspection.</p>
+      <p class="sub">You will still choose which tools to enable after inspection.</p>
     </details>
   </>;
 }
@@ -106,8 +106,8 @@ function JsonSource() {
   </>;
 }
 
-export function PluginEditor({ desk, plugin, raw, close, first }: { desk: Desk; first?: boolean; plugin?: Plugin; raw: boolean; close(): void }) {
-  const { bots, bot } = desk;
+export function PluginEditor({ desk, plugin, raw, close, first, preset }: { preset?: { name: string; config: string }; desk: Desk; first?: boolean; plugin?: Plugin; raw: boolean; close(): void }) {
+  const { bots, target: bot } = desk;
   const act = useBotAct(bots, `${bot.id}/plugins/editor/${plugin?.id ?? ""}`);
   const [error, setError] = useState<string>();
   const [reading, setReading] = useState(false);
@@ -119,7 +119,7 @@ export function PluginEditor({ desk, plugin, raw, close, first }: { desk: Desk; 
     try {
       const phrase = first ? String(data.get("phrase")) : undefined;
       if (first && phrase !== data.get("repeat")) { setError("Recovery phrases do not match."); return; }
-      const json = await configuration(data, raw);
+      const json = preset?.config ?? await configuration(data, raw);
       if (!json.trim()) { setError("Choose a file or paste JSON."); return; }
       if (new TextEncoder().encode(json).length > limit) { setError(tooLarge); return; }
       if (!act.here()) return;
@@ -131,18 +131,18 @@ export function PluginEditor({ desk, plugin, raw, close, first }: { desk: Desk; 
   }
   return (
     <form class="sheet plugin plugin-editor" method="post" autoComplete="off" spellcheck={false} onSubmit={event => { event.preventDefault(); void save(event.currentTarget); }}>
-      <h3>{plugin ? `Edit ${plugin.label}` : raw ? "Import mcp.json" : "Add MCP server"}</h3>
+      <h3>{preset ? `Set up ${preset.name}` : plugin ? `Edit ${plugin.label}` : raw ? "Import mcp.json" : "Add MCP server"}</h3>
       <p class="sub">Saving never runs a program or contacts a server. New servers start off.</p>
       {plugin && <p class="plugin-caution">This replaces the entire configuration and revokes access. {raw ? "Provide the complete JSON for this server only." : "Re-enter all values and references. To keep options not shown here, cancel and replace from JSON."}</p>}
       <Fields busy={busy}>
-        {raw ? <JsonSource /> : <Guided plugin={plugin} />}
+        {!preset && (raw ? <JsonSource /> : <Guided plugin={plugin} />)}
         {first && <fieldset class="plugin-mode">
           <legend>Protect imported plugins for {bot.name}</legend>
           <p class="sub">Choose a long, unique phrase. Imports require macOS Keychain or Linux Secret Service. Keep this phrase separately to restore a missing key.</p>
           <label class="name">New recovery phrase<input class="field" type="password" name="phrase" required minLength={16} maxLength={512} autoComplete="new-password" placeholder="At least 16 characters" /></label>
           <label class="name">Repeat recovery phrase<input class="field" type="password" name="repeat" required autoComplete="new-password" /></label>
         </fieldset>}
-        <p class="sub">Use <code>{"${env:KEY}"}</code>, <code>{"${input:KEY}"}</code> or <code>{"${KEY}"}</code> in header or environment values. You supply them at inspection, never from your system environment.</p>
+        {!preset && <p class="sub">Use <code>{"${env:KEY}"}</code>, <code>{"${input:KEY}"}</code> or <code>{"${KEY}"}</code> in header or environment values. You supply them at inspection, never from your system environment.</p>}
         {error && <p class="bad-text" role="alert">{error}</p>}
         <Refusal act={act} />
         <div class="sheet-foot">

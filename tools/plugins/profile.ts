@@ -9,7 +9,7 @@ import { TestVault } from "./test-vault.ts";
 import { BotStore } from "../../src/bot/store.ts";
 
 /** Un service neuf, un bot arrêté. Remplacer uniquement le transport du fournisseur, pas les vérifications d'Octave. */
-export async function offlineProfile(vault = new TestVault()) {
+export async function offlineProfile(vault = new TestVault(), pluginSessions?: () => string[]) {
   const settings = mkdtempSync(join(tmpdir(), "octave-plugins-"));
   const bot = "b_000000000184", directory = join(settings, "bots", bot);
   const hook = registerHooks({ resolve(specifier, context, next) {
@@ -18,7 +18,7 @@ export async function offlineProfile(vault = new TestVault()) {
   const store = new BotStore(directory, { create: true });
   let service: Awaited<ReturnType<typeof startService>>;
   async function boot() {
-    service = await startService({ settings, pluginVault: vault, port: 0, release: { home: settings, fingerprint: "demo" } });
+    service = await startService({ settings, pluginSessions, pluginVault: vault, port: 0, release: { home: settings, fingerprint: "demo" } });
     const info = readService(serviceDirectory(settings));
     if (!service || !info) throw new Error("No isolated service.");
     return { info, local: await service.localBots() };

@@ -41,7 +41,7 @@ export function BotSettings({ desk, defaults, onRemoved }: { desk: Desk; default
       <Row name="Name"><Draft kept={`${bot.id}/name`} label="Name" value={settings.name} act={act} name="name" max={60} onSave={name => save("name", { name })} /></Row>
       <Row name="Identity" sub={`Only you write this. ${settings.name} reads it before every answer.`} tall><Draft kept={`${bot.id}/soul`} label="Identity" long value={settings.soul} act={act} name="soul" max={SOUL_MAX} placeholder="Who it is, how it speaks, what it must never do." onSave={soul => save("soul", { soul })} /></Row>
       <FolderRow kept={`${bot.id}/folder`} folder={settings.folder} act={act} pick={signal => launcher.pickFolder(signal)} onSave={folder => save("folder", { folder })} />
-      <Row name="Messaging apps" sub={bot.links.map(linkLine).join(" ") || `No messaging app yet. Link one to talk to ${settings.name} from there.`}><button type="button" class="btn" onClick={() => desk.go({ view: "connections" })}>Open connections</button></Row>
+      <Row name="Messaging apps" sub={bot.links.map(linkLine).join(" ") || `No messaging app yet. Link one to talk to ${settings.name} from there.`}><button type="button" class="btn" onClick={() => desk.go({ view: "connections" })}>Open channels</button></Row>
 
       <h3 class="settings-heading">How it thinks</h3>
       <Row name="Model" sub="Used from its next turn."><BotModel id="bot-settings" settings={models} client={client} defaults={defaults} model={settings.model} effort={settings.effort}
