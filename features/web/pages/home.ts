@@ -45,11 +45,10 @@ export class HomePanel {
 
   get effort(): Locator { return this.root.getByRole("combobox", { name: "New session effort", exact: true }); }
 
-  /** Phrase de fin du premier lancement : il ne reste qu'un dossier et un premier message. */
-  get lastStep(): Locator { return this.root.getByText("You’re connected. Last step: a folder and a first message.", { exact: true }); }
+  get access(): Locator { return this.root.getByLabel("Session access"); }
 
   /** Exemples de premier message, proposés tant qu'aucune session n'a servi. */
-  private get examples(): Locator { return this.root.getByRole("region", { name: "Three ways to see what it does", exact: true }); }
+  private get examples(): Locator { return this.root.getByRole("region", { name: "Try a first task", exact: true }); }
   get starters(): Locator { return this.examples.getByRole("button"); }
   starter(name: string): Locator { return this.examples.getByRole("button", { name: new RegExp(`^${name}`) }); }
 

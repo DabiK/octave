@@ -67,14 +67,17 @@ Fonctionnalité: Ouvrir Octave sans projet
     Et je demande la fenêtre de choix de dossier
     Alors l'accueil propose de créer dans le dossier « projet-c »
 
-  Scénario: un premier lancement sans projet finit par le choix du dossier
+  Scénario: le premier message peut se préparer avant de choisir un dossier
     Étant donné Octave ouvert sans projet
     Et un moteur dont aucun fournisseur n'est connecté
     Quand j'ouvre l'interface sans projet
     Alors la bienvenue présente Octave
-    Quand je vais jusqu'aux options avec ChatGPT
-    Et je termine le premier lancement
-    Alors la page demande un dossier
+    Quand je commence la configuration
+    Et je me connecte à ChatGPT depuis le premier lancement
+    Et l'autorisation de ChatGPT aboutit
+    Et je choisis la piste « Explain this project »
+    Alors le premier message de l'accueil commence par « Read the README »
+    Et le champ du premier message a le focus
 
   Scénario: la session d'attente reste cachée tant que le lanceur n'a pas répondu
     Étant donné Octave ouvert sans projet
@@ -95,14 +98,13 @@ Fonctionnalité: Ouvrir Octave sans projet
     Et je relance leur lecture
     Alors le dossier récent « projet-a » est proposé
 
-  Scénario: remettre la connexion à plus tard vaut aussi pour la première session
+  Scénario: une session passée évite de rejouer la bienvenue même sans accès
     Étant donné Octave ouvert sans projet
     Et un moteur dont aucun fournisseur n'est connecté
     Et le dossier « projet-a » ouvert, avec une session terminée commencée par « Compare les deux parseurs »
     Quand j'ouvre l'interface sans projet
-    Et je commence la configuration
-    Et je remets la connexion à plus tard
-    Et je choisis le dossier récent « projet-a »
+    Alors la bienvenue ne revient pas
+    Quand je choisis le dossier récent « projet-a »
     Et je lance la session depuis l'accueil
     Alors la session dit qu'il faut connecter un fournisseur
     Et la bienvenue ne revient pas

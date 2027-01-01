@@ -6,7 +6,6 @@ import type { Locator } from "playwright";
 import { expect } from "playwright/test";
 import { HomePanel } from "../pages/home.ts";
 import { OnboardingPage } from "../pages/onboarding.ts";
-import { fewerProviders, moreProviders } from "../pages/providers.ts";
 import { SessionList } from "../pages/session-list.ts";
 import { AUTHORIZED, OLLAMA_OFF, bindControl, controlOf } from "../support/fake-control.ts";
 import type { OctaveWorld } from "../support/world.ts";
@@ -26,10 +25,6 @@ Given("un moteur réglé sur le modèle {texte}, avec seulement HF_TOKEN dans l'
 
 Given("un moteur réglé sur le modèle {texte}, sans aucun fournisseur connecté", function (this: OctaveWorld, model: string) {
   bindControl(this, model, {});
-});
-
-Given("un catalogue ChatGPT de {int} modèles", function (this: OctaveWorld, count: number) {
-  controlOf(this).fillCatalog("openai", count);
 });
 
 Given("une sandbox locale dont l'image Alpine manque", function (this: OctaveWorld) {
@@ -58,19 +53,6 @@ When("je commence la configuration", async function (this: OctaveWorld) {
 Then("le premier lancement propose ChatGPT, Claude et OpenCode Go, tous {texte}", async function (this: OctaveWorld, state: string) {
   await expect(onboarding(this).connectTitle).toBeVisible();
   for (const provider of ["ChatGPT", "Claude", "OpenCode Go"]) await expect(onboarding(this).providerState(provider)).toHaveText(state);
-});
-
-Then("le premier lancement dit qu'un seul suffit pour commencer", async function (this: OctaveWorld) {
-  await expect(this.app.page.getByText("Connect one to start. You can add the others at any time in Settings.", { exact: true })).toBeVisible();
-  await expect(onboarding(this).reach).toHaveText("Any of them covers this. Only typed decisions need an OpenCode Go key.");
-});
-
-Then("le premier lancement ne permet pas encore de continuer", async function (this: OctaveWorld) {
-  await expect(onboarding(this).continueButton).toBeDisabled();
-});
-
-Then("le premier lancement permet de continuer", async function (this: OctaveWorld) {
-  await expect(onboarding(this).continueButton).toBeEnabled();
 });
 
 When(/^je me connecte à (ChatGPT|GitHub Copilot) depuis le premier lancement$/, async function (this: OctaveWorld, provider: string) {
@@ -108,18 +90,6 @@ Then("le premier lancement range les fournisseurs, chacun avec son logo :", asyn
   expect(await onboarding(this).sections()).toEqual(table.raw());
 });
 
-When("je déplie les {int} autres fournisseurs depuis le premier lancement", async function (this: OctaveWorld, count: number) {
-  await moreProviders(this.app.page, count).click();
-});
-
-When("je replie les autres fournisseurs depuis le premier lancement", async function (this: OctaveWorld) { await fewerProviders(this.app.page).click(); });
-
-When("je retire la clé de Groq depuis le premier lancement", async function (this: OctaveWorld) { await onboarding(this).removeKey("Groq").click(); });
-
-Then("le bouton « Add a key » de Groq a le focus depuis le premier lancement", async function (this: OctaveWorld) {
-  await expect(onboarding(this).addKey("Groq")).toBeFocused();
-});
-
 Then("le premier lancement propose de créer une clé Claude sur {texte}", async function (this: OctaveWorld, url: string) {
   await expect(onboarding(this).createKey("Claude")).toHaveAttribute("href", url);
 });
@@ -134,7 +104,7 @@ When(/^l'autorisation de (?:ChatGPT|GitHub Copilot) aboutit$/, function (this: O
   this.engine.open(AUTHORIZED);
 });
 
-When(/^j'ajoute une clé (OpenCode Go|OpenRouter|Groq) depuis le premier lancement$/, async function (this: OctaveWorld, provider: string) {
+When(/^j'ajoute une clé (OpenCode Go|OpenRouter|Groq|Hugging Face) depuis le premier lancement$/, async function (this: OctaveWorld, provider: string) {
   await onboarding(this).askKey(provider);
   await onboarding(this).saveKey(provider, "cle-d-essai");
 });
@@ -169,10 +139,6 @@ When("je clique sur le logo de Gemini depuis le premier lancement", async functi
   await onboarding(this).clickLogo("Gemini");
 });
 
-Then("le bouton {texte} de Claude a le focus", async function (this: OctaveWorld, name: string) {
-  await expect(onboarding(this).provider("Claude").getByRole("button", { name, exact: true })).toBeFocused();
-});
-
 Then("le premier lancement demande une clé {texte} pour Claude", async function (this: OctaveWorld, name: string) {
   await expect(onboarding(this).keyField("Claude")).toHaveAttribute("placeholder", `Paste your ${name}`);
 });
@@ -183,175 +149,10 @@ When("je colle une clé pour Claude et je la fais vérifier", async function (th
 
 Then(/^le premier lancement montre (ChatGPT|Claude|OpenCode Go|OpenRouter|GitHub Copilot|Ollama|Hugging Face) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
   await expect(onboarding(this).providerState(provider)).toHaveText(state);
-  await expect(onboarding(this).continueButton).toBeEnabled();
-});
-
-Then("le premier lancement dit que les décisions typées demandent une clé OpenCode Go", async function (this: OctaveWorld) {
-  await expect(onboarding(this).reach).toHaveText(/typed decisions.*OpenCode Go key/);
-});
-
-Then("le premier lancement dit que tout peut être demandé dès maintenant", async function (this: OctaveWorld) {
-  await expect(onboarding(this).reach).toHaveText("You can ask for all of this now.");
-});
-
-When("je continue vers le choix du modèle par défaut", async function (this: OctaveWorld) {
-  await onboarding(this).continueButton.click();
-  await expect(onboarding(this).modelTitle).toBeVisible();
-});
-
-When("je choisis le modèle par défaut {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
-  await onboarding(this).model(model).check();
-  await onboarding(this).effort(effort).check();
-});
-
-Then("le premier lancement montre comme choix le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
-  await expect(onboarding(this).model(model)).toBeChecked();
-  await expect(onboarding(this).effort(effort)).toBeChecked();
-});
-
-Given("une page qui ne se redessine que toutes les {int} millisecondes", function (this: OctaveWorld, delay: number) {
-  const previous = this.beforeOpen;
-  this.beforeOpen = async page => {
-    await previous?.(page);
-    await page.addInitScript(wait => { window.requestAnimationFrame = callback => window.setTimeout(() => callback(performance.now()), wait); }, delay);
-  };
-});
-
-/** Modèles que la liste a montrés choisis depuis le dernier clic, dans l'ordre et sans répétition. */
-const shown = new WeakMap<OctaveWorld, string[]>();
-
-When("je choisis le modèle par défaut {texte} en notant ce que la liste montre", async function (this: OctaveWorld, model: string) {
-  shown.set(this, await onboarding(this).chooseWatching(model));
-});
-
-Then("la liste n'a montré que {texte} après le clic", function (this: OctaveWorld, model: string) {
-  expect(shown.get(this)).toEqual([model]);
-});
-
-Then(/^le premier lancement dit avoir choisi « ([^»]*) » chez (ChatGPT|Claude|OpenRouter|Ollama)$/, async function (this: OctaveWorld, name: string, provider: string) {
-  await expect(onboarding(this).picked).toHaveText(`Octave picked ${name} from ${provider}, which you just connected.`);
-});
-
-Then("le premier lancement dit avoir choisi {texte} chez Hugging Face, trouvé dans l'environnement", async function (this: OctaveWorld, name: string) {
-  await expect(onboarding(this).picked).toHaveText(`Octave picked ${name} from Hugging Face, found in your environment.`);
-});
-
-Then("le premier lancement ne dit pas avoir choisi de modèle", async function (this: OctaveWorld) {
-  await expect(onboarding(this).picked).toHaveCount(0);
 });
 
 Then("le modèle {texte} est réglé pour cette session et les suivantes", async function (this: OctaveWorld, model: string) {
   await expect.poll(() => [controlOf(this).model, controlOf(this).defaults.model]).toEqual([model, model]);
-});
-
-Given("un modèle {texte} long à vérifier", function (this: OctaveWorld, model: string) {
-  controlOf(this).slow = { model, ms: 500 };
-});
-
-When("je choisis coup sur coup les modèles {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string) {
-  await onboarding(this).model(first).check();
-  await onboarding(this).model(second).check();
-});
-
-Then("le dernier modèle enregistré par défaut est {texte}", async function (this: OctaveWorld, model: string) {
-  // Les deux enregistrements arrivent : c'est leur ordre qui compte.
-  await expect.poll(() => controlOf(this).saved.filter(change => change.model).length).toBe(2);
-  expect(controlOf(this).saved.at(-1)).toEqual({ model });
-});
-
-Then("le premier lancement attribue les rôles :", async function (this: OctaveWorld, table: DataTable) {
-  for (const row of table.hashes()) await expect(onboarding(this).role(row["rôle"]!)).toHaveText(row["modèle"]!);
-});
-
-Then("le premier lancement liste {int} modèles", async function (this: OctaveWorld, count: number) {
-  await expect(onboarding(this).models).toHaveCount(count);
-});
-
-Then("le premier lancement liste dans cet ordre :", async function (this: OctaveWorld, table: DataTable) {
-  const ids = table.raw().map(([id]) => id!);
-  await expect(onboarding(this).models).toHaveCount(ids.length);
-  for (const [index, id] of ids.entries()) await expect(onboarding(this).models.nth(index).and(onboarding(this).model(id))).toHaveCount(1);
-});
-
-When("je déplie les {int} modèles", async function (this: OctaveWorld, count: number) {
-  await onboarding(this).allModels(count).click();
-  await expect(onboarding(this).models).toHaveCount(count);
-});
-
-When("je replie la liste des modèles", async function (this: OctaveWorld) {
-  await onboarding(this).fewerModels.click();
-});
-
-When("je continue vers les options", async function (this: OctaveWorld) {
-  await onboarding(this).continueButton.click();
-  await expect(onboarding(this).extrasTitle).toBeVisible();
-});
-
-When("je vais jusqu'aux options avec ChatGPT", async function (this: OctaveWorld) {
-  const page = onboarding(this);
-  await page.setUp.click();
-  await page.connectButton("ChatGPT").click();
-  this.engine.open(AUTHORIZED);
-  await page.continueButton.click();
-  await expect(page.modelTitle).toBeVisible();
-  await page.continueButton.click();
-  await expect(page.extrasTitle).toBeVisible();
-});
-
-When("je choisis {texte} pour les workers", async function (this: OctaveWorld, label: string) {
-  await onboarding(this).sandbox(label).check();
-});
-
-Given("une VM prête sur une machine sans uv", function (this: OctaveWorld) {
-  Object.assign(controlOf(this), { sandboxProfile: "local", sandboxImposed: false, imageReady: true, uvReady: false });
-});
-
-When("je reviens au choix du modèle, puis aux options", async function (this: OctaveWorld) {
-  await onboarding(this).back.click();
-  await expect(onboarding(this).modelTitle).toBeVisible();
-  await onboarding(this).continueButton.click();
-  await expect(onboarding(this).extrasTitle).toBeVisible();
-});
-
-Then("{texte} reste choisi pour les workers", async function (this: OctaveWorld, label: string) {
-  await expect(onboarding(this).sandbox(label)).toBeChecked();
-});
-
-Then("la préparation peut être annulée", async function (this: OctaveWorld) {
-  await expect(onboarding(this).cancelPreparation).toBeVisible();
-});
-
-When("un autre écran choisit {texte} par défaut", async function (this: OctaveWorld, label: string) {
-  controlOf(this).defaults.childSandbox = PROFILES[label] as "local" | "gondolin";
-  await this.engine.hub["publishSettings"]();
-});
-
-When("je prépare la VM depuis le premier lancement", async function (this: OctaveWorld) {
-  await onboarding(this).prepare.click();
-});
-
-const savedSandbox = (world: OctaveWorld) => controlOf(world).defaults.childSandbox ?? "local";
-Then("la sandbox enregistrée par défaut devient {texte}", async function (this: OctaveWorld, label: string) {
-  await expect.poll(() => savedSandbox(this)).toBe(PROFILES[label]);
-});
-
-Then("la sandbox enregistrée par défaut reste {texte}", async function (this: OctaveWorld, label: string) {
-  // Une écriture de trop partirait d'un effet, juste après l'affichage : lui laisser le temps d'arriver au moteur.
-  const seen = new Set([savedSandbox(this)]);
-  for (let turn = 0; turn < 10; turn++) {
-    await this.app.page.evaluate(() => new Promise(done => setTimeout(done, 40)));
-    seen.add(savedSandbox(this));
-  }
-  expect([...seen]).toEqual([PROFILES[label]]);
-});
-
-Then("le premier lancement dit que les workers n'atteignent que le dossier du projet et le web public", async function (this: OctaveWorld) {
-  await expect(onboarding(this).workerReach).toContainText("Full access to the project folder and the public web. No other access to this machine.");
-});
-
-When("je termine le premier lancement", async function (this: OctaveWorld) {
-  await onboarding(this).finish.click();
-  await expect(onboarding(this).extrasTitle).toHaveCount(0);
 });
 
 When("je remets la connexion à plus tard", async function (this: OctaveWorld) {
@@ -366,20 +167,9 @@ When("je reprends la connexion depuis la session", async function (this: OctaveW
   await onboarding(this).resume.click();
 });
 
-When("je reviens deux étapes en arrière", async function (this: OctaveWorld) {
-  await onboarding(this).back.click();
-  await expect(onboarding(this).modelTitle).toBeVisible();
-  await onboarding(this).back.click();
-  await expect(onboarding(this).connectTitle).toBeVisible();
-});
-
 When("je rouvre la page après le premier lancement", async function (this: OctaveWorld) {
   await this.app.page.reload();
   await this.app.composer.waitLive();
-});
-
-Then("l'accueil dit qu'il ne reste que le dossier et le premier message", async function (this: OctaveWorld) {
-  await expect(home(this).lastStep).toBeVisible();
 });
 
 When("je reviens à la session de la page", async function (this: OctaveWorld) {
@@ -416,4 +206,65 @@ When("je lance la session depuis l'accueil", async function (this: OctaveWorld) 
 
 Then("le fil montre un message commençant par {texte}", async function (this: OctaveWorld, start: string) {
   await expect(this.app.thread.userMessage(start)).toHaveCount(1);
+});
+Given("un modèle GitHub Copilot disponible", function (this: OctaveWorld) {
+  controlOf(this).fillCatalog("github-copilot", 1);
+});
+
+Then("la connexion ne demande aucune validation supplémentaire", async function (this: OctaveWorld) {
+  await expect(onboarding(this).later).toBeInViewport();
+  await expect(onboarding(this).continueButton).toHaveCount(0);
+});
+
+Then("le titre de bienvenue a le focus", async function (this: OctaveWorld) {
+  await expect(onboarding(this).welcomeTitle).toBeFocused();
+});
+
+When("j'utilise explicitement la clé d'environnement de Hugging Face", async function (this: OctaveWorld) {
+  await onboarding(this).useProvider("Hugging Face").click();
+});
+
+Then("la connexion signale qu'aucun modèle n'est accessible sans changer les réglages", async function (this: OctaveWorld) {
+  await expect(onboarding(this).failure).toContainText("No chat model available");
+  expect(controlOf(this).saved).toEqual([]);
+  expect(controlOf(this).model).toBe("opencode-go/deepseek-v4.1-flash");
+});
+
+Then("l'accueil affiche le modèle modifiable, le quota et les droits locaux", async function (this: OctaveWorld) {
+  await expect(home(this).model.button).toBeEnabled();
+  await expect(home(this).model.button).toHaveText("gpt-essai");
+  await expect(home(this).access).toContainText("quota");
+  await expect(home(this).access).toContainText("your account");
+  expect(controlOf(this).defaults.childSandbox).toBeUndefined();
+  expect(controlOf(this).discoveryEnabled).toBe(false);
+});
+
+Given("une clé qui sera refusée après vérification", function (this: OctaveWorld) {
+  controlOf(this).setKey = async () => { await this.engine.wait("vérification"); throw new Error("Rejected"); };
+});
+
+Then("la vérification en cours ne permet pas une fausse annulation", async function (this: OctaveWorld) {
+  await expect(onboarding(this).cancelKey("Hugging Face")).toBeDisabled();
+});
+
+When("la vérification refuse la clé", function (this: OctaveWorld) { this.engine.open("vérification"); });
+
+Then("le premier lancement garde la clé d’environnement sans la sélectionner", async function (this: OctaveWorld) {
+  await expect(onboarding(this).failure).toBeVisible();
+  await expect(onboarding(this).providerState("Hugging Face")).toHaveText("Key from environment");
+  expect(controlOf(this).saved).toEqual([]);
+});
+
+Given("un profil qui refuse de mémoriser le premier lancement", function (this: OctaveWorld) {
+  controlOf(this).setDefault = async () => { throw new Error("Read-only"); };
+});
+
+Then("l'accueil signale {texte} et permet de reprendre la connexion", async function (this: OctaveWorld, reason: string) {
+  await expect(onboarding(this).missingProvider).toContainText(reason);
+  await expect(onboarding(this).resume).toBeEnabled();
+});
+
+const savedSandbox = (world: OctaveWorld) => controlOf(world).defaults.childSandbox ?? "local";
+Then("la sandbox enregistrée par défaut devient {texte}", async function (this: OctaveWorld, label: string) {
+  await expect.poll(() => savedSandbox(this)).toBe(PROFILES[label]);
 });

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { MIN_COMPACT_AT, validWindow, validTarget, type BudgetChoices } from "./context-budget.ts";
 
 /** Choix durables de l'utilisateur, communs à tous ses projets. Aucun secret : les connexions restent dans `auth.json`. */
-export interface Preferences extends BudgetChoices { childSandbox?: SandboxProfile; model?: string; effort?: string; /** Modèle interrogé par `advise`, ou « off ». */ advisor?: string;
+export interface Preferences extends BudgetChoices { onboarded?: true; childSandbox?: SandboxProfile; model?: string; effort?: string; /** Modèle interrogé par `advise`, ou « off ». */ advisor?: string;
   /** Nouveaux essais d'un appel modèle en erreur passagère (0 : aucun) et attente maximale entre deux essais, en secondes. */
   modelRetries?: number; modelRetryMaxWait?: number;
   /** Modèles favoris (`fournisseur/modèle`), dans l'ordre où ils ont été ajoutés. */ favoriteModels?: string[] }
@@ -27,11 +27,11 @@ function stored(directory: string): Record<string, unknown> {
   return data as Record<string, unknown>;
 }
 
-function known({ childSandbox, model, effort, advisor, compactAt, compactTarget, windowChoice, modelRetries, modelRetryMaxWait, favoriteModels }: Record<string, unknown>): Preferences {
+function known({ onboarded, childSandbox, model, effort, advisor, compactAt, compactTarget, windowChoice, modelRetries, modelRetryMaxWait, favoriteModels }: Record<string, unknown>): Preferences {
   const count = (value: unknown, min: number, max: number) => typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
   const sandbox = sandboxProfile(childSandbox);
   const favorites = Array.isArray(favoriteModels) ? [...new Set(favoriteModels.filter(item => typeof item === "string" && item))] as string[] : [];
-  return { ...(sandbox ? { childSandbox: sandbox } : {}),
+  return { ...(onboarded === true ? { onboarded: true as const } : {}), ...(sandbox ? { childSandbox: sandbox } : {}),
     ...(typeof model === "string" && model ? { model } : {}), ...(typeof effort === "string" && effort ? { effort } : {}),
     ...(typeof advisor === "string" && advisor ? { advisor } : {}),
     ...(validWindow(windowChoice) ? { windowChoice } : {}),

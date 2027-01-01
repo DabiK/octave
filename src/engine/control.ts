@@ -29,7 +29,7 @@ export interface EngineSettings {
   reason?: string;
   providers: ProviderAccess[];
   /** `suggested` : modèle proposé quand on vient de connecter ce fournisseur. */
-  models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number; suggested?: true }[];
+  models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number; excluded?: true; suggested?: true }[];
   /** Modèle par défaut de `decide`, et s'il a un accès. */
   decisions?: { model: string; name: string; available: boolean };
   /** Modèles favoris, communs à toutes les sessions, dans l'ordre où ils ont été ajoutés. */
@@ -60,6 +60,8 @@ export interface EngineControl {
   setup?: Pick<GondolinSetup, "prepare" | "test">;
   configure(change: BudgetChoices & { model?: string; effort?: string; advisor?: string }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
+  /** Vérifie l’accès et applique le premier modèle sans remplacer une préférence existante. */
+  activate?(model: string, connection: string): Promise<void>;
   /** Ajoute ou retire un seul favori : une page à la liste périmée n'efface pas les favoris ajoutés depuis une autre session. */
   setFavorite?(model: string, favorite: boolean): Promise<void>;
   setWorkerFilter?(filter: WorkerFilter, expected: WorkerFilter): Promise<void>;
@@ -67,6 +69,22 @@ export interface EngineControl {
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string): Promise<void>;
   setKey(provider: string, key: string): Promise<void>;
+}
+
+/** Une action explicite sur une seule tuile. L’ordre du catalogue peut changer ; ni un autre compte,
+ * ni une clé d’environnement trouvée en parallèle ne peuvent servir de solution de repli. */
+export async function selectProvider(control: EngineControl, provider: string, connection: string) {
+  const before = await control.settings();
+  const matches = (state: EngineSettings) => state.providers.some(item => item.id === provider && item.connection === connection);
+  if (!matches(before)) throw new AgentRunError("Connection changed. Choose a provider again.");
+  const models = before.models.filter(item => item.provider === provider && item.connected && !item.excluded)
+    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const chosen = models.find(item => item.id === before.defaults.model) ?? models.find(item => item.id === before.model)
+    ?? models.find(item => item.suggested) ?? models[0];
+  if (!chosen) throw new AgentRunError(provider === "ollama" ? "No usable model. Install a chat model in Ollama, then try again."
+    : "No chat model available for this account. Check your access or choose another provider.");
+  if (!control.activate) throw new AgentRunError("Provider setup unavailable. Use Settings instead.");
+  await control.activate(chosen.id, connection);
 }
 
 export function createEngineControl(options: {
@@ -151,6 +169,8 @@ export function createEngineControl(options: {
         available: workers.filter(canPriceWorker).map(m => m.provider + "/" + m.id),
       };
       const connected = new Set(access.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`));
+      // Pi filtre certains modèles selon le mode d’authentification, avant tout filtre de routage des workers.
+      const reachable = new Set(workers.map(item => `${item.provider}/${item.id}`));
       const offered = new Set<string>(PROVIDERS.map(provider => provider.id));
       const suggested = new Set<string>(Object.values(SUGGESTED_MODELS));
       const available = verified.state !== "missing" && verified.state !== "denied";
@@ -158,7 +178,7 @@ export function createEngineControl(options: {
         model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, advisor: current.advisor, originalAdvisor: DEFAULT_ADVISOR_MODEL, effectiveEffort: policy.effectiveThinkingLevel,
         efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Model access unavailable." }),
         providers,
-        models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow, ...(suggested.has(id) ? { suggested: true as const } : {}) }; }),
+        models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), ...(connected.has(id) && !reachable.has(id) ? { excluded: true as const } : {}), contextWindow: item.contextWindow, ...(suggested.has(id) ? { suggested: true as const } : {}) }; }),
         ...(decisions ? { decisions } : {}),
         ...(workerFilter ? { workerFilter } : {}),
         discovery: { enabled: discoveryEnabled() },
@@ -168,6 +188,31 @@ export function createEngineControl(options: {
           ...(thresholds.chosen !== undefined ? { chosen: thresholds.chosen } : {}) } : { enabled: false, window: current.agent.state.model.contextWindow },
         storage: options.authDirectory.startsWith(home) ? `~${options.authDirectory.slice(home.length)}` : options.authDirectory,
       };
+    },
+    async activate(id, connection) {
+      storage();
+      const started = generation, current = session(), model = access.resolve(id);
+      await access.prepareContext?.(model.provider, signal);
+      const verified = await access.verifyAccess(model, signal);
+      if (verified.state === "missing" || verified.state === "denied") throw new AgentRunError(verified.note ?? "Model access unavailable.");
+      await current.waitForResumeSave();
+      const providers = await access.providers(signal);
+      if (started !== generation || session() !== current || !providers.some(item => item.id === model.provider && item.connection === connection)
+          || !access.list({ configuredOnly: true }).some(item => `${item.provider}/${item.id}` === id))
+        throw new AgentRunError("Model or connection changed. Choose a provider again.");
+      // Aucune attente entre la relecture, l’écriture et l’application : un refus de stockage laisse la session intacte.
+      const defaults = readPreferences(options.authDirectory);
+      const setModel = !options.defaultSelector && !defaults.model;
+      save({ onboarded: true, ...(setModel ? { model: id } : {}) });
+      try {
+        const previous = current.agent.state.model;
+        if (`${previous.provider}/${previous.id}` !== id) current.configure({ model: id });
+      } catch (error) {
+        save({ onboarded: defaults.onboarded, ...(setModel ? { model: undefined } : {}) });
+        throw error;
+      }
+      generation++;
+      check = verified;
     },
     async configure(change) {
       const current = session();

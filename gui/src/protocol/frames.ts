@@ -63,7 +63,7 @@ export interface Settings {
   decisions?: { model: string; name: string; available: boolean };
   /** Modèles favoris, dans l'ordre où ils ont été ajoutés ; absent avec un moteur qui ne les garde pas. */
   favoriteModels?: string[];
-  defaults: { model?: string; effort?: string; compactAt?: number; advisor?: string };
+  defaults: { onboarded?: true; model?: string; effort?: string; compactAt?: number; advisor?: string };
   storage: string;
   /** Compactage automatique du principal ; absent avec un moteur qui ne le publie pas. */
   compaction?: Compaction;
@@ -174,9 +174,11 @@ export type ControlCommand =
   | { type: "set_favorite"; id: string; model: string; favorite: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
+  | { type: "onboard"; id: string; later: true }
+  | { type: "onboard"; id: string; provider: string; connection: "oauth" | "local" | "key" | "environment" }
   | { type: "login" | "logout"; id: string; provider: string }
   | { type: "login_input"; id: string; text: string }
-  | { type: "set_key"; id: string; provider: string; key: string }
+  | { type: "set_key"; id: string; provider: string; key: string; onboard?: true }
   | { type: "variables"; id: string; agentId: string }
   | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number }
@@ -268,7 +270,7 @@ function settings(value: unknown): Settings | undefined {
     providers, models, ...(text(value.advisor) ? { advisor: value.advisor } : {}), ...(text(value.originalAdvisor) ? { originalAdvisor: value.originalAdvisor } : {}),
     ...(isFields(decisions) && text(decisions.model) && text(decisions.name) && typeof decisions.available === "boolean"
       ? { decisions: { model: decisions.model, name: decisions.name, available: decisions.available } } : {}),
-    defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}), ...(text(defaults.advisor) ? { advisor: defaults.advisor } : {}),
+    defaults: { ...(defaults.onboarded === true ? { onboarded: true as const } : {}), ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}), ...(text(defaults.advisor) ? { advisor: defaults.advisor } : {}),
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
     ...(texts(value.favoriteModels) ? { favoriteModels: value.favoriteModels } : {}),

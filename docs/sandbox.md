@@ -4,7 +4,7 @@
 
 Cette isolation est **expérimentale**. Sous [Windows natif](installation.md#windows-natif), seule l’exécution locale sans isolation est disponible. Les sous-agents restent actifs par défaut. Une demande explicite de VM ou de `authorize=` n’est jamais convertie en exécution locale.
 
-Par défaut, tous les kernels restent locaux. Pour isoler les enfants de `task.spawn`, `task.run` et `task.fork` avec [Gondolin](https://github.com/earendil-works/gondolin), ouvrez **Settings → Subagent sandbox** dans la page web. `scripts/install.sh` et `octave update` ont déjà préparé Gondolin (moteur de VM, Python Linux invité et image Alpine), sauf avec `--skip-gondolin`.
+L’agent principal reste local. Sur un Mac compatible, [l’installation standard](installation.md) choisit Gondolin pour les sous-agents d’un nouveau profil après un test réussi. Sinon, sans choix explicite, les sous-agents restent locaux. Pour isoler les enfants de `task.spawn`, `task.run` et `task.fork` avec [Gondolin](https://github.com/earendil-works/gondolin), ouvrez **Settings → Subagent sandbox** dans la page web. `scripts/install.sh` et `octave update` ont déjà préparé Gondolin (moteur de VM, Python Linux invité et image Alpine), sauf avec `--skip-gondolin`.
 
 1. Cliquez sur **Verify** pour contrôler les prérequis locaux. Si le Python Linux ou l’image Alpine manque, **Prepare** lance le téléchargement. Vous pouvez suivre les étapes et annuler.
 2. Choisissez **Gondolin VM** comme sandbox par défaut pour les prochaines sessions. Le choix reste dans `preferences.json` et s’applique à tous les projets.

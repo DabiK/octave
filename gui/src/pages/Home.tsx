@@ -11,27 +11,30 @@ import { AttachButton, AttachmentList, useAttachments } from "../components/thre
 import type { SavedServer } from "../protocol/servers.ts";
 import { parseSlash } from "../lib/commands.ts";
 import { keepDraft } from "../hooks/index.ts";
+import { missingForVm } from "./settings/Sandbox.tsx";
 import { FolderChoice } from "./FolderChoice.tsx";
 
 /** Premiers messages proposés à qui n'a encore rien demandé : nom, ce qu'on y voit, message. */
 const STARTERS = [
-  ["Rank the files by size", "Shows the session. The list stays in Python for your next question.",
+  ["Explain this project", "What it does and where to start.",
+    "Read the README and top-level files. Explain what this project does and where to start. Don’t change files or run the project."],
+  ["Rank the files by size", "Find the largest files without changing them.",
     "List the files of this project by size, and keep the list in a variable. Show me the three largest."],
-  ["Run the tests while it reads", "Shows parallel work. The tests run in the background of the same session.",
+  ["Run the tests while it reads", "Run the test suite and review the last commit.",
     "Run the tests in the background. While they run, read the last commit and tell me what it could break."],
-  ["Send two workers", "Shows delegation. Each worker has its own Python and uses your quota too.",
-    "Start two workers: one reads the tests, the other reads the code they cover. Compare what they find."],
 ] as const;
 
 // Un changement de vue démonte l'accueil. Le projet et sa saisie restent ensemble dans cet onglet.
-type HomeDraft = { host: string; folder: string; message: string };
+type HomeDraft = { host: string; folder: string; message: string; model?: string; effort?: string };
 const joinMessages = (first: string, next: string) => first && next ? `${first}\n${next}` : first || next;
 const ordinary = (text: string) => text.split("\n").some(line => parseSlash(line)?.name === "btw") ? "" : text;
 const HOME_DRAFT = "octave:home-draft";
 function restoreHome(): (HomeDraft & { visible: string }) | undefined {
   try {
     const value = JSON.parse(sessionStorage.getItem(HOME_DRAFT) ?? "null");
-    if (typeof value?.host === "string" && typeof value.folder === "string" && typeof value.message === "string") return { ...value, visible: value.message };
+    if (typeof value?.host === "string" && typeof value.folder === "string" && typeof value.message === "string"
+        && (value.model === undefined || typeof value.model === "string") && (value.effort === undefined || typeof value.effort === "string"))
+      return { ...value, visible: value.message };
   } catch { /* Stockage indisponible ou brouillon illisible. */ }
 }
 let unfinished = restoreHome();
@@ -43,9 +46,25 @@ function saveHome(draft?: HomeDraft, first = "") {
   unfinished = draft && { ...draft, message, visible };
   // Changer d'environnement dans l'historique recharge la page. Ni fichiers ni apartés dans le stockage.
   try {
-    if (draft && visible) sessionStorage.setItem(HOME_DRAFT, JSON.stringify({ ...draft, message: visible }));
+    if (draft && (visible || draft.model !== undefined || draft.effort)) sessionStorage.setItem(HOME_DRAFT, JSON.stringify({ ...draft, message: visible }));
     else sessionStorage.removeItem(HOME_DRAFT);
   } catch { /* Le brouillon reste en mémoire dans cet onglet. */ }
+}
+
+/** Le profil de la prochaine session, pas nécessairement celui du moteur actuellement affiché. */
+function Access({ settings, model, onSandbox }: { settings: Settings; model: string; onSandbox(): void }) {
+  const { sandbox } = settings;
+  const provider = settings.providers.find(item => model.startsWith(`${item.id}/`));
+  const vm = (sandbox?.override ?? sandbox?.default) === "gondolin";
+  const cost = provider?.connection === "local" || provider?.method === "local" ? "Local model, no API bill."
+    : provider?.connection === "oauth" || provider?.id === "opencode-go" || provider?.id === "kimi-coding" ? "Your plan’s quota applies."
+    : "API usage may be billed by the provider.";
+  return <div class="sub home-access" role="group" aria-label="Session access">
+    {provider && <span>{provider.name} · {cost} </span>}
+    Python and Bash run with your account’s permissions, beyond this folder.
+    {sandbox && <> <button type="button" class="link" onClick={onSandbox}>{!vm ? "Workers: same permissions"
+      : missingForVm(sandbox.checks).length ? "Workers: VM not ready" : "Workers: Gondolin VM"}</button></>}
+  </div>;
 }
 
 const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
@@ -55,9 +74,9 @@ const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
  * Le dossier se choisit dans la fenêtre du système, ouverte par le lanceur, ou parmi les dossiers récents.
  * « Par défaut » n'envoie aucun choix : le moteur prend alors ses propres réglages, que le lanceur annonce.
  */
-export function Home({ launcher: active, client, home: current, settings: currentSettings, error: currentError, onRefresh, justSetUp, servers = [] }: {
+export function Home({ launcher: active, client, home: current, settings: currentSettings, error: currentError, onRefresh, justSetUp, onConnect, onSandbox, servers = [] }: {
   servers?: SavedServer[];
-  launcher: Launcher; client: EngineClient; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp: boolean;
+  launcher: Launcher; client: EngineClient; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp: boolean; onConnect(): void; onSandbox(): void;
 }) {
   const enabled = servers.filter(server => server.enabled && !server.root);
   const [host, choose] = useState(unfinished?.host ?? "");
@@ -79,16 +98,20 @@ export function Home({ launcher: active, client, home: current, settings: curren
   const [folder, setFolder] = useState(unfinished?.folder ?? home?.current ?? "");
   const [message, setMessage] = useState(unfinished?.message ?? "");
   const opening = useRef<{ first: string; next: string } | undefined>(undefined);
-  const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("");
+  const [selectedId, setModel] = useState(unfinished?.model);
+  const model = selectedId ?? (justSetUp && !host ? currentSettings?.model : undefined) ?? "";
+  const [effort, setEffort] = useState(unfinished?.effort ?? "");
   const [menu, setMenu] = useState(false);
   const [typing, setTyping] = useState(false);
   const [busy, setBusy] = useState<"new" | "pick">();
   const attachments = useAttachments(busy === "new", "home");
   useLayoutEffect(() => {
     const first = opening.current?.first;
-    saveHome(first || message || attachments.files.length ? { host, folder, message } : undefined, first);
-  }, [host, folder, message, attachments.files]);
+    // Le modèle affiché après connexion peut différer du défaut conservé par le lanceur.
+    const chosen = selectedId ?? (justSetUp && !host ? model || undefined : undefined);
+    const keep = first || message || attachments.files.length || chosen !== undefined || effort;
+    saveHome(keep ? { host, folder, message, model: chosen, effort } : undefined, first);
+  }, [host, folder, message, selectedId, justSetUp, model, effort, attachments.files]);
   const [failure, setFailure] = useState<string>();
   const picker = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -99,8 +122,10 @@ export function Home({ launcher: active, client, home: current, settings: curren
   useEffect(() => { if (!host && !folder && home?.current) setFolder(home.current); }, [host, home?.current]);
   // Une fois un dossier choisi, vider son chemin pour en saisir un autre ne ramène pas à la question.
   if (folder) answered.current = true;
-  const choosing = !enabled.length && !host && home?.choosing && !answered.current;
-  useEffect(() => input.current?.focus(), [choosing]);
+  const newcomer = home !== undefined && ![...home.sessions, ...(home.archived ?? []), ...(home.trashed ?? [])].some(session => session.title);
+  const first = justSetUp || (newcomer && settings?.defaults.onboarded);
+  const choosing = !first && !enabled.length && !host && home?.choosing && !answered.current;
+  useEffect(() => input.current?.focus(), [choosing, justSetUp]);
   useEffect(() => () => picking.current?.abort(), []);
   useEffect(() => { if (typing) path.current?.focus(); }, [typing]);
   // Le menu se ferme sur Échap ou sur un clic ailleurs.
@@ -166,14 +191,13 @@ export function Home({ launcher: active, client, home: current, settings: curren
   const defaults = home?.defaults;
   const recent = home?.folders ?? [];
   const name = folder.trim() ? folderName(folder.trim()) : "";
-  // Une session sans titre n'a reçu aucun message : tant qu'il n'y en a pas d'autre, montrer par où commencer.
-  const newcomer = home !== undefined && ![...home.sessions, ...(home.archived ?? []), ...(home.trashed ?? [])].some(session => session.title);
+  const selectedModel = model || defaults?.model || settings?.defaults.model || settings?.model || "";
+  const needsAccess = settings && !settings.available && selectedModel === settings.model;
   return (
     <section class={`home ${newcomer ? "newcomer" : ""}`} aria-label="Home">
       <Passage id="home" />
       <div class="home-hero">
         <LogoBerth role="hero" id="home" />
-        {newcomer && justSetUp && <p class="sub">You’re connected. Last step: a folder and a first message.</p>}
         <h1 class="home-title">
           {name ? <>What would you like to create in <span class="home-name" title={folder}>{name}</span>?</> : <>What would you like to create?</>}
         </h1>
@@ -189,7 +213,11 @@ export function Home({ launcher: active, client, home: current, settings: curren
             <option value="">Local</option>
             {enabled.map(item => <option key={item.host} value={item.host}>{item.host}</option>)}
           </select>}
-          <div class="home-picker" ref={picker}>
+          {first && !host && !name && !typing && !recent.length ? <>
+            <button type="button" class="home-chip" disabled={!!busy} onClick={() => void pick()}><Folder />{busy === "pick" ? "Choosing folder…" : "Choose a folder"}</button>
+            {busy === "pick" ? <button type="button" class="home-chip" onClick={() => picking.current?.abort()}>Cancel</button>
+              : <button type="button" class="home-chip" onClick={() => setTyping(true)}>Enter a path…</button>}
+          </> : <div class="home-picker" ref={picker}>
             <button type="button" class="home-chip" aria-haspopup="menu" aria-expanded={menu} aria-label={name ? `Folder: ${name}` : "Choose a folder"}
               title={folder ? `${folder}\nEach session starts an engine in this folder. Its Python kernel and files use this folder.` : "Choose session folder"}
               disabled={busy !== undefined} onClick={() => setMenu(open => !open)}>
@@ -217,7 +245,7 @@ export function Home({ launcher: active, client, home: current, settings: curren
                 ))}
               </div>
             )}
-          </div>
+          </div>}
           {typing && (
             <>
               <label class="sr-only" for="accueil-chemin">Folder path</label>
@@ -257,10 +285,13 @@ export function Home({ launcher: active, client, home: current, settings: curren
         <div class="home-note sub" role={failure ? "alert" : "status"}>
           {failure ? <span class="bad-text">{failure}</span> : busy === "new" ? "Starting session…" : host ? `Runs on ${host}. Files you attach go to this server.` : null}
         </div>
+        {!host && settings && (needsAccess || first || newcomer) && (needsAccess ? <div role="alert" class="sub home-access">
+          {settings.reason} <button type="button" class="link" onClick={onConnect}>Connect a provider</button>
+        </div> : <Access settings={settings} model={selectedModel} onSandbox={onSandbox} />)}
       </form>
       {newcomer && (
         <section class="starters" aria-labelledby="accueil-pistes">
-          <h2 id="accueil-pistes">Three ways to see what it does</h2>
+          <h2 id="accueil-pistes">Try a first task</h2>
           {STARTERS.map(([title, shows, text]) => (
             <button key={title} class="starter" aria-pressed={message === text} disabled={busy === "new"} onClick={() => { setMessage(text); input.current?.focus(); }}>
               <b>{title}</b> <span>{shows}</span>

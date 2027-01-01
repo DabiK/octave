@@ -56,7 +56,7 @@ When("la page est en direct avec son moteur", async function (this: OctaveWorld)
 
 Then("la bienvenue ne revient pas", async function (this: OctaveWorld) {
   await this.app.page.evaluate(() => new Promise(done => setTimeout(done, 300)));
-  await expect(this.app.page.getByRole("button", { name: "Set up Octave", exact: true })).toHaveCount(0);
+  await expect(this.app.page.getByRole("button", { name: "Get started", exact: true })).toHaveCount(0);
 });
 
 When("je vide le chemin depuis le menu du dossier", async function (this: OctaveWorld) {

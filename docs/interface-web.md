@@ -215,15 +215,13 @@ Le suivi commence au premier appel annoté, après l’écriture du code. Dans u
 
 ## Premier lancement et fournisseurs
 
-Quand aucun fournisseur n’est connecté, la page s’ouvre sur la bienvenue, puis trois étapes :
+Avec un profil neuf sans fournisseur, **Get started** ouvre la liste complète des accès. **Take a tour** ouvre la visite facultative ; la fermer rend le focus à la bienvenue. Les abonnements (ChatGPT, GitHub Copilot), les clés d’API et les modèles locaux (Ollama) ont chacun leur tuile. Pour une clé, la tuile indique où la créer et ce qu’elle facture.
 
-1. **Connect** : choisir un fournisseur parmi des tuiles à son logo. Les abonnements viennent d’abord (ChatGPT, GitHub Copilot), puis les clés d’API et les modèles locaux (Ollama). Un clic sur une tuile à clé ouvre son champ, avec un lien vers la page où créer la clé. La colonne de droite montre ce qu’un seul message peut déclencher.
-2. **Model** : choisir le modèle et l’effort par défaut. Le moteur suggère un modèle par fournisseur connecté ; les autres suivent par numéro de version décroissant. La page indique aussi quel modèle sert aux workers, aux conseils et aux décisions typées.
-3. **Extras** : activer la recherche d’outils et choisir où tournent les workers. Cette étape n’apparaît que si le moteur propose l’un de ces réglages.
+Une connexion réussie mène directement à l’accueil (à la session sans lanceur). Le moteur ne choisit que parmi les modèles accessibles du fournisseur demandé. Il respecte le modèle déjà choisi, sinon privilégie la suggestion du catalogue puis l’identifiant dans l’ordre lexical. Il ne remplace pas un défaut enregistré ni une variable de lancement ; le modèle de cette première demande reste visible et modifiable. Une erreur ou un catalogue vide ne provoquent pas de bascule vers un autre fournisseur.
 
-L’accueil termine le parcours : un dossier et un premier message. Tant qu’aucune session n’a servi, il propose trois exemples. En choisir un remplit la saisie, sans rien envoyer.
+Avant le premier envoi, l’accueil rappelle la facturation et les droits du compte. **Explain this project**, par exemple, remplit la saisie sans rien envoyer. On peut modifier ce brouillon puis choisir le dossier. Le choix du dossier n’autorise pas l’envoi et ne limite pas les droits de Python ou de Bash. **Settings** garde le modèle et l’effort, les workers, la sandbox et Discover.
 
-« Later » ferme ces étapes. La session dit alors qu’il faut un fournisseur pour envoyer un message ; les sessions passées et les réglages restent accessibles.
+**Later** ferme la configuration et mémorise ce choix dans le profil comme après une connexion réussie. Un profil avec un historique n’a pas à recommencer. La session permet de reprendre la connexion ; une autorisation expirée se répare dans **Settings → Providers**.
 
 Pendant la première session ouverte par ce parcours, trois repères expliquent la cellule, ce que Python garde et la demande suivante. **Skip tips** les ferme. Une session ordinaire n’en montre aucun.
 
