@@ -83,18 +83,317 @@ test("une erreur passagère est réessayée puis l'agent continue", timeout, asy
   assert.deepEqual(events("assistant_message").map(event => event.data.stopReason), ["stop"]);
 });
 
-test("un flux coupé en cours de réponse est repris sans doublon", timeout, async t => {
+test("une interruption Responses avant la sortie est reprise dans le même appel via Pi", timeout, async t => {
+  let requests = 0;
+  const frames: string[] = [];
+  t.mock.method(globalThis, "fetch", async () => {
+    const frame = ++requests === 1
+      ? { type: "response.failed", response: { error: { code: "stream_disconnected", message: MARKER } } }
+      : { type: "response.completed", response: { id: "resp_test", status: "completed", output: [] } };
+    return new Response(`data: ${JSON.stringify(frame)}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  const send = withModelRetry(access.stream, fast);
+  const stream = await send(access.resolve(selector), normalizeContext({ messages: [{ role: "user", content: "test", timestamp: 0 }] }), {
+    onProviderStreamEvent(event) { frames.push((event as { type: string }).type); },
+  });
+  const events = [];
+  for await (const event of stream) events.push(event);
+  assert.equal((await stream.result()).stopReason, "stop");
+  assert.deepEqual(events.map(event => event.type), ["start", "done"]);
+  assert.doesNotMatch(JSON.stringify(events), new RegExp(MARKER), "Pi enrichit après coup le message du premier start");
+  assert.deepEqual(frames, ["response.failed", "response.completed"]);
+  assert.equal(requests, 2);
+});
+
+test("une cause de transport enveloppée ne rejoue ni la cellule ni la demande", timeout, async t => {
+  let calls = 0, tools = 0;
+  const { session: main, events, journal } = await session(t, (model, context) => {
+    if (++calls === 1) return reply(model, [cell("once", "print('ok')")], "toolUse");
+    assert.equal(context.messages.filter(item => item.role === "toolResult").length, 1);
+    if (calls === 2) throw new Error(MARKER, { cause: new Error("wrapper", { cause: { code: "UND_ERR_SOCKET" } }) });
+    return reply(model, text("fin"));
+  }, { maxModelCalls: 2, onAgent(agent) { agent.subscribe(event => { if (event.type === "tool_execution_start") tools++; }); } });
+  assert.equal(await main.runTurn("demande"), "fin");
+  assert.deepEqual([calls, tools, events("model_started").length], [3, 1, 2]);
+  assert.equal(events("model_retry")[0]!.data.category, "network");
+  assert.doesNotMatch(journal(), new RegExp(MARKER));
+});
+
+test("les codes du flux survivent à la normalisation de Pi, sans diagnostic brut", timeout, async t => {
+  let calls = 0;
+  const { session: main, events, journal } = await session(t, (model, _, options) => {
+    calls++;
+    void options?.onResponse?.({ status: 200, headers: {} }, model);
+    void options?.onProviderStreamEvent?.({ type: "response.failed", response: { error: { code: "stream_disconnected", message: MARKER } } }, model);
+    return failure(model, options, undefined, `https://local.invalid/${MARKER}`);
+  });
+  const expected = "Provider error after 3 retries: network or stream interrupted (stream_disconnected). Check provider status before continuing.";
+  await assert.rejects(main.runTurn("demande"), { message: expected });
+  assert.equal(calls, 4);
+  assert.equal(events("assistant_message")[0]!.data.error, expected);
+  assert.doesNotMatch(journal(), /local\.invalid|MARQUEUR/);
+});
+
+test("ni une réponse entamée ni un appel d’outil ne sont rejoués", timeout, async t => {
+  for (const content of [text("début"), [cell("c1", "print(1)")]]) {
+    let calls = 0;
+    const issue = issuing(t, model => {
+      calls++;
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "error", reason: "error", error: { ...message(model, content, "error"), errorMessage: "terminated" } });
+      return stream;
+    });
+    assert.equal(providerFailure(await issue())?.category, "network");
+    assert.equal(calls, 1);
+  }
+});
+
+test("les refus enveloppés et les codes de quota priment sur les indices passagers", timeout, async t => {
+  for (const [cause, category] of [
+    [{ statusCode: 403, code: "UND_ERR_SOCKET" }, "auth"],
+    [{ response: { status: 400 } }, "invalid_request"],
+    [{ status: 429, error: { code: "usage_limit_reached" } }, "quota"],
+    [{ status: 429, error: { message: `Monthly usage limit reached ${MARKER}` } }, "quota"],
+    [{ status: 429, type: "GoUsageLimitError" }, "quota"],
+    [{ code: "invalid_api_key" }, "auth"],
+    [{ code: "invalid_request_error" }, "invalid_request"],
+    [{ name: "AbortError" }, undefined],
+  ] as const) {
+    let calls = 0;
+    const issue = issuing(t, () => { calls++; throw new Error("service unavailable", { cause }); });
+    const result = await issue();
+    assert.equal(result.stopReason, category ? "error" : "aborted");
+    assert.equal(providerFailure(result)?.category, category);
+    assert.doesNotMatch(JSON.stringify(result), new RegExp(MARKER));
+    assert.equal(calls, 1);
+  }
+});
+
+test("un code inconnu et des nombres dans le diagnostic ne suffisent pas pour réessayer", timeout, async t => {
+  let calls = 0;
+  const { session: main, journal } = await session(t, (model, _, options) => {
+    calls++;
+    void options?.onProviderStreamEvent?.({ type: "error", code: MARKER }, model);
+    return failure(model, options, undefined, `request 500 https://local.invalid/${MARKER}`);
+  });
+  await assert.rejects(main.runTurn("demande"), { message: "Provider error: unclassified error. No automatic retry. Check provider status and any completed actions before continuing." });
+  assert.equal(calls, 1);
+  assert.doesNotMatch(journal(), /local\.invalid|MARQUEUR/);
+});
+
+test("un délai dans une cause enveloppée reste partagé et plafonné", timeout, async t => {
+  let calls = 0;
+  const issue = issuing(t, () => {
+    calls++;
+    throw new Error("wrapper", { cause: { status: 503, headers: new Headers({ "retry-after": "3600" }) } });
+  });
+  const first = providerFailure(await issue());
+  assert.equal(first?.status, 503);
+  assert.ok(first?.retryAt && first.retryAt > Date.now());
+  assert.equal(providerFailure(await issue())?.retryAt, first.retryAt);
+  assert.equal(calls, 1);
+});
+
+test("le type de refus structuré du flux prime sur un indice passager", timeout, async t => {
+  for (const [type, category] of [["insufficient_quota", "quota"], ["authentication_error", "auth"]]) {
+    const issue = issuing(t, (model, _, options) => {
+      void options?.onProviderStreamEvent?.({ type: "error", error: { type, code: "rate_limit_exceeded" } }, model);
+      return failure(model, options, undefined, "service unavailable");
+    });
+    const result = providerFailure(await issue());
+    assert.deepEqual([result?.category, result?.retries], [category, 0]);
+  }
+});
+
+test("un code numérique opaque n’est pas un statut HTTP", timeout, async t => {
+  const issue = issuing(t, () => { throw { code: "503", message: "opaque" }; });
+  assert.deepEqual(providerFailure(await issue()), { category: "unknown", retries: 0 });
+});
+
+test("les deux niveaux HTTP d’une même exception conservent le refus et le délai maximal", timeout, async t => {
+  for (const status of [403, 503]) {
+    let calls = 0;
+    const issue = issuing(t, () => {
+      calls++;
+      throw { status: 503, headers: {}, response: { status, headers: { "retry-after": "3600" } } };
+    });
+    const result = providerFailure(await issue());
+    if (status === 403) assert.deepEqual(result, { category: "auth", status, retries: 0 });
+    else {
+      assert.equal(result?.category, "server");
+      assert.ok(result?.retryAt && result.retryAt > Date.now());
+      assert.equal(providerFailure(await issue())?.retryAt, result.retryAt);
+    }
+    assert.equal(calls, 1);
+  }
+});
+
+test("un corps qui ne vient pas après un refus ne transforme pas le refus en délai transitoire", timeout, async t => {
+  const issue = issuing(t, (model, _, options) => {
+    void options?.onResponse?.({ status: 403, headers: {} }, model);
+    return createAssistantMessageEventStream();
+  }, { ...fast, idleMs: 20 });
+  assert.deepEqual(providerFailure(await issue()), { category: "auth", status: 403, retries: 0 });
+});
+
+test("un 403 du SDK prime sur un 503 de la passerelle", timeout, async t => {
+  for (const thrown of [false, true]) {
+    const issue = issuing(t, (model, _, options) => {
+      const text = "OpenAI API error (403): service unavailable";
+      if (thrown) throw Object.assign(new Error(text), { status: 503 });
+      return failure(model, options, 503, text);
+    });
+    assert.deepEqual(providerFailure(await issue()), { category: "auth", status: 403, retries: 0 });
+  }
+});
+
+test("la limite d’abonnement 1308 reste un quota dans une cause ou une trame", timeout, async t => {
+  for (const code of [1308, "1308"]) for (const thrown of [false, true]) {
+    const issue = issuing(t, (model, _, options) => {
+      if (thrown) throw new Error("wrapper", { cause: { status: 429, error: { code } } });
+      void options?.onProviderStreamEvent?.({ type: "error", code }, model);
+      return failure(model, options, undefined, "rate limit");
+    });
+    const result = providerFailure(await issue());
+    assert.deepEqual([result?.category, result?.retries], ["quota", 0]);
+  }
+});
+
+test("le message et les diagnostics bruts de Pi restent hors du flux final", timeout, async () => {
+  const send = withModelRetry(model => {
+    const stream = createAssistantMessageEventStream();
+    const error = { ...message(model, [], "error"), errorMessage: `https://local.invalid/${MARKER}`,
+      diagnostics: [{ type: "provider_transport_failure", timestamp: 0, details: { raw: MARKER } }] };
+    stream.push({ type: "error", reason: "error", error });
+    return stream;
+  }, fast);
+  const stream = await send(access.resolve(selector), normalizeContext({ messages: [] }), {});
+  const result = await stream.result();
+  assert.deepEqual(providerFailure(result), { category: "unknown", retries: 0 });
+  assert.doesNotMatch(JSON.stringify(result), /local\.invalid|MARQUEUR/);
+  for await (const event of stream) assert.doesNotMatch(JSON.stringify(event), /local\.invalid|MARQUEUR/);
+});
+
+test("un conflit, un statut permanent ou le refus derrière une passerelle restent sans reprise", timeout, async t => {
+  for (const [status, cause, category] of [
+    [409, undefined, "invalid_request"], [501, undefined, "invalid_request"], [503, { status: 401 }, "auth"],
+  ] as const) {
+    let calls = 0;
+    const issue = issuing(t, () => { calls++; throw Object.assign(new Error("service unavailable", { cause }), { status }); });
+    const result = providerFailure(await issue());
+    assert.deepEqual([result?.category, result?.status, calls], [category, cause?.status ?? status, 1]);
+  }
+});
+
+test("les codes d’abonnement du flux ne sont pas des limites de débit", timeout, async t => {
+  for (const code of ["subscription_sharing_usage_limit_exceeded", "subscription_sharing_workplace_individual_usage_limit_exceeded"]) {
+    let calls = 0;
+    const issue = issuing(t, (model, _, options) => {
+      calls++;
+      void options?.onResponse?.({ status: 200, headers: {} }, model);
+      void options?.onProviderStreamEvent?.({ type: "response.failed", response: { error: { code } } }, model);
+      return failure(model, options, undefined, "rate limit exceeded");
+    });
+    assert.equal(providerFailure(await issue())?.category, "quota");
+    assert.equal(calls, 1);
+  }
+});
+
+test("une URL avant le code de quota ne masque pas le refus", timeout, async t => {
+  const raw = JSON.stringify({ error: { message: `See https://local.invalid/${MARKER}`, code: "insufficient_quota" } });
+  const issue = issuing(t, (model, _, options) => failure(model, options, 429, raw));
+  assert.deepEqual(providerFailure(await issue()), { category: "quota", status: 429, retries: 0, code: "insufficient_quota" });
+});
+
+test("le refus SDK enveloppé garde son statut sans transporter sa cause", timeout, async () => {
+  const send = withModelRetry(() => {
+    throw new Error("wrapper:", { cause: new Error(`OpenAI API error (403): service unavailable https://local.invalid/${MARKER}`) });
+  }, fast);
+  const stream = await send(access.resolve(selector), normalizeContext({ messages: [] }), {});
+  const result = await stream.result();
+  assert.deepEqual(providerFailure(result), { category: "auth", status: 403, retries: 0 });
+  assert.doesNotMatch(JSON.stringify(result), /local\.invalid|MARQUEUR/);
+  for await (const event of stream) assert.doesNotMatch(JSON.stringify(event), /local\.invalid|MARQUEUR/);
+});
+
+test("le détail d’une exception réseau épuisée reste hors du résultat", timeout, async t => {
+  const issue = issuing(t, () => { throw new Error("wrapper", { cause: { code: "UND_ERR_SOCKET", message: `https://local.invalid/${MARKER}` } }); });
+  const result = await issue();
+  assert.deepEqual(providerFailure(result), { category: "network", code: "UND_ERR_SOCKET", retries: 3 });
+  assert.doesNotMatch(JSON.stringify(result), /local\.invalid|MARQUEUR/);
+});
+
+test("les événements Responses non projetés par Pi ne laissent ni outil à rejouer ni ancien code", timeout, async t => {
+  for (const first of [
+    { type: "response.web_search_call.in_progress" },
+    { type: "response.output_item.added", item: { type: "web_search_call" } },
+    { type: "error", code: "websocket_connection_limit_reached" },
+  ]) {
+    let calls = 0;
+    const issue = issuing(t, (model, _, options) => {
+      calls++;
+      void options?.onProviderStreamEvent?.(first, model);
+      const code = first.type !== "error" ? "stream_disconnected" : MARKER;
+      void options?.onProviderStreamEvent?.({ type: "response.failed", response: { error: { code } } }, model);
+      return failure(model, options, undefined, "Codex response failed");
+    });
+    const result = providerFailure(await issue());
+    assert.equal(result?.category, first.type !== "error" ? "network" : "unknown");
+    assert.equal(result?.partial, first.type !== "error" ? true : undefined);
+    assert.equal(calls, 1);
+  }
+});
+
+test("le code sûr seul précise le délai ou la coupure et un refus ne devient pas une panne", timeout, async t => {
+  for (const [raw, category, code, retries] of [
+    [`socket (${MARKER}) (UND_ERR_HEADERS_TIMEOUT)`, "timeout", "UND_ERR_HEADERS_TIMEOUT", 3],
+    ["WebSocket stream closed before response.completed", "network", undefined, 3],
+    ["OpenAI API error (403): service unavailable", "auth", undefined, 0],
+    ["Error Code usage_limit_reached: rate limit", "quota", "usage_limit_reached", 0],
+    ["opaque https://local.invalid/timeout/UND_ERR_SOCKET", "unknown", undefined, 0],
+    ["Your account has been terminated", "auth", undefined, 0],
+    ["Unterminated string in JSON", "unknown", undefined, 0],
+    ["terminated", "network", undefined, 3],
+    ["request_id=req_503_abc", "unknown", undefined, 0],
+    ["Provider returned error", "unknown", undefined, 0],
+    ["invalid_api_key: service unavailable", "auth", "invalid_api_key", 0],
+  ] as const) {
+    let calls = 0;
+    const issue = issuing(t, (model, _, options) => { calls++; return failure(model, options, undefined, raw); });
+    const details = providerFailure(await issue());
+    assert.deepEqual([details?.category, details?.code, details?.retries, calls], [category, code, retries, retries + 1], raw);
+  }
+});
+
+test("le démarrage d’un outil bloque la reprise même sans contenu final", timeout, async t => {
+  let calls = 0;
+  const issue = issuing(t, model => {
+    calls++;
+    const stream = createAssistantMessageEventStream();
+    const partial = message(model, [cell("c1", "")], "pending");
+    stream.push({ type: "start", partial: { ...partial, content: [] } });
+    stream.push({ type: "toolcall_start", contentIndex: 0, partial });
+    stream.push({ type: "error", reason: "error", error: { ...message(model, [], "error"), errorMessage: "terminated" } });
+    return stream;
+  });
+  assert.equal(providerFailure(await issue())?.partial, true);
+  assert.equal(calls, 1);
+});
+
+test("un flux coupé après un delta visible ne repart pas", timeout, async t => {
   let calls = 0, starts = 0;
   const { session: main, events } = await session(t, (model, _context, options) =>
     ++calls === 1 ? failure(model, options, undefined, "terminated", "début perdu") : reply(model, text("réponse entière")),
   { onAgent(agent) { agent.subscribe(event => { if (event.type === "message_start" && event.message.role === "assistant") starts++; }); } });
-  assert.equal(await main.runTurn("demande"), "réponse entière");
+  await assert.rejects(main.runTurn("demande"), { message: "Provider error: network or stream interrupted. Output started. No automatic retry. Check completed actions before continuing." });
+  assert.equal(calls, 1);
   const assistants = main.agent.state.messages.filter(item => item.role === "assistant");
   assert.equal(assistants.length, 1);
   assert.doesNotMatch(JSON.stringify(assistants), /début perdu/);
   assert.equal(starts, 1);
-  assert.equal(events("model_retry")[0]!.data.category, "network");
-  assert.equal("httpStatus" in events("model_retry")[0]!.data, false);
+  assert.equal(events("model_retry").length, 0);
+  assert.equal(events("assistant_message")[0]!.data.category, "network");
+  assert.equal("httpStatus" in events("assistant_message")[0]!.data, false);
 });
 
 test("des erreurs passagères répétées finissent en échec avec leur catégorie", timeout, async t => {
@@ -119,7 +418,7 @@ test("une erreur définitive n'est pas réessayée", timeout, async t => {
     [401, "401 internal error validating key", "Provider error: access denied (401)."],
     [403, "403 request timeout", "Provider error: access denied (403)."],
     [404, "404 model not found, service unavailable", "Provider error: request rejected (404)."],
-    [undefined, "panne sans motif connu", "Provider error: unclassified error. Check your key, model access and network connection."],
+    [undefined, "panne sans motif connu", "Provider error: unclassified error. No automatic retry. Check provider status and any completed actions before continuing."],
   ] as const) {
     let calls = 0;
     const { session: main, events } = await session(t, (model, _context, options) => { calls++; return failure(model, options, status, raw); });
@@ -420,9 +719,12 @@ test("le premier fragment du contrôle libère les autres appels, puis ce contr�
   for (const answer of answers.slice(1)) answer.finish();
   assert.deepEqual((await others).map(response => response.stopReason), ["stop", "stop"], "la génération du contrôle dure encore");
   answers[0]!.fail("terminated");
+  assert.equal(providerFailure(await probe)?.retries, 0, "le contrôle a déjà émis du texte");
+  assert.equal(answers.length, 3);
+  const next = issue();
   await until(() => answers.length === 4);
   answers[3]!.finish();
-  assert.equal((await probe).stopReason, "stop");
+  assert.equal((await next).stopReason, "stop");
 });
 
 test("un contrôle interrompu passe la main à un seul appel en attente", timeout, async t => {
