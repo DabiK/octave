@@ -22,7 +22,8 @@ export class Glide extends Component<Props, object> {
   private waiting(): Element | undefined { return [...this.root.current?.parentElement?.children ?? []].find(line => line.classList.contains("working")); }
 
   override getSnapshotBeforeUpdate(): Before | undefined {
-    if (!this.props.moving() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // Un fil caché, sous le panneau d'une petite fenêtre, n'a pas de places à comparer.
+    if (!this.root.current?.getClientRects().length || !this.props.moving() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     // Là où on voit la ligne, même en mouvement.
     return { rows: new Map(this.rows().map(row => [row, row.getBoundingClientRect().top])), waiting: this.waiting()?.getBoundingClientRect().top };
   }

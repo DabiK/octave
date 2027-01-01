@@ -76,13 +76,10 @@ function factsOf(entries: Entry[]): Facts {
     running: cells.filter(cell => cell.status === "running").length, ms: cells[0] && elapsed(cells[0].startedAt, end) };
 }
 
-const foldable = (entries: Entry[]) => entries.filter(counts).length > 1;
+type Label = "worked" | "earlier";
+const steps = (entries: Entry[]): Entry[] => entries.flatMap(entry => entry.kind === "fold" ? steps(entry.entries) : isStep(entry) ? [entry] : []);
+const foldable = (entries: Entry[]) => steps(entries).filter(counts).length > 1;
 const foldKey = (first: Entry) => `fold:${first.key}`;
-/** La clé suit la première étape : un groupe garde son ouverture quand il grandit, puis quand son tour se termine. */
-const group = (label: "worked" | "earlier", entries: Entry[]): Entry =>
-  ({ kind: "fold", key: foldKey(entries.find(isStep)!), label, entries, facts: factsOf(entries) });
-/** Un groupe n'existe que s'il replie au moins deux étapes : une seule se montre telle quelle. */
-const fold = (label: "worked" | "earlier", entries: Entry[]): Entry[] => foldable(entries) ? [group(label, entries)] : entries;
 
 /** Une réflexion qui dit autre chose que ses titres. */
 export const hasProse = (thought: Thought): boolean => thought.text.split("\n").some(line => line.trim() && !stepTitle(line));
@@ -99,16 +96,23 @@ export function keysOf(entry: Entry): string[] {
 /** Vrai si la personne a ouvert cette ligne ou une ligne qu'elle contient. */
 export const holdsOpened = (entry: Entry, opened: Opened): boolean => keysOf(entry).some(key => opened[key]);
 
-/** Étapes plus anciennes du travail en cours, repliées. Celles que la personne lit restent hors du groupe, qui se coupe autour d'elles. */
-function earlier(entries: Entry[], opened: Opened): Entry[] {
-  const whole = fold("earlier", entries);
+/**
+ * Replie une suite. Il faut au moins deux étapes : une seule se montre telle quelle. La clé suit la première étape : un groupe garde son
+ * ouverture quand il grandit, puis quand son tour se termine. Un groupe ne s'ouvre et ne se ferme que sur un clic : les lignes que la
+ * personne lit restent dehors, et il se coupe autour d'elles. `nested` : la suite contient déjà des groupes.
+ */
+function fold(label: Label, entries: Entry[], opened: Opened, nested = false): Entry[] {
+  const group = (run: Entry[]): Entry[] => run.length > 1 && foldable(run)
+    ? [{ kind: "fold", key: `${nested ? "block:" : ""}${foldKey(steps(run)[0]!)}`, label, entries: run, facts: factsOf(run) }] : run;
+  const whole = group(entries);
   if (whole[0]?.kind !== "fold" || opened[whole[0].key]) return whole;
   const plan: Entry[] = [];
   let run: Entry[] = [];
-  const flush = () => { plan.push(...fold("earlier", run)); run = []; };
+  const flush = () => { plan.push(...group(run)); run = []; };
   for (const entry of entries) {
-    if (holdsOpened(entry, opened)) { flush(); plan.push(entry); }
-    else run.push(entry);
+    if (holdsOpened(entry, opened)) { flush(); plan.push(entry); continue; }
+    if (opened[foldKey(entry)]) flush();
+    run.push(entry);
   }
   flush();
   return plan;
@@ -121,13 +125,13 @@ function earlier(entries: Entry[], opened: Opened): Entry[] {
 function ongoing(parts: Entry[][], shown: number, opened: Opened): Entry[] {
   let left = shown;
   return parts.toReversed().map(part => {
-    const steps = part.flatMap((entry, index) => counts(entry) ? [index] : []);
-    const kept = Math.min(left, steps.length);
+    const places = part.flatMap((entry, index) => counts(entry) ? [index] : []);
+    const kept = Math.min(left, places.length);
     left -= kept;
-    if (!steps.length || kept === steps.length) return part;
-    if (!kept) return fold("worked", part);
-    const from = steps.at(-kept)!;
-    return [...earlier(part.slice(0, from), opened), ...part.slice(from)];
+    if (!places.length || kept === places.length) return part;
+    if (!kept) return fold("worked", part, opened);
+    const from = places.at(-kept)!;
+    return [...fold("earlier", part.slice(0, from), opened), ...part.slice(from)];
   }).reverse().flat();
 }
 
@@ -154,41 +158,49 @@ function partsOf(items: ThreadItem[], cells: Record<string, Cell>): Entry[][] {
   return parts.filter(part => part.length);
 }
 
-/** Bloc terminé : un seul groupe, sauf la réponse qui le suit. Ses suites d'étapes se replient à leur tour quand des repères les séparent. */
-function finished(parts: Entry[][]): Entry[] {
-  const lastWork = parts.findLastIndex(part => part.some(isStep));
-  const lastCell = parts.findLastIndex(part => part.some(entry => entry.kind === "step" && entry.step.cells.length > 0));
-  const answer = parts.findLastIndex(([entry]) => entry?.kind === "item" && entry.item.kind === "assistant");
-  const lastLandmark = parts.findLastIndex(([entry]) => entry?.kind === "item" && role(entry.item) === "landmark");
-  // Une réflexion arrêtée après la réponse ne fait pas de celle-ci un texte intermédiaire.
-  const end = answer > lastCell ? answer : Math.max(lastWork, lastLandmark) + 1;
-  const work = parts.slice(0, end), flat = work.flat(), rest = parts.slice(end).flat();
-  const block = fold("worked", flat)[0];
-  if (block?.kind !== "fold" || work.filter(foldable).length < 2) return [...fold("worked", flat), ...rest];
-  return [{ ...block, key: `block:${block.key}`, entries: work.flatMap(part => fold("worked", part)) }, ...rest];
+/** Travail entre deux messages : un seul groupe, dont les suites d'étapes se replient à leur tour quand des repères les séparent. */
+function block(parts: Entry[][], opened: Opened): Entry[] {
+  const nested = parts.filter(foldable).length > 1;
+  return fold("worked", nested ? parts.flatMap(part => fold("worked", part, opened)) : parts.flat(), opened, nested);
 }
 
 /**
- * Plan d'un fil. `live` : son agent travaille, et son tour en cours garde ses repères et ses dernières étapes visibles. `waiting` : une ligne
- * d'attente suit le fil et prend la place d'une étape. `opened` : lignes déjà ouvertes par la personne, que le repli ne doit pas lui retirer.
+ * Bloc terminé : le travail se replie de part et d'autre de la dernière réponse, qui reste visible même si du travail la suit.
+ * `steered` : une consigne coupe le tour, et un texte suivi de cellules n'y est qu'une étape du travail.
+ */
+function finished(parts: Entry[][], opened: Opened, steered: boolean): Entry[] {
+  const last = parts.findLastIndex(([entry]) => entry?.kind === "item" && entry.item.kind === "assistant");
+  const answer = steered && parts.slice(last + 1).some(part => part.some(entry => entry.kind === "step" && entry.step.cells.length > 0)) ? -1 : last;
+  const after = parts.slice(answer + 1);
+  const end = after.findLastIndex(part => part.some(entry => entry.kind !== "item" || role(entry.item) === "landmark")) + 1;
+  return [...answer < 0 ? [] : [...block(parts.slice(0, answer), opened), ...parts[answer]!], ...block(after.slice(0, end), opened), ...after.slice(end).flat()];
+}
+
+/**
+ * Plan d'un fil. `live` : son agent travaille, et son tour en cours garde ses repères et ses dernières étapes visibles. `waiting` : entre
+ * deux étapes, une ligne d'attente, une réflexion ou un texte suit le fil et prend la place d'une étape. `opened` : lignes ouvertes par la
+ * personne, que le repli ne doit pas lui retirer.
  */
 export function threadPlan(items: readonly ThreadItem[], cells: Record<string, Cell>,
   { live = false, waiting = false, opened = {} }: { live?: boolean; waiting?: boolean; opened?: Opened } = {}): Entry[] {
   const current = live ? items.findLastIndex(item => item.kind === "wake" || (item.kind === "user" && !item.steer)) : items.length;
   const plan: Entry[] = [], turn: Entry[][] = [];
-  let block: ThreadItem[] = [];
-  const flush = (past: boolean) => {
-    const parts = partsOf(block, cells);
-    block = [];
-    if (past) plan.push(...finished(parts));
+  let section: ThreadItem[] = [];
+  const flush = (past: boolean, steered = false) => {
+    const parts = partsOf(section, cells);
+    section = [];
+    if (past) plan.push(...finished(parts, opened, steered));
     else turn.push(...parts);
   };
   items.forEach((item, index) => {
-    if (role(item) !== "boundary") { block.push(item); return; }
-    flush(index <= current);
+    if (role(item) !== "boundary") { section.push(item); return; }
+    flush(index <= current, item.kind === "user" && !!item.steer);
     if (index <= current) plan.push(asItem(item));
     else turn.push([asItem(item)]);
   });
   flush(!live);
-  return [...plan, ...ongoing(turn, waiting ? TRAIL - 1 : TRAIL, opened)];
+  // Entre deux étapes, rien ne fait ressortir la plus ancienne : sa place ne se libère qu'avec l'étape suivante.
+  const busy = turn.flat().some(entry => entry.kind === "step" && (entry.step.cells.some(cell => cell.status === "running" && !cell.background)
+    || (!!entry.step.title && entry.step.thoughts.some(thought => thought.live))));
+  return [...plan, ...ongoing(turn, waiting && !busy ? TRAIL - 1 : TRAIL, opened)];
 }
