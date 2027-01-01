@@ -113,7 +113,7 @@ test("une correction en attente ne cache pas la vraie panne du fournisseur", asy
 
 test("runPrompt distingue crédits API épuisés, quota insuffisant et erreurs de débit sans exposer le diagnostic", async () => {
   const billingMessage = "Your OpenAI API credits or quota have run out. Check billing at https://platform.openai.com/settings/organization/billing/";
-  const genericMessage = "Provider error. Check your key, model access and network connection.";
+  const genericMessage = "Provider error: unclassified error. No automatic retry. Check provider status and any completed actions before continuing.";
   const cases = [
     ["You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.", billingMessage],
     ['{"error":{"code":"insufficient_quota","message":"private-diagnostic-sensitive"}}', billingMessage],
@@ -156,7 +156,7 @@ test("une clé Go expirée produit un diagnostic constant sans exposer l'erreur 
     other.provider = provider!;
     other.errorMessage = errorMessage;
     await assert.rejects(runPrompt(testAgent(model, () => stream(other)), "Bonjour"), {
-      message: "Provider error. Check your key, model access and network connection.",
+      message: "Provider error: unclassified error. No automatic retry. Check provider status and any completed actions before continuing.",
     });
   }
 });

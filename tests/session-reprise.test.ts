@@ -124,6 +124,12 @@ test("une clé expirée n'arrête que le tour", { timeout: 10000 }, async t => {
   await assert.rejects(session.runTurn("clé expirée"), /OpenCode Go API key has expired/);
   assert.equal(session.agent.state.isStreaming, false);
   assert.equal(session.agent.state.messages.at(-1)?.role, "assistant");
+  const failed = session.agent.state.messages.at(-1);
+  assert.ok(failed?.role === "assistant" && failed.stopReason === "error");
+  assert.equal(failed.errorMessage, "api_key_expired");
+  assert.doesNotMatch(JSON.stringify(failed), /diagnostic privé/);
+  // Un ancien historique peut encore porter le diagnostic brut : il ne doit pas repartir au fournisseur non plus.
+  failed.errorMessage += " diagnostic privé";
   assert.ok(session.agent.state.messages.some(m => m.role === "assistant" && m.stopReason === "error" && m.errorMessage?.includes("diagnostic privé")));
   assert.equal(await pythonPid(session, "assert saved == 42"), pid);
   assert.equal(await session.runTurn("reprendre après renouvellement"), "clé renouvelée");

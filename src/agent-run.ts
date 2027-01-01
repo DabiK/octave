@@ -38,7 +38,7 @@ export async function runPrompt(agent: Agent, prompt: string | UserMessage, comp
   }
   const failure = providerFailure(last);
   if (failure) throw new ProviderFailureError(failure, unread);
-  if (last.stopReason === "error") throw new AgentRunError("Provider error. Check your key, model access and network connection." + unread);
+  if (last.stopReason === "error") throw new AgentRunError(failureMessage({ category: "unknown", retries: 0 }) + unread);
   if (unread) throw new AgentRunError("Your correction did not reach the agent before the turn ended. Please send it again.");
   if (last.stopReason === "length") throw new AgentRunError("Incomplete answer. Output limit reached.");
   completion?.assertSuccess();
