@@ -2,7 +2,7 @@
 import { isAbsolute } from "node:path";
 import { AgentRunError } from "../agent-run.ts";
 import { addSecretVariants, maskCredentialPatterns } from "../secrets.ts";
-import { argument, commandParts, hidden, masked, placeholder, plainAddress, privateParts, privateSegment, reference as ref, secretName } from "./private.ts";
+import { argument, commandParts, hidden, masked, placeholder, plainAddress, privateParts, plainKey, privateSegment, reference as ref, secret, secretName } from "./private.ts";
 import { alias } from "./schema.ts";
 import type { PluginReview } from "./types.ts";
 
@@ -152,8 +152,8 @@ export function parseConfig(json: string, examples = true): Draft[] {
 /** Une valeur à ne jamais montrer, même renvoyée par le serveur. Un réglage public comme `true` ou un dossier n'en est pas une. */
 const isPrivate = (secret: boolean, value: string) => secret ? value.length >= 4
   : value.length >= 8 && !/^(?:[/~.]|https?:)/.test(value) && (/^(?=.*\d)(?=.*[A-Za-z])[\w.~+/=-]{20,}$/.test(value) || masked(value) !== value);
-/** Le nom d'une variable, d'un en-tête ou d'une valeur demandée annonce un secret. `SERVICE_KEY` en est un, pas `--sort-key`. */
-export const namesSecret = (name: string) => secretName.test(name.replace(/^(?:env|input):/, "")) || /[-_]key$/i.test(name);
+/** Le nom d'une variable, d'un en-tête ou d'une valeur demandée annonce un secret. `SERVICE_KEY` en est un, pas `JIRA_PROJECT_KEY`. */
+export const namesSecret = (name: string) => !plainKey.test(name) && (secretName.test(name.replace(/^(?:env|input):/, "")) || /[-_]key$/i.test(name));
 /** Un mot ordinaire sous un nom de secret, comme `auth=none` : le masquer partout abîmerait les réponses. */
 const ordinary = /^(?:true|false|none|null|auto|basic|bearer|oauth|\d{1,5})$/i;
 
@@ -175,6 +175,6 @@ export function bind(draft: Draft, bindings: unknown) {
   // Un mot de passe au milieu d'une adresse ou d'un JSON reste un mot de passe, quel que soit le nom du réglage.
   for (const text of [...args, ...Object.values(values)]) found.push(...privateParts(text), ...commandParts(text));
   if (url) found.push(...new URL(url.split("?")[0]!).pathname.split("/").filter(privateSegment));
-  for (const [name, value] of url?.includes("?") ? new URL(fill(url, encodeURIComponent)).searchParams : []) if (isPrivate(secretName.test(name), value)) found.push(value);
+  for (const [name, value] of url?.includes("?") ? new URL(fill(url, encodeURIComponent)).searchParams : []) if (isPrivate(secret(name, value), value)) found.push(value);
   return { values, args, ...(url === undefined ? {} : { url: fill(url, encodeURIComponent) }), secrets: addSecretVariants([], found.flatMap(decoded).filter(text => text.length >= 4 && !ordinary.test(text))) };
 }

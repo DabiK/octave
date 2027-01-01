@@ -186,29 +186,53 @@ test("A whole command written in one field is split before it is shown", () => {
   const [equal] = readPaste('claude mcp add x -- bash -c "npx foo --api-key=abcd1234efgh --password=\'efgh5678ijkl\' --verbose"');
   assert.equal(equal!.detail, "bash -c 'npx foo --api-key=•••• --password='••••' --verbose'", "the rest of the command stays readable");
   for (const secret of ["abcd1234efgh", "efgh5678ijkl"]) assert.ok(bind(parseConfig(equal!.json)[0]!, {}).secrets.includes(secret));
-  // Un en-tête ou une option inconnus d'Octave, mais dont le nom ou la forme annonce une clé.
-  for (const [text, shown] of [
-    ['npx mcp-remote https://x.example --header "x-functions-key: abcd1234efgh"', /x-functions-key: ••••/],
-    ['npx mcp-remote https://x.example --header "Ocp-Apim-Subscription-Key: abcd1234efgh"', /Subscription-Key: ••••/],
-    ["bash -c \"npx foo --header 'X-Upstream: Bearer abcd1234efgh' --api-key efgh5678ijkl\"", /X-Upstream: Bearer ••••' --api-key ••••/],
-    ["npx foo --app-key abcd1234efgh --subscription-key efgh5678ijkl", /--app-key '?••••'? --subscription-key '?••••/],
-    ['bash -c "npx foo --app-key abcd1234efgh"', /npx foo --app-key ••••/],
-    ["npx foo --github.api_key=abcd1234efgh", /--github\.api_key=••••/], ['bash -c "npx foo --github.api_key=abcd1234efgh"', /--github\.api_key=••••/],
-    ['bash -c "npx foo --api-key=-abcd1234efgh --verbose"', /--api-key=•••• --verbose/],
-    ["npx foo GOCSPX-abcd1234efgh", /npx foo '?••••/],
-  ] as const) {
-    const [item] = readPaste(`claude mcp add x -- ${text}`); assert.match(item!.detail, shown); assert.doesNotMatch(item!.detail, /abcd1234|efgh5678/);
-    const { secrets } = bind(parseConfig(item!.json)[0]!, {});
-    for (const secret of ["abcd1234efgh", "efgh5678ijkl"]) if (text.includes(secret)) assert.ok(secrets.some(part => part.includes(secret)), `hidden in answers too: ${text}`);
-  }
-  // Une forme suspecte que rien ne sait découper : tout est caché, même à côté d'une clé reconnue.
-  assert.equal(readPaste(`claude mcp add x -- bash -c "npx foo --api-key abcd1234efgh 1//${"a1".repeat(8)}"`)[0]!.detail, "bash -c ••••");
-  for (const text of ["--sort-key city", "--primary-key city", "--partition-key=city"]) {
-    const [open] = readPaste(`claude mcp add x -- npx foo ${text}`); assert.ok(open!.detail.includes(text), open!.detail); assert.equal(bind(parseConfig(open!.json)[0]!, {}).secrets.includes("city"), false);
-  }
   // Ce qui suit `--no-auth` n'est pas une clé : la masquer l'effacerait de toutes les réponses.
   for (const text of ['claude mcp add x -- bash -c "npx foo --no-auth start"', "claude mcp add x -- npx foo --no-auth start"]) {
     const [open] = readPaste(text); assert.match(open!.detail, /--no-auth start/); assert.equal(bind(parseConfig(open!.json)[0]!, {}).secrets.includes("start"), false);
   }
   assert.equal(parseConfig(whole("/Applications/My App/mcp").json)[0]!.review.command, "/Applications/My App/mcp", "a path may contain spaces");
+});
+
+/** Ce que la fenêtre montre d'une commande, et ce qui sera caché dans les réponses. */
+const reading = (command: string) => { const [item] = readPaste(`claude mcp add x -- ${command}`); return { detail: item!.detail, secrets: bind(parseConfig(item!.json)[0]!, {}).secrets }; };
+
+test("A key in a command is hidden on screen and in later answers, whatever announces it", () => {
+  const key = "hunter22Secret";
+  for (const text of [
+    // Un en-tête dont le nom finit par « key », ou un schéma d'autorisation, connu ou non.
+    `npx mcp-remote https://x.example --header "x-functions-key: ${key}"`, `npx mcp-remote https://x.example --header "Ocp-Apim-Subscription-Key: ${key}"`,
+    `npx mcp-remote https://x.example --header "X-Team-Key: ${key}"`, `npx mcp-remote https://x.example --header "X-Upstream: Bearer ${key}"`,
+    ...["Bearer", "Basic", "Token", "ApiKey", "Api-Key", "Key", "SSWS", "GenieKey"].flatMap(scheme => [`npx mcp-remote https://x.example --header "Authorization: ${scheme} ${key}"`, `bash -c "npx foo -H 'Authorization: ${scheme} ${key}' --verbose"`]),
+    `npx mcp-remote https://x.example --header "Authorization:ApiKey ${key}"`, `npx mcp-remote https://x.example --header Authorization:${key}`, `npx foo --env AUTH="Bearer ${key}"`,
+    `npx foo --config '{"headers":{"Authorization":"SSWS ${key}"}}'`, `npx mcp-remote https://x.example --header "Authorization: ${key}"`, `bash -c "npx foo --header 'X-Upstream: Bearer ${key}' --api-key efgh5678ijkl"`,
+    // Une option.
+    ...["--api-key", "--app-key", "--subscription-key", "--github.api_key", "--team-key", "--key", "--auth"].flatMap(flag => [`npx foo ${flag} ${key}`, `npx foo ${flag}=${key}`, `bash -c "npx foo ${flag} ${key} --verbose"`, `bash -c "npx foo ${flag}=${key} --verbose"`]),
+    `bash -c "npx foo --api-key=-${key}"`, `npx foo --auth "Bearer ${key}"`,
+  ]) {
+    const { detail, secrets } = reading(text);
+    assert.ok(!detail.includes(key), `${text}\n${detail}`); assert.ok(secrets.some(part => part === key || part === `-${key}`), `hidden in answers too: ${text}\n${secrets}`);
+    assert.match(detail, /npx (?:foo|mcp-remote)/, "the rest stays readable");
+  }
+  const google = `GOCSPX-${"Ab3".repeat(6)}`; assert.ok(!reading(`npx foo ${google}`).detail.includes(google)); assert.ok(reading(`bash -c "npx foo ${google}"`).secrets.includes(google));
+  // Une forme suspecte que rien ne sait découper : tout est caché, même à côté d'une clé reconnue.
+  assert.equal(reading(`bash -c "npx foo --api-key ${key} 1//${"a1".repeat(8)}"`).detail, "bash -c ••••");
+});
+
+test("An ordinary command stays readable, and its words stay in later answers", () => {
+  for (const [text, ...words] of [
+    ["node server.mjs --project-key WEBAPP", "WEBAPP"], ["node server.mjs --projectKey=WEBAPP", "WEBAPP"], ["node server.mjs --space-key DOCS", "DOCS"],
+    ["node server.mjs --object-key reports/2026-q4.csv", "reports/2026-q4.csv"], ["node server.mjs --routing-key orders", "orders"], ["node server.mjs --sort-key city", "city"],
+    ["node server.mjs --tls-key ./certs/server.pem", "./certs/server.pem"], ["node server.mjs --key ./certs/server.key", "./certs/server.key"], ["node server.mjs --set table.key=customer", "customer"],
+    ["docker run --label com.example.key=dashboard acme/mcp", "dashboard"], ["npx foo --no-auth start", "start"],
+    ["npx foo --auth-type bearer --transport http", "bearer", "--transport"], ["npx foo --auth bearer streamable-http", "streamable-http"], ["npx foo --monkey banana", "banana"],
+  ] as const) for (const command of [text, `bash -c "${text}"`]) {
+    const { detail, secrets } = reading(command);
+    for (const word of words) { assert.ok(detail.includes(word), `${command}\n${detail}`); assert.ok(!secrets.includes(word), `${command}\n${secrets}`); }
+  }
+  assert.ok(!reading('npx foo --description "Bearer authentication required"').secrets.includes("authentication"));
+  // Une valeur vide, trop courte ou à lire dans l'environnement ne cache pas toute la commande.
+  for (const text of ["--password=$PW", "--password=", "--auth-token=off", "--password=$LONG_NAME"]) assert.match(reading(`bash -c "npx foo --api-key hunter22Secret ${text} --verbose"`).detail, /npx foo --api-key •••• .* --verbose/, text);
+  assert.ok(!reading('bash -c "npx foo --password=abc --verbose"').detail.includes("abc"));
+  const [jira] = parseConfig(JSON.stringify({ mcpServers: { jira: { command: "node", args: ["server.mjs"], env: { JIRA_PROJECT_KEY: "WEBAPP", SERVICE_KEY: "hunter22Secret" } } } }));
+  const { secrets } = bind(jira!, {}); assert.ok(!secrets.includes("WEBAPP")); assert.ok(secrets.includes("hunter22Secret"));
 });
