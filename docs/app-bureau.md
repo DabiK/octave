@@ -68,6 +68,8 @@ Exemple : `node ~/octave/desktop/start.mjs --resume --model openai/gpt-4.1`.
 
 La fenêtre s’ouvre une fois le moteur prêt. Tant qu’elle est ouverte, le terminal affiche les messages du lanceur, ceux des moteurs qu’elle a lancés et les erreurs `[error] …`. Le lien à clé n’y est jamais affiché : la fenêtre masque la clé dans ses erreurs et dans les avertissements d’Electron.
 
+Sous macOS, la fenêtre n’a pas de barre de titre : la page l’occupe entière, et les boutons fermer, réduire et agrandir se posent sur la ligne du titre de la session. Le haut de la page déplace la fenêtre, hors de ses commandes. `windowFrame` (`desktop/rules.mjs`) place les boutons, Electron annonce leur zone à la page (`titlebar-area-*`) et `gui/src/window-controls.css` leur laisse la place. En plein écran, dans un navigateur, sous Linux et sous Windows, cette zone est vide et la page ne réserve rien.
+
 ### Ouvrir sans projet
 
 Ouverte depuis le Finder ou le Dock, l’app démarre à la racine `/`, sans projet ni terminal. La fenêtre passe alors `--choose-folder` au lanceur :
@@ -244,6 +246,8 @@ npm --prefix desktop test
 
 Il reconstruit la page, puis vérifie qu’une app ouverte comme depuis le Finder, empaquetée hors du dépôt sous macOS, demande un dossier et y lance la première session. Il vérifie que la fenêtre charge le fil et qu’un lien `target=_blank` n’ouvre aucune fenêtre (le navigateur du système est simulé). Une autre origine est un vrai serveur local : la navigation, une redirection et un cadre vers elle n’y envoient aucune requête. Il vérifie aussi que le presse-papiers et les permissions suivent leurs règles, et que la fermeture, Cmd+Q, Ctrl+C, un signal ou une app tuée arrêtent le lanceur sans toucher au service, dont l’arrêt demandé ne laisse rien (PID vérifiés). Il vérifie que l’app rouverte retrouve sa session, que le menu montre et arrête le service, et la question posée après une mise à jour. Les boîtes du système sont remplacées par une ligne au terminal, et `OCTAVE_DESKTOP_ANSWER` y choisit le bouton. Il vérifie enfin les arrêts en échec : lanceur tué, page qui ne se charge pas (port refusé par Chromium, clé absente du terminal), lien refusé, et second Cmd+Q face à un lanceur figé. Le moteur lit le fichier de clés d’`OCTAVE_ENV_FILE`, et l’app empaquetée se construit réseau coupé. Le presse-papiers du système est rendu tel qu’il était. Playwright vient des dépendances de la racine. Comme les autres suites, lancez-le seul sur la machine.
 
+Sous macOS, un essai vérifie dans la vraie fenêtre que la page ne passe pas sous ses boutons, même repliée, étroite ou zoomée. `features/web/fenetre-sans-barre.feature` le vérifie dans Chromium pour une session en cours ou passée, un bot, l’accueil, les réglages, les plugins, l’introduction, le premier lancement, le bandeau de connexion et une page en échec ; la zone des boutons y est simulée.
+
 Les essais tournent fenêtre cachée : `OCTAVE_DESKTOP_HIDDEN=1`, réservée aux essais, crée la fenêtre sans jamais l’afficher ni l’activer, et garde l’app hors du Dock sous macOS. Rien ne s’ouvre sur l’écran de qui travaille pendant les essais. La page tourne comme dans une fenêtre affichée (`backgroundThrottling` coupé : minuteries non ralenties, visibilité `visible`) et elle est dessinée : `webContents.capturePage()` la capture. L’essai vérifie que la fenêtre reste cachée, inactive et hors du Dock jusqu’à sa fermeture. Un autre relève l’app auprès de LaunchServices dès son lancement : elle ne passe jamais au premier plan. Sous macOS, son icône paraît quand même un instant dans le Dock (moins de 0,2 s) : le binaire d’Electron s’y déclare avant que `main.mjs` ne tourne, et seule une clé `LSUIElement` de son `Info.plist` l’éviterait. Un seul essai montre la vraie fenêtre, pour regarder l’icône dans le Dock. Il est ignoré par `npm --prefix desktop test` et se lance à la main :
 
 ```bash
@@ -254,6 +258,8 @@ npm --prefix desktop run essai:visible
 
 - Ouverte depuis le Finder ou le Dock, l’app n’a pas tout le `PATH` du terminal : un outil installé ailleurs que dans les [dossiers ajoutés](#ouvrir-sans-projet) reste introuvable pour l’agent.
 - Pas de signature de développeur ni de notarisation : l’app ne se distribue pas, elle se construit sur la machine qui l’utilise. Déplacée hors du dépôt, elle le retrouve par la commande `octave` installée dans `~/.local/bin` ; sans elle, il lui faut `OCTAVE_HOME`. Recopiez l’app après chaque mise à jour de `desktop/`.
+- Sous macOS, le système colore les boutons d’une fenêtre inactive selon son propre thème : si la page a le thème opposé, ils se voient à peine jusqu’à ce que la fenêtre redevienne active.
+- Sous macOS, une fenêtre qui garde le [service d’une autre version ou d’un autre dépôt](#après-une-mise-à-jour) affiche la page de ce service : elle reprend la barre de titre du système. Une app plus récente que son dépôt, revenu à une version d’avant cette fenêtre, ne pose pas la question : la page passe sous les boutons et ne déplace pas la fenêtre.
 - Une fenêtre par lanceur.
 - Une session ouverte garde son moteur et son Python jusqu’à son arrêt demandé, même sans fenêtre.
 - `octave --gui` lancé depuis la racine `/` sans `--cwd` s’ouvre aussi sans projet : la page demande un dossier. Le `PATH` et les erreurs restent ceux du terminal.

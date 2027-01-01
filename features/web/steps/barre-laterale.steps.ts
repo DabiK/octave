@@ -31,6 +31,11 @@ When("je replie la barre des conversations", async function (this: OctaveWorld) 
   await this.app.sidebar.collapse.click();
 });
 
+Then("aucun trait ne borde la barre des conversations repliée", async function (this: OctaveWorld) {
+  await expect(this.app.sidebar.expand).toBeVisible();
+  expect(await this.app.sidebar.foldedEdges()).toEqual([]);
+});
+
 When("je redéplie la barre des conversations au clavier", async function (this: OctaveWorld) {
   await this.app.sidebar.expand.press("Enter");
   await expect(this.app.sidebar.collapse).toBeFocused();

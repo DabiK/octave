@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
+import { WindowControls } from "../../features/web/pages/window-controls.ts";
 import { readService, serviceDirectory, serviceStatus, stopService } from "../../gui/server/service-client.ts";
 
 const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -355,6 +356,39 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et laisse ses sessio
   await sessionsKept(box, tree, kept);
 });
 
+test("sous macOS, la page occupe toute la fenêtre et laisse la place à ses boutons, même agrandie ou réduite", { ...timeout, skip: process.platform !== "darwin" && "barre de titre du système ailleurs" }, async t => {
+  const box = sandbox(t), { app } = await launch(t, box);
+  // Le premier lancement aussi a un logo dans ce coin.
+  const welcome = await app.firstWindow();
+  await welcome.getByRole("button", { name: "Get started", exact: true }).waitFor({ timeout: 60_000 });
+  const controls = new WindowControls(welcome);
+  await controls.checkClear();
+  await controls.checkDragging();
+  const page = await threadPage(app);
+  const size = () => app.evaluate(({ BrowserWindow }) => { const [window] = BrowserWindow.getAllWindows(); return { window: window.getBounds(), content: window.getContentBounds() }; });
+  const { window, content } = await size();
+  assert.deepEqual(content, window, "aucune barre au-dessus de la page");
+  const check = async aligned => {
+    await controls.checkClear();
+    await controls.checkDragging();
+    if (aligned) await controls.checkAligned();
+  };
+  await check(true);
+  await page.getByRole("button", { name: "Collapse conversations sidebar" }).click();
+  await check(true);
+  // Cmd+Plus et Cmd+Moins changent la taille de la page, pas celle des boutons : Electron annonce la place qui leur reste.
+  for (const zoom of [1.5, 0.5, 1]) {
+    await app.evaluate(({ BrowserWindow }, factor) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(factor), zoom);
+    await page.waitForFunction(width => Math.abs(innerWidth - width) <= 1, content.width / zoom);
+    await controls.checkClear(zoom);
+    await controls.checkDragging();
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(640, 480));
+  await page.waitForFunction(() => innerWidth === 640);
+  // À cette largeur, la barre latérale et sa commande sont masquées.
+  await check(false);
+});
+
 /** L'environnement que launchd donne à une app : PATH du système, et la commande octave installée pour retrouver Node. */
 function finderSandbox(box) {
   mkdirSync(join(box.root, ".local", "bin"), { recursive: true });
@@ -488,6 +522,11 @@ test("après une mise à jour, l'app demande avant de remplacer un service qui a
   box.env.OCTAVE_DESKTOP_ANSWER = "Restart Later";
   const keeping = await launch(t, box);
   assert.equal((await threadPage(keeping.app, true)).url(), address);
+  // La page vient de l'ancien service : sous macOS, la fenêtre garde la barre de titre du système.
+  if (process.platform === "darwin") assert.ok(await keeping.app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    return window.getContentBounds().y > window.getBounds().y;
+  }), "barre de titre du système");
   await keeping.app.evaluate(({ app }) => app.quit());
   await keeping.exited;
 
