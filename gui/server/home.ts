@@ -8,7 +8,7 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parseEnv } from "node:util";
-import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "../../src/models.ts";
+import { DEFAULT_MODEL, EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, createModelAccess } from "../../src/models.ts";
 import type { ModelAccess } from "../../src/models.ts";
 import { readAttachment } from "../../src/move/attachment.ts";
 import { readMoved, resumeThere } from "../../src/move/mark.ts";
@@ -72,7 +72,7 @@ export function sessionDefaults(options: { flags?: string[]; environment?: NodeJ
   const model = explicit ? known(explicit) ?? explicit
     : fromEnvironment ? known(fromEnvironment) ?? DEFAULT_MODEL
     : (preferences.model && known(preferences.model)) || DEFAULT_MODEL;
-  const effort = EFFORT_LEVELS.find(level => level === (flag("--effort") ?? preferences.effort)) ?? "max";
+  const effort = EFFORT_LEVELS.find(level => level === (flag("--effort") ?? preferences.effort)) ?? REQUESTED_THINKING_LEVEL;
   return { model, effort };
 }
 

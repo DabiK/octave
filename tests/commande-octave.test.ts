@@ -1017,6 +1017,36 @@ test("la préparation installe la fenêtre de bureau et l'app Octave s'ils manqu
   assert.ok(!skippedText.includes("Octave app"), skippedText);
 });
 
+test("l’installateur ne choisit Gondolin que pour un premier profil Mac après un essai réussi", async t => {
+  const home = pythonHome(t), profile = join(home, "profil"), messages: string[] = [];
+  let tests = 0, ready = false;
+  const run = async (args: string[], platform = "darwin", environment: NodeJS.ProcessEnv = {}) => {
+    const { probe, absent } = machine(platform, "arm64");
+    return runPrepare(args, home, { missing: () => undefined, steps: () => noted(absent).steps,
+      probe: async () => ({ ...probe, firstSandbox: { profile, environment, test: async () => { tests++; return ready; } } }),
+      say: line => messages.push(line), error: assert.fail });
+  };
+  const install = ["--remember"];
+  await run([]);
+  await run([...install, "--report"]);
+  await run([...install, "--skip-gondolin"]);
+  await run(install, "linux");
+  for (const environment of [{ OCTAVE_CHILD_SANDBOX: "local" }, { OCTAVE_INSTALL_OFFLINE: "1" }, { OCTAVE_ENV_FILE: "custom" }]) await run(install, "darwin", environment);
+  assert.equal(tests, 0);
+  assert.equal(await run(install), 0);
+  assert.equal(tests, 1);
+  assert.equal(existsSync(profile), false);
+  assert.match(messages.join("\n"), /Settings.*sandbox/i);
+  ready = true;
+  await run(install);
+  const file = join(profile, "preferences.json");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { childSandbox: "gondolin" });
+  writeFileSync(file, '{"childSandbox":"local"}');
+  await run(install);
+  assert.equal(tests, 2);
+  assert.equal(readFileSync(file, "utf8"), '{"childSandbox":"local"}');
+});
+
 test("bin/prepare.ts retient les options de l'installation pour update et doctor, et --bilan n'installe rien", async t => {
   const home = pythonHome(t);
   const { probe } = machine("darwin", "arm64", "vmm", "guest", "chromium");

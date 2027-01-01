@@ -12,6 +12,7 @@ import { WidgetsPeek } from "../components/thread/WidgetsPeek.tsx";
 import { WorkflowPanel } from "../components/thread/WorkflowPanel.tsx";
 import { useWorkflows } from "../store/workflows.ts";
 import { Composer } from "../components/thread/Composer.tsx";
+import { pendingProvider } from "../pages/onboarding/Connect.tsx";
 import { Onboarding, type OnboardingStep } from "../pages/onboarding/Onboarding.tsx";
 import { useRequest } from "../hooks/use-request.ts";
 import { Plugins } from "../pages/Plugins.tsx";
@@ -127,8 +128,8 @@ export function App(props: Props) {
   const onboarding = signIn?.generation === generation ? signIn.start : undefined;
   // La bienvenue ne se propose qu'une fois : remise à plus tard, elle ne couvre pas la session suivante, servie par un autre moteur.
   const offered = useRef(false);
-  // Vrai après un premier lancement mené au bout : l'accueil en est la dernière étape.
-  const [justSetUp, setJustSetUp] = useState(false);
+  // Cette proposition ne suit pas la personne dans un autre moteur.
+  const [setup, setSetup] = useState<{ generation: number; override?: string }>();
   // Repère montré dans la première session. Gardé ici : lancer cette session depuis l'accueil change de moteur.
   const [tip, setTip] = useState<TipNumber>();
   // L'introduction couvre la page ; la fermer rend celle qu'on a quittée.
@@ -296,7 +297,12 @@ export function App(props: Props) {
       <WakeNames.Provider value={wakeNames}>
       <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} owner={owner} botPage={botPage} botTools={botTools} botOpener={botOpener || botMenu} botMenu={botMenu} route={route} home={home} homeError={homeError} readHome={readHome}
         onboarding={onboarding} setOnboarding={start => setSignIn(start && { generation, start })}
-        offered={offered} justSetUp={justSetUp} onSetUp={() => { setJustSetUp(true); setTip(1); if (launcher) openHome(); }}
+        offered={offered} homeReady={!launcher || listing?.source === launcher || !!homeError} justSetUp={setup?.generation === generation ? setup : undefined} onSetUp={() => {
+          // Distinguer le choix de session du défaut dès la connexion, avant tout changement de compte.
+          const settings = store.state.settings;
+          setSetup({ generation, override: settings?.model !== settings?.defaults.model ? settings?.model : undefined });
+          setTip(1); if (launcher) openHome();
+        }}
         tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(before.current)}
         servers={servers} left={left} onHome={openHome} />
       </WakeNames.Provider>
@@ -317,14 +323,14 @@ export function App(props: Props) {
 
 /** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
 function Workspace({ engine, initialSession, store, client, launcher, bots, waiting: waitingForProject, theme, detailWidth, widgetScale, route, home, homeError,
-  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener, botMenu, servers, left, onHome }: Props & {
+  readHome, onboarding, setOnboarding, offered, homeReady, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener, botMenu, servers, left, onHome }: Props & {
   servers: ServersControl; /** La session de la page a été fermée par un déplacement. */ left: boolean; onHome(): void;
   /** Bot à qui appartient la conversation du moteur affiché, quelle que soit la page montrée. */
   owner?: string;
   /** Bot dont l'adresse montre la conversation, avec de quoi remplir l'en-tête ; `botPage` tient sa place tant qu'elle n'est pas ouverte. */
   bot?: BotSummary; botPage?: ComponentChildren; botTools?: ComponentChildren; botOpener?: ComponentChildren; /** Accès aux bots quand la barre latérale n'a pas la place. */ botMenu?: ComponentChildren;
   fileDrafts: Map<string, FileDraft>;
-  route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding?: OnboardingStep; setOnboarding(start: OnboardingStep | undefined): void; offered: { current: boolean }; justSetUp: boolean; onSetUp(): void;
+  route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding?: OnboardingStep; setOnboarding(start: OnboardingStep | undefined): void; offered: { current: boolean }; homeReady: boolean; justSetUp?: { override?: string }; onSetUp(): void;
   tip?: TipNumber; setTip(tip: TipNumber | undefined): void; onIntroduction(): void; onCloseIntroduction(): void;
 }) {
   useStore(store.page);
@@ -396,9 +402,17 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, wait
   const everLive = useRef(false);
   if (connection.phase === "live") everLive.current = true;
   const live = connection.phase === "live";
-  // Premier lancement : sans aucun fournisseur connecté, la page propose la connexion une fois.
-  const unconnected = needsConnection(state);
-  useEffect(() => { if (!past && unconnected && !launcher?.host && !offered.current) { offered.current = true; setOnboarding("welcome"); } }, [unconnected, !!past]);
+  const settings = state.settings, unconnected = needsConnection(state);
+  // Attendre le véritable historique, pas la liste vide provisoire du moteur sans projet.
+  useEffect(() => {
+    if (!live || !settings || !homeReady || offered.current || launcher?.host || past || bot || owner) return;
+    offered.current = true;
+    if (pendingProvider(sessionId)) { setOnboarding("connect"); return; }
+    try { if (sessionId && sessionStorage.getItem(`octave:later:${sessionId}`)) return; } catch { /* Stockage indisponible. */ }
+    const started = state.lastUserMessageSeq || home?.sessions.some(item => item.title) || home?.archived?.length || home?.trashed?.length;
+    if (!started && unconnected && !settings.defaults.onboarded && !settings.defaults.model && !homeError
+        && (page === "home" || page === "session")) setOnboarding("welcome");
+  }, [live, settings, homeReady, sessionId, !!past, page]);
   const pageTitle = page === "past" ? pastName || past?.journal?.session.title || pastState?.title
     : page === "plugins" ? "Plugins" : page === "settings" ? "Settings" : page === "introduction" ? "How Octave works" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : page === "new-bot" ? "New bot" : bot ? bot.name : title;
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
@@ -459,7 +473,7 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, wait
           {!moving && <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />}
         </Boundary>
         <Boundary name="Provider sign-in">
-          <Onboarding start={onboarding} discoveryRequest={discoveryRequest} state={state} client={client} live={live}
+          <Onboarding start={onboarding} state={state} client={client} live={live}
               onLater={() => setOnboarding(undefined)} onFinish={() => { setOnboarding(undefined); onSetUp(); }} onIntroduction={onIntroduction} />
         </Boundary>
       </div>
@@ -486,7 +500,8 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, wait
         <main class="main">
           <div class="home-bots">{mobilePlugins}{botMenu}</div>
           <Boundary name="Home">
-            <Home servers={servers.state?.servers} launcher={launcher} client={client} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp} />
+            <Home servers={servers.state?.servers} launcher={launcher} client={client} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp}
+              onConnect={() => setOnboarding("connect")} onSandbox={() => navigate({ page: "settings", section: "sandbox" })} />
           </Boundary>
         </main>
       )}

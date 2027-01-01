@@ -17,7 +17,7 @@ The session supplies its role, access, model and interface profile. For instance
 
 ## Local installation
 
-Discover is off by default. Run in a terminal, `scripts/install.sh` offers it and keeps your choice on later runs. It never asks in CI or without a terminal. A disabled session imports no discovery module, binds no search object and adds no search hint to the system prompt. Start Ollama locally on `127.0.0.1:11434`. During onboarding or in **Settings → Discover**, choose **Install and enable**. The same actions are available from the checkout.
+Discover is off by default. Run in a terminal, `scripts/install.sh` offers it and keeps your choice on later runs. It never asks in CI or without a terminal. A disabled session imports no discovery module, binds no search object and adds no search hint to the system prompt. Start Ollama locally on `127.0.0.1:11434`. In **Settings → Discover**, choose **Install and enable**. The same actions are available from the checkout.
 
 ```sh
 scripts/install.sh --with-discovery   # install without the question

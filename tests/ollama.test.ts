@@ -179,7 +179,8 @@ test("la connexion est refusée, avec sa raison, quand Ollama est éteint ou n'a
 test("les niveaux de raisonnement sont ceux que le modèle déclare", timeout, async t => {
   const access = await connected(t, await ollama(t));
   const levels = (id: string) => { const { supportedThinkingLevels, effectiveThinkingLevel } = thinkingPolicy(access.resolve(`ollama/${id}`)); return [supportedThinkingLevels, effectiveThinkingLevel]; };
-  assert.deepEqual(levels("qwen-essai:27b"), [["off", "low", "medium", "xhigh"], "xhigh"]);
+  assert.deepEqual(levels("qwen-essai:27b"), [["off", "low", "medium", "xhigh"], "medium"]);
+  assert.equal(thinkingPolicy(access.resolve("ollama/qwen-essai:27b"), "max").effectiveThinkingLevel, "xhigh");
   assert.deepEqual(levels("bascule-essai:latest"), [["off", "medium"], "medium"]);
   assert.deepEqual(levels("simple-essai:8b"), [["off"], "off"]);
 });
@@ -479,7 +480,7 @@ test("un vrai moteur lancé avant Ollama le retrouve dès qu'il démarre", { tim
   await until(() => frames.some(frame => frame.type === "result"));
   assert.equal(settings().available, true);
   assert.equal(ack("apres").ok, true);
-  assert.deepEqual([server.requests("/api/chat")[0]!.body.options.num_ctx, server.requests("/api/chat")[0]!.body.think], [65_536, "xhigh"]);
+  assert.deepEqual([server.requests("/api/chat")[0]!.body.options.num_ctx, server.requests("/api/chat")[0]!.body.think], [65_536, "medium"]);
 });
 
 test("une demande ponctuelle attend Ollama, et dit s'il est éteint", { timeout: 60_000 }, async t => {

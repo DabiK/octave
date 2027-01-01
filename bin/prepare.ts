@@ -2,6 +2,7 @@
 // fenêtre de bureau, Gondolin et Chromium seulement s'ils manquent, la page toujours, puis un bilan. `octave doctor` lance ce script avec
 // --bilan : le bilan seul, sans rien installer. Code de sortie 1 si un élément exigé manque.
 // Lancé en processus séparé après une mise à jour : c'est le code tout juste récupéré qui décide quoi préparer.
+import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -59,6 +60,7 @@ export interface Probe {
   arch: string;
   userOwned?: boolean;
   sandbox(): Promise<SandboxCheck[]>;
+  firstSandbox?: { profile: string; environment: NodeJS.ProcessEnv; test(): Promise<boolean> };
   page(): PageState;
   chromium(): boolean;
   /** Fenêtre de bureau : dépendances de desktop/ avec le binaire d'Electron, et app « Octave » empaquetée (macOS). */
@@ -301,6 +303,7 @@ export async function defaultProbe(home: string, node: string, environment: Node
   const setup = createGondolinSetup();
   const userOwned = createsUserOwnedFiles(home);
   return { platform: process.platform, arch: process.arch, userOwned, sandbox: () => setup.status(), page: () => pageState(home),
+    firstSandbox: { profile: join(homedir(), ".harness"), environment, test: async () => (await setup.test("gondolin", new AbortController().signal)).ok },
     chromium: () => chromiumReady(home, node, environment),
     desktop: () => ({ dependencies: dependenciesReady(join(home, "desktop")), packaged: packagedApp(join(home, "desktop")).state }) };
 }
@@ -320,6 +323,26 @@ export interface PrepareRun {
   steps(): PrepareSteps;
   say(line: string): void;
   error(line: string): void;
+}
+
+/** Seulement à l’installation standard, pas dans doctor, update ou au démarrage. Un profil déjà présent,
+ * même sans préférence de sandbox, reste intact. Ne pas deviner les choix d’un fichier d’environnement. */
+async function firstSandbox(home: string, probe: Probe, say: (line: string) => void) {
+  if (probe.platform !== "darwin" || !probe.firstSandbox) return;
+  const { profile, environment, test } = probe.firstSandbox;
+  if (environment.OCTAVE_CHILD_SANDBOX !== undefined || environment.OCTAVE_INSTALL_OFFLINE || environment.OCTAVE_ENV_FILE
+      || environment.HARNESS_AUTH_DIR || existsSync(join(home, ".env.local")) || existsSync(profile)) return;
+  say("Testing Gondolin for subagents on this Mac. The main agent runs locally…");
+  try {
+    if (await test()) {
+      // Création exclusive : une autre installation ou un premier démarrage a pu nous devancer pendant le test.
+      mkdirSync(profile, { mode: 0o700 });
+      writeFileSync(join(profile, "preferences.json"), JSON.stringify({ childSandbox: "gondolin" }), { flag: "wx", mode: 0o600 });
+      say("Gondolin verified and selected for subagents. The main agent still runs locally.");
+      return;
+    }
+  } catch { /* Le test et la sélection restent facultatifs ; ne pas divulguer le détail d’une erreur système. */ }
+  say("Gondolin was not selected by the installer. Check subagent permissions and retry in Settings → Sandbox.");
 }
 
 /**
@@ -348,7 +371,10 @@ export async function runPrepare(args: readonly string[], home: string, run: Pre
   }
   run.say(formatReadiness(lines));
   if (readinessFailed(lines)) return 1;
-  if (!args.includes("--bilan")) recordInstallation(home);
+  if (!args.includes("--bilan")) {
+    if (remember && wanted.gondolin) await firstSandbox(home, probe, run.say);
+    recordInstallation(home);
+  }
   return 0;
 }
 

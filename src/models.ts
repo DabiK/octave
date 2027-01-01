@@ -41,7 +41,7 @@ export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
 export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
 /** Modèle que `advise` interroge quand ni la session ni le lancement n'en choisissent un autre. */
 export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.3-astra";
-/** Modèle proposé à la première connexion d'un fournisseur. Une interface le montre et le laisse changer ; le moteur ne le choisit jamais seul.
+/** Modèle proposé à la première connexion d'un fournisseur. Le premier accueil peut le présélectionner ; il reste modifiable.
  *  Ollama n'en a pas : ses modèles sont ceux que la personne a installés. */
 export const SUGGESTED_MODELS: Readonly<Record<Exclude<(typeof PROVIDERS)[number]["id"], "ollama">, string>> = {
   openai: "openai/gpt-6.2-sol", anthropic: "anthropic/claude-opus-5-6", "opencode-go": DEFAULT_MODEL,
@@ -52,7 +52,19 @@ export const SUGGESTED_MODELS: Readonly<Record<Exclude<(typeof PROVIDERS)[number
   "kimi-coding": "kimi-coding/kimi-for-coding", minimax: "minimax/MiniMax-M3", zai: "zai/glm-5.3", xiaomi: "xiaomi/mimo-v2.6-pro", opencode: "opencode/kimi-k3.1-pro",
   "github-copilot": "github-copilot/gpt-6.2-sol",
 };
-export const REQUESTED_THINKING_LEVEL = "max";
+/** Sol reste le choix OpenAI sans confirmation du catalogue de l’abonnement. */
+export const CHATGPT_MODEL = "openai/gpt-6.3-astra";
+/** Ne pas substituer une option premium au modèle de forfait. Les Sol de repli existent chez Copilot,
+ * pas forcément sur le compte : la liste donnée par Pi reste prioritaire. */
+export function suggestedModel(provider: string, connected: ReadonlySet<string>, chatGPT = false): string | undefined {
+  if (provider === "openai" && chatGPT && connected.has(CHATGPT_MODEL)) return CHATGPT_MODEL;
+  const preferred = Object.hasOwn(SUGGESTED_MODELS, provider) ? SUGGESTED_MODELS[provider as keyof typeof SUGGESTED_MODELS] : undefined;
+  if (provider === "github-copilot" && preferred && !connected.has(preferred)) {
+    return ["github-copilot/gpt-6.1-sol", "github-copilot/gpt-6-sol"].find(id => connected.has(id));
+  }
+  return preferred;
+}
+export const REQUESTED_THINKING_LEVEL = "medium";
 export const EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /** Tarif du catalogue, en dollars par million de jetons. Absent s'il est nul ou inconnu : un prix de zéro ne dit rien de la force d'un modèle. */
@@ -105,6 +117,8 @@ export interface ModelAccessCheck {
 
 export interface ManagedModelAccess extends ModelAccess {
   initialize(signal?: AbortSignal): Promise<void>;
+  /** Seulement au premier choix automatique : le compte ChatGPT direct référence-t-il Astra ? */
+  initialChatGPT?(signal: AbortSignal): Promise<boolean>;
   verifyAccess(model: Model<Api>, signal: AbortSignal): Promise<ModelAccessCheck>;
   /** Fournisseurs que `login` accepte ; le mode ChatGPT en accepte moins. Absent : `LOGIN_PROVIDERS`. */
   logins?: readonly string[];
@@ -226,8 +240,9 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   copilotModels?(): readonly string[] | undefined;
   /** Essais du transport de Pi et attente maximale qu'il accepte d'un `retry-after` ; par défaut `DEFAULT_PROVIDER_RETRY`. */
   retry?: Partial<ProviderRetry>;
-  /** Pour les tests : transport et horloge du point d'usage d'OpenCode Go. */
+  /** Pour les tests : transport des catalogues OpenAI et Codex. */
   catalogFetch?: typeof fetch;
+  /** Pour les tests : transport et horloge du point d'usage d'OpenCode Go. */
   usage?: { fetch?: typeof fetch; now?: () => number } } = {}): ManagedModelAccess {
   // Seules ces clés sont transmises à Pi, sous le nom qu'il attend (le dernier de `env`) : ni jeton d'abonnement Claude, ni fédération d'identité.
   const claudeKey = environment.ANTHROPIC_API_KEY?.trim();
@@ -281,6 +296,31 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     const entry = contexts.get(model.provider);
     const active = entry && entry.version === credentialVersion(model.provider) ? entry : undefined;
     return catalogLimits(model, active?.method, active?.rows);
+  }
+  // Pi émet ici un jeton direct pour la ressource https://api.openai.com/v1. Le flux historique
+  // openai-codex ne partage ni cette ressource ni ce contrôle. Aucun renouvellement ni clé de rechange.
+  async function initialChatGPT(signal: AbortSignal): Promise<boolean> {
+    const model = models.getModel("openai", CHATGPT_MODEL.slice("openai/".length));
+    if (!model || model.api !== "openai-responses" || model.baseUrl !== "https://api.openai.com/v1"
+        || KEY_ACCESS.openai.probe.url !== `${model.baseUrl}/models` || !options.credentials) return false;
+    const probe = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
+    const stored = await options.credentials.read("openai", { signal });
+    if (stored?.type !== "oauth" || !stored.clientId || !stored.access || !(stored.expires > Date.now())
+        || !Array.isArray(stored.scopes) || !stored.scopes.includes("chatgpt.tokens.use.direct")) return false;
+    let listed = false;
+    try {
+      const response = await (options.catalogFetch ?? fetch)(KEY_ACCESS.openai.probe.url, {
+        signal: probe, redirect: "error", headers: bearer(stored.access),
+      });
+      if (response.ok && !response.redirected) {
+        const body = await response.json() as { object?: unknown; data?: unknown };
+        listed = body?.object === "list" && Array.isArray(body.data) && body.data.some(row => row?.object === "model" && row.id === model.id);
+      } else void response.body?.cancel().catch(() => {});
+    } catch { signal.throwIfAborted(); } // Une réponse incertaine laisse Sol, sans exposer d’erreur ni de jeton.
+    const current = await options.credentials.read("openai", { signal });
+    if (current?.type !== "oauth" || current.clientId !== stored.clientId || current.access !== stored.access)
+      throw new AgentRunError("Connection changed. Choose a provider again.");
+    return listed && !probe.aborted && current.expires > Date.now();
   }
   // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
   const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
@@ -497,7 +537,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
         return headers;
       },
     }), meter),
-    credentialVersion, prepareContext,
+    credentialVersion, prepareContext, initialChatGPT,
     contextLimits,
     providerUsage: () => meter.snapshot(),
     async readProviderUsage() {

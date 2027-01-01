@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { sessionDefaults } from "../gui/server/home.ts";
 import { OFFLINE, createEngineClient } from "../gui/src/protocol/client.ts";
 import type { SocketLike } from "../gui/src/protocol/client.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
@@ -12,7 +13,7 @@ import type { Frame } from "../gui/src/protocol/frames.ts";
 import { fallbackModel, orderModels } from "../gui/src/components/providers/models.ts";
 import { initialState, needsConnection, reduce } from "../gui/src/store/reducer.ts";
 import { AgentRunError } from "../src/agent-run.ts";
-import { createEngineControl } from "../src/engine/control.ts";
+import { createEngineControl, selectProvider } from "../src/engine/control.ts";
 import type { AuthInteraction, EngineControl, EngineSettings } from "../src/engine/control.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
@@ -53,10 +54,187 @@ function fakeControl(overrides: Partial<EngineControl> = {}): EngineControl & { 
       if (change.model === "inconnu") throw new AgentRunError("Unknown model in the Pi catalog: inconnu.");
       control.state = { ...control.state, ...(change.model ? { model: change.model } : {}), ...(change.effort ? { effort: change.effort } : {}) };
     },
+    async activate(model) {
+      if (!control.state.available) throw new AgentRunError("Model unavailable.");
+      await control.configure({ model });
+      await control.setDefault({ onboarded: true, ...(!control.state.defaults.model ? { model } : {}) });
+    },
     async setDefault(change: { model?: string; effort?: string }) { control.state = { ...control.state, defaults: { ...control.state.defaults, ...change } }; },
     async login() {}, async logout() {}, async setKey() {}, ...overrides };
   return control;
 }
+
+test("Copilot respecte la liste du compte ; Go et Kimi conservent leurs modèles de forfait", timeout, async t => {
+  const { root } = journal(t), directory = join(root, "auth"), auth = await createModelAuth(directory);
+  const allow = (ids: string[]) => auth.credentials.modify("github-copilot", async () => ({ type: "oauth" as const,
+    access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 3600000, availableModelIds: ids }));
+  await allow(["gpt-6.3-astra", "gpt-6.2-sol"]);
+  const access = createModelAccess({ OPENCODE_GO_API_KEY: "fixture-go", KIMI_API_KEY: "fixture-kimi" }, auth);
+  await access.initialize();
+  const model = access.resolve("opencode-go/deepseek-v4.1-flash");
+  const session = { agent: { state: { model } }, thinking: thinkingPolicy(model) } as unknown as AgentSession;
+  const control = createEngineControl({ access, session: () => session, authDirectory: directory, signal: new AbortController().signal, check: { state: "verified" } });
+  const picks = async () => (await control.settings()).models.filter(m => m.connected && m.suggested && !m.excluded).map(m => m.id).sort();
+  assert.deepEqual(await picks(), ["github-copilot/gpt-6.2-sol", "kimi-coding/kimi-for-coding", "opencode-go/deepseek-v4.1-flash"]);
+  await allow(["gpt-6.3-astra", "gpt-6.1-sol"]);
+  assert.equal((await picks())[0], "github-copilot/gpt-6.1-sol");
+  await allow(["gpt-6.3-astra"]);
+  assert.ok(!(await picks()).some(id => id.startsWith("github-copilot/")));
+  await assert.rejects(selectProvider(control, "github-copilot", "oauth"), /choose a model/i);
+});
+
+test("première connexion OpenAI : Astra seulement sur confirmation du compte ChatGPT, jamais avec la clé", timeout, async t => {
+  const { root } = journal(t);
+  for (const mode of ["oauth", "key", "restricted", "error", "malformed", "scope", "saved", "override", "resumed", "changed"] as const) {
+    const directory = join(root, mode), auth = await createModelAuth(directory);
+    const oauth = { type: "oauth" as const, clientId: "fixture-client", access: "fixture-access", refresh: "fixture-refresh",
+      expires: Date.now() + 3600000, scopes: mode === "scope" ? [] : ["chatgpt.tokens.use.direct"] };
+    if (mode !== "key") await auth.credentials.modify("openai", async () => oauth);
+    const requests: Request[] = [];
+    const base = createModelAccess({ OPENAI_API_KEY: "fixture-key", OPENCODE_GO_API_KEY: "fixture-go" }, { ...auth, catalogFetch: async (input, init) => {
+      requests.push(new Request(input, init));
+      if (mode === "error") throw Error("offline");
+      if (mode === "changed") await auth.credentials.modify("openai", async () => ({ ...oauth, clientId: "different", access: "other" }));
+      return Response.json(mode === "malformed" ? { data: "gpt-6.3-astra" } : { object: "list", data: [
+        { id: mode === "restricted" ? "gpt-6.3-astra-pro" : "gpt-6.3-astra", object: "model" }, { id: "gpt-6.2-sol", object: "model" }] });
+    } });
+    await base.initialize();
+    const access = { ...base, async verifyAccess() { return { state: "verified" as const }; } };
+    const original = mode === "resumed" ? "openai/gpt-5.1" : "opencode-go/deepseek-v4.1-flash";
+    const session = await AgentSession.start(access, original, undefined, { cwd: root });
+    try {
+      if (mode === "resumed") writePreferences(directory, { model: "openai/gpt-6.3-astra" });
+      if (mode === "saved") writePreferences(directory, { model: "openai/gpt-5.1", effort: "low" });
+      const control = createEngineControl({ access, session: () => session, authDirectory: directory,
+        defaultSelector: mode === "override" || mode === "resumed" ? original : undefined, signal: new AbortController().signal });
+      await control.settings();
+      assert.equal(requests.length, 0, "aucune sonde au démarrage");
+      const choose = () => selectProvider(control, "openai", mode === "key" ? "environment" : "oauth");
+      if (mode === "changed") await assert.rejects(choose, /changed/i);
+      else await choose();
+      const state = await control.settings();
+      const expected = mode === "changed" || mode === "resumed" ? original : mode === "saved" ? "openai/gpt-5.1" : mode === "oauth" ? "openai/gpt-6.3-astra" : "openai/gpt-6.2-sol";
+      assert.equal(state.model, expected, mode);
+      if (mode === "oauth" || mode === "key") assert.deepEqual(state.models.filter(m => m.provider === "openai" && m.suggested).map(m => m.id), [expected]);
+      if (mode === "saved") assert.equal(state.defaults.effort, "low");
+      if (mode === "changed" || mode === "override") assert.equal(state.defaults.model, undefined);
+      else assert.equal(state.defaults.model, mode === "resumed" ? "openai/gpt-6.3-astra" : expected);
+      if (mode === "oauth") {
+        const home = () => sessionDefaults({ settings: directory, environment: {} });
+        assert.deepEqual(home(), { model: expected, effort: "medium" });
+        writePreferences(directory, { effort: "max" });
+        assert.equal(home().model, expected);
+        await auth.credentials.modify("openai", async () => ({ ...oauth, clientId: "another" }));
+        assert.equal(home().model, "openai/gpt-6.2-sol", "pas de transfert à un autre compte");
+        await auth.credentials.delete("openai");
+        assert.deepEqual(home(), { model: "openai/gpt-6.2-sol", effort: "max" }, "pas d’Astra automatique sur la clé");
+        writePreferences(directory, { model: expected });
+        assert.equal(home().model, expected, "choix explicite conservé");
+      }
+      assert.equal(requests.length, ["key", "scope", "saved", "override", "resumed"].includes(mode) ? 0 : 1, mode);
+      for (const request of requests) {
+        assert.equal(request.method, "GET");
+        assert.equal(request.url, "https://api.openai.com/v1/models");
+        assert.equal(request.redirect, "error");
+        assert.equal(request.headers.get("authorization"), "Bearer fixture-access");
+      }
+    } finally { await session.close(); }
+  }
+});
+
+test("deux onglets ne peuvent remplacer la clé pendant le premier choix de modèle", timeout, async t => {
+  const { log } = journal(t);
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const writes: string[] = [];
+  const control = fakeControl({ async setKey(_provider, key) {
+    writes.push(key);
+    await gate;
+    control.state.providers[0]!.connection = "key";
+  } });
+  control.state.providers[0]!.method = "key";
+  control.state.providers[0]!.connection = "none";
+  const a = new Peer(), b = new Peer();
+  hub.bindControl(control);
+  hub.attach(a); hub.attach(b);
+  const verify = (tab: Peer, id: string) => hub.handle(tab, JSON.stringify({ type: "set_key", provider: "openai", id, key: id, onboard: true }));
+  verify(a, "first");
+  verify(b, "second");
+  release();
+  await until(() => !!a.ack("first") && !!b.ack("second"));
+  assert.equal(a.ack("first")?.ok, true);
+  assert.equal(b.ack("second")?.ok, false);
+  assert.deepEqual(writes, ["first"]);
+  assert.deepEqual(control.state.defaults, { onboarded: true, model: "openai/gpt-essai" });
+});
+
+test("la connexion refusée ou impossible à enregistrer ne change pas le modèle de session", timeout, async t => {
+  const { root } = journal(t), directory = join(root, "reglages");
+  const base = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" });
+  let denied = true;
+  const access = { ...base, async verifyAccess(model: { provider: string }) {
+    return { state: denied && model.provider === "openai" ? "denied" as const : "verified" as const };
+  } };
+  const session = await AgentSession.start(access, "opencode-go/deepseek-v4.1-flash", undefined, { cwd: root });
+  t.after(() => session.close());
+  const control = createEngineControl({ access, session: () => session, authDirectory: directory, signal: new AbortController().signal });
+  const choose = () => selectProvider(control, "openai", "environment");
+  const initial = (await control.settings()).model;
+  await assert.rejects(choose);
+  assert.equal((await control.settings()).model, initial);
+  denied = false;
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "preferences.json"), "[");
+  await assert.rejects(choose);
+  assert.equal((await control.settings()).model, initial);
+  writeFileSync(join(directory, "preferences.json"), "{}");
+  await choose();
+  const chosen = (await control.settings()).model;
+  assert.match(chosen, /^openai\//);
+  assert.deepEqual(readPreferences(directory), { model: chosen, onboarded: true });
+});
+
+test("le premier accès choisit seulement chez le fournisseur demandé et respecte les préférences", async t => {
+  const { log, root } = journal(t);
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
+  const control = fakeControl(), peer = new Peer();
+  hub.bindControl(control);
+  hub.attach(peer);
+  const choose = async (id: string, connection = "oauth") => {
+    hub.handle(peer, JSON.stringify({ type: "onboard", id, provider: "openai", connection }));
+    await until(() => !!peer.ack(id));
+    return peer.ack(id)?.ok;
+  };
+  const sample = control.state.models[0]!;
+  control.state.model = "other/active";
+  control.state.models = [{ ...sample, id: "other/active", provider: "other", suggested: true }];
+  assert.equal(await choose("empty"), false);
+  control.state.models.push({ ...sample, id: "openai/b" }, { ...sample, id: "openai/a" }, { ...sample, suggested: true, connected: false });
+  assert.equal(await choose("changed", "key"), false);
+  assert.equal(control.calls.length, 0);
+  assert.equal(await choose("fallback"), true);
+  assert.equal(control.state.model, "openai/a");
+  assert.deepEqual(control.state.defaults, { model: "openai/a", onboarded: true });
+  control.state.defaults = { model: "other/saved", effort: "low" };
+  control.state.model = "other/active";
+  control.state.models.push({ ...sample, id: "openai/z", suggested: true });
+  assert.equal(await choose("suggested"), true);
+  assert.equal(control.state.model, "openai/z");
+  assert.deepEqual(control.state.defaults, { model: "other/saved", effort: "low", onboarded: true });
+  control.state.defaults = { model: "openai/b" };
+  assert.equal(await choose("saved"), true);
+  assert.equal(control.state.model, "openai/b");
+  control.state.available = false;
+  control.state.defaults = {};
+  assert.equal(await choose("expired"), false);
+  assert.deepEqual(control.state.defaults, {});
+  hub.handle(peer, JSON.stringify({ type: "onboard", id: "later", later: true }));
+  await until(() => !!peer.ack("later"));
+  assert.deepEqual(control.state.defaults, { onboarded: true });
+  writePreferences(root, control.state.defaults);
+  assert.deepEqual(readPreferences(root), { onboarded: true });
+});
 
 test("le moteur publie ses réglages et les met à jour après un changement", timeout, async t => {
   const { log } = journal(t);

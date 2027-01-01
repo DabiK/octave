@@ -36,7 +36,7 @@ test("le logo d'Octave accompagne son nom et suit le thème", async t => {
   // Barre latérale, page d'accès et premier lancement portent le nom avec ces classes.
   assert.match(text("src/components/layout/Sidebar.tsx"), /<div class="brand">.*Octave/);
   assert.match(text("src/main.tsx"), /<div class="brand">Octave<\/div>/);
-  for (const page of ["onboarding/Welcome", "onboarding/WizardStep", "introduction/Introduction"])
+  for (const page of ["onboarding/Welcome", "onboarding/Connect", "introduction/Introduction"])
     assert.match(text(`src/pages/${page}.tsx`), /<span class="brand-small">Octave<\/span>/);
 
   // L'onglet montre l'icône, que le lanceur sert en PNG.
