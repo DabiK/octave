@@ -50,6 +50,13 @@ test("Plugins est global, même depuis les anciens liens du panneau, sans change
   }
 });
 
+test("un bot tout juste créé garde son adresse pendant qu'on lui propose un canal", () => {
+  assert.deepEqual(parseRoute("/bots/new", ""), { page: "new-bot" });
+  assert.deepEqual(parseRoute("/bots/new", "?bot=b_1f"), { page: "new-bot", bot: "b_1f" });
+  assert.equal(formatRoute({ page: "new-bot", bot: "b_1f" }), "/bots/new?bot=b_1f");
+  assert.equal(parseRoute("/bots/new", "?bot=../bad").page, "unknown");
+});
+
 test("une adresse mal formée ou une vue inconnue ne désigne aucune session", () => {
   for (const path of ["/inconnue", "/sessions", "/sessions/m2", "/sessions/new/cells", `/sessions/${second.slice(1)}`,
     `${base}/autre`, `${base}/agents/`, `${base}/agents/%zz`, `${base}/agents/a/b`, `${base}/cells/0`, `${base}/cells/-1`,

@@ -102,7 +102,7 @@ const gmail = shape<Gmail>({
   drafts: list(shape<Gmail["drafts"][number]>({ id: text, to: text, subject: text, body: text })),
 });
 const invite = shape<BotInvite>({ code: text, until: text, url: maybe(text) });
-const connector = shape<BotConnector>({ primary: maybe(only(true)), mentions: maybe(only(true)), qr: maybe(text), prefix: maybe(text), type: text, label: text, steps: list(text), fields: list(shape<BotConnector["fields"][number]>({ name: text, label: text, help: text, secret: maybe(only(true)) })) });
+const connector = shape<BotConnector>({ logo: maybe(list(shape<NonNullable<BotConnector["logo"]>[number]>({ color: text, path: text }))), primary: maybe(only(true)), mentions: maybe(only(true)), qr: maybe(text), prefix: maybe(text), type: text, label: text, steps: list(text), fields: list(shape<BotConnector["fields"][number]>({ name: text, label: text, help: text, secret: maybe(only(true)) })) });
 type Target = NonNullable<BotNotification["target"]>;
 const notificationFields = {
   id: text, at: text, kind: notificationKind, title: text, text, read: flag,

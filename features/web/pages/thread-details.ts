@@ -71,8 +71,53 @@ export class ThreadDetails {
     await expect(head).toHaveAttribute("aria-expanded", "true");
   }
 
+  /** Lignes de travail visibles sans rien déplier : étapes, cellules seules et groupes, hors messages et réponses. */
+  get lines(): Locator { return this.thread.root.locator(".thread-items > .step"); }
+
+  /**
+   * Relève à chaque image les sauts des lignes et celles qui s'ouvrent, jusqu'à `movements`. Une ligne qui glisse ne franchit en une
+   * image qu'une partie du chemin qui lui reste, vers sa place ; elle saute quand elle s'en éloigne ou y arrive d'un coup.
+   */
+  async watchRows(): Promise<void> {
+    await this.app.page.evaluate(() => {
+      const report = { jump: 0, opened: 0, frames: 0 }, seen = new Map<Element, number>();
+      (window as unknown as { rows: typeof report }).rows = report;
+      let last = performance.now();
+      const look = (now: number) => {
+        // Une image très en retard cumule plusieurs pas d'un mouvement : elle ne dit rien d'un saut.
+        const late = now - last > 60;
+        last = now;
+        report.frames++;
+        for (const row of document.querySelectorAll(".thread-items > *")) {
+          const { top } = row.getBoundingClientRect(), was = seen.get(row);
+          seen.set(row, top);
+          if (was !== undefined && !late) {
+            const left = top - new DOMMatrix(getComputedStyle(row).transform).m42 - was, step = top - was;
+            if (step * left < 0 || Math.abs(step) > Math.abs(left) * .8) report.jump = Math.max(report.jump, Math.abs(step));
+          }
+          if (row.querySelector('[aria-expanded="true"]')) report.opened++;
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+  }
+  async movements(): Promise<{ jump: number; opened: number; frames: number }> {
+    return await this.app.page.evaluate(() => (window as unknown as { rows: { jump: number; opened: number; frames: number } }).rows);
+  }
+
+  /** Étape nommée ou groupe d'étapes, par le début de sa ligne. */
+  line(name: string): Locator { return this.thread.root.locator(".group > .cell-heading > .step-head").filter({ hasText: new RegExp(`^${name}`) }); }
+
+  /** Déplie les groupes et les étapes nommées, jusqu'à ce que chaque cellule du fil ait sa ligne. */
+  async unfoldGroups(): Promise<void> {
+    const folded = this.thread.root.locator('.group > .cell-heading > .step-head[aria-expanded="false"]');
+    while (await folded.count()) await folded.first().click();
+  }
+
   /** Déplie toutes les cellules du fil. */
   async unfoldAll(): Promise<void> {
+    await this.unfoldGroups();
     const count = await this.cellHeads.count();
     for (let number = 1; number <= count; number++) await this.unfold(number);
   }

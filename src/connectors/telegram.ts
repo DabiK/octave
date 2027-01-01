@@ -1,6 +1,7 @@
 // Telegram, par l'API des bots : Octave demande les messages, Telegram ne l'appelle jamais. Aucun port à ouvrir, ni adresse publique.
 import type { Account, Address, Choice, Connector, Incoming, Line, Outgoing, Person } from "./contract.ts";
 import { ConnectorError, splitText, unreached } from "./contract.ts";
+import { telegramLogo } from "./logos.ts";
 import { failureCode } from "./request.ts";
 
 const API = "https://api.telegram.org", TOKEN = /^\d{3,20}:[A-Za-z0-9_-]{30,100}$/;
@@ -84,7 +85,7 @@ const keyboard = (choices: Choice[]) => choices.reduce<{ text: string; callback_
 
 export const telegram: Connector = {
   type: "telegram", label: "Telegram", prefix: "/",
-  setup: { primary: true,
+  setup: { logo: telegramLogo, primary: true,
     steps: ["In Telegram, open @BotFather and send /newbot.", "Choose a name, then a username that ends in bot.", "BotFather answers with a token. Give it to Octave."],
     fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }],
   },

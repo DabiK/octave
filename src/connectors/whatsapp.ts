@@ -4,6 +4,7 @@ import { lstat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Account, Connector, Incoming, Listening } from "./contract.ts";
 import { ConnectorError, splitText } from "./contract.ts";
+import { whatsappLogo } from "./logos.ts";
 
 // Les déclarations racine de Baileys incluent des types absents (SQLite optionnel, EncodingNode).
 // Isoler la surface consommée ici plutôt que de désactiver le contrôle des bibliothèques du projet.
@@ -187,7 +188,7 @@ export const whatsapp: Connector = {
   type: "whatsapp", label: "WhatsApp (experimental)", prefix: "/",
   style: "WhatsApp private chat. Use short paragraphs and plain text.",
   strictDM: true, device: { pair: pairWhatsApp, revoke: logoutWhatsApp },
-  setup: { qr: "I understand that Baileys is unofficial and I risk account suspension. I will link a separate WhatsApp account dedicated to this bot.", fields: [], steps: [
+  setup: { logo: whatsappLogo, qr: "I understand that Baileys is unofficial and I risk account suspension. I will link a separate WhatsApp account dedicated to this bot.", fields: [], steps: [
     "Unofficial client (Baileys). WhatsApp may suspend this account. Use a dedicated number.",
     "On that phone, go to Linked devices → Link a device and scan the local QR code. Never share it.",
     "From your separate personal account, send the private pairing code to the dedicated number in a direct message."

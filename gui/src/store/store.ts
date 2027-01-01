@@ -64,9 +64,11 @@ export function createStore(schedule: (flush: () => void) => void = flush => flu
       // Une section de réflexion peut aussi apparaître ou évoluer dans la même trame.
       const id = frame.type === "agent" && frame.event.type === "message_update" ? frame.agentId : undefined;
       const hadText = id !== undefined && !!state.streaming[id];
-      const thinking = id !== undefined && !!state.thinking[id]?.item?.live;
+      const thinking = id !== undefined && !!state.thinking[id]?.item?.live, title = id !== undefined ? state.thinking[id]?.item?.title : undefined;
       reduce(state, frame);
-      notify(id === undefined || hadText !== !!state.streaming[id] || thinking !== !!state.thinking[id]?.item?.live);
+      const item = id === undefined ? undefined : state.thinking[id]?.item;
+      // Un titre range l'étape autrement dans le fil : son arrivée redessine la page.
+      notify(id === undefined || hadText !== !!state.streaming[id] || thinking !== !!item?.live || title !== item?.title);
     },
     setConnection(status) { connection = status; notify(); },
     steered(text) { queueSteer(state, text); notify(); },

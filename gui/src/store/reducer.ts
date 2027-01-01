@@ -1,4 +1,6 @@
 import { publicValue } from "../../../src/public-value.ts";
+import { stepTitle } from "../../../src/step-title.ts";
+import { hasProse } from "./steps.ts";
 // Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
 // et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
 import { withinWindow } from "../lib/context.ts";
@@ -69,16 +71,43 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
   const current = state.thinking[agentId];
   if (text) {
     const line = lineOf(state, agentId);
-    const item = current?.item;
-    if (item) { item.text = text; item.live = true; item.partial = false; }
+    const item = current?.item, title = stepTitle(text);
+    if (item) { item.text = text; item.title = title; item.live = true; item.partial = false; }
     else {
-      const section: ThreadItem = { kind: "thinking", key: key(state, "t"), text, live: true };
+      const section: ThreadItem = { kind: "thinking", key: key(state, "t"), text, title, live: true };
       const at = Math.min(current?.at ?? line.length, line.length);
       line.splice(at, 0, section);
       state.thinking[agentId] = { at, item: section };
     }
   }
-  if (type === "message_end") endThinking(state, agentId);
+  if (type !== "message_end") return;
+  endThinking(state, agentId);
+  // Le journal vient d'inscrire la fin de ce message : son titre, rendu après une coupure, serait un doublon.
+  state.named[agentId] = state.lastSeq;
+}
+
+/**
+ * Étape dont la page n'a pas vu la fin du message : son nom arrive seul, là où ce message a commencé. Une section figée par la coupure
+ * le reçoit à la place de son titre inachevé, et garde la prose déjà lue. Un titre nul marque une étape sans nom, pour que ses cellules
+ * ne se rangent pas sous la précédente. Un message encore en cours continue en direct ; s'il n'a rien donné à lire, sa place est retenue.
+ */
+function missedStep(state: AppState, { agentId, seq, title, open: running }: Extract<Frame, { type: "step_title" }>): void {
+  const open = running === true;
+  if (title === undefined) { state.thinking[agentId] ??= { at: (agentId === "main" ? state.thread : state.conversations[agentId])?.length ?? 0 }; return; }
+  if (!open) {
+    if (seq <= (state.named[agentId] ?? 0)) return;
+    state.named[agentId] = seq;
+  }
+  const line = lineOf(state, agentId), current = state.thinking[agentId], at = Math.min(current?.at ?? line.length, line.length);
+  const item: Extract<ThreadItem, { kind: "thinking" }> = current?.item ?? { kind: "thinking", key: key(state, "t"), text: "", live: open };
+  if (!current?.item) line.splice(at, 0, item);
+  const seen = item.text.replace(/(^|\n)\*\*[^*\n]*\*?$/, "$1").trimEnd();
+  item.text = title === null || stepTitle(seen) === title ? seen : [seen, `**${title}**`].filter(Boolean).join("\n\n");
+  item.title = title ?? undefined;
+  item.live = open;
+  item.partial = hasProse(item);
+  if (open) state.thinking[agentId] = { at, item };
+  else delete state.thinking[agentId];
 }
 
 /** Clôt la section en cours d'un agent : fin de son message, de son travail ou du tour. */
@@ -192,9 +221,9 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     case "resume_save_failed":
       if (session && !data.transcriptSaved) session.save = `Save failed · last saved turn ${Number(data.turns) || 0}`;
-      state.thread.push({ kind: "note", key: key(state, "t"), text: data.transcriptSaved
-        ? "Conversation saved. Python snapshot unavailable."
-        : `Save failed. Last saved turn · ${Number(data.turns) || 0}.` });
+      state.thread.push(data.transcriptSaved
+        ? { kind: "note", key: key(state, "t"), text: "Conversation saved. Python snapshot unavailable.", quiet: true }
+        : { kind: "note", key: key(state, "t"), text: `Save failed. Last saved turn · ${Number(data.turns) || 0}.` });
       break;
     case "session_resumed": {
       if (session && typeof data.from === "string" && data.from) session.resumedFrom = data.from;
@@ -589,6 +618,7 @@ function apply(state: AppState, frame: Frame): void {
       }
       break;
     }
+    case "step_title": missedStep(state, frame); break;
     case "trace": trace(state, frame.event); break;
     case "error": state.thread.push({ kind: "note", key: key(state, "t"), text: frame.reason }); break;
     case "closing": state.btw = undefined; if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;

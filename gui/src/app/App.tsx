@@ -235,9 +235,9 @@ export function App(props: Props) {
     if (id) navigate({ page: "session", sessionId: id, view: "thread", agentId: agent === "main" ? undefined : agent });
   };
   const returnToSession = () => openThread();
-  const openBot = (id: string, next: Panel | undefined = id === bot?.id && panel ? panel : preferred()) => {
+  const openBot = (id: string, next: Panel | undefined = id === bot?.id && panel ? panel : preferred(), replace = false) => {
     const target = bots.state.bots.find(item => item.id === id)?.sessionId;
-    navigate(target && target === sessionId && connection.phase === "live" ? talkRoute(target, next) : doorRoute(id, next));
+    navigate(target && target === sessionId && connection.phase === "live" ? talkRoute(target, next) : doorRoute(id, next), { replace });
   };
   const preferred = (): Panel | undefined => { const view = botPanel.get(); return view && { view }; };
   // Une réponse tardive agit sur l'adresse du moment, pas sur celle du geste.
@@ -273,8 +273,9 @@ export function App(props: Props) {
   const botOpener = bot && !panel && <BotPanelButton refer={botButton} bot={bot} onOpen={() => openPanel({ view: botPanel.last() })} />;
   const pastId = route.page === "session" && (left || route.sessionId !== sessionId) ? route.sessionId : undefined;
   const selected = route.page === "root" || (route.page === "session" && !pastId);
-  const botPage = route.page === "new-bot" && launcher && bots.state.phase !== "absent"
-    ? <NewBot bots={bots} store={store} client={client} defaults={home?.defaults} onCreated={id => openBot(id)} />
+  const botPage = route.page === "new-bot" && launcher && bots.state.phase !== "absent" && (!route.bot || bots.state.bots.some(item => item.id === route.bot))
+    // Le bot créé, puis sa conversation, remplacent le formulaire dans l'historique : revenir en arrière ne rouvre pas une création terminée.
+    ? <NewBot bot={route.bot} bots={bots} launcher={launcher} store={store} client={client} defaults={home?.defaults} onCreated={id => navigate({ page: "new-bot", bot: id }, { replace: true })} onDone={(id, next) => openBot(id, next, true)} />
     : route.page === "bot" && launcher && bot ? <Door bot={bot} busy={door.busy} failure={door.failure} onOpen={door.open} onModel={() => openPanel({ view: "settings" })}
       onRemove={async () => { await bots.call({ action: "remove", bot: bot.id }); leave(bot.id); }}
       header={<header class="topbar session-bar"><div class="session-tools">{botTools}<div class="panel-actions">{botOpener}</div></div></header>} />
