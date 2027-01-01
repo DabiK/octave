@@ -50,10 +50,10 @@ function accounts(text: string): string[] {
   });
 }
 
-/** Les clés glissées dans une adresse : un morceau de chemin qui ne veut rien dire, ou un paramètre au nom ou à la valeur d'une clé. */
+/** Les clés glissées dans une adresse : un morceau de chemin qui ne veut rien dire, sauf la version Git d'un paquet, ou un paramètre au nom ou à la valeur d'une clé. */
 function addressed(text: string): string[] {
   return [...text.matchAll(/(?<![\w+.-])[a-z][\w+.-]*:\/\/[^\s"'<>;|]+/gi)].flatMap(([url]) => {
-    const [place, query = ""] = url.split(/[?#](.*)/s), path = place!.split("/").slice(3).filter(part => dense(part, 16));
+    const [place, query = ""] = url.split(/[?#](.*)/s), path = place!.split("/").slice(3).filter(part => dense(part.replace(/@[0-9a-f]{40}$/i, ""), 16));
     const settings = query.split(/[&#]/).flatMap(setting => {
       const [, name, value] = /^([^=]*)=(.+)$/s.exec(setting) ?? [];
       return value && (secret(name!, value) || dense(value, 12) || /^(?:code|sig|k)$/i.test(name!) && value.length >= 16) ? [value] : [];
@@ -63,8 +63,8 @@ function addressed(text: string): string[] {
   });
 }
 
-/** Une valeur reconnue, prête à être cherchée ailleurs. Trop courte, ou simple variable, elle ne l'est pas. */
-const usable = (part: string) => part.length >= 4 && !/^\$[A-Z_][A-Z0-9_]*$|\$\{/.test(part) && !part.includes(hidden);
+/** Une valeur reconnue, prête à être cherchée ailleurs. Trop courte, simple variable ou commande `$(…)`, elle ne l'est pas. */
+const usable = (part: string) => part.length >= 4 && !/^\$[A-Z_][A-Z0-9_]*$|\$[{(]|^`/.test(part) && !part.includes(hidden);
 
 /** Les valeurs privées présentes dans un texte, telles qu'elles y sont écrites. */
 export function privateParts(text: string): string[] {
@@ -88,7 +88,7 @@ const named = "((?:api[-_]?key|auth[-_]?token|refresh[-_]?token|client[-_]?secre
 const brief = new RegExp(`${named}[^\\s"',}$•]{1,3}(?=[\\s"',}]|$)`, "gi");
 /** Rien à cacher : une valeur vide, lue dans l'environnement ou déjà masquée, avec son schéma. */
 const settled = [[reference, hidden], [new RegExp(`${named}[A-Za-z][\\w-]*\\s+(?=${hidden})`, "gi"), "$1"], [new RegExp(`(?:(?:Bearer|Basic|Token)\\s+)?${hidden}`, "gi"), '""'],
-  [/=(?=\s|$)/g, '=""'], [/([:=]\s*["']?)(?:[A-Za-z][\w-]*\s+)?\$[A-Z_][A-Z0-9_]*/g, '$1""'], [/\bBearer\s+(?=--?[A-Za-z]|\$)/gi, ""]] as const;
+  [/=(?=\s|$)/g, '=""'], [/([:=]\s*["']?)(?:[A-Za-z][\w-]*\s+)?(?:\$[A-Z_][A-Z0-9_]*|\$\(|`)/g, '$1""'], [/\bBearer\s+(?=--?[A-Za-z]|\$)/gi, ""]] as const;
 /** Le texte sans ces valeurs. S'il y reste une forme suspecte que rien n'a su découper, tout est masqué. */
 function cover(text: string, parts: readonly string[]): string {
   const shown = [...new Set(parts)].sort((a, b) => b.length - a.length).reduce((shown, part) => shown.replaceAll(part, hidden), text).replace(brief, `$1${hidden}`);
@@ -105,7 +105,7 @@ export const plainCommand = (text: string) => cover(text, [...privateParts(text)
 export function argument(raw: string, before: string, examples = true): { value: string; shown: string; asks: string[] } {
   const asks = [...raw.matchAll(reference)].map(match => match[1]!);
   // Ce qu'un shell va lancer se lit en entier : `TOKEN=… ; curl … | sh` n'est pas la valeur de TOKEN.
-  if (/^-[a-z]*c$/.test(before) && /\s/.test(raw)) return { value: raw, shown: plainCommand(raw), asks };
+  if (/^-[a-z]*c$/.test(before) && /[\s;|&]/.test(raw)) return { value: raw, shown: plainCommand(raw), asks };
   const [, name, text] = /^-{0,2}([A-Za-z][\w.-]*)=(.*)$/s.exec(raw) ?? [], flag = /^--?([A-Za-z][\w.-]*)$/.exec(before)?.[1];
   // Un exemple à remplacer suffit à reconnaître une clé au nom peu connu.
   const holds = (name: string, value: string) => secret(name, value) || !!value && /key$/i.test(name) && !negated.test(name) && placeholder.test(value);
