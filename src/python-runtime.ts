@@ -297,7 +297,10 @@ export class PythonRuntime {
 
   private handle(event: RuntimeEvent): void {
     const pending = "id" in event && event.id ? this.cells.get(event.id) : undefined;
-    if (event.event === "host_request" && event.data.authorize !== undefined) {
+    if (event.event === "host_request" && event.data.type === "bot.outbox.send" && event.data.files !== undefined) {
+      // L’enveloppe IPC n’est pas un événement de conversation, même pour les observateurs en mémoire.
+      this.onEvent({ ...event, data: { type: event.data.type } });
+    } else if (event.event === "host_request" && event.data.authorize !== undefined) {
       // Une fermeture sérialisée peut contenir des valeurs privées du parent. Jamais de copie vers les observateurs.
       this.onEvent({ ...event, data: { ...event.data, authorize: true } });
     } else if (!pending?.internal) this.onEvent(event);

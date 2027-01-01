@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -1261,4 +1261,98 @@ test("notifications indirectes : une proposition après révocation ne part pas 
   runtime.settle("done", "", []);
   runtime.open({ prompt: "Nouveau tour" }); propose("Public");
   assert.deepEqual(links.news(links.get(link.id)!).map(item => item.text), ["Public"]);
+});
+
+test("Documents sortants : Python lit dans son projet, fige tout le lot et ne double pas la réponse automatique", limit, async t => {
+  const { root, store, clock, start, exchanges } = setup(t), { write, deposit, replies, link } = messaging(store, clock);
+  const data = Buffer.from("\0\xff\x81CONFIDENTIEL-DANS-LE-BINAIRE", "latin1");
+  writeFileSync(join(root, "résumé.bin"), data);
+  writeFileSync(join(root, "données.csv"), "a;b");
+  writeFileSync(join(root, "notes.txt"), "valeur-secrete");
+  mkdirSync(join(root, "device-demo"));
+  writeFileSync(join(root, "device-demo", "session.json"), "private");
+  writeFileSync(join(root, "creds.json"), "private");
+  symlinkSync("résumé.bin", join(root, "lien"));
+  symlinkSync(".", join(root, "détour"));
+  const events: unknown[] = [];
+  const bot = await start([{ code: `from pathlib import Path
+for name in ['../x', '/etc/passwd', '.env', 'lien', 'détour/résumé.bin', 'notes.txt', 'absent', 'device-demo/session.json', 'creds.json']:
+    try: await outbox.send(to='Telegram', files=['résumé.bin', name])
+    except (ValueError, RuntimeError): pass
+    else: raise AssertionError(name)
+c = await outbox.capabilities()
+assert c.Telegram.max_files == 5 and c.Telegram.max_total_bytes == 5242880
+assert c.gui.max_files == 0
+m = await outbox.send(to='Telegram', files=[Path('résumé.bin'), 'données.csv'])
+assert m.status == 'waiting' and m.files[0].size == ${data.length}
+assert (await outbox.status(m.id)).sent_files == 0
+Path('résumé.bin').unlink()
+print('lot vérifié')` }, "Voici le résultat."], { cwd: root, onTrace: trace => { events.push(trace); } });
+  write("Envoie-moi les documents"); deposit();
+  assert.ok((await bot.turn(1)).ok);
+  assert.match(JSON.stringify(bot.inputs[1]!.at(-1)), /lot vérifié/);
+  assert.deepEqual(replies().map(r => [r.purpose, r.text]), [["send", ""], ["reply", "Voici le résultat."]]);
+  const outbox = new Outbox(store), seen: string[] = [];
+  await outbox.carry(link.id, { split: row => [row.text], group: true, send: async (text, _, row, files) => {
+    seen.push(row.purpose);
+    if (files) for (const f of files) seen.push(f.name, f.mime, Buffer.from(f.bytes).toString("hex"));
+  } });
+  assert.deepEqual(seen, ["send", "résumé.bin", "application/octet-stream", data.toString("hex"), "données.csv", "text/csv", "613b62", "reply"]);
+  assert.equal(store.get("SELECT 1 FROM outbound_files"), undefined);
+  const history = JSON.stringify([bot.inputs, bot.prompts, bot.reports, bot.journal(), exchanges(), outbox.activity(), events]);
+  assert.ok(!history.includes(data.toString("base64")) && !history.includes("CONFIDENTIEL-DANS-LE-BINAIRE"));
+});
+
+const attachment = (name = "rapport.bin", data = "abc") => ({ name, data: Buffer.from(data).toString("base64") });
+test("Documents sortants : l’hôte refuse le lot entier, les sources externes et un nouveau titulaire", t => {
+  const { runtime, store, clock, call, event, receive } = alone(t), { links, link, write } = messaging(store, clock);
+  new Outbox(store).saveChannel({ name: "Hook", url: "https://exemple.test/" });
+  const send = (files: unknown, to = "Telegram", text = "", events: string[] = []) => call("bot.outbox.send", { to, files, text }, events);
+  runtime.open({ prompt: "Livrer" });
+  const good = attachment(), big = attachment("gros", "a".repeat(3 * 1024 * 1024));
+  for (const files of [[], [good, attachment("../x")], [attachment(".env")], [attachment("k.pem")], [attachment("ok", "password=private")],
+    [attachment("ok", "secret-du-compte")], [attachment("x", "")], [{ name: "abc", data: ".." }], ["/tmp/f"], Array(6).fill(good), [big, big], [attachment("gros", "a".repeat(5242881))]])
+    assert.throws(() => send(files));
+  for (const to of ["gui", "Gmail", "Hook"]) assert.throws(() => send([good], to), /files/i);
+  for (const secret of [`123456:${"x".repeat(34)}-`, "-----BEGIN PRIVATE KEY-----"]) {
+    assert.throws(() => send([good], "Telegram", secret), /credentials/);
+    assert.throws(() => send([good, attachment("rapport", secret)]), /credentials/);
+  }
+  assert.throws(() => send([attachment("creds.json")]), /credentials/);
+  assert.throws(() => send([good], "Telegram", "https://exemple.test/"), /credentials/);
+  assert.throws(() => send([good, attachment("rapport", "https://exemple.test/")]), /credentials/);
+  assert.throws(() => send([good], "Telegram", "x".repeat(1025)), /1024/);
+  assert.throws(() => send([good], "Telegram", "", ["h1"]), /outside/i);
+  write("/start", links.invite(link.id).code, "77");
+  assert.throws(() => send([good]), /connection has changed/);
+  runtime.settle("done", "", []);
+  receive("h1"); runtime.open({ prompt: "", source: event("h1", "hook") });
+  assert.throws(() => send([good]), /outside/i);
+  assert.equal(store.get("SELECT 1 FROM outbound"), undefined);
+});
+
+test("Documents sortants : reprise après refus certain, progrès, coupure, révocation et nettoyage", async t => {
+  const { runtime, store, clock, call } = alone(t), { links, link, write } = messaging(store, clock), outbox = new Outbox(store);
+  runtime.open({ prompt: "Livrer" });
+  const send = () => call("bot.outbox.send", { to: "Telegram", text: "Lot", files: [attachment("a"), attachment("b")] }).id;
+  const id = send(), attempts: string[] = [];
+  const carry = () => outbox.carry(link.id, { split: () => assert.fail(), group: false, send: async (caption, _, row, files) => {
+    attempts.push(`${files![0]!.name}:${caption}`);
+    if (attempts.length === 2) throw new ConnectorError("retry", "Offline");
+    if (attempts.length === 3) throw new ConnectorError("unknown", "Cut");
+  } });
+  await carry();
+  assert.equal(outbox.row(id).status, "waiting");
+  await carry(); await carry();
+  assert.deepEqual(attempts, ["a:Lot", "b:", "b:"]);
+  assert.deepEqual(call("bot.outbox.status", { id }), { id, to: "Telegram", status: "unknown", error: outbox.row(id).error, sent_files: 1,
+    files: ["a", "b"].map(name => ({ name, size: 3, mime: "application/octet-stream" })) });
+  assert.equal(store.get("SELECT 1 FROM outbound_files"), undefined);
+  const large = call("bot.outbox.send", { to: "Telegram", text: "", files: [attachment("long", "-----BEGIN ".repeat(470_000))] }).id;
+  assert.equal(outbox.row(large).status, "waiting");
+  const cut = send(); store.run("UPDATE outbound SET status = 'sending' WHERE id = ?", cut); outbox.recover();
+  assert.equal(outbox.row(cut).status, "unknown");
+  const cancelled = send(); write("/start", links.invite(link.id).code, "77");
+  assert.equal(outbox.row(cancelled).status, "failed");
+  assert.equal(store.get("SELECT 1 FROM outbound_files"), undefined);
 });

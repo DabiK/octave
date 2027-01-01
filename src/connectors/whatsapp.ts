@@ -1,6 +1,7 @@
 // Appareil lié, jamais le compte personnel du titulaire. Le service génère le répertoire et vérifie le code privé (Links).
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
+import { Agent } from "node:https";
 import { isAbsolute } from "node:path";
 import type { Account, Connector, Incoming, Listening } from "./contract.ts";
 import { ConnectorError, splitText } from "./contract.ts";
@@ -17,10 +18,11 @@ interface WAMessage {
   message?: { conversation?: string; extendedTextMessage?: { text?: string; contextInfo?: {
     isForwarded?: boolean; forwardingScore?: number; forwardedNewsletterMessageInfo?: unknown } } };
 }
+type Content = { text: string; linkPreview: null } | { document: Buffer; fileName: string; mimetype: string; caption?: string };
 interface Socket {
   user?: Identity; ev: import("node:events").EventEmitter;
   end(reason?: Error): Promise<void>; logout(): Promise<void>;
-  sendMessage(to: string, body: { text: string; linkPreview: null }): Promise<unknown>;
+  sendMessage(to: string, body: Content): Promise<unknown>;
 }
 interface Baileys {
   useMultiFileAuthState(directory: string): Promise<{ state: { creds: { me?: Identity } }; saveCreds(): Promise<void> }>;
@@ -95,12 +97,21 @@ async function connect(directory: string, signal: AbortSignal, purpose: Purpose)
         if (purpose.kind === "listen" && own(state.creds.me?.id) !== purpose.line.account.id) throw invalid();
       } else if (state.creds.me) throw invalid();
       signal.throwIfAborted();
-      const socket = makeWASocket({ auth: state, logger: silent, syncFullHistory: false, shouldSyncHistoryMessage: () => false,
+      const lifetime = new AbortController();
+      // end() coupe la WebSocket, mais pas le transfert HTTP du média. Détruire les connexions
+      // en cours et interdire au SDK d’essayer un autre serveur une fois la ligne fermée.
+      const fetchAgent = new class extends Agent {
+        override createConnection(...args: Parameters<Agent["createConnection"]>) {
+          lifetime.signal.throwIfAborted();
+          return super.createConnection(...args);
+        }
+      }();
+      const socket = makeWASocket({ auth: state, logger: silent, fetchAgent, emitOwnEvents: false,
+        syncFullHistory: false, shouldSyncHistoryMessage: () => false,
         // Pas de réémission autonome sur reçu de nouvelle tentative : seul l’hôte connaît le titulaire actuel.
         enableRecentMessageCache: false, getMessage: async () => undefined,
         shouldIgnoreJid: jid => /@(g\.us|broadcast|newsletter)$/.test(jid),
         autoImportGroupHistory: false, markOnlineOnConnect: false, fireInitQueries: false, connectTimeoutMs: 20_000, defaultQueryTimeoutMs: 20_000 });
-      const lifetime = new AbortController();
       let writing = Promise.resolve(), failed = false, closed = false, generation = 0;
       let finish!: (error?: ConnectorError, account?: Account) => void;
       const done = new Promise<Account | undefined>((resolve, reject) => {
@@ -109,6 +120,7 @@ async function connect(directory: string, signal: AbortSignal, purpose: Purpose)
           closed = true;
           active.delete(directory);
           lifetime.abort();
+          fetchAgent.destroy();
           if (error) reject(error); else resolve(account);
         };
       });
@@ -184,10 +196,12 @@ export async function logoutWhatsApp(directory: string): Promise<void> {
     new Promise<void>(resolve => timeout.addEventListener("abort", () => resolve(), { once: true }))]);
 }
 
+const files = { maxBytes: 5 * 1024 * 1024, captionChars: 1024, group: false };
+
 export const whatsapp: Connector = {
   type: "whatsapp", label: "WhatsApp (experimental)", prefix: "/",
   style: "WhatsApp private chat. Use short paragraphs and plain text.",
-  strictDM: true, device: { pair: pairWhatsApp, revoke: logoutWhatsApp },
+  strictDM: true, files, device: { pair: pairWhatsApp, revoke: logoutWhatsApp },
   setup: { logo: whatsappLogo, qr: "I understand that Baileys is unofficial and I risk account suspension. I will link a separate WhatsApp account dedicated to this bot.", fields: [], steps: [
     "Unofficial client (Baileys). WhatsApp may suspend this account. Use a dedicated number.",
     "On that phone, go to Linked devices → Link a device and scan the local QR code. Never share it.",
@@ -211,14 +225,25 @@ export const whatsapp: Connector = {
     if (live.account.id !== line.account.id || own(live.socket.user?.id) !== line.account.id) throw invalid();
     const jid = direct(to.conversation);
     if (!jid || to.thread !== undefined || isSelf(live.socket, jid)) throw new ConnectorError("refused", "WhatsApp requires a private conversation with the owner.");
-    const text = [message.text, ...(message.choices ?? []).map(({ id, label }) => `${label}: /choice ${id}`)].join("\n");
+    const file = message.files?.[0];
+    if (message.files && (message.files.length !== 1 || !file || message.choices?.length)) {
+      throw new ConnectorError("refused", "WhatsApp accepts one document per message, without choices.");
+    }
+    if (file && (file.size !== file.bytes.byteLength || file.size > files.maxBytes || [...message.text].length > files.captionChars)) {
+      throw new ConnectorError("refused", "Check the document size (up to 5 MiB) and caption (up to 1024 characters).");
+    }
+    // Toujours document, même pour une image : ni conversion, ni original temporaire en clair.
+    // Baileys 7.3.1 crée le temporaire chiffré et le supprime en fin de transfert, échec compris.
+    const body: Content = file
+      ? { document: Buffer.from(file.bytes), fileName: file.name, mimetype: file.mime, ...(message.text && { caption: message.text }) }
+      : { text: [message.text, ...(message.choices ?? []).map(({ id, label }) => `${label}: /choice ${id}`)].join("\n"), linkPreview: null };
     const signal = AbortSignal.any([line.signal, live.disconnected, AbortSignal.timeout(30_000)]);
     let cancel!: () => void;
     const stopped = new Promise<never>((_, reject) => { cancel = () => { live.interrupt(); reject(); }; });
     signal.addEventListener("abort", cancel, { once: true });
     try {
       // Ne pas faire charger au SDK un lien provenant d’un message ou d’une réponse du modèle.
-      await Promise.race([live.socket.sendMessage(jid, { text, linkPreview: null }), stopped]);
+      await Promise.race([live.socket.sendMessage(jid, body), stopped]);
     } catch { throw new ConnectorError("unknown", "WhatsApp did not confirm delivery."); }
     finally { signal.removeEventListener("abort", cancel); }
   }

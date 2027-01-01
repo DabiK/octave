@@ -15,12 +15,14 @@ const fields = (value: unknown): Fields => typeof value === "object" && value !=
 const text = (value: unknown) => typeof value === "string" ? value : "";
 
 /** L'adresse de l'appel contient le jeton : elle n'entre dans aucune erreur, et une redirection n'est pas suivie. */
-async function call(line: Omit<Line, "account">, method: string, body: Fields, waitMs = CALL_MS): Promise<unknown> {
+async function call(line: Omit<Line, "account">, method: string, body: Fields | FormData, waitMs = CALL_MS): Promise<unknown> {
   const token = line.credentials.token ?? "";
   if (!TOKEN.test(token)) throw new ConnectorError("credentials", "This is not a Telegram bot token. BotFather gives one that looks like 123456:ABC-DEF.");
+  const multipart = body instanceof FormData;
   let status: number, reply: Fields;
   try {
-    const response = await line.fetch(`${API}/bot${token}/${method}`, { method: "POST", redirect: "error", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    const response = await line.fetch(`${API}/bot${token}/${method}`, { method: "POST", redirect: "error",
+      ...(multipart ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
       signal: AbortSignal.any([line.signal, AbortSignal.timeout(waitMs)]) });
     status = response.status;
     reply = fields(await response.json());
@@ -28,12 +30,15 @@ async function call(line: Omit<Line, "account">, method: string, body: Fields, w
     const code = unreached(error);
     throw code ? new ConnectorError("retry", `Could not reach Telegram (${code}).`, undefined, code) : new ConnectorError("unknown", "The connection to Telegram was cut.", undefined, failureCode(error));
   }
-  if (reply.ok === true) return reply.result;
+  if (reply.ok === true && status === 200) return reply.result;
   const reason = text(reply.description).replace(/^(Bad Request|Forbidden|Conflict|Unauthorized): /, "").slice(0, 200) || `HTTP ${status}`, wait = fields(reply.parameters).retry_after;
   if (status === 401 || status === 404) throw new ConnectorError("credentials", "Telegram refused the bot token. Create a new one with BotFather, then connect again.");
   if (status === 409) throw new ConnectorError("conflict", "Another program is already reading this Telegram bot. Stop it, or give Octave its own bot.");
   if (status === 429) throw new ConnectorError("retry", "Telegram asks to slow down.", (typeof wait === "number" ? wait : 5) * 1000);
   if (status >= 500) throw new ConnectorError("unknown", `Telegram is having problems (HTTP ${status}).`);
+  // Un refus peut citer des octets ou la légende. Ne jamais le renvoyer au journal ou au modèle.
+  if (multipart) throw status >= 400 && status < 500 ? new ConnectorError("refused", "Telegram refused the documents. Check file and chat permissions.")
+    : new ConnectorError("unknown", "Telegram did not confirm the documents.");
   throw new ConnectorError("refused", `Telegram refused: ${reason}.`.replace(/\.\.$/, "."));
 }
 
@@ -84,6 +89,7 @@ const keyboard = (choices: Choice[]) => choices.reduce<{ text: string; callback_
 }, []);
 
 export const telegram: Connector = {
+  files: { maxBytes: 5 * 1024 * 1024, captionChars: 1024, group: true },
   type: "telegram", label: "Telegram", prefix: "/",
   setup: { logo: telegramLogo, primary: true,
     steps: ["In Telegram, open @BotFather and send /newbot.", "Choose a name, then a username that ends in bot.", "BotFather answers with a token. Give it to Octave."],
@@ -114,7 +120,26 @@ export const telegram: Connector = {
       offset = next;
     }
   },
-  async send(line, to, { text: markdown, choices, quiet }: Outgoing) {
+  async send(line, to, { text: markdown, choices, quiet, files }: Outgoing) {
+    if (files) {
+      const form = new FormData(), single = files.length === 1;
+      for (const [key, value] of Object.entries(target(to))) form.set(key, String(value));
+      if (quiet) form.set("disable_notification", "true");
+      // Toujours des documents, y compris dans un album mixte : aucune conversion en photo ou vidéo.
+      const media = files.map((file, index) => {
+        const part = single ? "document" : `file${index}`;
+        form.set(part, new Blob([Uint8Array.from(file.bytes)], { type: file.mime }), file.name);
+        return { type: "document", media: `attach://${part}`, ...(index === 0 && markdown ? { caption: markdown } : {}) };
+      });
+      if (single) {
+        form.set("disable_content_type_detection", "true");
+        if (markdown) form.set("caption", markdown);
+      } else form.set("media", JSON.stringify(media));
+      const result = await call(line, single ? "sendDocument" : "sendMediaGroup", form), messages = single ? [result] : result;
+      if (!Array.isArray(messages) || messages.length !== files.length || messages.some(item => !Number.isInteger(fields(item).message_id)))
+        throw new ConnectorError("unknown", "Telegram did not confirm all documents.");
+      return;
+    }
     const body = { ...target(to), link_preview_options: { is_disabled: true }, ...(quiet ? { disable_notification: true } : {}), ...(choices?.length ? { reply_markup: { inline_keyboard: keyboard(choices) } } : {}) };
     try { await call(line, "sendMessage", { ...body, text: html(markdown), parse_mode: "HTML" }); }
     catch (error) {

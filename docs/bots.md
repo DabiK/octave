@@ -131,13 +131,14 @@ Un connecteur est un fichier dans `src/connectors/`, inscrit dans `src/connector
 | `setup` | Étapes et champs demandés à la personne, et `logo`, à tracer dans `src/connectors/logos.ts`. Sans logo, la page montre l'initiale du nom. |
 | `check` | Vérifier les identifiants et rendre le compte, sans rien changer |
 | `listen` | Recevoir. `receive` écrit les messages et le curseur ensemble ; confirmer à la messagerie seulement après. `forwarded` marque un texte écrit par quelqu'un d'autre. |
-| `send`, `split` | Envoyer un morceau, couper un texte |
+| `send`, `split` | Envoyer un morceau, couper un texte. Ne pas découper les légendes. |
+| `files` | Facultatif : plafonds `maxBytes` et `captionChars`, regroupement `group` et éventuel droit `requirement`. `Outgoing.files` est une liste ordonnée de `{ name, size, mime, bytes }` ; `text` est alors la légende ou `""`. Sans regroupement, `send` reçoit une liste d’un élément à chaque appel. |
 | `invite`, `settle`, `typing`, `publish` | Facultatifs : lien d'association, bouton traité, signe que le bot réfléchit, liste des commandes |
 
 Une panne se dit avec `ConnectorError` : `credentials`, `conflict`, `refused`, `retry` ou `unknown`. Le commun décide de la suite. `unreached` dit si la demande n'est pas partie : c'est le seul cas de réseau où renvoyer ne risque pas de doubler un message. Le code de l'erreur n'y suffit pas, car une connexion coupée avant l'envoi et une autre coupée après donnent le même. `line.fetch` le sait, parce que Node annonce le moment où il écrit la demande.
 
 - **Slack** convient tel quel, par son mode Socket, sans adresse publique. Il réserve `/` à ses propres commandes : prendre un autre `prefix`, comme `!`.
-- **WhatsApp** demande plus. Meta appelle une adresse HTTPS publique, ce que le service n'offre pas encore, et n'autorise les messages libres que dans les 24 heures qui suivent un message de la personne.
+- **WhatsApp** utilise un appareil lié via Baileys, pas l’API Meta Business.
 
 `tests/fixtures/messagerie.ts` est une messagerie complète en mémoire. `tests/bot-messageries.test.ts` y vérifie tout ce qui est commun.
 
@@ -236,9 +237,34 @@ await outbox.send("Le rapport est prêt")
 m = await outbox.send("Version 2 publiée", to="Équipe")
 ```
 
-Sans destination, le message arrive dans les notifications d'Octave. Avec un canal, Octave envoie un `POST` JSON à l'adresse réglée. Le texte y est deux fois, sous `text` et `content`, les noms attendus par les webhooks courants. `id` et `bot` l'accompagnent. Le bot connaît le nom du canal, pas son adresse.
+Sans destination, le message arrive dans les notifications d'Octave. Avec une messagerie reliée, le message va directement au titulaire. Avec un webhook, Octave envoie un `POST` JSON à l'adresse réglée. Le texte y est deux fois, sous `text` et `content`, les noms attendus par les webhooks courants. `id` et `bot` l'accompagnent. Le bot connaît le nom du canal, pas son adresse.
 
-Par défaut, **chaque envoi vers l'extérieur attend un accord**. Un réglage permet de les laisser partir seuls. Un envoi coupé en route devient `unknown` : Octave ne sait pas s'il est arrivé et ne le renvoie pas. Un envoi que l'arrêt d'Octave coupe avant son départ repart au démarrage suivant. Le bot apprend le sort de ses messages au tour suivant.
+Par défaut, **chaque envoi vers un webhook attend un accord**. Un réglage permet de les laisser partir seuls. Un envoi coupé en route devient `unknown` : Octave ne sait pas s'il est arrivé et ne le renvoie pas. Un envoi que l'arrêt d'Octave coupe avant son départ repart au démarrage suivant. Le bot apprend le sort de ses messages au tour suivant.
+
+### Envoyer des documents au titulaire
+
+```python
+print(await outbox.capabilities())  # noms configurés, plafonds, droits éventuels
+m = await outbox.send("Voici les documents", to="Telegram", files=["rapport.pdf", "donnees.csv"])
+print(await outbox.status(m.id))
+# Autre exemple : un fichier, sans légende
+m = await outbox.send(to="Discord", files=["export/résumé.zip"])
+```
+
+`files` est toujours une liste, dans l’ordre voulu. Donner le nom exact d’une messagerie reliée (`await outbox.channels()`). Aucun envoi de fichier vers `gui`, un webhook ou Gmail : les webhooks ne reçoivent que du texte et l’intégration Gmail ne permet pas d’envoyer. Aucun droit n’est ajouté automatiquement. Comme un texte destiné au titulaire, le lot n’attend pas d’accord supplémentaire. Un événement externe, notamment une mention publique, un transfert identifié ou un hook, ne peut pas le déclencher. Un changement d’association invalide la destination. Dans le même DM, le fil de la demande est conservé. La réponse finale du bot reste automatique et distincte : ne pas y répéter la légende.
+
+| Messagerie | Transport sortant |
+| --- | --- |
+| Telegram | [`sendDocument`](https://core.telegram.org/bots/api#senddocument) ou [`sendMediaGroup`](https://core.telegram.org/bots/api#sendmediagroup) de documents, légende en texte brut sur le premier. |
+| Discord | [Un message multipart](https://docs.discord.com/developers/reference#uploading-files) dans le DM vérifié, pièces jointes indexées, mentions désactivées. Les règles Discord peuvent bloquer les pièces ou modifier leur nom. |
+| Slack | Droit bot **`files:write`** facultatif, réinstallation après accord. [Dépôt privé](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/) de chaque fichier puis [un partage](https://docs.slack.dev/reference/methods/files.completeUploadExternal/) dans le DM ou son fil. Hôte de dépôt pris en charge : `files.slack.com` uniquement. |
+| WhatsApp (experimental) | Baileys : un document par message, dans l’ordre, légende sur le premier. Client non officiel, sans garantie contre la suspension du compte. |
+
+**Limites d’Octave**, même si le fournisseur accepte plus : 1 à 5 fichiers ordinaires non vides, 5 Mio par fichier **et par lot**, nom de 180 octets UTF-8 maximum, légende facultative de 1 024 unités UTF-16 maximum. Le lot entier est vérifié avant la mise en file. Pas de conversion : tout format binaire, type déduit de l’extension ou `application/octet-stream`. Les politiques de taille, de format et de partage du fournisseur restent applicables. Pas de lecture des pièces entrantes.
+
+Utiliser des chemins relatifs au dossier de lancement du bot, sans `..`, liens, fichiers cachés ni identifiants. Seul le noyau Python les ouvre, avec ses droits existants. Ne jamais joindre de secrets : le filtre reconnaît des formes usuelles mais n’analyse pas les archives ni tous les encodages. Le service ne reçoit pas de chemin. La file SQLite privée du bot conserve les octets lus au moment de la demande (50 pièces et 20 Mio en attente au maximum), puis les supprime à l’issue de l’envoi ou à la révocation. Les métadonnées et la légende restent dans l’activité, pas le contenu. Ce nettoyage logique n’efface pas les sauvegardes, le journal SQLite en cours ni les copies du fournisseur. Baileys peut utiliser un temporaire chiffré pendant le transfert.
+
+`waiting` ou `sending` n’est pas une confirmation. `sent` signifie que le transport a accepté l’envoi, pas que la personne l’a lu. `files` donne les noms, tailles et types ; `sent_files` compte les pièces confirmées. Une reprise certaine saute les pièces déjà confirmées. Devant `failed` après un envoi partiel, vérifier cette liste ; devant `unknown` (réponse perdue, interruption), vérifier la conversation avant toute nouvelle demande. Ne pas renvoyer tout le lot. Les essais hors ligne inspectent les requêtes de Telegram, Discord et Slack et les appels à une doublure Baileys ; ils ne prouvent pas la réception sur un compte réel.
 
 ## Objectifs
 

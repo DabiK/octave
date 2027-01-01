@@ -17,7 +17,13 @@ export type Incoming =
 
 /** `id` : 64 caractères au plus, sans espace. */
 export interface Choice { id: string; label: string }
-export interface Outgoing { /** Markdown simple, déjà à la taille d'un message. */ text: string; /** Réponses proposées, sous ce message. */ choices?: Choice[]; /** Sans son. */ quiet?: boolean }
+/** Octets déjà validés, jamais une adresse locale ou distante. */
+export interface DocumentFile { name: string; mime: string; size: number; bytes: Uint8Array }
+export interface FileSupport { maxBytes: number; captionChars: number; group: boolean; requirement?: string }
+export interface Outgoing {
+  /** Markdown simple, ou légende facultative (vide sans légende). */ text: string;
+  /** Lot ordonné, un seul document si le connecteur ne sait pas grouper. */ files?: DocumentFile[];
+  /** Réponses proposées, sous ce message. */ choices?: Choice[]; /** Sans son. */ quiet?: boolean }
 
 export type Credentials = Record<string, string>;
 export interface Field { name: string; label: string; help: string; /** Jamais montré ni écrit dans un journal. */ secret?: true }
@@ -51,6 +57,8 @@ export interface Connector {
   /** Envoie un morceau. `signal` expire aussi au changement de titulaire : le vérifier après chaque préparation et
    * avant toute nouvelle tentative. `listener` identifie l’écoute qui, elle, peut continuer. Une `ConnectorError` dit si le morceau est parti. */
   send(line: Line & { listener?: AbortSignal }, to: Address, message: Outgoing): Promise<void>;
+  /** Absent : texte seulement. L’hôte applique aussi le plafond du lot. */
+  files?: FileSupport;
   /** Coupe un texte à la taille d'un message. */
   split(text: string): string[];
   /** Lien qui ouvre la conversation et envoie le code d'association. */

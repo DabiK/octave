@@ -48,6 +48,7 @@ function content({ text, choices }: Outgoing): string {
 export const discord: Connector = {
   type: "discord", label: "Discord", prefix: "!", style: "Reply in a private Discord message. Use short paragraphs and simple Markdown.",
   strictDM: true,
+  files: { maxBytes: 5 * 1024 * 1024, captionChars: 1024, group: true },
   setup: { logo: discordLogo, mentions: true,
     steps: ["Create a dedicated bot in the Discord Developer Portal. Do not enable privileged intents.",
       "Install it with the bot scope and View Channels in a server you share. Allow direct messages and send the pairing code to the bot privately."],
@@ -85,8 +86,16 @@ export const discord: Connector = {
       if (channel.id !== conversation || channel.type !== ChannelType.DM) throw refused;
       line.signal.throwIfAborted();
       sending = true;
-      await api.post(`/channels/${conversation}/messages`, { signal: line.signal, body: { content: content(message), allowed_mentions: { parse: [] },
-        flags: message.quiet ? 4096 | 4 : 4 } }); // Pas d'aperçu de liens, ni de notification si demandé.
+      const { files } = message;
+      // Le SDK construit un seul multipart : files[n] et payload_json partagent les mêmes indices.
+      const result = await api.post(`/channels/${conversation}/messages`, { signal: line.signal,
+        files: files?.map(file => ({ name: file.name, contentType: file.mime, data: file.bytes })),
+        body: { content: content(message) || undefined, allowed_mentions: { parse: [] }, flags: message.quiet ? 4096 | 4 : 4,
+          attachments: files?.map(({ name }, id) => ({ id, filename: name })) },
+      }) as { channel_id: string; attachments?: unknown[] };
+      if (files && (result.channel_id !== conversation || !Array.isArray(result.attachments) || result.attachments.length !== files.length)) {
+        throw failure(undefined, true);
+      }
     } catch (error) { throw error === refused ? refused : failure(error, sending); }
   },
   // Réserver la place des huit choix maximum de commands.ts sous la limite de 2000 unités UTF-16.

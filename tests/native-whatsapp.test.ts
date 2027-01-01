@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { Agent } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -146,4 +147,89 @@ test("un seul appareil par dossier ; perte du transport pendant l’envoi : ne p
   await Promise.all([assert.rejects(listening, failure("retry")), pending]);
   assert.ok(socket.closed);
   await assert.rejects(whatsapp.send(client, address, { text: "test" }), failure("retry"));
+});
+
+const binary = { name: "résumé 📦.bin", mime: "application/octet-stream", size: 4, bytes: Uint8Array.of(13, 0, 255, 128) };
+const picture = { name: "été.png", mime: "image/png", size: 3, bytes: Uint8Array.of(137, 80, 78) };
+
+test("WhatsApp envoie les documents un à un en DM, sans conversion ni légende factice, dans l’ordre des appels", async t => {
+  const client = line(t), next = nextSocket(), listening = whatsapp.listen(client);
+  const [socket, options] = await next;
+  socket.open();
+  const caption = "a".repeat(1024), bytes = binary.bytes.slice();
+  const first = whatsapp.send(client, address, { text: "", files: [{ ...binary, bytes }] });
+  bytes.fill(0);
+  await first;
+  await whatsapp.send(client, address, { text: caption, files: [picture] });
+  socket.retry();
+  assert.deepEqual(socket.sent, [
+    { to: dm, body: { document: Buffer.from(binary.bytes), fileName: binary.name, mimetype: binary.mime } },
+    { to: dm, body: { document: Buffer.from(picture.bytes), fileName: picture.name, mimetype: picture.mime, caption } }
+  ]);
+  assert.equal(options.emitOwnEvents, false);
+  assert.equal(options.enableRecentMessageCache, false);
+  assert.equal(await options.getMessage({ remoteJid: dm, id: "OLD" }), undefined);
+  assert.deepEqual(whatsapp.files, { group: false, maxBytes: 5 * 1024 * 1024, captionChars: 1024 });
+  client.stop.abort(); await listening;
+});
+
+test("WhatsApp refuse un lot, une taille incohérente, un dépassement ou une destination invalide avant envoi", async t => {
+  const client = line(t), next = nextSocket(), listening = whatsapp.listen(client);
+  const [socket] = await next;
+  socket.open();
+  const size = 5 * 1024 * 1024 + 1;
+  for (const files of [[binary, picture], [{ ...binary, size: 1 }], [{ ...binary, size, bytes: new Uint8Array(size) }]]) {
+    await assert.rejects(whatsapp.send(client, address, { text: "PRIVATE", files }), failure("refused"));
+  }
+  const document = { text: "", files: [binary] };
+  await assert.rejects(whatsapp.send(client, address, { ...document, text: "a".repeat(1025) }), failure("refused"));
+  for (const to of [{ conversation: "123@g.us" }, { conversation: bot }, { ...address, thread: "other" }]) {
+    await assert.rejects(whatsapp.send(client, to, document), failure("refused"));
+  }
+  await assert.rejects(whatsapp.send({ ...client, listener: new AbortController().signal }, address, document), failure("retry"));
+  socket.user = { id: "44444444444@s.whatsapp.net" };
+  await assert.rejects(whatsapp.send(client, address, document), failure("credentials"));
+  assert.deepEqual(socket.sent, []);
+  client.stop.abort(); await listening;
+});
+
+test("WhatsApp : une erreur du SDK après transmission reste incertaine, sans fuite ni nouvelle tentative", async t => {
+  const client = line(t), next = nextSocket(), listening = whatsapp.listen(client);
+  const [socket] = await next;
+  socket.open();
+  const transmit = socket.sendMessage.bind(socket);
+  socket.sendMessage = async (...args: unknown[]) => { await transmit(...args); throw new Error("PRIVATE"); };
+  await assert.rejects(whatsapp.send(client, address, { text: "PRIVATE", files: [binary] }), failure("unknown"));
+  socket.retry();
+  assert.equal(socket.sent.length, 1);
+  assert.deepEqual(socket.sent[0].body.document, Buffer.from(binary.bytes));
+  client.stop.abort(); await listening;
+});
+
+test("WhatsApp : changer de titulaire pendant la préparation coupe aussi les transferts de média", { timeout: 10_000 }, async t => {
+  const client = line(t), next = nextSocket(), listening = whatsapp.listen(client);
+  const [socket, options] = await next;
+  socket.open();
+  const uploads: Agent = options.fetchAgent;
+  const stopped = t.mock.method(uploads, "destroy");
+  const delivery = new AbortController();
+  let resume!: () => void;
+  const started = new Promise<void>(resolve => {
+    socket.prepare = () => new Promise<void>(done => { resume = done; resolve(); });
+  });
+  const current = { ...client, listener: client.signal, signal: delivery.signal };
+  const sent = whatsapp.send(current, address, { text: "PRIVATE", files: [binary] });
+  await started;
+  const closed = assert.rejects(listening, failure("retry"));
+  delivery.abort();
+  await Promise.all([closed, assert.rejects(sent, failure("unknown"))]);
+  assert.equal(stopped.mock.callCount(), 1);
+  assert.ok(socket.closed);
+  // Baileys peut encore passer à un autre serveur d’envoi : aucune nouvelle connexion.
+  t.mock.method(Agent.prototype, "createConnection", () => { throw new Error("Unexpected HTTPS connection"); });
+  assert.throws(() => uploads.createConnection({}), { name: "AbortError" });
+  resume();
+  await new Promise(resolve => setImmediate(resolve));
+  socket.retry();
+  assert.deepEqual(socket.sent, []);
 });

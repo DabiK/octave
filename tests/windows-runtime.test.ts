@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import test from "node:test";
@@ -68,4 +68,41 @@ valeur.append(43)`);
       assert.equal(unchanged.status, "ok", unchanged.error?.evalue);
     } finally { await child.close(); }
   } finally { await parent.close(); }
+});
+
+test("Documents sortants : remplacer un parent par une jonction ne donne pas accès à l’extérieur", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave docs ")), project = join(root, "projet");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(project);
+  const runtime = await PythonRuntime.start(undefined, undefined, project);
+  try {
+    const result = await runtime.execute(`import os, pathlib, harness_bot
+from unittest.mock import patch
+folder = pathlib.Path.cwd() / 'docs'
+other = folder.parent.parent / 'externe'
+folder.mkdir()
+other.mkdir()
+(folder / 'été.bin').write_bytes(b'ok')
+(other / 'été.bin').write_bytes(b'outside')
+assert harness_bot._documents(['docs/été.bin'])[0]['data'] == 'b2s='
+def swap():
+    folder.rename('ancien')
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(other), str(folder))
+    else:
+        folder.symlink_to(other)
+original = pathlib.Path.lstat
+def racing(path):
+    info = original(path)
+    if path == folder: swap()
+    return info
+if os.name != 'nt': swap()
+with patch.object(pathlib.Path, 'lstat', racing):
+    try: harness_bot._documents(['docs/été.bin'])
+    except ValueError: pass
+    else: raise AssertionError('Read outside the project')
+assert folder.is_junction() or folder.is_symlink()`);
+    assert.equal(result.status, "ok", result.error?.evalue);
+  } finally { await runtime.close(); }
 });
