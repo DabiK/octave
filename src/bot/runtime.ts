@@ -248,7 +248,12 @@ export class BotRuntime implements SessionExtension {
     const matches = recall > 0 ? this.memory.search(text.slice(0, 2000), { limit: recall + known.size, minimum: RECALL_MINIMUM }) : [];
     const weak = recall > 0 && (!event || row?.origin === "channel") && terms(text).length > 2 && !matches.some(row => row.score >= CLOSE)
       ? this.memory.subjects() : [];
-    const decision = !event && !matches.length && weak.length && text.length <= 2000 ? this.memory.scopedDecision(text, weak) : undefined;
+    // `from` vérifie déjà la source et la confiance. Exiger aussi le dépôt exact et la liaison privée toujours active.
+    const empty = !matches.length && weak.length > 0 && text.length <= 2000;
+    const personal = empty && (!event || this.turn?.from === "owner" && row?.origin === "channel" &&
+      row.status === "waiting" && row.deposited && !row.route && !row.joined && row.prompt === text && row.at === event.at && this.store.get(
+        "SELECT 1 FROM links WHERE id = ? AND association = ? AND disabled = 0 AND person IS NOT NULL AND address = ?", row.link, row.association, row.address));
+    const decision = personal ? this.memory.scopedDecision(text, weak) : undefined;
     const scoped = decision && !known.has(decision.id) && decision.text.length <= 280 ? decision : undefined;
     const recalled: FactRow[] = matches.filter(row => !known.has(row.id)).slice(0, recall).filter(row => (room -= row.text.length) >= 0);
     if (scoped) recalled.push(scoped);

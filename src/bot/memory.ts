@@ -263,27 +263,40 @@ export class Memory {
     const roots = new Set(subjects.map(s => s.subject.split("/")[0]!).filter(root => words.has(root)));
     if (roots.size !== 1) return;
     const [root] = roots;
-    if (!root || !terms(root).length) return;
+    if (!root) return;
+    const project = terms(root);
+    if (!project.length) return;
     const rows = this.store.all<FactRow>(`SELECT * FROM facts WHERE status = 'active' AND trust != 'external'
       AND (subject = ? OR subject GLOB ?) LIMIT 101`, root, `${root}/*`);
     if (rows.length > 100) return;
-    // Indices grammaticaux de négation (français et anglais), pas de vocabulaire du projet.
-    const restrictions = rows.filter(r => r.kind === "decision" && /(?<!\p{L})(?:(?:aucune?s?|ne|jamais|never|no|not)(?!\p{L})|n['’])/iu.test(r.text));
-    if (restrictions.length !== 1) return;
-    // Une négation dans un autre dossier du projet ne suffit pas. Exiger un sujet recoupé
-    // ou une décision explicitement portée par le projet (racine ou en-tête).
-    const rule = restrictions[0]!, heading = rule.text.slice(0, Math.max(0, rule.text.indexOf(":"))).trim().toLowerCase();
-    const project = rule.subject === root || heading.split(/\s+/).at(-1) === root && terms(heading).join(" ") === terms(root).join(" ");
-    const wanted = new Set(terms(query)), topics = new Set<string>(), hits = new Set<string>();
-    for (const word of terms(root)) wanted.delete(word);
+    const wanted = new Set(terms(query)), topics = new Map<string, Set<string>>(), hits = new Set<string>();
+    for (const word of project) wanted.delete(word);
     for (const row of rows) {
       if (row.kind === "decision") continue;
       for (const term of terms(row.text)) if (wanted.has(term)) {
-        topics.add(row.subject);
+        if (!topics.has(row.subject)) topics.set(row.subject, new Set());
+        topics.get(row.subject)!.add(term);
         hits.add(term);
-        if (topics.size > 1 && hits.size > 1 && (project || topics.has(rule.subject))) return rule;
       }
     }
+    if (topics.size < 2 || hits.size < 2) return;
+    // Si un dossier recoupe plusieurs termes, un mot isolé ne suffit plus à en désigner un autre.
+    const minimum = [...topics.values()].some(words => words.size > 1) ? 2 : 1;
+    // Délimiter la portée avant de compter. Une négation ne départage jamais deux décisions.
+    const relevant = (row: FactRow) => {
+      if (row.subject === root || (topics.get(row.subject)?.size ?? 0) >= minimum) return true;
+      const colon = row.text.indexOf(":");
+      if (colon < 1) return false;
+      const heading = row.text.slice(0, colon).trim().toLowerCase();
+      return heading.split(/\s+/).at(-1) === root && terms(heading).join(" ") === project.join(" ");
+    };
+    const decisions = rows.filter(row => row.kind === "decision" && relevant(row));
+    const [rule] = decisions;
+    if (decisions.length !== 1 || !rule || !/(?<!\p{L})(?:(?:aucune?s?|ne|jamais|never|no|not)(?!\p{L})|n['’])/iu.test(rule.text)) return;
+    // Un fait de même portée reprend le sujet de la règle : ne pas arbitrer un conflit possible.
+    const subject = new Set(terms(rule.text).filter(term => !project.includes(term)));
+    if (rows.some(r => r.id !== rule.id && (r.subject === rule.subject || relevant(r)) && terms(r.text).some(term => subject.has(term)))) return;
+    return rule;
   }
 
   /** Une lecture par l'agent garde un fait en vie : la consolidation du mois archive ceux que rien ne relit. */

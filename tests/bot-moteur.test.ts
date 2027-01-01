@@ -259,7 +259,12 @@ test("une décision transverse du projet nommé complète un rappel vide sans de
   const ask = (prompt: string) => { const note = runtime.open({ prompt })!; runtime.settle("done", "", []); return note; };
   const choice = "Chez Lilas, vaut-il mieux commander des marteaux ou remettre les établis en état pour la rentrée ? Explique le compromis en quelques phrases.";
   assert.ok(!ask(`${choice} À comparer avec Azur.`).includes(decision.id));
-  const concurrent = memory.note({ subject: "lilas/location", kind: "decision", text: "Jamais de location le dimanche." }, agent);
+  const contrary = memory.note({ subject: "lilas", text: "Les achats sont désormais autorisés." }, agent);
+  const uncertain = ask(choice);
+  assert.ok(!uncertain.includes(decision.id), uncertain);
+  assert.match(uncertain, /run memory\.search with synonyms/);
+  memory.forget(contrary.id, "agent");
+  const concurrent = memory.note({ subject: "lilas/atelier", kind: "decision", text: "Jamais de location le dimanche." }, agent);
   assert.doesNotMatch(ask(choice), /Memories that may help/);
   memory.forget(concurrent.id, "agent");
   const external = memory.note({ subject: "lilas/catalogue", kind: "decision", text: "Ne rien expédier à distance." }, { ...agent, trust: "external" });
@@ -284,6 +289,75 @@ test("une restriction sur un sujet étranger à la question ne masque pas la rec
   const note = runtime.open({ prompt: "Chez Lilas, vaut-il mieux commander des marteaux ou remettre les établis en état pour la rentrée ? Explique le compromis en quelques phrases." })!;
   assert.ok(!note.includes(unrelated.id), note);
   assert.match(note, /run memory\.search with synonyms/);
+});
+
+const workshop = "Chez Lilas, vaut-il mieux commander des marteaux ou remettre les établis en état pour la rentrée ? Explique le compromis en quelques phrases.";
+function workshopRule(memory: Memory) {
+  const origin = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  memory.note({ subject: "lilas/outils", text: "Les marteaux de rechange sont en réserve." }, origin);
+  memory.note({ subject: "lilas/atelier", text: "Les établis sont dans le grand local." }, origin);
+  return memory.note({ subject: "lilas/atelier", kind: "decision", text: "Aucun achat cette saison, seulement de la maintenance." }, origin);
+}
+
+test("le rappel écarte les autres dossiers mais ne tranche pas une contradiction par la négation", limit, t => {
+  const { runtime, memory } = alone(t), rule = workshopRule(memory);
+  const agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  memory.note({ subject: "lilas/location", kind: "decision", text: "Jamais de location le dimanche." }, agent);
+  for (const kind of ["fact", "decision"] as const) {
+    const other = memory.note({ subject: rule.subject, kind, text: "Les achats sont désormais autorisés." }, agent);
+    const note = runtime.open({ prompt: workshop })!;
+    assert.doesNotMatch(note, /Memories that may help/);
+    assert.match(note, /run memory\.search with synonyms/);
+    runtime.settle("done", "", []);
+    memory.forget(other.id, "agent");
+  }
+  const note = runtime.open({ prompt: workshop })!;
+  assert.ok(note.includes(rule.id), note);
+  assert.doesNotMatch(note, /location le dimanche/);
+});
+
+test("le rappel personnel suit le message privé associé jusque dans le tour du moteur", limit, async t => {
+  const { start, store, clock, memory } = setup(t), rule = workshopRule(memory);
+  const { write, deposit, replies } = messaging(store, clock);
+  const bot = await start(["Réparons."]);
+  write(workshop, undefined, "99");
+  assert.equal(deposit(), 0);
+  write(workshop);
+  assert.equal(deposit(), 1);
+  await bot.turn(1);
+  assert.ok(sent(bot.inputs[0]!).includes(rule.id));
+  assert.deepEqual(replies().map(row => row.address), ['{"conversation":"42"}']);
+});
+
+test("une étiquette, un transfert, un réveil ou un message altéré ne déclenche pas le rappel personnel", limit, t => {
+  for (const kind of ["absent", "hook", "automation", "goal", "session", "forward", "mixed", "mention", "modified", "source", "removed", "unpaired"]) {
+    const { runtime, root, memory, store, clock, event } = alone(t), rule = workshopRule(memory);
+    const { links, link, inbound, write, deposit } = messaging(store, clock);
+    if (kind === "forward" || kind === "mixed" || kind === "mention") {
+      const group = kind === "mention";
+      if (group) links.mentions(link.id, true);
+      if (kind === "mixed") write("Bonjour");
+      links.receive(link.id, telegram, inbound, [{ type: "message", id: "ext", at: store.iso(), sender: { id: "42", name: "Test" },
+        address: { conversation: group ? "group" : "42" }, direct: !group, text: workshop, attachments: [], ...(group ? { mention: true } : { forwarded: true }) }]);
+    } else if (kind === "hook" || kind === "automation" || kind === "goal" || kind === "session") {
+      inbound.receive({ id: kind, source: "Telegram", origin: kind, ref: link.id, prompt: workshop, trust: kind === "hook" ? "external" : "agent" });
+    } else if (kind === "unpaired") {
+      const other = links.connect("telegram", { token: "dummy" }, { id: "8", name: "Test" });
+      inbound.receive({ id: "fake", source: "Telegram", origin: "channel", ref: other.id, prompt: workshop, trust: "agent", address: { conversation: "98" } });
+    } else if (kind !== "absent") write(kind === "modified" ? "Bonjour" : workshop);
+    const source = { ...event("unknown", "channel.telegram"), text: workshop };
+    if (kind !== "absent") {
+      assert.equal(deposit(), 1, kind);
+      const [received] = new EventInbox(root, () => {}).pending();
+      assert.ok(received);
+      Object.assign(source, received);
+      if (kind === "removed") links.remove(link.id);
+      if (kind === "modified") source.text = workshop;
+      if (kind === "source") source.source = "channel.other";
+    }
+    const note = runtime.open({ prompt: source.text, source })!;
+    assert.ok(note && !note.includes(rule.id), kind);
+  }
 });
 
 test("un tour ouvert pendant que la base est occupée ne prend pas les droits du précédent", limit, t => {

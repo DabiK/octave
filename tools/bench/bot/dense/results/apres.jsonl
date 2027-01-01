@@ -1,0 +1,12 @@
+{"id":"choix","mobile":false,"want":19,"selected":[19],"chars":270,"search":false}
+{"id":"mobile","mobile":true,"want":19,"selected":[19],"chars":973,"search":false}
+{"id":"reserve","mobile":true,"want":19,"selected":[19],"chars":973,"search":false}
+{"id":"autre","mobile":true,"want":20,"selected":[20],"chars":1085,"search":true}
+{"id":"conflict","mobile":false,"want":0,"selected":[],"chars":241,"search":true}
+{"id":"positive","mobile":false,"want":0,"selected":[],"chars":241,"search":true}
+{"id":"competing","mobile":false,"want":0,"selected":[],"chars":241,"search":true}
+{"id":"local","mobile":false,"want":0,"selected":[],"chars":241,"search":true}
+{"id":"revoked","mobile":false,"want":0,"selected":[],"chars":241,"search":true}
+{"id":"forwarded","mobile":true,"want":0,"selected":[],"chars":985,"search":true}
+{"id":"two","mobile":true,"want":0,"selected":[],"chars":944,"search":true}
+{"id":"technical","mobile":true,"want":0,"selected":[],"chars":944,"search":true}
