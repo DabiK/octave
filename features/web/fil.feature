@@ -96,6 +96,14 @@ Fonctionnalité: Fil de la session
     Alors les lignes de travail du fil sont, dans l'ordre :
       | Worked for 1 s8 cells1 failed |
 
+  Scénario: le fil ne saute pas quand des cellules courtes s'enchaînent
+    Étant donné un agent qui enchaîne 14 étapes courtes puis répond « Tout passe. »
+    Et l'interface ouverte sur la session
+    Quand je surveille les lignes du fil
+    Et j'envoie le message « Vérifie tout »
+    Alors le fil montre la réponse « Tout passe. »
+    Et aucune ligne du fil n'a sauté ni ne s'est ouverte toute seule
+
   Scénario: une étape que je lis reste ouverte quand le tour se termine
     Étant donné un agent qui avance par étapes puis répond « Tout passe. » :
       | étape              | cellule           | échec |
