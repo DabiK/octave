@@ -13,7 +13,7 @@ export function launcherLink(value) {
 
 /** Retire la clé à usage unique d'un texte destiné au terminal (message d'erreur, avertissement d'Electron). */
 export function maskKey(text) {
-  return String(text).replace(/#cle=[^\s'"]*/g, "#cle=…");
+  return String(text).replace(/(http:\/\/127\.0\.0\.1:\d+\/start\/)[\w-]+/g, "$1…").replace(/#cle=[^\s'"]*/g, "#cle=…");
 }
 
 /** La page change de moteur en naviguant dans la même fenêtre : seule l'origine du lanceur est permise. */

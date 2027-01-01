@@ -120,6 +120,7 @@ test("la fenêtre n'écrit jamais la clé du lien au terminal", () => {
   assert.equal(maskKey(warning), "Failed to load URL: http://127.0.0.1:6000/?moteur=principal#cle=… with error: ERR_UNSAFE_PORT");
   assert.equal(maskKey(`'${link}' et "${link}"`).includes("a".repeat(8)), false, "entre guillemets aussi");
   assert.equal(maskKey(new Error(`x ${link}`)).includes("#cle=a"), false);
+  assert.equal(maskKey("Failed to load URL: http://127.0.0.1:51234/start/test-link"), "Failed to load URL: http://127.0.0.1:51234/start/…");
   assert.equal(maskKey("Rien à masquer."), "Rien à masquer.");
 });
 

@@ -1,5 +1,6 @@
-import { Then, When } from "@cucumber/cucumber";
+import { Given, Then, When } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
+import { realBots } from "../support/real-bots.ts";
 import { stdioFixture } from "../../../tools/plugins/fixtures.ts";
 import { PluginsPage } from "../pages/plugins.ts";
 import type { OctaveWorld } from "../support/world.ts";
@@ -130,3 +131,10 @@ Then("la fiche {texte} a disparu mais {texte} reste au catalogue", async functio
   await expect(plugins(this).plugin(name)).toHaveCount(0);
   await expect(plugins(this).plugin(builtin)).toBeVisible();
 });
+
+Given("une connexion Jira simulée", function (this: OctaveWorld) { realBots(this).simulateJira(); });
+When("je confirme la connexion Jira sur le site de démonstration", async function (this: OctaveWorld) {
+  await realBots(this).simulateJira().approve((await plugins(this).connectJira())!);
+});
+When("je consulte le ticket Jira de démonstration", async function (this: OctaveWorld) { await plugins(this).readJira(); });
+When("je déconnecte Jira Cloud", async function (this: OctaveWorld) { await plugins(this).disconnectJira(); });

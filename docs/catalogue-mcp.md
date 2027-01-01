@@ -1,6 +1,6 @@
 # Plugins proposés dans Discover
 
-Le [catalogue](../src/plugins/catalog.ts) ne contient que des recherches utilisables sans compte ni clé. La catégorie **Development** les regroupe ; les autres catégories peuvent rester vides. Les liens des éditeurs indiquent la provenance. Ouvrir la page ne télécharge ni logo ni configuration.
+Le [catalogue](../src/plugins/catalog.ts) regroupe les recherches sans compte ni clé dans **Development**. Dans **Productivity**, [Jira Cloud](plugins-jira.md) utilise un compte Atlassian en lecture seule. Les liens des éditeurs indiquent la provenance. Ouvrir la page ne télécharge ni logo ni configuration.
 
 | Fournisseur | Exemple à essayer dans Explore tools | Source |
 | --- | --- | --- |

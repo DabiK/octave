@@ -288,6 +288,8 @@ import type { MailRequest, MailReplies } from "./plugin-mail-contract.ts";
 type PluginScope = { session: string; epoch: string; exchange: number };
 export type BotRequest =
   | MailRequest
+  | { action: "plugin-jira"; bot: "profile"; revision: string; operation: "connect" | "disconnect"; confirmed: true }
+  | { action: "plugin-jira"; bot: "profile"; revision: string; operation: "poll" | "cancel"; attempt: string }
   | { action: "plugin-install"; bot: "profile"; plugin: string; remove?: boolean }
   | { action: "plugin-grant"; bot: "profile"; plugin: string; session: string; enabled: boolean; revision: string }
   | { action: "plugins"; bot: string; active?: boolean; scope?: PluginScope; session?: string }
@@ -347,6 +349,7 @@ export type BotRequest =
   | { action: "read"; bot?: string; ids?: string[] };
 
 interface BotReplies extends MailReplies {
+  "plugin-jira": { attempt?: string; launch?: string; done?: true };
   "plugin-install": Record<string, never>;
   "plugin-grant": Record<string, never>;
   plugins: { plugins: Plugin[]; installed?: string[]; sessions?: { id: string; name: string }[]; storage?: "new" | "damaged" | "locked" | "saved"; cleanup?: boolean };

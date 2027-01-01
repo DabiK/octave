@@ -65,7 +65,7 @@ export class ProfilePlugins {
     if (SESSION_ID.test(id)) return this.sessions().some(s => s.id === id);
     // Un partage MCP ne supplante jamais une intégration ou un import du bot.
     const bot = this.bots().find(b => b.id === id);
-    return !!bot && !bot.plugins.has(plugin);
+    return !!bot && !this.registry.sessionOnly(plugin) && !bot.plugins.has(plugin);
   }
   private valid(grant: Grant) {
     return this.grants.has(grant) && this.registry.version(grant.plugin) === grant.revision && this.eligible(grant.session, grant.plugin);
@@ -100,6 +100,10 @@ export class ProfilePlugins {
     if (enabled) this.grants.add({ session, plugin, revision: version, token: randomUUID() });
     this.prune();
     return {};
+  }
+  async jira(request: import("./jira.ts").JiraRequest) {
+    try { return await this.registry.jira(request); }
+    finally { this.prune(); }
   }
   async request(request: RegistryRequest, connected: () => boolean) {
     if ("scope" in request) return denied();

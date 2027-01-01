@@ -1,6 +1,7 @@
 // Le vrai service des bots (gui/server/bots.ts) derrière la page : vraie base, vraie route `/api/bots`, vrais liens. Seuls ses moteurs
 // sont ceux des scénarios, et le modèle des passages répond toujours qu'il n'y a rien à changer.
 import { After } from "@cucumber/cucumber";
+import { fakeJira } from "../../../tools/plugins/jira-fixture.ts";
 import { TestVault } from "../../../tools/plugins/test-vault.ts";
 import { Bots } from "../../../gui/server/bots.ts";
 import { BotStore } from "../../../src/bot/store.ts";
@@ -63,7 +64,12 @@ export class RealBots {
     const store = new BotStore(directory);
     try { return work(store); } finally { store.close(); }
   }
-  async close(): Promise<void> { await this.service.close(); this.service.release(); }
+  private jira?: ReturnType<typeof fakeJira>;
+  simulateJira() { return this.jira ??= fakeJira(); }
+  async close(): Promise<void> {
+    try { await this.service.close(); this.service.release(); }
+    finally { this.jira?.close(); }
+  }
 }
 
 const known = new WeakMap<OctaveWorld, RealBots>();

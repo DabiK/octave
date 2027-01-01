@@ -16,7 +16,11 @@ if 'notes' in ids:
     print(discover('search notes', limit=1))
     print((await plugins.notes.search_notes(query='Paris')).notes)
 if 'gmail' in ids:
-    print((await plugins.gmail.search(query='is:unread')).ids)`;
+    print((await plugins.gmail.search(query='is:unread')).ids)
+if 'jira' in ids:
+    print(discover('retrouver mes tickets Jira ouverts', limit=1))
+    print((await plugins.jira.my_open_issues()).text)
+    print((await plugins.jira.get_issue(key='TEAM-42')).text)`;
 
 export function standard(settings: string) {
   const root = join(settings, "sessions"), model = "openai/gpt-4.1-mini";
@@ -29,6 +33,7 @@ export function standard(settings: string) {
     const answer = last?.role === "toolResult";
     const content = answer ? JSON.stringify(last.content) : "";
     const text = [content.includes("Book the train") && "Paris · Book the train on Friday. Visit the new library.",
+      content.includes("Improve offline mode") && content.includes("Keep drafts when offline") && "TEAM-42 · Improve offline mode — Keep drafts when offline.",
       content.includes("demo-unread-1") && "Unread IDs: demo-unread-1, demo-unread-2."].filter(Boolean).join("\n");
     const message: AssistantMessage = { role: "assistant", api: m.api, model: m.id, provider: m.provider,
       content: answer ? [{ type: "text", text: `Offline demo · ${text || "No matches. Allow Notes or Gmail for this session in Plugins."}` }]

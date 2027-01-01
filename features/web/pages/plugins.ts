@@ -29,6 +29,18 @@ export class PluginsPage {
     await this.field("Repeat recovery phrase").fill("fictional demo phrase");
     await this.button("Import").click();
   }
+  async connectJira() {
+    await this.pluginChoice("Jira Cloud", /I approve contacting/).check();
+    await this.pluginButton("Jira Cloud", "Connect").click();
+    return this.plugin("Jira Cloud").getByRole("link", { name: /Open Atlassian/ }).getAttribute("href");
+  }
+  async readJira() {
+    await this.root.getByRole("form", { name: "Try Jira Cloud get_issue" }).getByRole("button", { name: "Test tool" }).click();
+  }
+  async disconnectJira() {
+    await this.pluginButton("Jira Cloud", "Disconnect").click();
+    await this.pluginButton("Jira Cloud", "Confirm disconnect").click();
+  }
   pluginChoice(name: string, choice: RegExp): Locator { return this.plugin(name).getByRole("checkbox", { name: choice }); }
   plugin(name: string): Locator { return this.root.getByRole("region", { name, exact }); }
   pluginButton(plugin: string, name: string): Locator { return this.plugin(plugin).getByRole("button", { name, exact }); }

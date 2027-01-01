@@ -10,6 +10,7 @@ import { TestVault } from "./test-vault.ts";
 import { readHome } from "../../gui/server/home.ts";
 import { startGuiServer, type GuiServer } from "../../gui/server/static.ts";
 import { documentationFixture } from "./docs-fixture.ts";
+import { fakeJira } from "./jira-fixture.ts";
 import { fixtures } from "./fixtures.ts";
 
 const settings = mkdtempSync(join(tmpdir(), "octave-plugins-"));
@@ -28,9 +29,9 @@ const boot = async () => (await startService({ settings, port: 0, release: { hom
     async check() { return "demo@example.invalid"; }, async revoke() {}, async poll() { return { cursor: "0", ids: [] }; },
   }),
 } ))!;
-const transport = globalThis.fetch;
+const transport = globalThis.fetch, jira = fakeJira();
 globalThis.fetch = async (url, init) => String(url).startsWith("http://127.0.0.1:")
-  ? transport(url, init) : documentationFixture(String(url), init);
+  ? transport(url, init) : String(url).includes(".atlassian.com/") ? jira.offline(url, init) : documentationFixture(String(url), init);
 let service = await boot();
 const refuse = async (): Promise<never> => { throw new Error("Unavailable in this offline demo."); };
 let gui: GuiServer | undefined;
@@ -44,7 +45,13 @@ try {
       start: refuse, journal: refuse,
       bots: async request => {
         if (!request.action.startsWith("plugin-") && !["list", "get", "watch", "notifications", "read", "connectors", "plugins"].includes(request.action)) return refuse();
-        return (await service.localBots()).request(request);
+        const reply = await (await service.localBots()).request(request);
+        // Ne jamais ouvrir le navigateur sur le vrai fournisseur dans cette démo.
+        if (request.action === "plugin-jira" && "launch" in reply && reply.launch) {
+          await jira.approve(reply.launch);
+          return {};
+        }
+        return reply;
       },
     },
   });
