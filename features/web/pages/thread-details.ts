@@ -109,6 +109,9 @@ export class ThreadDetails {
   /** Étape nommée ou groupe d'étapes, par le début de sa ligne. */
   line(name: string): Locator { return this.thread.root.locator(".group > .cell-heading > .step-head").filter({ hasText: new RegExp(`^${name}`) }); }
 
+  /** Hauteur de la ligne entière, avec ce qui suit son bouton. */
+  async rowHeight(name: string): Promise<number> { return (await this.line(name).locator("../..").boundingBox())!.height; }
+
   /** Déplie les groupes et les étapes nommées, jusqu'à ce que chaque cellule du fil ait sa ligne. */
   async unfoldGroups(): Promise<void> {
     const folded = this.thread.root.locator('.group > .cell-heading > .step-head[aria-expanded="false"]');

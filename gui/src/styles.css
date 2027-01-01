@@ -375,7 +375,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .step { display: flex; flex-direction: column; margin: -6px 0; }
 .step.open { margin: 0; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); overflow: hidden; }
 .step.bad.open { border-color: var(--red-line); }
-.cell-heading { display: flex; align-items: center; }
+.cell-heading { display: flex; align-items: center; container: row / inline-size; }
 .cell-heading .step-head { min-width: 0; }
 .cell-heading .background-cell { margin-right: 8px; flex-shrink: 0; }
 .background-cell { font-size: 12px; padding: 3px 9px; }
@@ -386,12 +386,38 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .step.bad .step-head { color: var(--red); }
 .step-meta { margin-left: auto; padding-left: 12px; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Une étape nommée ou un groupe d'étapes : une ligne, puis ses lignes en retrait. Pas de cadre, celui des cellules suffit. */
-.step-title { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.step-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .step-head.plain { cursor: default; }
 .step-head .chevron:empty { width: 14px; }
 .step-hint, .step-facts { color: var(--faint); font-size: 12.5px; }
+/* L'extrait de cellule ou le détail d'un groupe cède sa place avant que le nom de la ligne ne se raccourcisse. */
+.step-hint, .step-facts.ellipsis { flex-shrink: 9999; }
 .step-facts { white-space: nowrap; }
 .group-body { display: flex; flex-direction: column; gap: 18px; padding: 6px 0 6px 22px; }
+/* Images jointes pour le modèle : des miniatures au bout de la ligne, plus basses qu'elle pour n'en rien déplacer. */
+.thumbs { flex: none; display: flex; align-items: center; gap: 4px; margin-left: 10px; }
+.step.open > .cell-heading > .thumbs { margin: 0 12px 0 0; }
+.step-body > .thumbs { flex-wrap: wrap; margin: 0; }
+.thumbs .narrow { display: none; }
+@container row (width < 620px) {
+  .thumbs .narrow { display: inline; }
+  .thumbs .wide, .thumbs.capped .thumb:not(:last-of-type) { display: none; }
+  /* Avec le bouton Background et une miniature, la durée ne laisserait rien au nom. */
+  .cell-heading:has(.background-cell):has(.thumbs) .step-meta { display: none; }
+}
+.thumb { all: unset; box-sizing: border-box; flex: none; width: 40px; height: 24px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--raised); cursor: zoom-in; }
+.thumb:hover { border-color: var(--muted); }
+.thumb:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.image-card { position: fixed; inset: auto; margin: 6px 0; padding: 0; width: min(320px, calc(100vw - 24px)); overflow: hidden; pointer-events: none;
+  position-area: block-start span-inline-start; position-try: flip-block;
+  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); color: var(--text); box-shadow: var(--lift); }
+.image-card img { display: block; width: 100%; max-height: 240px; object-fit: scale-down; background: var(--bg); }
+.image-card figcaption { padding: 8px 12px; font-size: 13px; }
+.image-dialog { max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); padding: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: var(--text); box-shadow: var(--lift); cursor: zoom-out; }
+.image-dialog::backdrop { background: rgb(0 0 0 / 60%); }
+.image-dialog img { display: block; max-width: 100%; max-height: calc(100vh - 32px - 46px); margin: 0 auto; background: var(--bg); }
+.image-caption { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 44px; padding: 0 8px 0 14px; font-size: 13px; }
 .step-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-top: 1px solid transparent; background: var(--dots-top); position: relative; }
 .message.md.thinking-text { font-size: 14px; color: var(--muted); }
 .code { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; color: var(--text); overflow-x: auto; white-space: pre; tab-size: 4; }
@@ -506,7 +532,9 @@ h2.nav-title { margin: 0; font-weight: inherit; }
   :is(.nav-action, .btn, .panel-card, .icon-btn, .chip, .round):active:not(:disabled) { opacity: .78; }
   /* Une vue qui arrive se lève à peine, derrière le front de grains. Jamais un emplacement du logo : sa place se mesure dès qu'il se pose. */
   .home-hero > :not(.logo-berth), .home-box, .settings-body > *, .session-panel > .view, .session-panel > .scroll, .panel-start, .introduction-body > *, .wizard-body, .welcome > :not(.logo-berth), .cell-detail > * { animation: arrive 280ms cubic-bezier(.22, .8, .22, 1) backwards; }
-  .model-popup, .ctx-panel, .home-menu, .nav-session-menu, .cmd-menu, .peek-panel { animation: arrive 180ms cubic-bezier(.22, .8, .22, 1); }
+  .thumb { animation: appear 340ms ease-out; transition: border-color 180ms; }
+  .image-dialog { animation: appear 180ms ease-out; }
+  .model-popup, .ctx-panel, .home-menu, .nav-session-menu, .cmd-menu, .peek-panel, .image-card { animation: arrive 180ms cubic-bezier(.22, .8, .22, 1); }
   @keyframes arrive { from { opacity: 0; transform: translateY(5px); } }
   :is(.working, .step) .glint { background: linear-gradient(90deg, var(--muted) 40%, var(--text) 50%, var(--muted) 60%) 100% 0 / 280% 100%; background-clip: text; -webkit-text-fill-color: transparent; animation: glint 3.2s linear infinite; }
   /* L'étape en cours garde la couleur des autres titres : la lueur l'assombrit en passant. */

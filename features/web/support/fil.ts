@@ -1,6 +1,9 @@
 // Aides de moteur du fil et du Markdown : tours clos comme ceux de la vraie session, texte écrit en direct,
 // cellules suivies pas à pas et journal préparé avant l'ouverture de la page.
+import { copyFileSync } from "node:fs";
+import { join } from "node:path";
 import { AgentRunError } from "../../../src/agent-run.ts";
+import { ReplImages } from "../../../src/repl-images.ts";
 import type { FakeEngine, Turn } from "./fake-engine.ts";
 import type { OctaveWorld } from "./world.ts";
 
@@ -14,6 +17,8 @@ export interface CellSpec {
   traceback?: string[];
   /** Trace de fin dépassant 64 Kio hors de ses textes bornés : le direct n'en transmet que la taille. */
   oversized?: boolean;
+  /** Noms des fichiers que la cellule montre au modèle par `repl.image`. */
+  images?: string[];
   /** Nom du point d'attente : la cellule reste en cours jusqu'à `engine.open(gate)`. */
   gate?: string;
 }
@@ -36,6 +41,24 @@ export function playTurns(engine: FakeEngine, turn: Turn): void {
 /** Échec d'un tour tel que le moteur le rend : sa raison complète part dans le résultat, le journal n'en garde qu'un extrait. */
 export function turnFailure(reason: string): Error { return new AgentRunError(reason); }
 
+/** Images jointes par les agents de chaque moteur : la vraie préparation des aperçus, sans Python. */
+const shown = new WeakMap<FakeEngine, ReplImages>();
+function imagesOf(engine: FakeEngine): ReplImages {
+  const images = shown.get(engine) ?? new ReplImages();
+  images.enabled = true;
+  shown.set(engine, images);
+  return images;
+}
+
+/** Une cellule montre une image au modèle, comme `repl.image`. */
+async function showImage(engine: FakeEngine, agentId: string, cellId: string, name: string): Promise<void> {
+  relay(engine, agentId);
+  const path = join(engine.root, name), images = imagesOf(engine);
+  copyFileSync("assets/octave-logo.png", path);
+  await images.add(path, cellId, new AbortController().signal);
+  images.clear(); // Comme si le modèle l'avait lue : la limite de quatre vaut pour un seul appel.
+}
+
 const writers = new WeakMap<FakeEngine, Map<string, (event: unknown) => void>>();
 
 /** Événement Pi d'un agent remis au seul relais du direct du hub. */
@@ -45,7 +68,7 @@ function relay(engine: FakeEngine, agentId: string): (event: unknown) => void {
   let emit = byAgent.get(agentId);
   if (!emit) {
     let listener: (event: unknown) => void = () => {};
-    engine.hub.onAgent({ subscribe(next: (event: unknown) => void) { listener = next; return () => {}; } } as never, agentId);
+    engine.hub.onAgent({ subscribe(next: (event: unknown) => void) { listener = next; return () => {}; } } as never, agentId, agentId === "main" ? { images: imagesOf(engine) } : undefined);
     emit = event => listener(event);
     byAgent.set(agentId, emit);
   }
@@ -98,6 +121,7 @@ export async function runCell(engine: FakeEngine, spec: CellSpec): Promise<void>
   const cellId = `fil-cellule-${number}`, toolCallId = `fil-outil-${number}`;
   engine.agentEvent({ type: "tool_execution_start", toolCallId, toolName: "python_repl", args: { code: spec.code } }, agentId);
   engine.trace({ type: "cell_start", agentId, toolCallId, cellId, code: spec.code } as never);
+  for (const name of spec.images ?? []) await showImage(engine, agentId, cellId, name);
   if (spec.gate) await engine.wait(spec.gate);
   // Le journal ne garde de la sortie que des compteurs ; le texte n'arrive à la page que par la trace de fin.
   if (spec.stdout) engine.trace({ type: "runtime_event", agentId, toolCallId, cellId, event: { event: "stdout", text: spec.stdout } } as never);
@@ -137,7 +161,7 @@ export function cellPlan(world: OctaveWorld): CellSpec[] {
 }
 
 /** Le modèle est simulé. Le clic commande le vrai runtime, via le protocole du hub. */
-export function backgroundTurn(engine: FakeEngine, gate: string) {
+export function backgroundTurn(engine: FakeEngine, gate: string, image?: string) {
   let runtime: import("../../../src/python-runtime.ts").PythonRuntime | undefined;
   engine.bind({ background: (agentId: string, cellId: string) =>
     agentId === "main" && !!runtime?.background(cellId) });
@@ -151,6 +175,7 @@ export function backgroundTurn(engine: FakeEngine, gate: string) {
     const finished = new Promise<void>(resolve => { finish = resolve; });
     runtime = await PythonRuntime.start(undefined, undefined, undefined, event => {
       engine.trace({ ...event, agentId, toolCallId });
+      if (event.type === "cell_start" && image) void showImage(engine, agentId, event.cellId, image);
       if (event.type === "cell_end") finish();
     });
     try {

@@ -34,6 +34,9 @@ export function working(agent: AgentInfo): boolean {
 export interface ModelRetry { attempt: number; maxRetries: number; delayMs: number; category: string; status?: number }
 
 export type CellStatus = "running" | "ok" | "error" | "wait_interrupted" | "interrupted";
+/** Image qu'une cellule a jointe pour le modèle, réduite par le moteur. */
+export interface CellImage { id: number; name: string; src: string }
+
 export interface Cell {
   key: string;
   /** Rang parmi les cellules écrites par les agents ; 0 pour une cellule de l'hôte. */
@@ -59,6 +62,8 @@ export interface Cell {
   omittedBytes?: number;
   /** Compteurs du journal par canal, en unités UTF-16 reçues. */
   received: Record<string, number>;
+  /** Gardées en mémoire par le moteur : absentes d'une session passée. */
+  images?: CellImage[];
 }
 
 export type QuestionState = "open" | "answered" | "expired" | "lost";

@@ -115,6 +115,61 @@ Fonctionnalité: Fil de la session
       | Comparing parsers |
     Et la réflexion du fil montre « Je compare les deux parseurs »
 
+  Scénario: une image que l'agent montre au modèle se voit en miniature au bout de sa ligne
+    Étant donné un agent qui avance par étapes puis répond « Le graphique est bon. » :
+      | étape              | cellule                       | image     |
+      | Drawing the chart  | draw()                        |           |
+      | Checking the chart | await repl.image('chart.png') | chart.png |
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Vérifie le graphique »
+    Alors la ligne « Checking the chart » du fil porte la miniature « chart.png »
+    Et les lignes « Drawing the chart » et « Checking the chart » du fil ont la même hauteur
+    Quand je survole la miniature « chart.png »
+    Alors une carte montre l'image « chart.png » en plus grand, entière dans la page
+    Quand j'agrandis la miniature « chart.png »
+    Alors l'image « chart.png » est affichée en grand
+    Quand l'agent finit sa dernière étape
+    Alors le fil montre la réponse « Le graphique est bon. »
+    Et l'image « chart.png » est affichée en grand
+    Quand je ferme l'image avec Échap
+    Et je déplie la ligne « Worked for » du fil
+    Et je déplie la ligne « Checking the chart » du fil
+    Alors la cellule 2 du fil porte la miniature « chart.png »
+
+  Scénario: un groupe replié garde les miniatures de ses cellules, même après un rechargement
+    Étant donné un agent qui avance par étapes puis répond « Tout est bon. » :
+      | étape               | cellule                        | image      | échec                 |
+      | Checking the chart  | await repl.image('chart.png')  | chart.png  | ValueError: illisible |
+      | Checking the screen | await repl.image('screen.png') | screen.png |                       |
+      | Running the tests   | pytest()                       |            |                       |
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Vérifie les captures »
+    Alors la ligne « Checking the screen » du fil porte la miniature « screen.png »
+    Quand l'agent finit sa dernière étape
+    Alors la ligne « Worked for » du fil porte les miniatures « chart.png », « screen.png »
+    Quand je recharge la page du fil
+    Alors la ligne « Worked for » du fil porte les miniatures « chart.png », « screen.png »
+    Quand la fenêtre passe à 300 pixels de large
+    Alors la ligne « Worked for » du fil compte 1 autre image
+    Et la ligne « Worked for » du fil reste sur une ligne, son nom lisible à côté de sa miniature
+
+  Scénario: une cellule qui joint beaucoup d'images garde sa ligne lisible et les montre toutes une fois dépliée
+    Étant donné un agent qui avance par étapes puis répond « Tout est bon. » :
+      | étape                | cellule                                 | image                             |
+      | Checking every state | for f in shots: await repl.image(f)     | 1.png, 2.png, 3.png, 4.png, 5.png |
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Vérifie les états »
+    Alors la ligne « Checking every state » du fil porte les miniatures « 2.png », « 3.png », « 4.png », « 5.png »
+    Et la ligne « Checking every state » du fil compte 1 autre image
+    Quand je déplie la ligne « Checking every state » du fil
+    Alors le détail de la cellule 1 du fil montre les miniatures « 1.png », « 2.png », « 3.png », « 4.png », « 5.png »
+    Quand je replie la cellule 1 du fil
+    Alors la cellule 1 du fil porte les miniatures « 2.png », « 3.png », « 4.png », « 5.png »
+    Quand je replie la ligne « Checking every state » du fil
+    Et la fenêtre passe à 400 pixels de large
+    Alors la ligne « Checking every state » du fil compte 4 autres images
+    Et la ligne « Checking every state » du fil reste sur une ligne, son nom lisible à côté de sa miniature
+
   Scénario: une étape que je lis reste ouverte quand le tour se termine
     Étant donné un agent qui avance par étapes puis répond « Tout passe. » :
       | étape              | cellule           | échec |
@@ -270,10 +325,13 @@ Fonctionnalité: Fil de la session
     Et la cellule 1 du fil indique sa durée
 
   Scénario: libérer le modèle depuis le fil sans arrêter le calcul
-    Étant donné une cellule Python qui attend mon passage en arrière-plan
+    Étant donné une cellule Python qui montre l'image « calcul.png » et attend mon passage en arrière-plan
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Lance le calcul »
-    Et je clique sur Background dans le fil
+    Et la fenêtre passe à 400 pixels de large
+    Alors le bouton Background apparaît après dix secondes dans le fil
+    Et la cellule 1 du fil reste sur une ligne, son nom lisible à côté de sa miniature
+    Quand je clique sur Background dans le fil
     Alors la cellule 1 du fil continue en arrière-plan
     Quand la cellule longue se termine
     Alors le fil montre la réponse « Fini. »

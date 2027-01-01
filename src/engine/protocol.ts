@@ -81,6 +81,8 @@ export type EngineMessage =
    * son étape. `open` : il est encore en cours, `seq` est son début, et `title` manque tant qu'il n'a rien donné à lire.
    */
   | { type: "step_title"; agentId: string; seq: number; title?: string | null; open?: true }
+  /** Aperçu réduit d'une image jointe par `repl.image`, pour la cellule qui l'a jointe. Jamais journalisé. `id` croît avec les images du moteur. */
+  | { type: "cell_image"; agentId: string; cellId: string; id: number; name: string; mimeType: string; data: string }
   | { type: "ack"; id: string; ok: true }
   | { type: "ack"; id: string; ok: false; reason: string }
   | { type: "error"; reason: string }

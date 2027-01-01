@@ -284,7 +284,7 @@ async function main(): Promise<void> {
       onAgent(agent, agentId, runtime) {
         currentLog.onAgent(agent, agentId);
         ui?.attach(agent, agentId, runtime);
-        hub?.onAgent(agent, agentId);
+        hub?.onAgent(agent, agentId, runtime);
         pythons?.attach(agentId, agent, runtime);
       } });
     if (expected && !complete) throw new AgentRunError("Some saved state could not be restored. Resume explicitly to review it before sending.");

@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { roughDuration } from "../gui/src/lib/format.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
-import { keysOf, threadPlan } from "../gui/src/store/steps.ts";
+import { imagesOf, keysOf, threadPlan } from "../gui/src/store/steps.ts";
 import type { Entry } from "../gui/src/store/steps.ts";
 import type { AppState } from "../gui/src/store/state.ts";
 import { createStore } from "../gui/src/store/store.ts";
@@ -286,6 +286,18 @@ test("le groupe compte ses cellules, ses agents, ses échecs et sa durée", () =
   assert.deepEqual(facts, { cells: 3, agents: 1, failed: 1, running: 0 });
   // Du début de la cellule 1 à la fin de la cellule 3 : 30 s d'attente et douze événements d'une seconde.
   assert.equal(ms, 42_000);
+});
+
+test("un groupe montre chaque image une fois, dans l'ordre du fil, même celles d'une étape que la personne a ouverte", () => {
+  const live = new Live().ask("Vérifie").think("**Drawing**").cell("a").think("**Checking**").cell("b").say("Je compare.").think("**Comparing**").cell("c").think("**Testing**").cell("d").say("Tout passe.").done();
+  const show = (cellId: string, ...names: string[]) => { for (const name of names) live.feed({ type: "cell_image", agentId: "main", cellId, id: ++id, name, src: "data:," }); };
+  let id = 0;
+  show("c1", "1", "2", "3", "4");
+  show("c4", "5");
+  const images = (opened: Record<string, boolean>) => threadPlan(live.state.thread, live.state.cells, { opened }).flatMap(entry => entry.kind === "fold" ? [imagesOf(entry).map(image => image.name)] : []);
+  const drawing = threadPlan(live.state.thread, live.state.cells).flatMap(keysOf).find(key => key.startsWith("step:"))!;
+  assert.deepEqual(images({}), [["1", "2", "3", "4", "5"]]);
+  assert.deepEqual(images({ [drawing]: true }), [["1", "2", "3", "4", "5"]]);
 });
 
 test("la durée d'un groupe va jusqu'à la fin de sa dernière cellule finie, même lancée plus tôt", () => {

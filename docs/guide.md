@@ -457,7 +457,7 @@ Pour inspecter une capture réalisée avec une CLI de navigateur, un graphique o
 await repl.image("capture.png")
 ```
 
-Le modèle doit accepter les images. PNG et JPEG uniquement, 12 Mio maximum par fichier et quatre images au plus avant le prochain appel. Pi adapte le rendu à 2 000 pixels par côté et à 2 Mio encodés par image. Cette action transmet le contenu au fournisseur. Les pixels joints sont temporaires et restent hors des journaux, de la synthèse et du transcript de reprise. Conservez le fichier si une nouvelle inspection est nécessaire. Un fichier modifié sera relu dans son état courant. Une image encodée manuellement dans du texte ou une variable Python suit les règles ordinaires de ces données.
+Le modèle doit accepter les images. PNG et JPEG uniquement, 12 Mio maximum par fichier et quatre images au plus avant le prochain appel. Pi adapte le rendu à 2 000 pixels par côté et à 2 Mio encodés par image. Cette action transmet le contenu au fournisseur. Les pixels joints sont temporaires et restent hors des journaux, de la synthèse et du transcript de reprise. Les pages connectées en reçoivent une [copie réduite](interface-web.md#ce-que-la-page-montre), gardée dans la mémoire du moteur jusqu’à son arrêt ; au-delà de 4 Mio, les plus anciennes sont oubliées. Conservez le fichier si une nouvelle inspection est nécessaire. Un fichier modifié sera relu dans son état courant. Une image encodée manuellement dans du texte ou une variable Python suit les règles ordinaires de ces données.
 
 Pour déléguer une tâche autonome :
 
