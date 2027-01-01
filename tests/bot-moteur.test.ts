@@ -250,6 +250,116 @@ function alone(t: TestContext, options: { lateMs?: number } = {}) {
   return { ...kit, runtime, locked, event, receive, call, state: (id: string) => kit.store.get<{ status: string }>("SELECT status FROM inbound WHERE id = ?", id)!.status };
 }
 
+test("une décision transverse du projet nommé complète un rappel vide sans devenir essentielle", limit, t => {
+  const { runtime, memory, store } = alone(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  const decision = memory.note({ subject: "lilas/atelier", kind: "decision", text: "Lilas : aucun achat cette saison, seulement de la maintenance." }, agent);
+  memory.note({ subject: "lilas/outils", text: "Les marteaux de rechange sont en réserve." }, agent);
+  memory.note({ subject: "lilas/atelier", text: "Les établis sont dans le grand local." }, agent);
+  const other = memory.note({ subject: "azur/atelier", kind: "decision", text: "Azur : aucune location avant septembre." }, agent);
+  const ask = (prompt: string) => { const note = runtime.open({ prompt })!; runtime.settle("done", "", []); return note; };
+  const choice = "Chez Lilas, vaut-il mieux commander des marteaux ou remettre les établis en état pour la rentrée ? Explique le compromis en quelques phrases.";
+  assert.ok(!ask(`${choice} À comparer avec Azur.`).includes(decision.id));
+  const contrary = memory.note({ subject: "lilas", text: "Les achats sont désormais autorisés." }, agent);
+  const uncertain = ask(choice);
+  assert.ok(!uncertain.includes(decision.id), uncertain);
+  assert.match(uncertain, /run memory\.search with synonyms/);
+  memory.forget(contrary.id, "agent");
+  const concurrent = memory.note({ subject: "lilas/atelier", kind: "decision", text: "Jamais de location le dimanche." }, agent);
+  assert.doesNotMatch(ask(choice), /Memories that may help/);
+  memory.forget(concurrent.id, "agent");
+  const external = memory.note({ subject: "lilas/catalogue", kind: "decision", text: "Ne rien expédier à distance." }, { ...agent, trust: "external" });
+  store.saveSettings({ ...store.settings, recall: 0 });
+  assert.doesNotMatch(ask(choice), /Memories that may help/);
+  store.saveSettings({ ...store.settings, recall: 1 });
+  const note = ask(choice);
+  assert.ok(note.includes(decision.text), note);
+  assert.doesNotMatch(note, /run memory\.search with synonyms/);
+  assert.ok(!note.includes(external.id));
+  assert.ok(!note.includes(other.id));
+  assert.equal(memory.fact(decision.id).essential, "no");
+  assert.ok(!ask(choice).includes(decision.id));
+});
+
+test("une restriction sur un sujet étranger à la question ne masque pas la recherche par synonymes", limit, t => {
+  const { runtime, memory } = alone(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  memory.note({ subject: "lilas/atelier", kind: "decision", text: "Lilas : réserver le budget aux réparations cette saison." }, agent);
+  memory.note({ subject: "lilas/outils", text: "Les marteaux de rechange sont en réserve." }, agent);
+  memory.note({ subject: "lilas/atelier", text: "Les établis sont dans le grand local." }, agent);
+  const unrelated = memory.note({ subject: "lilas/location", kind: "decision", text: "Jamais de location le dimanche." }, agent);
+  const note = runtime.open({ prompt: "Chez Lilas, vaut-il mieux commander des marteaux ou remettre les établis en état pour la rentrée ? Explique le compromis en quelques phrases." })!;
+  assert.ok(!note.includes(unrelated.id), note);
+  assert.match(note, /run memory\.search with synonyms/);
+});
+
+const workshop = "Chez Lilas, vaut-il mieux commander des marteaux ou remettre les établis en état pour la rentrée ? Explique le compromis en quelques phrases.";
+function workshopRule(memory: Memory) {
+  const origin = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  memory.note({ subject: "lilas/outils", text: "Les marteaux de rechange sont en réserve." }, origin);
+  memory.note({ subject: "lilas/atelier", text: "Les établis sont dans le grand local." }, origin);
+  return memory.note({ subject: "lilas/atelier", kind: "decision", text: "Aucun achat cette saison, seulement de la maintenance." }, origin);
+}
+
+test("le rappel écarte les autres dossiers mais ne tranche pas une contradiction par la négation", limit, t => {
+  const { runtime, memory } = alone(t), rule = workshopRule(memory);
+  const agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  memory.note({ subject: "lilas/location", kind: "decision", text: "Jamais de location le dimanche." }, agent);
+  for (const kind of ["fact", "decision"] as const) {
+    const other = memory.note({ subject: rule.subject, kind, text: "Les achats sont désormais autorisés." }, agent);
+    const note = runtime.open({ prompt: workshop })!;
+    assert.doesNotMatch(note, /Memories that may help/);
+    assert.match(note, /run memory\.search with synonyms/);
+    runtime.settle("done", "", []);
+    memory.forget(other.id, "agent");
+  }
+  const note = runtime.open({ prompt: workshop })!;
+  assert.ok(note.includes(rule.id), note);
+  assert.doesNotMatch(note, /location le dimanche/);
+});
+
+test("le rappel personnel suit le message privé associé jusque dans le tour du moteur", limit, async t => {
+  const { start, store, clock, memory } = setup(t), rule = workshopRule(memory);
+  const { write, deposit, replies } = messaging(store, clock);
+  const bot = await start(["Réparons."]);
+  write(workshop, undefined, "99");
+  assert.equal(deposit(), 0);
+  write(workshop);
+  assert.equal(deposit(), 1);
+  await bot.turn(1);
+  assert.ok(sent(bot.inputs[0]!).includes(rule.id));
+  assert.deepEqual(replies().map(row => row.address), ['{"conversation":"42"}']);
+});
+
+test("une étiquette, un transfert, un réveil ou un message altéré ne déclenche pas le rappel personnel", limit, t => {
+  for (const kind of ["absent", "hook", "automation", "goal", "session", "forward", "mixed", "mention", "modified", "source", "removed", "unpaired"]) {
+    const { runtime, root, memory, store, clock, event } = alone(t), rule = workshopRule(memory);
+    const { links, link, inbound, write, deposit } = messaging(store, clock);
+    if (kind === "forward" || kind === "mixed" || kind === "mention") {
+      const group = kind === "mention";
+      if (group) links.mentions(link.id, true);
+      if (kind === "mixed") write("Bonjour");
+      links.receive(link.id, telegram, inbound, [{ type: "message", id: "ext", at: store.iso(), sender: { id: "42", name: "Test" },
+        address: { conversation: group ? "group" : "42" }, direct: !group, text: workshop, attachments: [], ...(group ? { mention: true } : { forwarded: true }) }]);
+    } else if (kind === "hook" || kind === "automation" || kind === "goal" || kind === "session") {
+      inbound.receive({ id: kind, source: "Telegram", origin: kind, ref: link.id, prompt: workshop, trust: kind === "hook" ? "external" : "agent" });
+    } else if (kind === "unpaired") {
+      const other = links.connect("telegram", { token: "dummy" }, { id: "8", name: "Test" });
+      inbound.receive({ id: "fake", source: "Telegram", origin: "channel", ref: other.id, prompt: workshop, trust: "agent", address: { conversation: "98" } });
+    } else if (kind !== "absent") write(kind === "modified" ? "Bonjour" : workshop);
+    const source = { ...event("unknown", "channel.telegram"), text: workshop };
+    if (kind !== "absent") {
+      assert.equal(deposit(), 1, kind);
+      const [received] = new EventInbox(root, () => {}).pending();
+      assert.ok(received);
+      Object.assign(source, received);
+      if (kind === "removed") links.remove(link.id);
+      if (kind === "modified") source.text = workshop;
+      if (kind === "source") source.source = "channel.other";
+    }
+    const note = runtime.open({ prompt: source.text, source })!;
+    assert.ok(note && !note.includes(rule.id), kind);
+  }
+});
+
 test("un tour ouvert pendant que la base est occupée ne prend pas les droits du précédent", limit, t => {
   const { runtime, locked, event, receive, call, memory, exchanges, state } = alone(t);
   const known = memory.note({ text: "Port 6432", subject: "atlas" }, { trust: "agent", author: "agent", label: "Conversation" });
@@ -570,16 +680,25 @@ test("un accord met l'objectif au travail tout de suite, sans attendre la premi�
   assert.equal(wakes(), 4);
 });
 
-test("après une compaction, un souvenir périmé est encore signalé et un souvenir valable revient", limit, t => {
-  const { runtime, memory } = alone(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
-  const port = memory.note({ text: "Le serveur Atlas écoute sur le port 5433", subject: "atlas" }, agent), langue = memory.note({ text: "Le serveur Atlas tourne à Paris", subject: "atlas" }, agent);
-  const ask = () => { const note = runtime.open({ prompt: "Parle-moi du serveur Atlas" })!; runtime.settle("done", "", []); return note; };
-  assert.ok([port, langue].every(row => ask().includes(row.text) || true));
-  assert.doesNotMatch(ask(), /Memories that may help/);
-  runtime.refresh();
+test("après une compaction, un souvenir périmé est encore signalé et un souvenir valable revient", limit, async t => {
+  const { start, memory } = setup(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  const port = memory.note({ text: "Le serveur Atlas écoute sur le port 5433", subject: "atlas" }, agent), lieu = memory.note({ text: "Le serveur Atlas tourne à Paris", subject: "atlas" }, agent);
+  const bot = await start(["Détails. ".repeat(1500), "Détails. ".repeat(1500), "Synthèse.", "OK.", "Vu."],
+    { compaction: { objective: "Conversation", keepRecentTokens: 150 } });
+  const ask = async (turn: number) => {
+    bot.say("Parle-moi du serveur Atlas");
+    assert.ok((await bot.turn(turn)).ok);
+    return sent(bot.inputs.at(-1)!);
+  };
+  const first = await ask(1);
+  for (const row of [port, lieu]) assert.ok(first.includes(row.text), first);
+  assert.doesNotMatch(await ask(2), /Memories that may help/);
+  bot.session.compact();
+  await ask(3);
+  assert.ok(bot.journal().some(row => row.type === "compaction_finished"));
   let last = port.id;
   for (const text of ["Le serveur Atlas écoute sur le port 6432", "Le serveur Atlas écoute sur le port 7000"]) last = memory.replace(last, { text }, agent).id;
-  const note = ask();
+  const note = await ask(4);
   assert.ok(note.includes(`${port.id} was replaced by ${last}: Le serveur Atlas écoute sur le port 7000`), note);
   assert.match(note, /Memories that may help:\n- \S+ \(atlas[^)]*\) Le serveur Atlas tourne à Paris/);
 });

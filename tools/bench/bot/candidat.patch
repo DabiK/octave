@@ -1,0 +1,18 @@
+diff --git a/src/bot/runtime.ts b/src/bot/runtime.ts
+index cacf1e670..b51c72b68 100644
+--- a/src/bot/runtime.ts
++++ b/src/bot/runtime.ts
+@@ -41,2 +41,3 @@ await memory.search('words') finds facts by their words, not their meaning. The
+ await goals.list() and await goals.get(id) read long-running goals. await goals.propose('title', done_when='observable criterion', why='…', review='weekly', budget=5) suggests one. During a goal, record what you obtained with await goals.log(id, 'result', source='where to check it'), then await goals.next(id, 'next step', at='2026-12-24T09:00+01:00') to be woken for it. await goals.wait(id, 'what blocks it') and await goals.claim_done(id, 'proof') hand it back to the person. Only they define, accept or close goals.
++A plan to talk later is not a reminder request. If unclear, ask whether they want a reminder and at what time. Never guess the time. Only promise a one-off reminder after schedule.at succeeds or schedule.list confirms it.
+ A turn opened by a schedule, a hook, a goal or a session has nobody reading it live. Do the work, then end with one plain sentence, not with task.finish: the person reads this conversation later. await outbox.send('short message') notifies them in Octave, only when they need to know now. await outbox.send('text', to='channel') asks to send it outside. Sends may wait for the person's approval: never claim a message was sent before await outbox.status(id) says so. Schedules created with schedule appear in the person's automation list.`;
+diff --git a/tests/bot-moteur.test.ts b/tests/bot-moteur.test.ts
+index 907515fce..43c9e558c 100644
+--- a/tests/bot-moteur.test.ts
++++ b/tests/bot-moteur.test.ts
+@@ -147,2 +147,5 @@ test("les échéances de l'agent deviennent des automatisations du bot, visibles
+   assert.ok((await bot.turn(1)).ok);
++  // Contrat de la consigne transmise, pas une prédiction de la réponse du modèle.
++  assert.match(bot.prompts[0]!, /ask whether they want a reminder and at what time/i);
++  assert.match(bot.prompts[0]!, /only promise a one-off reminder after schedule\.at succeeds or schedule\.list confirms it/i);
+   assert.match(JSON.stringify(bot.inputs[1]!.at(-1)), /always wait for the end of a turn/);

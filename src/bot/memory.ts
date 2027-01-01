@@ -256,6 +256,49 @@ export class Memory {
     return kept;
   }
 
+  /** Rappel de secours si plusieurs sujets du même projet sont évoqués, sans correspondance forte.
+   * Ne pas trancher entre projets ou entre plusieurs restrictions. */
+  scopedDecision(query: string, subjects: MemoryView["subjects"]): FactRow | undefined {
+    const words = new Set(query.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*/gu));
+    const roots = new Set(subjects.map(s => s.subject.split("/")[0]!).filter(root => words.has(root)));
+    if (roots.size !== 1) return;
+    const [root] = roots;
+    if (!root) return;
+    const project = terms(root);
+    if (!project.length) return;
+    const rows = this.store.all<FactRow>(`SELECT * FROM facts WHERE status = 'active' AND trust != 'external'
+      AND (subject = ? OR subject GLOB ?) LIMIT 101`, root, `${root}/*`);
+    if (rows.length > 100) return;
+    const wanted = new Set(terms(query)), topics = new Map<string, Set<string>>(), hits = new Set<string>();
+    for (const word of project) wanted.delete(word);
+    for (const row of rows) {
+      if (row.kind === "decision") continue;
+      for (const term of terms(row.text)) if (wanted.has(term)) {
+        if (!topics.has(row.subject)) topics.set(row.subject, new Set());
+        topics.get(row.subject)!.add(term);
+        hits.add(term);
+      }
+    }
+    if (topics.size < 2 || hits.size < 2) return;
+    // Si un dossier recoupe plusieurs termes, un mot isolé ne suffit plus à en désigner un autre.
+    const minimum = [...topics.values()].some(words => words.size > 1) ? 2 : 1;
+    // Délimiter la portée avant de compter. Une négation ne départage jamais deux décisions.
+    const relevant = (row: FactRow) => {
+      if (row.subject === root || (topics.get(row.subject)?.size ?? 0) >= minimum) return true;
+      const colon = row.text.indexOf(":");
+      if (colon < 1) return false;
+      const heading = row.text.slice(0, colon).trim().toLowerCase();
+      return heading.split(/\s+/).at(-1) === root && terms(heading).join(" ") === project.join(" ");
+    };
+    const decisions = rows.filter(row => row.kind === "decision" && relevant(row));
+    const [rule] = decisions;
+    if (decisions.length !== 1 || !rule || !/(?<!\p{L})(?:(?:aucune?s?|ne|jamais|never|no|not)(?!\p{L})|n['’])/iu.test(rule.text)) return;
+    // Un fait de même portée reprend le sujet de la règle : ne pas arbitrer un conflit possible.
+    const subject = new Set(terms(rule.text).filter(term => !project.includes(term)));
+    if (rows.some(r => r.id !== rule.id && (r.subject === rule.subject || relevant(r)) && terms(r.text).some(term => subject.has(term)))) return;
+    return rule;
+  }
+
   /** Une lecture par l'agent garde un fait en vie : la consolidation du mois archive ceux que rien ne relit. */
   count(rows: readonly FactRow[]): void {
     if (rows.length) this.store.write(() => { for (const row of rows) this.store.run("UPDATE facts SET reads = reads + 1, last_read_at = ? WHERE id = ?", this.store.iso(), row.id); });

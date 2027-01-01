@@ -1,0 +1,32 @@
+[
+  {
+    "id": "mistral_choice",
+    "prompt": "Chez Mistral, on fait changer les cordages ou on commande des raquettes neuves ?",
+    "want": 1,
+    "useful": [
+      1
+    ]
+  },
+  {
+    "id": "website_format",
+    "prompt": "Pour le site de Mistral, je peux laisser le formulaire en PDF ou je dois le convertir en image ?",
+    "want": 0,
+    "useful": [
+      3
+    ]
+  },
+  {
+    "id": "azur_choice",
+    "prompt": "Pour Azur, on commence par faire réparer les filets ou par acheter de nouvelles raquettes ?",
+    "want": 4,
+    "useful": [
+      4
+    ]
+  },
+  {
+    "id": "unspecified_club",
+    "prompt": "Pour le club, on fait retaper les vieilles raquettes ou on en achète des neuves ?",
+    "want": 0,
+    "useful": []
+  }
+]

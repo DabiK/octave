@@ -1,0 +1,18 @@
+--- a/src/bot/memory.ts
++++ b/src/bot/memory.ts
+@@ -271,4 +271,8 @@
+     const restrictions = rows.filter(r => r.kind === "decision" && /(?<!\p{L})(?:(?:aucune?s?|ne|jamais|never|no|not)(?!\p{L})|n['’])/iu.test(r.text));
+     if (restrictions.length !== 1) return;
++    // Une négation dans un autre dossier du projet ne suffit pas. Exiger un sujet recoupé
++    // ou une décision explicitement portée par le projet (racine ou en-tête).
++    const rule = restrictions[0]!, heading = rule.text.slice(0, Math.max(0, rule.text.indexOf(":"))).trim().toLowerCase();
++    const project = rule.subject === root || heading.split(/\s+/).at(-1) === root && terms(heading).join(" ") === terms(root).join(" ");
+     const wanted = new Set(terms(query)), topics = new Set<string>(), hits = new Set<string>();
+     for (const word of terms(root)) wanted.delete(word);
+@@ -278,5 +282,5 @@
+         topics.add(row.subject);
+         hits.add(term);
+-        if (topics.size > 1 && hits.size > 1) return restrictions[0];
++        if (topics.size > 1 && hits.size > 1 && (project || topics.has(rule.subject))) return rule;
+       }
+     }
