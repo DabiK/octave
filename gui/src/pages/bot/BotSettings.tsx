@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { ComponentChildren } from "preact";
 import { BotModel } from "../../components/bots/BotModel.tsx";
-import { arrive, Confirm, Fields, Refusal, Switch, useRegain } from "../../components/bots/parts.tsx";
+import { arrive, Confirm, Fields, Refusal, Row, SendingRule, Switch, useRegain } from "../../components/bots/parts.tsx";
 import { ModelPicker } from "../../components/providers/ModelPicker.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
+import { useFolderPick } from "../../hooks/use-folder-pick.ts";
 import { forgetKept, useKept } from "../../hooks/use-kept.ts";
 import type { BotAct } from "../../hooks/use-bots.ts";
 import { askPermission, permission } from "../../lib/notify.ts";
@@ -14,9 +14,6 @@ import type { Desk } from "./desk.ts";
 
 const NOTICES: Record<NotificationKind, string> = { message: "Messages", approval: "Approvals", goal: "Goals", memory: "Memory", automation: "Automations", error: "Problems" };
 const SOUL_MAX = 8000;
-
-const Row = ({ name, sub, tall, children }: { name: string; sub?: ComponentChildren; tall?: boolean; children: ComponentChildren }) =>
-  <div class={`row ${tall ? "tall" : ""}`}><div><span class="provider-name">{name}</span>{sub && <span class="sub">{sub}</span>}</div><div>{children}</div></div>;
 
 export function BotSettings({ desk, defaults, onRemoved }: { desk: Desk; defaults?: { model: string; effort: string }; onRemoved(): void }) {
   const { bot, bots, launcher, store, client } = desk, { settings } = bot, { consolidation, notifications } = settings;
@@ -69,10 +66,7 @@ export function BotSettings({ desk, defaults, onRemoved }: { desk: Desk; default
 
       <h3 class="settings-heading">Messages it sends</h3>
       <Row name="Before a message leaves" sub={settings.outbox === "ask" ? "Each one waits for you." : "They leave on their own."}>
-        <div class="nav-collections seg" role="group" aria-label="Sending rule">
-          <button type="button" class="nav-control" aria-pressed={settings.outbox === "ask"} onClick={() => void save("outbox", { outbox: "ask" })}>Ask me first</button>
-          <button type="button" class="nav-control" aria-pressed={settings.outbox === "allow"} onClick={() => void save("outbox", { outbox: "allow" })}>Send freely</button>
-        </div></Row>
+        <SendingRule value={settings.outbox} onChange={outbox => void save("outbox", { outbox })} /></Row>
       <Refusal act={act} name="outbox" />
       <Channels desk={desk} act={act} />
 
@@ -134,23 +128,13 @@ function NumberField({ label, value, max, onSave }: { label: string; value: numb
 function FolderRow({ kept, folder, act, pick, onSave }: { kept: string; folder: string; act: BotAct; pick(signal: AbortSignal): Promise<string | undefined>; onSave(folder: string): Promise<unknown> }) {
   const [next, setNext] = useKept<string>(kept);
   const [typing, setTyping] = useKept(`${kept}/typing`, false);
-  const [error, setError] = useState<string>();
-  const picking = useRef<AbortController | undefined>(undefined);
-  const [open, setOpen] = useState(false);
-  useEffect(() => () => picking.current?.abort(), []);
-  const choose = async () => {
-    const controller = picking.current = new AbortController();
-    setError(undefined); setOpen(true);
-    try { const chosen = await pick(controller.signal); if (chosen && chosen !== folder) setNext(chosen); }
-    catch (cause) { if (!controller.signal.aborted) { setError(cause instanceof Error ? cause.message : "Folder picker unavailable. Enter the path."); setTyping(true); setNext(folder); } }
-    finally { if (picking.current === controller) { picking.current = undefined; setOpen(false); } }
-  };
+  const { open, error, choose, cancel } = useFolderPick(pick, chosen => { if (chosen !== folder) setNext(chosen); }, () => { setTyping(true); setNext(folder); });
   const stop = () => { setNext(undefined); setTyping(undefined); act.clear(); };
   return <>
     <Row name="Folder" sub="Where it works. Changing it opens a new conversation; its memory stays.">
       {typing ? <input class="field" aria-label="Folder path" value={next ?? ""} spellcheck={false} placeholder="/path/to/project or ~/project" onInput={event => setNext(event.currentTarget.value)} />
         : <span class="folder-path" title={next ?? folder}>{next ?? (folder || "Its own folder")}</span>}
-      {next === undefined && <>{open ? <button type="button" class="btn" onClick={() => picking.current?.abort()}>Cancel</button> : <button type="button" class="btn" onClick={() => void choose()}>Choose</button>}
+      {next === undefined && <>{open ? <button type="button" class="btn" onClick={cancel}>Cancel</button> : <button type="button" class="btn" onClick={() => void choose()}>Choose</button>}
         {folder && !open && <button type="button" class="link" onClick={() => setNext("")}>Use its own folder</button>}</>}
     </Row>
     {error && <p class="bot-refusal bad-text" role="alert">{error}</p>}

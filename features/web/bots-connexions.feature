@@ -38,6 +38,28 @@ Fonctionnalité: Canaux de réception d'un bot
     Alors la vue « Settings » du bot est affichée
     Alors les réglages disent « Telegram, for @camille. »
 
+  Scénario: chaque canal montre son logo, une messagerie inconnue son initiale
+    Étant donné un service qui sait aussi relier « Relais », avec « App token » et « Bot token »
+    Et la vue « Channels » du bot « Nestor » ouverte
+    Alors les canaux du bot montrent leur logo :
+      | canal    |
+      | Telegram |
+      | Discord  |
+      | WhatsApp |
+      | Gmail    |
+    Et le canal « Relais » du bot montre l'initiale « R » à la place d'un logo
+
+  Scénario: un long filtre sans espace passe à la ligne dans son canal
+    Étant donné la vue « Channels » du bot « Nestor » ouverte
+    Quand je demande à relier « Gmail »
+    Et je renseigne le client OAuth de bureau
+    Et je coche « New mail » pour « Gmail »
+    Et je filtre les nouveaux mails par « from:facturation_du_service_client_facturation_du_service_client_facturation_du_service_client_facturation_du_service_client_@example.org »
+    Et je choisis « Connect » pour la connexion « Gmail »
+    Et le fournisseur confirme la connexion de « Nestor »
+    Alors la messagerie « Gmail » dit « facturation_du_service_client_ »
+    Et rien ne dépasse du canal « Gmail »
+
   Scénario: l'ancienne adresse des canaux les ouvre toujours
     Étant donné l'interface ouverte sur la session
     Quand j'ouvre l'adresse des canaux du bot « Nestor »

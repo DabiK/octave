@@ -158,7 +158,7 @@ function AutomationForm({ title, save, initial, typed, onTyped, name: bot, zone:
       <Fields busy={act.busy === "save"}>
       <h3>{title}</h3>
       {/* Un hook garde son adresse et son secret : il ne devient pas un cron. */}
-      {trigger?.type !== "hook" && <div class="nav-collections seg" role="group" aria-label="What starts it">{(Object.keys(TYPES) as Type[]).filter(key => !initial || key !== "hook").map(key => <button type="button" key={key} class="nav-control" aria-pressed={type === key} onClick={() => put({ type: key })}>{TYPES[key]}</button>)}</div>}
+      {trigger?.type !== "hook" && <div class="seg" role="group" aria-label="What starts it">{(Object.keys(TYPES) as Type[]).filter(key => !initial || key !== "hook").map(key => <button type="button" key={key} class="nav-control" aria-pressed={type === key} onClick={() => put({ type: key })}>{TYPES[key]}</button>)}</div>}
       {type === "cron" && <>
         {!advanced && rhythm ? <Simple rhythm={rhythm} onChange={set} />
           : <div class="sentence"><input class="field code" aria-label="Cron expression" value={expression} spellcheck={false} autocomplete="off" onInput={event => setExpression(event.currentTarget.value)} /></div>}

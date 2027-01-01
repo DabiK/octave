@@ -279,7 +279,8 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
 .upcoming { margin-top: 10px; font-size: 13px; color: var(--muted); text-wrap: pretty; }
 .upcoming + .link { display: inline-block; margin-top: 4px; }
 .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
-.seg { width: fit-content; margin: 0; } .seg .nav-control { white-space: nowrap; padding: 5px 13px; font-size: 13px; }
+.seg { display: flex; gap: 2px; width: fit-content; margin: 0; padding: 2px; border: 1px solid var(--line); border-radius: 9px; } .seg .nav-control { white-space: nowrap; padding: 5px 13px; font-size: 13px; }
+.seg .nav-control[aria-pressed="true"] { color: var(--text); background: var(--raised); }
 .copybox { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); font: 12.5px var(--mono); }
 .auto-open .copybox { margin-top: 4px; } .auto-open .name { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
 .copybox > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -361,8 +362,14 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
 .channel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 11px 0 11px 16px; border-bottom: 1px solid transparent; background: var(--dots-bottom); font-size: 14px; }
 .channel > :first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; } .channel .sub { display: block; }
 .channel > :nth-child(2) { display: flex; align-items: center; gap: 12px; } .channel .link { align-self: center; } .channel > .confirm, .channel > .invite { flex-basis: 100%; margin-top: 4px; }
-.connections .lead { margin-bottom: 14px; } .connections .channel { padding: 14px 0; }
-.connections .integration-actions { flex-wrap: wrap; gap: 6px 14px; }
+.connections .lead { margin-bottom: 14px; }
+/* Le logo tient la première colonne ; tout ce qui concerne le canal s'aligne sur son nom. */
+.connections .channel { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 14px; padding: 14px 0; }
+.connections .channel > * { grid-column: 2 / -1; min-width: 0; margin-top: 0; overflow-wrap: anywhere; }
+.connections .channel > .channel-logo { display: grid; grid-column: 1; align-self: start; }
+.connections .channel > .channel-state { display: block; grid-column: 2; } .connections .channel > .channel-connect { grid-column: 3; }
+.connections .integration-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.channel-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; } .channel-head h3 { margin: 0; }
 .integration-note, .connections .bot-refusal { flex-basis: 100%; overflow-wrap: anywhere; }
 .connections .grant { display: flex; align-items: baseline; gap: 9px; font-size: 14px; margin-top: 12px; cursor: pointer; }
 .connections .sheet .sub { display: block; margin: 4px 0 10px; }
@@ -377,23 +384,28 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
 .invite .provider-code { display: inline; margin: 0; font-size: 14.5px; letter-spacing: .06em; } .steps { margin: 0 0 14px; padding-left: 20px; font-size: 14px; } .steps li { margin: 3px 0; }
 
 /* Création : la pieuvre se rassemble à mesure qu'on décrit le bot. */
-.birth { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 40px; padding: 40px 48px; }
-.birth form { width: 100%; max-width: 480px; margin: auto 0 auto auto; }
-.birth h1 { margin-bottom: 28px; font-size: clamp(32px, 4vw, 50px); }
-.birth .field, .birth textarea { width: 100%; padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--panel); font-size: 17px; color: var(--text); }
-.birth textarea { display: block; resize: none; min-height: 108px; max-height: 40vh; field-sizing: content; font-size: 15.5px; line-height: 1.5; }
-.birth label:not(.sr-only) { display: block; margin: 18px 0 6px; font-size: 14px; }
+.birth { flex: 1; min-height: 0; overflow-y: auto; container-type: size; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 40px; padding: 40px 48px; }
+.birth-form { width: 100%; max-width: 520px; margin: auto 0 auto auto; container: bot / inline-size; }
+.birth h1 { margin-bottom: 28px; font-size: clamp(32px, 4vw, 50px); } .birth h1:focus { outline: none; }
+.birth-steps { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 30px; padding: 0; list-style: none; font-size: 13px; color: var(--faint); }
+.birth-steps li { display: flex; align-items: center; gap: 8px; }
+.birth-steps li::before { content: ""; width: 7px; height: 7px; border: 1.5px solid currentColor; border-radius: 50%; }
+.birth-steps .done { color: var(--muted); } .birth-steps [aria-current] { color: var(--text); }
+.birth-steps :is(.done, [aria-current])::before { background: currentColor; }
+#bot-name, #bot-role { width: 100%; padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--panel); font-size: 17px; color: var(--text); }
+#bot-role { display: block; resize: none; min-height: 108px; max-height: 40vh; field-sizing: content; font-size: 15.5px; line-height: 1.5; }
+label[for="bot-role"] { display: block; margin: 18px 0 6px; font-size: 14px; }
+.birth .channels { margin: 18px 0 14px; }
 .birth .chips { margin-top: 10px; }
 .birth .chips .chip { cursor: pointer; padding: 5px 12px; font-size: 13px; }
 .birth .chips .chip:is(:hover, [aria-pressed="true"]) { border-color: var(--line-strong); color: var(--text); }
-.birth-model { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 22px; font-size: 14px; } .birth-model > :first-child { margin-right: 4px; }
-.birth-model .chip.select { padding-block: 5px; font-size: 13px; color: var(--text); border-color: var(--line-strong); }
-.birth-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin-top: 24px; }
-.birth-foot p { flex: 1 1 260px; color: var(--muted); font-size: 13px; text-wrap: pretty; }
-.birth-octo { display: grid; place-items: center; } .birth-octo .logo-berth.hero { width: min(100%, 520px); }
+.birth-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 10px; margin-top: 24px; }
+.birth-foot p { flex: 1 1 100%; color: var(--muted); font-size: 13px; text-wrap: pretty; }
+/* Une liste longue défile à côté de la pieuvre, sans l'emporter. */
+.birth-octo { position: sticky; top: 0; align-self: start; height: 100cqh; display: grid; place-items: center; } .birth-octo .logo-berth.hero { width: min(100%, 520px); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .bot-say > *, .bot-cols > *, .nights, .pass, .goals > *, .auto, .lines, .birth form > *, .bot-door > :not(.logo-berth) { animation: arrive 380ms cubic-bezier(.22, .8, .22, 1) backwards; }
+  .bot-say > *, .bot-cols > *, .nights, .pass, .goals > *, .auto, .lines, .birth-step > *, .birth-step > .fields > *, .bot-door > :not(.logo-berth) { animation: arrive 380ms cubic-bezier(.22, .8, .22, 1) backwards; }
   .bot-say > :nth-child(2) { animation-delay: 60ms; }
   .tag { animation: tag-in 500ms 450ms ease-out backwards; } @keyframes tag-in { from { opacity: 0; } }
 }
@@ -424,4 +436,4 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
   .ask-actions .btn { flex: 1; min-height: 40px; }
   .find { flex-basis: 100%; }
 }
-@media (max-width: 1000px) { .birth { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 20px 20px 50px; } .birth-octo { order: -1; } .birth-octo .logo-berth.hero { width: 220px; } .birth form { margin: 0 auto; } }
+@media (max-width: 1000px) { .birth { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 20px 20px 50px; } .birth-octo { position: static; order: -1; height: auto; align-self: auto; } .birth-octo .logo-berth.hero { width: 220px; } .birth-form { margin: 0 auto; } }

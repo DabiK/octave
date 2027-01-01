@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import type { Logger, LogLevel, WebClientOptions } from "@slack/web-api";
 import { ConnectorError, splitText, type Connector, type Incoming, type Line, type Outgoing } from "./contract.ts";
+import { slackLogo } from "./logos.ts";
 
 // Le client Slack journalise jusqu'aux corps d'événements et aux URL WebSocket en mode debug.
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, setLevel() {}, setName() {}, getLevel: () => "error" as LogLevel };
@@ -57,7 +58,7 @@ function plain({ text, choices }: Outgoing): string {
 export const slack: Connector = {
   type: "slack", label: "Slack", prefix: "!", style: "Reply in concise plain text for a private Slack conversation.",
   strictDM: true,
-  setup: { mentions: true,
+  setup: { logo: slackLogo, mentions: true,
     steps: ["Create a dedicated Slack app. Enable Socket Mode and generate an app-level token with connections:write.",
       "Add bot scopes im:history and chat:write. Enable App Home messages and subscribe to message.im. For mentions also add app_mentions:read and app_mention.",
       "Install the app in one workspace. Use both tokens from the same app. Pair by sending the code in a DM."],

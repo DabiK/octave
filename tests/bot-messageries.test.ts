@@ -31,6 +31,7 @@ import type { EngineMessage } from "../src/engine/protocol.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import { paired } from "../src/chat-bots.ts";
 import { discord } from "../src/connectors/discord.ts";
+import { CONNECTORS } from "../src/connectors/index.ts";
 import { telegram } from "../src/connectors/telegram.ts";
 import { whatsapp } from "../src/connectors/whatsapp.ts";
 import { TOKEN } from "./fixtures/telegram.ts";
@@ -771,6 +772,15 @@ test("aucun écran ni service ne demande quelle messagerie c'est", () => {
   } };
   for (const folder of ["src/", "gui/", "bin/"]) walk(folder);
   assert.deepEqual(found, []);
+});
+
+test("chaque messagerie livrée donne son logo à la page, qui n'en connaît aucun", async t => {
+  const { ask } = await setup(t, { connectors: undefined }), { connectors } = await ask({ action: "connectors" });
+  assert.deepEqual(connectors.map(({ type }) => type), CONNECTORS.map(({ type }) => type));
+  for (const { label, logo } of connectors) {
+    assert.ok(logo?.length, label);
+    for (const { path, color } of logo) { assert.match(path, /^M[\d\sa-z.,-]+$/i, label); assert.match(color, /^#[0-9A-F]{6}$/, label); }
+  }
 });
 
 test("intégrations : désactiver coupe l’écoute, les droits et le chargement des identifiants sans perdre la personne", async t => {

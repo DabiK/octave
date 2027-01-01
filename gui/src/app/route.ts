@@ -17,7 +17,8 @@ export type Route =
   | { page: "plugins"; bot?: string; botSession?: string }
   | { page: "introduction"; agents?: true }
   | SessionRoute
-  | { page: "new-bot" }
+  /** `bot` : il vient d'être créé, il reste à lui proposer un canal. */
+  | { page: "new-bot"; bot?: string }
   /** Bot dont la conversation n'est pas ouverte : il démarre, il est arrêté ou il n'a pas pu démarrer. */
   | { page: "bot"; bot: string; panel?: BotPanel }
   | { page: "unknown"; address: string };
@@ -42,7 +43,10 @@ export function parseRoute(pathname: string, search: string): Route {
     const bot = query.get("bot");
     return bot === null ? { page: "plugins" } : BOT_ID.test(bot) ? { page: "plugins", bot } : unknown;
   }
-  if (pathname === "/bots/new") return { page: "new-bot" };
+  if (pathname === "/bots/new") {
+    const bot = query.get("bot");
+    return bot === null ? { page: "new-bot" } : BOT_ID.test(bot) ? { page: "new-bot", bot } : unknown;
+  }
   const [start, group, id, view, detail, item, extra] = pathname.split("/");
   if (start !== "" || extra !== undefined) return unknown;
   if (group === "bots" && id && BOT_ID.test(id) && item === undefined) {
@@ -94,7 +98,7 @@ export function formatRoute(route: Route): string {
     case "settings": return route.section ? `/settings/${route.section}` : "/settings";
     case "plugins": return route.bot ? `/plugins?bot=${encodeURIComponent(route.bot)}` : route.botSession ? `/sessions/${route.botSession}/bot/plugins` : "/plugins";
     case "introduction": return route.agents ? "/introduction/agents" : "/introduction";
-    case "new-bot": return "/bots/new";
+    case "new-bot": return route.bot ? `/bots/new?bot=${encodeURIComponent(route.bot)}` : "/bots/new";
     case "bot": return `/bots/${route.bot}${route.panel ? formatPanel(route.panel) : ""}`;
     case "unknown": return route.address;
     case "session": {
