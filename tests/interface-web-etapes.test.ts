@@ -71,6 +71,15 @@ test("une étape réunit un titre et les cellules sans titre qui le suivent ; sa
   assert.deepEqual(live.plan({ live: true }), ["user", "-[1]", "-[2]", "Running checks[3,4]", "Fixing types[5]"]);
 });
 
+test("un texte écrit entre le titre et la cellule du même message ne prive pas la cellule de son nom", () => {
+  const live = new Live().ask("Vérifie").cell("a").think("**Running checks**").say("Je lance la suite.");
+  assert.deepEqual(live.plan({ live: true }), ["user", "worked(-[1] Running checks[])", "assistant"]);
+  live.cell("b").cell("c");
+  assert.deepEqual(live.plan({ live: true }), ["user", "-[1]", "assistant", "Running checks[2,3]"]);
+  live.think("**Summing up**").say("Tout passe.").done("Tout passe.");
+  assert.deepEqual(live.plan(), ["user", "worked(-[1] assistant Running checks[2,3] Summing up[])", "assistant"]);
+});
+
 test("une réflexion sans titre accompagne sa seule cellule, et un titre répété prolonge son étape", () => {
   const live = new Live().ask("Vérifie").think("Je compare les deux parseurs.").cell("a").cell("b").think("**Testing**").cell("c").think("**Testing**").cell("d");
   assert.deepEqual(live.plan({ live: true }), ["user", "-[1]", "-[2]", "Testing[3,4]"]);

@@ -112,10 +112,15 @@ function partsOf(items: ThreadItem[], cells: Record<string, Cell>): Entry[][] {
     else parts.push(...run.slice(0, first).map(item => [asItem(item)]), stepsOf(run.slice(first, last + 1), cells), ...run.slice(last + 1).map(item => [asItem(item)]));
     run = [];
   };
-  for (const item of items) {
-    if (role(item) === "landmark") { flush(); parts.push([asItem(item)]); }
-    else run.push(item);
-  }
+  items.forEach((item, index) => {
+    if (role(item) !== "landmark") { run.push(item); return; }
+    // Un message peut nommer son étape, écrire un texte puis lancer sa cellule : le nom suit la cellule, après le texte.
+    const name = run.at(-1), follows = item.kind === "assistant" && items[index + 1]?.kind === "cell" && name?.kind === "thinking" && !!name.title;
+    if (follows) run.pop();
+    flush();
+    parts.push([asItem(item)]);
+    if (follows) run.push(name);
+  });
   flush();
   return parts.filter(part => part.length);
 }
