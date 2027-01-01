@@ -7,6 +7,7 @@ import { Addresses } from "../pages/addresses.ts";
 import { expectColoredTokens } from "../pages/code-colors.ts";
 import { fontSize } from "../pages/text-size.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
+import { ThreadImages } from "../pages/thread-images.ts";
 import { ThreadThoughts } from "../pages/thoughts.ts";
 import { LAST_STEP, LIVE_TEXT, LIVE_THINKING, backgroundTurn, cellPlan, hostCell, hugeTraceback, nameStep, pastTurn, playTurns, runCell, settleTurn, thinkLive, turnFailure, writeLive } from "../support/fil.ts";
 import { admitWorker, settleWorker } from "../support/workers.ts";
@@ -15,6 +16,7 @@ import type { OctaveWorld } from "../support/world.ts";
 const LONG_CELL = "cellule longue";
 
 const details = (world: OctaveWorld) => new ThreadDetails(world.app);
+const images = (world: OctaveWorld) => new ThreadImages(world.app);
 const thoughts = (world: OctaveWorld) => new ThreadThoughts(world.app.thread);
 const failure = (reason: string) => { const [ename, ...rest] = reason.split(": "); return { ename: ename!, evalue: rest.join(": ") }; };
 
@@ -66,7 +68,7 @@ Given("un agent qui avance par étapes puis répond {texte} :", function (this: 
   playTurns(this.engine, async (_prompt, engine) => {
     for (const [index, row] of rows.entries()) {
       nameStep(engine, row["étape"]!);
-      await runCell(engine, { code: row["cellule"]!, ...(row["échec"] ? { error: failure(row["échec"]) } : {}), ...(index === rows.length - 1 ? { gate: LAST_STEP } : {}) });
+      await runCell(engine, { code: row["cellule"]!, ...(row["échec"] ? { error: failure(row["échec"]) } : {}), ...(row["image"] ? { images: row["image"].split(", ") } : {}), ...(index === rows.length - 1 ? { gate: LAST_STEP } : {}) });
     }
     return answer;
   });
@@ -177,6 +179,48 @@ When("l'agent finit sa dernière étape", function (this: OctaveWorld) {
 When(/^je (?:dé|re)plie la ligne « (.*) » du fil$/, async function (this: OctaveWorld, name: string) {
   await details(this).line(name).click();
 });
+
+Then(/^la ligne « (.*) » du fil porte (?:la miniature|les miniatures) « (.*) »$/, async function (this: OctaveWorld, line: string, names: string) {
+  await images(this).expectOnLine(details(this).line(line), names.split(" », « "));
+});
+
+Then(/^la ligne « (.*) » du fil compte (\d+) autres? images?$/, async function (this: OctaveWorld, line: string, count: string) {
+  await images(this).expectOthers(details(this).line(line), Number(count));
+});
+
+Then(/^la ligne « (.*) » du fil reste sur une ligne, son nom lisible à côté de sa miniature$/, async function (this: OctaveWorld, line: string) {
+  await images(this).expectSideBySide(details(this).line(line));
+});
+
+Then(/^la cellule (\d+) du fil reste sur une ligne, son nom lisible à côté de sa miniature$/, async function (this: OctaveWorld, number: string) {
+  await images(this).expectSideBySide(details(this).thread.cell(Number(number)));
+});
+
+Then(/^la cellule (\d+) du fil porte (?:la miniature|les miniatures) « (.*) »$/, async function (this: OctaveWorld, number: string, names: string) {
+  await images(this).expectOnLine(details(this).thread.cell(Number(number)), names.split(" », « "));
+});
+
+Then(/^le détail de la cellule (\d+) du fil montre les miniatures « (.*) »$/, async function (this: OctaveWorld, number: string, names: string) {
+  await images(this).expectIn(details(this).thread.cellBody(Number(number)), names.split(" », « "));
+});
+
+When("je replie la cellule {int} du fil", async function (this: OctaveWorld, number: number) { await details(this).thread.cell(number).click(); });
+
+Then(/^les lignes « (.*) » et « (.*) » du fil ont la même hauteur$/, async function (this: OctaveWorld, first: string, second: string) {
+  expect(await details(this).rowHeight(first)).toBe(await details(this).rowHeight(second));
+});
+
+When("je survole la miniature {texte}", async function (this: OctaveWorld, name: string) { await images(this).thumbnail(name).hover(); });
+
+Then("une carte montre l'image {texte} en plus grand, entière dans la page", async function (this: OctaveWorld, name: string) {
+  await images(this).expectCard(name);
+});
+
+When("j'agrandis la miniature {texte}", async function (this: OctaveWorld, name: string) { await images(this).thumbnail(name).click(); });
+
+Then("l'image {texte} est affichée en grand", async function (this: OctaveWorld, name: string) { await images(this).expectEnlarged(name); });
+
+When("je ferme l'image avec Échap", async function (this: OctaveWorld) { await images(this).closeWithEscape(); });
 
 When("je déplie les groupes du fil", async function (this: OctaveWorld) {
   await details(this).unfoldGroups();
@@ -333,6 +377,10 @@ When("je choisis tous les agents dans le panneau Cells", async function (this: O
 
 Given("une cellule Python qui attend mon passage en arrière-plan", function (this: OctaveWorld) {
   backgroundTurn(this.engine, LONG_CELL);
+});
+
+Given("une cellule Python qui montre l'image {texte} et attend mon passage en arrière-plan", function (this: OctaveWorld, image: string) {
+  backgroundTurn(this.engine, LONG_CELL, image);
 });
 
 Then("le bouton Background apparaît après dix secondes dans le fil", async function (this: OctaveWorld) {

@@ -8,9 +8,9 @@ import { useStreamingText } from "../../hooks/index.ts";
 import type { Store } from "../../store/store.ts";
 import type { HistorySegment } from "../../store/lineage.ts";
 import { working } from "../../store/state.ts";
-import { hasProse, keysOf, threadPlan } from "../../store/steps.ts";
+import { hasProse, imagesOf, keysOf, threadPlan } from "../../store/steps.ts";
 import type { Entry, Opened, Step } from "../../store/steps.ts";
-import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem, WakeEvent } from "../../store/state.ts";
+import type { AgentInfo, AppState, Cell, CellImage, QuestionItem, ThreadItem, WakeEvent } from "../../store/state.ts";
 import type { EngineClient } from "../../protocol/client.ts";
 import { BackgroundButton, CellCode, CellOutput, CellDuration, foldAttributes } from "../../components/thread/CellParts.tsx";
 import { CopyButton } from "../../components/content/CopyButton.tsx";
@@ -18,6 +18,7 @@ import { Markdown } from "../../components/content/Markdown.tsx";
 import { ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
 import { Glide } from "../../components/thread/Glide.tsx";
 import { WidgetCard } from "../../components/thread/Widget.tsx";
+import { ImageDialog, Thumbnails, ViewImage } from "../../components/thread/Thumbnails.tsx";
 import { Speck } from "../../particles/Particles.tsx";
 import { particles } from "../../particles/particles.ts";
 import { eventLine, wakeLine } from "../../store/widget-labels.ts";
@@ -41,12 +42,17 @@ interface Props {
   historyNote?: string;
 }
 
+/** Miniatures d'une ligne : autant que le modèle reçoit d'images à la fois. */
+const SHOWN_IMAGES = 4;
+
 /** Ce que la personne a ouvert dans un fil. Gardé au niveau du fil : une ligne change de groupe sans perdre son état. */
 interface Folds { opened: Opened; /** `inner` : lignes contenues, refermées avec leur groupe. */ set(key: string, open: boolean, inner?: string[]): void }
 
 /** Une cellule ne s'ouvre et ne se ferme que sur un clic : des cellules courtes feraient sauter le fil à chaque étape. */
 function CellStep({ cell, onOpen, client, folds }: { cell: Cell; client?: EngineClient; onOpen?: () => void; folds: Folds }) {
   const open = !!folds.opened[cell.key];
+  // Une cellule d'arrière-plan peut joindre des images à chaque attente : au-delà de la ligne, elles vont dans son détail.
+  const spread = open && (cell.images?.length ?? 0) > SHOWN_IMAGES;
   const bad = cell.status === "error";
   const title = `Cell ${cell.number}${bad ? " failed" : ""}${cell.label ? ` · ${cell.label}` : ""}`;
   const fold = foldAttributes(useId(), open);
@@ -59,9 +65,11 @@ function CellStep({ cell, onOpen, client, folds }: { cell: Cell; client?: Engine
           <span class="step-meta"><CellDuration cell={cell} /></span>
         </button>
         <BackgroundButton cell={cell} client={client} />
+        {!spread && <Thumbnails images={cell.images} limit={SHOWN_IMAGES} />}
       </div>
       {open && (
         <div class="step-body" {...fold.body}>
+          {spread && <Thumbnails images={cell.images} />}
           {cell.status === "running" && <Speck kind="stream" />}
           <CellCode cell={cell} />
           <CellOutput cell={cell} />
@@ -132,7 +140,10 @@ function NamedStep({ step, options }: { step: Step; options: ItemOptions }) {
     if (!open && cells.length === 1) folds.set(cells[0]!.key, true);
   };
   return (
-    <Group open={open} onToggle={empty ? undefined : toggle} action={!open && current && <BackgroundButton cell={current} client={options.client} />} head={<>
+    <Group open={open} onToggle={empty ? undefined : toggle} action={!open && <>
+      {current && <BackgroundButton cell={current} client={options.client} />}
+      <Thumbnails images={imagesOf(entry)} limit={SHOWN_IMAGES} />
+    </>} head={<>
       <span class={`step-title ${live ? "glint" : ""}`}>{title}</span>
       {!open && shown && <span class="ellipsis step-hint">Cell {shown.number}{shown.label && ` · ${shown.label}`}</span>}
       {!open && shown && <span class={`step-meta ${failed ? "bad-text" : ""}`}>{current || cells.length === 1 ? <CellDuration cell={shown} />
@@ -153,9 +164,9 @@ function WorkGroup({ entry, options }: { entry: Extract<Entry, { kind: "fold" }>
     ? [cells ? plural(cells, "earlier cell") : plural(steps, "earlier step"), time]
     : [time ? `Worked for ${time}` : "Worked", cells ? plural(cells, "cell") : ""];
   return (
-    <Group open={open} onToggle={() => folds.set(entry.key, !open, keysOf(entry))} head={<>
-      <span>{label}</span>
-      <span class="step-facts">{[...facts, agents ? plural(agents, "agent") : "", running ? `${running} running` : ""].filter(Boolean).join(" · ")}</span>
+    <Group open={open} onToggle={() => folds.set(entry.key, !open, keysOf(entry))} action={!open && <Thumbnails images={imagesOf(entry)} limit={SHOWN_IMAGES} />} head={<>
+      <span class="ellipsis">{label}</span>
+      <span class="step-facts ellipsis">{[...facts, agents ? plural(agents, "agent") : "", running ? `${running} running` : ""].filter(Boolean).join(" · ")}</span>
       {failed > 0 && <span class="step-facts bad-text">{failed} failed</span>}
     </>}>
       {entry.entries.map(inner => threadEntry(inner, options))}
@@ -371,6 +382,7 @@ export function Thread({ client, store, state, live, waiting, updateTarget, onUp
     opened: opened[session] ?? {},
     set: (key, open, inner = []) => setOpened(all => ({ ...all, [session]: { ...all[session], ...(open ? {} : Object.fromEntries(inner.map(line => [line, undefined]))), [key]: open || undefined } })),
   });
+  const [viewed, setViewed] = useState<CellImage>();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const running = state.cellOrder.some(key => state.cells[key]?.agentId === "main" && state.cells[key].status === "running");
@@ -435,7 +447,7 @@ export function Thread({ client, store, state, live, waiting, updateTarget, onUp
   // Un widget déjà rendu dans l'historique n'apparaît pas une seconde fois en fin de fil courant.
   const visibleItems = main && shownInHistory.size ? items.filter(item => !(item.kind === "widget" && shownInHistory.has(item.id))) : items;
   return (
-    <div class="scroll" ref={scroller} onScroll={event => {
+    <ViewImage.Provider value={setViewed}><div class="scroll" ref={scroller} onScroll={event => {
       pinned.current = atEnd(event.currentTarget);
     }}>
       <section class="thread" aria-label={main ? "Thread" : "Agent thread"}>
@@ -465,6 +477,7 @@ export function Thread({ client, store, state, live, waiting, updateTarget, onUp
           {waits && <Working text={main ? activity(awaited) : `${who?.name} is working…`} />}
         </>}
       </section>
-    </div>
+      {viewed && <ImageDialog image={viewed} onClose={() => setViewed(undefined)} />}
+    </div></ViewImage.Provider>
   );
 }

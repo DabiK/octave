@@ -15,6 +15,8 @@ import { SESSION_ID_PATTERN } from "../session-log.ts";
 import type { SessionLog } from "../session-log.ts";
 import { EngineLiveRelay, wireCopy } from "./live-relay.ts";
 import { StepTitles } from "./step-titles.ts";
+import { CellImages } from "./cell-images.ts";
+import type { ReplImages } from "../repl-images.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { Coordination, EngineActivity, EngineBranches, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
@@ -67,6 +69,7 @@ export class EngineHub {
   private held?: [EnginePeer, string][];
   private readonly relay: EngineLiveRelay;
   private readonly stepTitles: StepTitles;
+  private readonly cellImages: CellImages;
   private pending?: Promise<void>;
   /** Dernières corrections et réponses acceptées. */
   private readonly taken = new Set<string>();
@@ -106,6 +109,7 @@ export class EngineHub {
     else this.unavailableReason = options.unavailableReason;
     this.maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
     this.stepTitles = new StepTitles(log);
+    this.cellImages = new CellImages(log, frame => this.broadcast(frame));
     this.relay = new EngineLiveRelay(text => log.mask(text), () => {
       if (!this.peers.size) return;
       const generation = this.peerGeneration;
@@ -552,7 +556,11 @@ export class EngineHub {
     return wireCopy({ type: "widget", ...frame }, text => this.log.mask(text)) as EngineMessage;
   }
 
-  get onAgent(): EngineLiveRelay["onAgent"] { return this.relay.onAgent; }
+  /** `runtime` : Python de l'agent, dont les pages voient les images jointes. */
+  readonly onAgent = (agent: Parameters<EngineLiveRelay["onAgent"]>[0], agentId: string, runtime?: { images: ReplImages }): void => {
+    this.relay.onAgent(agent, agentId);
+    if (runtime) this.cellImages.watch(runtime.images, agentId);
+  };
   get onTrace(): EngineLiveRelay["onTrace"] { return this.relay.onTrace; }
 
   private get activity(): EngineActivity {
@@ -597,16 +605,18 @@ export class EngineHub {
     // Le nom d'une étape revient là où son message a commencé, donc avant ses cellules.
     const titles = this.stepTitles.after(seq);
     const replayTitles = () => (titles.get(seq) ?? []).every(replay);
+    const images = this.cellImages.after(seq);
+    const replayImages = () => (images.get(seq) ?? []).every(replay);
     // Un client qui reprend au seq d'ancrage a pu perdre le result qui le suivait : il le reçoit de nouveau et le dédoublonne par turnId.
     if (since) for (const result of this.results.get(since) ?? []) if (!replay(result)) return;
-    if (!replayTitles()) return;
+    if (!replayImages() || !replayTitles()) return;
     // La ligne N du journal est l'événement de seq N, déjà masqué : elle part telle quelle. Un client à jour ne fait rien relire.
     const { lastSeq } = this.log;
     for (const line of seq < lastSeq ? readFileSync(this.log.path, "utf8").split("\n").slice(seq, lastSeq) : []) {
       if (!replay(`{"type":"event","event":${line}}`)) return;
       seq++;
       for (const result of this.results.get(seq) ?? []) if (!replay(result)) return;
-      if (!replayBtw() || !replayTitles()) return;
+      if (!replayBtw() || !replayImages() || !replayTitles()) return;
     }
     if (!replay({ type: "live", seq })) return;
     if (this.btw) {

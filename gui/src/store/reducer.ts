@@ -619,6 +619,12 @@ function apply(state: AppState, frame: Frame): void {
       break;
     }
     case "step_title": missedStep(state, frame); break;
+    case "cell_image": {
+      // Après une coupure, le moteur peut rendre une image déjà reçue.
+      const { id, name, src } = frame, cell = byCell(state, frame.agentId, frame.cellId);
+      if (cell && !cell.images?.some(image => image.id === id)) cell.images = [...cell.images ?? [], { id, name, src }];
+      break;
+    }
     case "trace": trace(state, frame.event); break;
     case "error": state.thread.push({ kind: "note", key: key(state, "t"), text: frame.reason }); break;
     case "closing": state.btw = undefined; if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;

@@ -2,7 +2,7 @@
 // Fonctions pures : la vue ne fait que dessiner ce plan, sans modifier le fil du store.
 import { stepTitle } from "../../../src/step-title.ts";
 import { elapsed } from "../lib/format.ts";
-import type { Cell, ThreadItem } from "./state.ts";
+import type { Cell, CellImage, ThreadItem } from "./state.ts";
 
 export type Thought = Extract<ThreadItem, { kind: "thinking" }>;
 /** Un titre et les cellules sans titre qui le suivent. Sans titre, chaque cellule est une étape, avec la réflexion qui la précède. */
@@ -75,6 +75,10 @@ function factsOf(entries: Entry[]): Facts {
   return { cells: cells.length, agents: agents.size, failed: cells.filter(cell => cell.status === "error").length,
     running: cells.filter(cell => cell.status === "running").length, ms: cells[0] && elapsed(cells[0].startedAt, end) };
 }
+
+/** Images jointes par les cellules d'une ligne, dans l'ordre du fil. Un groupe contient deux fois une étape ouverte par la personne : chaque image n'y compte qu'une fois. */
+export const imagesOf = (entry: Entry): CellImage[] => entry.kind === "fold" ? [...new Set(entry.entries.flatMap(imagesOf))]
+  : entry.kind === "step" ? entry.step.cells.flatMap(cell => cell.images ?? []) : [];
 
 type Label = "worked" | "earlier";
 const foldable = (entries: Entry[]) => entries.filter(counts).length > 1;
