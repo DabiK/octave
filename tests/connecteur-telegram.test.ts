@@ -122,3 +122,38 @@ test("Telegram : le Markdown courant devient ses balises, et rien d'autre ne pas
   assert.equal(html("2 * 3 * 4 et a**b"), "2 * 3 * 4 et a**b");
   assert.ok(telegram.split("é".repeat(9000)).every(part => part.length <= 4000));
 });
+
+test("Telegram : documents natifs, seul sans légende ou album ordonné dans le sujet privé", async () => {
+  const files = [{ name: "résumé.bin", mime: "application/octet-stream", size: 3, bytes: Uint8Array.of(0, 255, 128) },
+    { name: "données.csv", mime: "text/csv", size: 2, bytes: Uint8Array.of(65, 10) }];
+  const { line } = api(), requests: Request[] = [];
+  line.fetch = async (url, init) => {
+    const request = new Request(url, init);
+    requests.push(request);
+    const messages = files.map((_, message_id) => ({ message_id, document: { file_id: "id" } }));
+    return Response.json({ ok: true, result: request.url.endsWith("sendDocument") ? messages[0] : messages });
+  };
+  const to = { conversation: "42", thread: "17" };
+  await telegram.send(line, to, { text: "", files: files.slice(0, 1) });
+  await telegram.send(line, to, { text: "<rapport>", files, quiet: true });
+  assert.deepEqual(requests.map(r => r.url.split("/").at(-1)), ["sendDocument", "sendMediaGroup"]);
+  const [single, album] = await Promise.all(requests.map(r => r.formData()));
+  assert.equal(single!.has("caption"), false);
+  assert.equal(album!.get("disable_notification"), "true");
+  const media = JSON.parse(String(album!.get("media")));
+  assert.deepEqual(media.map(({ type, caption }: { type: string; caption?: string }) => [type, caption]), [["document", "<rapport>"], ["document", undefined]]);
+  for (const data of [single!, album!]) {
+    assert.equal(data.get("chat_id"), "42");
+    assert.equal(data.get("message_thread_id"), "17");
+    for (const [index, part] of (data === single ? ["document"] : media.map((m: { media: string }) => m.media.replace(/^attach:\/\//, ""))).entries()) {
+      const file = data.get(part) as File;
+      assert.deepEqual([file.name, file.type, new Uint8Array(await file.arrayBuffer())], [files[index]!.name, files[index]!.mime, files[index]!.bytes]);
+    }
+  }
+  let calls = 0;
+  line.fetch = async () => { calls++; return Response.json({ ok: false, description: "parse PRIVATE" }, { status: 400 }); };
+  await assert.rejects(telegram.send(line, to, { text: "", files }), e => e instanceof ConnectorError && e.kind === "refused" && !e.message.includes("PRIVATE"));
+  assert.equal(calls, 1);
+  line.fetch = async () => Response.json({ ok: true, result: [{ message_id: 1 }] });
+  await assert.rejects(telegram.send(line, to, { text: "", files }), { kind: "unknown" });
+});

@@ -1,7 +1,7 @@
 // La connexion Socket Mode ne sert qu'à écouter. Chaque envoi vise un DM, jamais le canal d'une mention.
 import { createHash } from "node:crypto";
-import type { Logger, LogLevel, WebClientOptions } from "@slack/web-api";
-import { ConnectorError, splitText, type Connector, type Incoming, type Line, type Outgoing } from "./contract.ts";
+import type { Logger, LogLevel, WebClient, WebClientOptions } from "@slack/web-api";
+import { ConnectorError, splitText, type Address, type Connector, type Incoming, type Line, type Outgoing } from "./contract.ts";
 import { slackLogo } from "./logos.ts";
 
 // Le client Slack journalise jusqu'aux corps d'événements et aux URL WebSocket en mode debug.
@@ -11,8 +11,11 @@ function options(line: Omit<Line, "account">): WebClientOptions {
     fetch: (url, init) => line.fetch(url, { ...init, redirect: "error", signal: init?.signal ? AbortSignal.any([line.signal, init.signal]) : line.signal }) };
 }
 const invalid = () => new ConnectorError("credentials", "Check both Slack tokens, the app installation and its permissions.");
-function failure(error: unknown, sending = false): ConnectorError {
+function failure(error: unknown, sending = false, files = false): ConnectorError {
   const { data, retryAfter } = (error ?? {}) as { data?: { error?: string }; retryAfter?: number };
+  if (files && data?.error === "missing_scope") return new ConnectorError("refused", "Slack file sharing requires the optional files:write bot scope. Reinstall the app after granting it.");
+  if (files && ["blocked_file_type", "file_type_not_allowed", "file_upload_size_restricted", "file_uploads_disabled", "file_uploads_except_images_disabled",
+    "file_upload_quota_exceeded", "posting_to_channel_denied"].includes(data?.error ?? "")) return new ConnectorError("refused", "Slack refused the files. Check workspace upload restrictions.");
   if (["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive", "missing_scope", "not_allowed_token_type"].includes(data?.error ?? "")) return invalid();
   if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) return new ConnectorError("retry", "Slack is rate limiting requests.", retryAfter * 1000);
   if (sending && ["channel_not_found", "is_archived", "not_in_channel", "msg_too_long", "restricted_action"].includes(data?.error ?? "")) return new ConnectorError("refused", "Slack refused this direct message.");
@@ -55,12 +58,44 @@ function plain({ text, choices }: Outgoing): string {
     .join("\n").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+// Ne pas utiliser files.uploadV2 : l’URL de dépôt est une autorisation à elle seule.
+// Lui envoyer les octets sans les en-têtes du client authentifié. Seul le dernier appel partage le lot.
+async function sendFiles(client: WebClient, line: Line, { conversation, thread }: Address, message: Outgoing) {
+  const uploaded: { id: string; title: string }[] = [];
+  if (!message.files?.length || message.files.some(file => !file.size)) throw new ConnectorError("refused", "Slack requires non-empty files.");
+  for (const file of message.files) {
+    line.signal.throwIfAborted();
+    const ticket = await client.files.getUploadURLExternal({ filename: file.name, length: file.size });
+    const url = ticket.upload_url && URL.parse(ticket.upload_url), id = ticket.file_id;
+    if (ticket.ok !== true || !id || !/^F[A-Z0-9]+$/.test(id) || uploaded.some(item => item.id === id) || !url ||
+        url.origin !== "https://files.slack.com" || url.username || url.password || !/^\/upload\/v1\/.+/.test(url.pathname)) {
+      throw new ConnectorError("refused", "Slack did not provide a trusted upload destination.");
+    }
+    line.signal.throwIfAborted();
+    const response = await line.fetch(url, { method: "POST", redirect: "error", credentials: "omit",
+      signal: AbortSignal.any([line.signal, AbortSignal.timeout(15_000)]), headers: { "Content-Type": "application/octet-stream" },
+      body: Buffer.from(file.bytes) });
+    await response.body?.cancel();
+    if (response.status !== 200) throw new ConnectorError("refused", "Slack did not accept the upload. No files were shared.");
+    uploaded.push({ id, title: file.name });
+  }
+  line.signal.throwIfAborted();
+  const [first, ...others] = uploaded;
+  const destination = thread ? { channel_id: conversation, thread_ts: thread } : { channel_id: conversation };
+  const result = await client.files.completeUploadExternal({ ...destination, files: [first!, ...others], initial_comment: plain(message) || undefined });
+  if (result.ok !== true || result.files?.length !== uploaded.length || uploaded.some(item => !result.files?.some(file => file.id === item.id))) {
+    throw new ConnectorError("unknown", "Slack did not confirm all files.");
+  }
+}
+
 export const slack: Connector = {
   type: "slack", label: "Slack", prefix: "!", style: "Reply in concise plain text for a private Slack conversation.",
   strictDM: true,
+  files: { maxBytes: 5 * 1024 * 1024, captionChars: 1024, group: true, requirement: "Optional Slack bot scope: files:write." },
   setup: { logo: slackLogo, mentions: true,
     steps: ["Create a dedicated Slack app. Enable Socket Mode and generate an app-level token with connections:write.",
       "Add bot scopes im:history and chat:write. Enable App Home messages and subscribe to message.im. For mentions also add app_mentions:read and app_mention.",
+      "Optional: add the files:write bot scope for outgoing files. Reinstall the app after changing scopes.",
       "Install the app in one workspace. Use both tokens from the same app. Pair by sending the code in a DM."],
     fields: [{ name: "botToken", label: "Bot token", help: "OAuth & Permissions → Bot User OAuth Token (xoxb-…).", secret: true },
       { name: "appToken", label: "App-level token", help: "Basic Information → App-Level Tokens (xapp-…).", secret: true }],
@@ -121,9 +156,11 @@ export const slack: Connector = {
     try {
       const { WebClient } = await import("@slack/web-api");
       line.signal.throwIfAborted();
-      await new WebClient(line.credentials.botToken, options(line)).chat.postMessage({ channel: conversation, thread_ts: thread, text: plain(message),
+      const client = new WebClient(line.credentials.botToken, options(line));
+      if (message.files) return await sendFiles(client, line, { conversation, thread }, message);
+      await client.chat.postMessage({ channel: conversation, thread_ts: thread, text: plain(message),
         mrkdwn: false, link_names: false, parse: "none", unfurl_links: false, unfurl_media: false });
-    } catch (error) { throw failure(error, true); }
+    } catch (error) { throw error instanceof ConnectorError ? error : failure(error, true, !!message.files); }
   },
   split: text => splitText(text, 3000),
 };

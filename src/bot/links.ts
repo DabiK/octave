@@ -86,7 +86,7 @@ export class Links {
     new Inbound(this.store).withdraw({ link: id });
     this.store.run("UPDATE inbound SET address = NULL WHERE link = ?", id);
     this.store.run("UPDATE sessions SET link = NULL, address = NULL WHERE link = ?", id);
-    this.store.run("UPDATE outbound SET status = 'failed', error = ?, changed_at = ? WHERE channel = ? AND status IN ('waiting', 'sending')", reason, this.store.iso(), id);
+    this.store.run("UPDATE outbound SET status = CASE WHEN files IS NOT NULL AND status = 'sending' THEN 'unknown' ELSE 'failed' END, error = ?, changed_at = ? WHERE channel = ? AND status IN ('waiting', 'sending')", reason, this.store.iso(), id);
   }
   /** Les identifiants et ce qui attendait de partir s'en vont avec elle. */
   remove(id: string): void {
