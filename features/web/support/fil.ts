@@ -81,6 +81,17 @@ export async function thinkLive(engine: FakeEngine, thought: string, agentId = "
     content: [thinking, { type: "toolCall", id: "fil-appel-réflexion", name: "python_repl", arguments: {} }] } });
 }
 
+/** Dernière étape d'un travail découpé : sa cellule court jusqu'à l'étape « l'agent finit sa dernière étape ». */
+export const LAST_STEP = "dernière étape";
+
+/** Étape nommée comme chez GPT : toute la réflexion lisible du message est un titre en gras. Sans nom, le message n'en porte aucune. */
+export function nameStep(engine: FakeEngine, title: string, agentId = "main"): void {
+  const both = (event: unknown) => { engine.agentEvent(event, agentId); relay(engine, agentId)(event); };
+  const content = title ? [{ type: "thinking", thinking: `**${title}**`, thinkingSignature: "signature-de-la-réflexion" }] : [];
+  both({ type: "message_start", message: { role: "assistant", content: [] } });
+  both({ type: "message_end", message: { role: "assistant", stopReason: "toolUse", content } });
+}
+
 /** Cellule écrite par un agent : début (code), attente éventuelle, activité Python, fin. */
 export async function runCell(engine: FakeEngine, spec: CellSpec): Promise<void> {
   const number = ++counter, agentId = spec.agentId ?? "main";

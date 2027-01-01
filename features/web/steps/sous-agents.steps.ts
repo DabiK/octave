@@ -139,7 +139,7 @@ When("l'agent {texte} échoue", function (this: OctaveWorld, name: string) {
 });
 
 When("j'ouvre l'agent {texte} dans le panneau Agents", async function (this: OctaveWorld, name: string) {
-  await view(this).delegation(name).waitFor();
+  await view(this).delegated(name).waitFor();
   await view(this).openList();
   await view(this).row(name).click();
 });

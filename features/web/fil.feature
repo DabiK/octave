@@ -56,6 +56,56 @@ Fonctionnalité: Fil de la session
     Et le fil montre la cellule 1 terminée
     Et le fil ne montre aucune réflexion
 
+  Scénario: les cellules se rangent sous le nom de l'étape et les étapes se replient, pendant le tour puis à la fin
+    Étant donné un agent qui avance par étapes puis répond « Tout passe. » :
+      | étape                  | cellule           | échec                    |
+      | Reading the parser     | read('parser.py') |                          |
+      |                        | read('lexer.py')  |                          |
+      | Comparing both parsers | compare()         |                          |
+      | Running the tests      | pytest()          | AssertionError: 1 failed |
+      | Fixing the lexer       | edit('lexer.py')  |                          |
+      | Testing the fix        | pytest('-x')      |                          |
+      | Checking types         | mypy()            |                          |
+      | Running the full suite | check()           |                          |
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Répare le parseur »
+    Alors les lignes de travail du fil sont, dans l'ordre :
+      | 3 earlier cells        |
+      | Running the tests      |
+      | Fixing the lexer       |
+      | Testing the fix        |
+      | Checking types         |
+      | Running the full suite |
+    Et la cellule 8 du fil est en cours
+    Et la cellule 8 du fil montre son code « check() »
+    Quand l'agent finit sa dernière étape
+    Alors le fil montre la réponse « Tout passe. »
+    Et les lignes de travail du fil sont, dans l'ordre :
+      | Worked for 1 s8 cells1 failed |
+    Quand je déplie la ligne « Worked for » du fil
+    Et je déplie la ligne « Reading the parser » du fil
+    Alors la cellule 1 du fil est repliée
+    Et la cellule 2 du fil est repliée
+    Quand je déplie la ligne « Running the tests » du fil
+    Alors la cellule 4 du fil est en erreur
+    Et la cellule 4 du fil montre son code « pytest() »
+    Quand je replie la ligne « Worked for » du fil
+    Alors les lignes de travail du fil sont, dans l'ordre :
+      | Worked for 1 s8 cells1 failed |
+
+  Scénario: une étape que je lis reste ouverte quand le tour se termine
+    Étant donné un agent qui avance par étapes puis répond « Tout passe. » :
+      | étape              | cellule           | échec |
+      | Reading the parser | read('parser.py') |       |
+      | Running the tests  | pytest()          |       |
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Vérifie le parseur »
+    Et je déplie la ligne « Reading the parser » du fil
+    Alors la cellule 1 du fil montre son code « read('parser.py') »
+    Quand l'agent finit sa dernière étape
+    Alors le fil montre la réponse « Tout passe. »
+    Et la cellule 1 du fil montre son code « read('parser.py') »
+
   Scénario: une cellule garde son code, son état et la sortie vue en direct
     Étant donné un tour passé avant l'ouverture qui a exécuté la cellule « print(open('elf.py').read()) »
     Et un agent qui exécute ses cellules puis répond « Fini. »

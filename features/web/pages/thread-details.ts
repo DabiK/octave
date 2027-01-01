@@ -71,8 +71,21 @@ export class ThreadDetails {
     await expect(head).toHaveAttribute("aria-expanded", "true");
   }
 
+  /** Lignes de travail visibles sans rien déplier : étapes, cellules seules et groupes, hors messages et réponses. */
+  get lines(): Locator { return this.thread.root.locator(".thread-items > .step"); }
+
+  /** Étape nommée ou groupe d'étapes, par le début de sa ligne. */
+  line(name: string): Locator { return this.thread.root.locator(".group > .step-head").filter({ hasText: new RegExp(`^${name}`) }); }
+
+  /** Déplie les groupes et les étapes nommées, jusqu'à ce que chaque cellule du fil ait sa ligne. */
+  async unfoldGroups(): Promise<void> {
+    const folded = this.thread.root.locator('.group > .step-head[aria-expanded="false"]');
+    while (await folded.count()) await folded.first().click();
+  }
+
   /** Déplie toutes les cellules du fil. */
   async unfoldAll(): Promise<void> {
+    await this.unfoldGroups();
     const count = await this.cellHeads.count();
     for (let number = 1; number <= count; number++) await this.unfold(number);
   }

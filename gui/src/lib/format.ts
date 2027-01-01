@@ -12,6 +12,13 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
 }
 
+/** Durée arrondie pour un coup d'œil, sur la ligne d'un groupe : « 4 s », « 12 min », « 1 h 05 ». */
+export function roughDuration(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.floor(ms / 1000))} s`;
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
+}
+
 /** Catégories d'échec du fournisseur, comme `FAILURE_LABELS` du moteur. */
 export const FAILURE_LABELS: Record<string, string> = {
   rate_limit: "rate limit", server: "server error", network: "network or stream interrupted", timeout: "timeout",
