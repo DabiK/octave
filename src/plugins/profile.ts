@@ -10,6 +10,7 @@ import { AgentRunError } from "../agent-run.ts";
 import type { BotStore } from "../bot/store.ts";
 import { ensurePrivateDirectory, privateEntry } from "../private-entry.ts";
 import { installable } from "./catalog.ts";
+import { previousSetup, previousURLs } from "./previous.ts";
 import { ProfileMail } from "./mail.ts";
 import { ownerTurn, PluginRegistry, type RegistryRequest } from "./registry.ts";
 import type { PluginVault } from "./vault.ts";
@@ -59,7 +60,7 @@ export class ProfilePlugins {
     this.mail = new ProfileMail(this.store, bots, gmail);
     this.registry = new PluginRegistry({ store: this.store, mail: this.mail }, vault);
   }
-  private installed() { return [...installable].filter(id => this.store.meta(`added:${id}`) === "yes"); }
+  private installed() { return [...installable, ...previousURLs.keys(), ...previousSetup.map(p => p.id)].filter(id => this.store.meta(`added:${id}`) === "yes"); }
   private eligible(id: string, plugin: string) {
     if (SESSION_ID.test(id)) return this.sessions().some(s => s.id === id);
     // Un partage MCP ne supplante jamais une intégration ou un import du bot.
@@ -87,7 +88,8 @@ export class ProfilePlugins {
     const { plugin } = request;
     if (request.bot !== "profile") return denied();
     if (request.action === "plugin-install") {
-      if (!installable.has(plugin) || this.registry.version(plugin)) return denied();
+      const pending = request.remove === true && previousSetup.some(p => p.id === plugin) && this.installed().includes(plugin);
+      if ((!installable.has(plugin) && !pending) || this.registry.version(plugin)) return denied();
       await this.registry.install(plugin, request.remove);
       return {};
     }
@@ -106,7 +108,7 @@ export class ProfilePlugins {
     if (request.action === "plugin-tools" && request.plugin === "gmail" &&
       (!request.revision || request.revision !== this.registry.consent("gmail"))) return denied();
     const result = await this.registry.request(request, connected);
-    if (request.action === "plugin-remove" && installable.has(request.plugin)) this.store.setMeta(`added:${request.plugin}`, undefined);
+    if (request.action === "plugin-remove") this.store.setMeta(`added:${request.plugin}`, undefined);
     if (request.action === "plugin-toggle" && request.enabled && (request.plugin === "gmail" || request.plugin === "notes")) this.store.setMeta(`added:${request.plugin}`, "yes");
     this.prune();
     return result;

@@ -1,40 +1,21 @@
-// Catalogue éditorial embarqué. Aucun code distant, aucun secret et aucune requête au démarrage.
-import publishers from "./publishers.json" with { type: "json" };
-export type Publisher = (typeof publishers)[number];
+// Les seuls ajouts publics proposés. Le profil et l’interface partagent les mêmes destinations.
+export const categories = ["All", "Productivity", "Development", "Design", "Data", "Other"] as const;
+export type Documentation = "context7" | "microsoft_learn" | "openai_docs";
 export interface Listing {
-  id: string; name: string; publisher: string; category: string; description: string; auth: string;
-  official?: Publisher; config?: string;
-}
-
-// Compatibilité vérifiée séparément de la provenance. Pas d’OAuth MCP générique.
-const destinations = new Map([
-  ["render", "https://mcp.render.com/mcp"],
-  ["amplitude-docs", "https://amplitude.com/docs/api/mcp"],
-  ["aws-knowledge", "https://knowledge-mcp.global.api.aws"],
-  ["cloudflare-docs", "https://docs.mcp.cloudflare.com/mcp"],
-  ["deepwiki", "https://mcp.deepwiki.com/mcp"],
-  ["google-developer-knowledge", "https://developerknowledge.googleapis.com/mcp"],
-  ["microsoft-learn", "https://learn.microsoft.com/api/mcp"],
-  ["openai-docs", "https://developers.openai.com/mcp"],
-  ["coingecko", "https://mcp.api.coingecko.com/mcp"],
-  ["firecrawl", "https://mcp.firecrawl.dev/v2/mcp"],
-  ["google-maps", "https://mapstools.googleapis.com/mcp"],
-  ["hugging-face", "https://huggingface.co/mcp"],
-  ["parallel", "https://mcp.parallel.ai/mcp"],
- ]);
-function preset(item: Publisher): string | undefined {
-  const { id, transport, url, auth } = item;
-  if (destinations.get(id) !== url || transport !== "streamable-http") return;
-  const headers = id === "render" ? { Authorization: "Bearer ${input:API_KEY}" }
-    : id === "google-maps" ? { "X-Goog-Api-Key": "${input:API_KEY}" } : undefined;
-  if (auth !== (headers ? "api-key" : "none")) return;
-  const inputs = headers ? [{ id: "API_KEY", type: "promptString", password: true }] : [];
-  return JSON.stringify({ servers: { [id]: { url, headers } }, inputs });
+  id: Documentation; name: string; publisher: string; category: Exclude<typeof categories[number], "All">;
+  description: string; source: string; url: string; tools: string[];
 }
 export const catalog: Listing[] = [
-  { id: "notes", name: "Notes", publisher: "Octave", category: "Demo", description: "Search fictional notes with a local MCP server.", auth: "No account" },
-  { id: "gmail", name: "Gmail", publisher: "Octave", category: "Email", description: "Find matching message IDs. No message bodies, drafts or sending.", auth: "Google account" },
-  ...publishers.map(official => ({ ...official, id: official.id.replaceAll("-", "_"), official, config: preset(official) })),
+  { id: "context7", name: "Context7", publisher: "Upstash", category: "Development",
+    description: "Find a library and see how to use it with up-to-date code examples.",
+    source: "https://github.com/upstash/context7", url: "https://mcp.context7.com/mcp", tools: ["resolve-library-id", "query-docs"] },
+  { id: "microsoft_learn", name: "Microsoft Learn", publisher: "Microsoft", category: "Development",
+    description: "Find setup guides and troubleshooting tips for Azure, .NET and Windows.",
+    source: "https://learn.microsoft.com/en-us/training/support/mcp", url: "https://learn.microsoft.com/api/mcp", tools: ["microsoft_docs_search"] },
+  { id: "openai_docs", name: "OpenAI Docs", publisher: "OpenAI", category: "Development",
+    description: "Look up API options and examples without running a model.",
+    source: "https://developers.openai.com/learn/docs-mcp", url: "https://developers.openai.com/mcp", tools: ["search_openai_docs"] },
 ];
-export const installable = new Set(catalog.filter(item => !item.official || item.config).map(item => item.id));
-export const direct = catalog.filter(item => item.config && item.auth === "none");
+
+// Les deux outils intégrés restent configurables dans les options avancées, hors de Discover.
+export const installable = new Set(["gmail", "notes", ...catalog.map(item => item.id)]);

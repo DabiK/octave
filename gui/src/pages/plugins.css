@@ -1,33 +1,38 @@
 .plugin-space .bot-page { max-width: 1060px; padding: 30px clamp(16px, 4cqi, 52px) 90px; }
 .plugin-space h1 { margin: 0 auto 0 0; font-size: 30px; font-weight: 550; letter-spacing: -.04em; }
 .plugin-intro { margin: 9px 0 14px; color: var(--muted); font-size: 15px; line-height: 1.55; }
-.plugin-tabs, .plugin-filters, .plugin-filters label, .plugin-scope { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.plugin-tabs, .plugin-scope { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
 .plugin-tabs { padding-top: 6px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
-.plugin-tabs button { color: var(--muted); padding: 9px 4px; border-bottom: 2px solid transparent; }
-.plugin-tabs button[aria-pressed=true] { color: var(--text); border-color: currentColor; }
+.plugin-tabs button { color: var(--muted); padding: 9px 4px; background: transparent; border: 0; border-bottom: 2px solid transparent; }
+.plugin-tabs button:hover { background: var(--hover); color: var(--text); }
+.plugin-tabs button[aria-pressed=true] { color: var(--text); border-bottom-color: currentColor; }
 .plugin-tabs span { margin-left: auto; }
-.plugin-filters { margin-bottom: 12px; }
-.plugin-filters label:first-child, .plugin-filters .field, .plugin-scope .field { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); padding: 9px 12px; height: 40px; max-width: 100%; }
-.plugin-filters label:first-child { flex: 1 1 260px; min-width: 0; color: var(--muted); flex-wrap: nowrap; }
-.plugin-filters label:first-child:focus-within { outline: 2px solid var(--muted); }
-.plugin-filters svg { width: 17px; height: 17px; }
-.plugin-filters input[type=search] { flex: 1; min-width: 0; background: none; color: var(--text); border: none; outline: none; font: inherit; }
-.plugin-filters input { accent-color: var(--text); }
-.plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(255px,100%),1fr)); gap: 14px; margin-top: 20px; }
-.plugin-grid article { display: flex; flex-direction: column; align-items: start; gap: 14px; margin: 0; min-width: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
-.plugin-grid .plugin-head { gap: 12px; }
+.plugin-search { display: flex; gap: 10px; align-items: center; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); color: var(--muted); padding: 10px 14px; }
+.plugin-search:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
+.plugin-search svg { width: 18px; height: 18px; }
+.plugin-search input[type=search] { flex: 1; min-width: 0; background: none; color: var(--text); border: none; outline: none; font: inherit; }
+.plugin-search input::placeholder { color: var(--muted); }
+.plugin-filters { display: flex; gap: 6px; flex-wrap: wrap; margin-block: 16px 22px; }
+.plugin-filters button { border: 1px solid transparent; background: transparent; border-radius: 20px; color: var(--muted); padding: 5px 12px; font-size: 13px; }
+.plugin-filters button:hover { color: var(--text); background: var(--hover); }
+.plugin-filters button[aria-pressed=true] { color: var(--bg); background: var(--text); }
+.plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(265px,100%),1fr)); gap: 14px; }
+.plugin-grid article { display: flex; flex-direction: column; gap: 16px; margin: 0; min-width: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.plugin-grid .plugin-head { gap: 13px; }
 .plugin-grid h3 { font-size: 16px; font-weight: 550; margin: 0; }
-.plugin-grid .btn { align-self: stretch; }
-.plugin-glyph { flex: none; display: grid; place-items: center; width: 37px; height: 37px; border-radius: 12px; background: var(--raised); color: var(--green); font-weight: 600; font-size: 20px; }
-.plugin-grid article:nth-child(3n+2) .plugin-glyph { color: var(--amber); }
-.plugin-grid article:nth-child(3n) .plugin-glyph { color: var(--live); }
-.plugin-meta { margin-top: auto; width: 100%; }
-.plugin-meta summary, .plugin-later { color: var(--muted); font-size: 13px; }
-.plugin-meta summary { cursor: pointer; margin-top: 6px; }
-.plugin-meta details p { margin: 8px 0; }
-.plugin-later { padding: 7px 0; }
-.plugin-method { font-size: 12px; color: var(--muted); }
-.plugin-method.supported { color: var(--green); }
+.plugin-grid a { text-decoration: none; }
+.plugin-grid a:hover { text-decoration: underline; color: var(--text); }
+.plugin-mark { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px; background: var(--raised); color: var(--live); }
+.plugin-mark.openai_docs { color: var(--text); }
+.plugin-grid .plugin-actions { margin-top: auto; padding-top: 12px; background: var(--dots-top); }
+.plugin-grid .btn { min-width: 66px; min-height: 36px; }
+.plugin-info { margin-top: 18px; }
+.plugin-empty { display: grid; justify-items: center; gap: 14px; padding-block: 46px; color: var(--muted); }
+.plugin-scope select { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); padding: 9px 12px; max-width: 100%; }
+.plugin-advanced { margin-top: 22px; padding-top: 14px; background: var(--dots-top); }
+.plugin-advanced summary { cursor: pointer; width: fit-content; }
+.plugin-advanced .plugin-actions { margin-top: 14px; }
+.plugin-advanced summary:focus-visible, .plugin-grid a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .plugin-shelf { max-width: 760px; }
 .plugin-access { display: grid; gap: 6px; padding-block: 14px; background: var(--dots-top); }
 .plugin-access .plugin-head { justify-content: space-between; }
@@ -36,5 +41,5 @@
   .plugin-space .bot-page { padding-top: 14px; }
   .plugin-tabs { gap: 8px; }
   .plugin-tabs span { font-size: 11px; }
-  .plugin-filters .field { flex: 1; min-width: 110px; }
+  .plugin-filters button { padding-inline: 9px; }
 }

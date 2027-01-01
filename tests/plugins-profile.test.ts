@@ -4,6 +4,9 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { documentationFixture } from "../tools/plugins/docs-fixture.ts";
+import { previousSetup } from "../src/plugins/previous.ts";
 import type { BotRequest, BotReply } from "../gui/bot-contract.ts";
 import { startService } from "../gui/server/service.ts";
 import { askBots, readService, serviceDirectory } from "../gui/server/service-client.ts";
@@ -62,25 +65,21 @@ test("Profile library without a bot: installation, consent, revocation and resta
 import { catalog, installable } from "../src/plugins/catalog.ts";
 import { bind, parseConfig } from "../src/plugins/config.ts";
 
-test("Only curated public or supported header presets can be added; never start local packages", () => {
-  const items = catalog.filter(p => p.official);
-  assert.equal(items.length, 78);
-  assert.equal(new Set(catalog.map(p => p.id)).size, catalog.length);
-  assert.equal(items.filter(p => p.config).length, 13);
-  for (const { official: p, config, id } of items) {
-    assert.ok(p && new URL(p.source).protocol === "https:");
-    assert.equal(!!p.url, p.transport === "streamable-http");
-    if (p.url) {
-      const url = new URL(p.url);
-      assert.equal(url.protocol, "https:"); assert.equal(url.username + url.password + url.search + url.hash, "");
-    }
-    assert.equal(installable.has(id), !!config);
-    if (!config) continue;
-    const draft = parseConfig(config)[0]!;
-    assert.equal(draft.id, id); assert.equal(draft.blocked, undefined); assert.equal(draft.review.transport, "http");
-    assert.equal(draft.review.url, new URL(p.url).href);
-    const { values } = bind(draft, p.auth === "none" ? {} : { "input:API_KEY": "demo-local" });
-    assert.deepEqual(values, id === "render" ? { Authorization: "Bearer demo-local" } : id === "google_maps" ? { "X-Goog-Api-Key": "demo-local" } : {});
+test("Discover exposes only scoped searches without credentials", () => {
+  assert.deepEqual(catalog.map(p => p.id), ["context7", "microsoft_learn", "openai_docs"]);
+  for (const { id, source, category, tools, url } of catalog) {
+    assert.equal(category, "Development");
+    assert.equal(new URL(source).protocol, "https:");
+    assert.ok(installable.has(id));
+    assert.equal(new URL(url).protocol, "https:");
+    assert.ok(tools.length);
+  }
+  for (const item of previousSetup) {
+    const [draft] = parseConfig(item.config);
+    assert.ok(draft && !draft.blocked);
+    assert.equal(draft.id, item.id);
+    const { values } = bind(draft, { "input:API_KEY": "demo-local" });
+    assert.deepEqual(values, item.id === "render" ? { Authorization: "Bearer demo-local" } : { "X-Goog-Api-Key": "demo-local" });
   }
 });
 
@@ -88,16 +87,15 @@ test("Catalog to SDK against loopback only: independent profile, bot and session
   const live = [session];
   const profile = await offlineProfile(undefined, () => live), demo = await fixtures();
   const fetch = globalThis.fetch;
+  let requests = 0;
   t.after(async () => { await profile.close(); demo.close(); globalThis.fetch = fetch; });
   globalThis.fetch = async (url, init) => {
     const target = String(url);
     if (target.startsWith("http://127.0.0.1:")) return fetch(url, init);
     const headers = new Headers(init?.headers);
-    if (target === "https://developers.openai.com/mcp") {
-      assert.equal(headers.get("authorization"), null);
-      headers.set("Authorization", "Bearer demo-local");
-    } else if (target === "https://mcp.render.com/mcp") assert.equal(headers.get("authorization"), "Bearer demo-local");
-    else throw new Error("Offline fixture only");
+    requests++;
+    if (target !== "https://mcp.render.com/mcp") return documentationFixture(target, init);
+    assert.equal(headers.get("authorization"), "Bearer demo-local");
     headers.set("X-Collection", "cities");
     return fetch(demo.origin + "/mcp", { ...init, headers });
   };
@@ -107,15 +105,15 @@ test("Catalog to SDK against loopback only: independent profile, bot and session
   const before = await gui(legacy);
   const original = profile.store.get("SELECT * FROM integrations");
   const plugin = "openai_docs";
-  for (const unsupported of ["notion", "figma", "exa", "playwright"]) await assert.rejects(gui({ action: "plugin-install", bot, plugin: unsupported }));
+  for (const unsupported of ["notion", "figma", "exa", "playwright", "render", "google_maps", "coingecko"]) await assert.rejects(gui({ action: "plugin-install", bot, plugin: unsupported }));
   await gui({ action: "plugin-install", bot, plugin });
   assert.equal((await item(plugin)).mcp!.url, "https://developers.openai.com/mcp");
-  assert.equal(demo.state.requests, 0);
+  assert.equal(requests, 0);
   async function activate(id: string, bindings: Record<string, string>) {
     const revision = (await item(id)).revision!;
     await gui({ action: "plugin-inspect", bot, plugin: id, revision, bindings, consent: true });
     const inspected = await item(id); assert.equal(inspected.enabled, false);
-    await gui({ action: "plugin-toggle", bot, plugin: id, revision: inspected.revision, tools: ["look_up"], enabled: true });
+    await gui({ action: "plugin-toggle", bot, plugin: id, revision: inspected.revision, tools: id === plugin ? ["search_openai_docs"] : ["look_up"], enabled: true });
     return (await item(id)).revision!;
   }
   const revision = await activate(plugin, {});
@@ -124,7 +122,8 @@ test("Catalog to SDK against loopback only: independent profile, bot and session
   const use = { action: "plugin-tools", bot, session, plugin } as const;
   const tool = (await askBots(profile.info, use)).tools[0]!;
   const call = { ...use, action: "plugin-call", tool: tool.name, revision: tool.revision!, args: { query: "Paris" } } as const;
-  assert.equal((await askBots(profile.info, call)).result.text?.length, 2);
+  assert.equal(tool.original, "search_openai_docs");
+  assert.match((await askBots(profile.info, call)).result.text![0]!, /Offline example: Paris/);
   assert.deepEqual((await askBots(profile.info, legacy)).plugins, []);
   await gui({ ...grant, session: profile.bot });
   assert.deepEqual((await askBots(profile.info, legacy)).plugins.map(p => p.id), [plugin]);
@@ -133,9 +132,8 @@ test("Catalog to SDK against loopback only: independent profile, bot and session
   assert.deepEqual(profile.store.get("SELECT * FROM integrations"), original);
   await gui({ action: "plugin-toggle", bot, plugin, revision, enabled: false });
   await assert.rejects(askBots(profile.info, call));
-  const guided = catalog.find(p => p.id === "render")!;
-  await gui({ action: "plugin-install", bot, plugin: guided.id });
-  await gui({ action: "plugin-import", bot, json: guided.config!, phrase: "offline tests only" });
+  const guided = previousSetup.find(p => p.id === "render")!;
+  await gui({ action: "plugin-import", bot, json: guided.config, phrase: "offline tests only" });
   await activate(guided.id, { "input:API_KEY": "demo-local" });
   await profile.restart();
   assert.equal((await item(guided.id)).enabled, true);
@@ -212,4 +210,27 @@ test("A private import named like a publisher never installs that public server,
   await gui({ action: "plugin-import", bot, replace: plugin, revision: await revision(), json: config("private-docs") });
   await profile.restart();
   assert.deepEqual((await list()).plugins.map(p => p.id), ["notes", "gmail", "private_docs"]);
+});
+
+test("Existing markers recover previously added plugins, not new installs or automatic access", async t => {
+  const profile = await offlineProfile();
+  t.after(() => profile.close());
+  const gui = async <A extends BotRequest["action"]>(req: BotRequest & { action: A }) => profile.local.request(req) as Promise<BotReply<A>>;
+  const list = () => gui({ action: "plugins", bot });
+  await list();
+  const db = new DatabaseSync(join(profile.settings, "plugins/library.db"));
+  for (const id of ["coingecko", "google_maps"]) db.prepare("INSERT INTO meta VALUES (?, 'yes')").run(`added:${id}`);
+  db.close();
+  await profile.restart();
+  const data = await list(), plugin = "coingecko";
+  const previous = data.plugins.find(p => p.id === plugin)!;
+  assert.equal(previous.mcp?.url, "https://mcp.api.coingecko.com/mcp");
+  assert.equal(previous.enabled, false);
+  assert.ok(data.installed?.includes("google_maps"));
+  await gui({ action: "plugin-install", bot, plugin: "google_maps", remove: true });
+  await gui({ action: "plugin-remove", bot, plugin, revision: previous.revision!, confirmed: true });
+  await profile.restart();
+  assert.deepEqual((await list()).installed, []);
+  assert.ok(!(await list()).plugins.some(p => p.id === plugin));
+  await assert.rejects(gui({ action: "plugin-install", bot, plugin }));
 });

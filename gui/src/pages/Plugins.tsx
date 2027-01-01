@@ -1,5 +1,7 @@
 import { useState } from "preact/hooks";
-import { catalog, installable, type Listing } from "../../../src/plugins/catalog.ts";
+import { catalog, categories, type Listing } from "../../../src/plugins/catalog.ts";
+import { previousSetup } from "../../../src/plugins/previous.ts";
+import contextIcon from "../assets/context7.svg";
 import { Pending, Refusal } from "../components/bots/parts.tsx";
 import { Close, Search } from "../components/content/icons.tsx";
 import { useBotAct, useBotData } from "../hooks/use-bots.ts";
@@ -23,11 +25,11 @@ export function Plugins({ bots, session, bot, close }: Props) {
   const { data, error, stale, again } = useBotData(bots, `plugins/${target}`, () => bots.call({ action: "plugins", bot: target }));
   return <div class="bot-body plugin-space"><div class="bot-page">
     <div class="plugin-head"><h1>Plugins</h1><button class="icon-btn" aria-label="Close plugins" onClick={close}><Close /></button></div>
-    <p class="plugin-intro">Tools for your local sessions and bots. Incoming messages and events go to a bot’s Channels.</p>
+    <p class="plugin-intro">Add tools to your local profile. You choose which sessions and bots can use them.</p>
     <div class="plugin-tabs">
-      <button aria-pressed={!mine} onClick={() => { choose(local.id); setMine(false); }}>Catalog</button>
-      <button aria-pressed={mine} onClick={() => setMine(true)}>My plugins</button>
-      <span class="sub">Local profile · Experimental</span>
+      <button aria-pressed={!mine} onClick={() => { choose(local.id); setMine(false); select(undefined); }}>Discover</button>
+      <button aria-pressed={mine} onClick={() => setMine(true)}>Installed</button>
+      <span class="sub">Local profile</span>
     </div>
     {mine && !!bots.state.bots.length && <label class="plugin-scope">Manage plugins for
       <select aria-label="Manage plugins for" class="field" value={target} onChange={event => { choose(event.currentTarget.value); select(undefined); }}>
@@ -36,103 +38,104 @@ export function Plugins({ bots, session, bot, close }: Props) {
     </label>}
     {error || !data || stale || !recipient ? <Pending error={error} onRetry={again} /> : mine
       ? <Installed key={target} desk={{ bots, target: recipient, sessions: data.sessions ?? [], current: session }} data={data} refresh={again} focus={focus} />
-      : <Catalog bots={bots} data={data} show={id => { select(id); setMine(true); }} />}
+      : <Discover bots={bots} data={data} show={id => { select(id); setMine(true); }} />}
   </div></div>;
 }
 
-function method(item: Listing) {
-  if (item.id === "notes" || item.auth === "none" && item.config) return "Direct add";
-  if (item.id === "gmail" || item.config) return "Guided setup";
-  return "Reference only";
+function Mark({ id }: { id: Listing["id"] }) {
+  if (id === "context7") return <img width="42" height="42" alt="" src={contextIcon} />;
+  return <span class={`plugin-mark ${id}`} aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+      {id === "microsoft_learn" ? <path d="M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1zM12 6v14" />
+        : <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" />}
+    </svg>
+  </span>;
 }
-const authNames: Record<string, string> = {
-  "none": "Public access", "oauth": "OAuth required", "oauth-client": "Registered client required", "oauth-region": "Choose region before OAuth",
-  "oauth-project": "Project and OAuth required", "google-cloud": "Google Cloud project required", "api-key": "API key required",
-  "approved-client": "Approved clients only", "account-login": "Publisher sign-in", "keyless-ipv4": "Direct IPv4 only",
-  "local": "Local installation", "local-reference": "Educational example", "local-api-key": "Local setup and API key",
-};
 
-function Catalog({ bots, data, show }: { bots: BotsStore; data: Library; show(id: string): void }) {
-  const act = useBotAct(bots, "profile/catalog");
+function Discover({ bots, data, show }: { bots: BotsStore; data: Library; show(id: string): void }) {
+  const act = useBotAct(bots, "profile/discover");
   const [query, search] = useState("");
-  const [group, filter] = useState("");
-  const [mode, select] = useState("");
-  const items = catalog.filter(item => (!group || group === item.category) && (!mode || mode === method(item)) &&
-    [item.name, item.description, item.publisher, item.category, item.official?.requirements].join(" ").toLowerCase().includes(query.toLowerCase().trim())).sort((a, b) => Number(installable.has(b.id)) - Number(installable.has(a.id)));
-  const add = async (item: Listing) => {
-    const result = await act.run(item.id, { action: "plugin-install", bot: "profile", plugin: item.id });
-    if (result && act.here()) show(item.id);
+  const [group, filter] = useState<string>("All");
+  const items = catalog.filter(item => (group === "All" || group === item.category) &&
+    [item.name, item.description, item.publisher, item.category].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const locked = data.storage === "locked" || data.storage === "damaged";
+  const add = async (id: string) => {
+    if (await act.run(id, { action: "plugin-install", bot: "profile", plugin: id }) && act.here()) show(id);
   };
   return <>
-    <div class="plugin-filters">
-      <label><Search /><input type="search" aria-label="Search plugins" placeholder="Search by name, publisher or task" value={query} onInput={event => search(event.currentTarget.value)} /></label>
-      <select class="field" aria-label="Category" value={group} onChange={event => filter(event.currentTarget.value)}>
-        <option value="">All categories</option>
-        {[...new Set(catalog.map(item => item.category))].sort().map(name => <option key={name}>{name}</option>)}
-      </select>
-      <select class="field" aria-label="Setup" value={mode} onChange={event => select(event.currentTarget.value)}>
-        <option value="">All setup types</option><option>Direct add</option><option>Guided setup</option><option>Reference only</option>
-      </select>
+    <label class="plugin-search"><Search /><input type="search" aria-label="Search plugins" placeholder="Search plugins" value={query} onInput={event => search(event.currentTarget.value)} /></label>
+    <div class="plugin-filters" role="group" aria-label="Categories">
+      {categories.map(name => <button key={name} aria-pressed={name === group} onClick={() => filter(name)}>{name}</button>)}
     </div>
-    <p class="sub">Adding does not connect or grant access. Publisher details are based on documentation, not live compatibility tests.</p>
+    {locked && <p role="alert">Check your saved settings in Installed before adding plugins.</p>}
     <Refusal act={act} />
-    <div class="plugin-grid">{items.map(item => {
-      const { id, name, publisher, description, official } = item;
-      const added = data.installed?.includes(id), conflict = !!official && data.plugins.some(p => p.id === id && !p.publicPreset);
-      return <article class="sheet" key={id}>
-        <div class="plugin-head"><span class="plugin-glyph" aria-hidden="true">{name.slice(0, 1)}</span>
-          <div><h3>{name}{id === "google_gmail" && " MCP"}</h3><span class="sub">{publisher} · {item.category}</span></div>
-        </div>
+    <div class="plugin-grid">{items.map(({ id, name, description, publisher, source }) => {
+      const existing = data.plugins.find(p => p.id === id);
+      const conflict = existing && !existing.publicPreset;
+      return <article class="sheet" key={id} aria-label={name}>
+        <div class="plugin-head"><Mark id={id} /><div><h3>{name}</h3>
+          <a class="sub" href={source} target="_blank" rel="noopener noreferrer">{publisher} ↗</a></div></div>
         <p>{description}</p>
-        <div class="plugin-meta">
-          <span class="sub">{official ? official.transport === "stdio" ? "Local MCP" : "MCP" : id === "gmail" ? "Native" : "Local MCP"} · {authNames[item.auth] ?? item.auth}</span>
-          {official && <details><summary>Publisher details</summary>
-            <p>{official.requirements}</p>{official.url && <code>{official.url}</code>}
-            <p><a class="link" href={official.source} target="_blank" rel="noopener noreferrer">Official documentation ↗</a></p>
-          </details>}
+        <div class="plugin-actions">
+          <span class="sub">{conflict ? "Name used by a custom plugin" : "Free · No account"}</span>
+          {existing ? <button class="btn" aria-label={conflict ? `Review custom plugin ${id}` : `Manage ${name}`} onClick={() => show(id)}>{conflict ? "Review" : "Manage"}</button>
+            : <button class="btn primary" aria-label={`Add ${name}`} disabled={!!act.busy || locked} onClick={() => void add(id)}>Add</button>}
         </div>
-        <span class={`plugin-method${installable.has(id) ? " supported" : ""}`}>{method(item)}</span>
-        {conflict ? <button class="btn" onClick={() => show(id)}>Review existing server</button>
-          : added ? <button class="btn" onClick={() => show(id)}>Manage {name}</button>
-          : installable.has(id) ? <button class="btn" disabled={!!act.busy} onClick={() => void add(item)}>Add {name}</button>
-          : <span class="plugin-later">No Octave connection yet</span>}
       </article>;
     })}</div>
-    {!items.length && <p class="bot-none">No matches. Try another search or category.</p>}
+    {!items.length ? <div class="plugin-empty" role="status">
+      <p>{query.trim() ? "No matching plugins." : `No plugins in ${group} yet.`}</p>
+      <button class="btn" onClick={() => { search(""); filter("All"); }}>Show all plugins</button>
+    </div> : <p class="plugin-info sub">Adding opens setup. Nothing is sent until you approve the connection. Free usage limits apply.</p>}
   </>;
 }
 
 function Installed({ desk, data, refresh, focus }: { desk: PluginDesk; data: Library; refresh(): void; focus?: string }) {
   const [add, setAdd] = useState<"form" | "json">();
   const profile = desk.target.id === local.id;
+  const act = useBotAct(desk.bots, `${desk.target.id}/plugins/advanced`);
   const installed = data.installed ?? [];
-  const visible = data.plugins.filter(p => !profile || p.mcp || installed.includes(p.id) || p.enabled);
-  const pending = catalog.filter(item => item.config && installed.includes(item.id) && !visible.some(p => p.id === item.id));
+  const visible = data.plugins.filter(p => !profile || p.mcp || installed.includes(p.id) || p.enabled || p.account);
+  const pending = previousSetup.filter(item => profile && installed.includes(item.id) && !visible.some(p => p.id === item.id));
   const locked = data.storage === "locked" || data.storage === "damaged";
   return <div class="plugin-shelf">
-    <p class="plugin-intro">{profile ? <>Turn on a tool to test it here. Allow each session separately.{!!desk.bots.state.bots.length && " To manage a bot’s own tools, select it above."}</>
+    <p class="plugin-intro">{profile ? <>Enable tools to test them here. Sharing is always separate.{!!desk.bots.state.bots.length && " To manage a bot’s own tools, select it above."}</>
       : `Only ${desk.target.name} can use these tools. Existing connections, permissions and approvals stay with this bot.`}</p>
     {data.cleanup && <p role="alert">Vault key cleanup pending. Check your system vault before restarting.</p>}
     {data.storage === "saved" && <p class="sub">Imported settings encrypted · Key saved in the system vault.</p>}
     {data.storage === "locked" ? <Unlock desk={desk} /> : data.storage === "damaged" ?
       <p class="bad-text" role="alert">Imported settings are damaged or not private. No imported servers will run.</p>
-      : add ? <PluginEditor desk={desk} first={data.storage === "new"} raw={add === "json"} close={() => setAdd(undefined)} />
-      : <div class="plugin-actions"><button class="btn" onClick={() => setAdd("form")}>Add server</button>
-        <button class="btn" onClick={() => setAdd("json")}>Import mcp.json</button></div>}
-    {!visible.length && !pending.length && <p class="bot-none">Add a plugin from the catalog or connect a server here.</p>}
+      : null}
+    {!visible.length && !pending.length && <p class="bot-none">No plugins installed. Add one from Discover or open Advanced.</p>}
     {!locked && pending.map(item => <Preset key={item.id} desk={desk} first={data.storage === "new"} item={item} />)}
-    {visible.sort((a,b) => Number(b.id === focus) - Number(a.id === focus)).map(plugin => <PluginCard key={plugin.id} desk={desk} plugin={plugin} refresh={refresh} />)}
+    {visible.sort((a,b) => Number(b.id === focus) - Number(a.id === focus)).map(plugin => <PluginCard key={plugin.id} desk={desk} plugin={plugin} refresh={refresh} focus={plugin.id === focus} />)}
+    <details class="plugin-advanced">
+      <summary>Advanced</summary>
+      {profile && !visible.some(p => p.id === "gmail") && <div class="plugin-actions">
+        <span class="sub">Gmail search needs a Google desktop client JSON file or a connected bot.</span>
+        <button class="btn" disabled={!!act.busy} onClick={() => void act.run("gmail", { action: "plugin-install", bot: "profile", plugin: "gmail" })}>Set up Gmail</button>
+      </div>}
+      {profile && !visible.some(p => p.id === "notes") && <div class="plugin-actions">
+        <span class="sub">Try a search with fictional notes on this device.</span>
+        <button class="btn" disabled={!!act.busy} onClick={() => void act.run("notes", { action: "plugin-install", bot: "profile", plugin: "notes" })}>Add Notes demo</button>
+      </div>}
+      <Refusal act={act} />
+      {!locked && (add ? <PluginEditor desk={desk} first={data.storage === "new"} raw={add === "json"} close={() => setAdd(undefined)} />
+        : <div class="plugin-actions"><span class="sub">Connect a custom server you trust.</span>
+          <button class="btn" onClick={() => setAdd("form")}>Add server</button>
+          <button class="btn" onClick={() => setAdd("json")}>Import mcp.json</button></div>)}
+    </details>
   </div>;
 }
 
-function Preset({ item, desk, first }: { item: Listing; desk: PluginDesk; first: boolean }) {
+function Preset({ item, desk, first }: { item: typeof previousSetup[number]; desk: PluginDesk; first: boolean }) {
   const [open, setOpen] = useState(false);
   const act = useBotAct(desk.bots, `profile/preset/${item.id}`);
   return <section class="sheet plugin" aria-label={item.name}>
     <h3>{item.name}</h3>
-    <p>{item.publisher} · {authNames[item.auth]}</p><p>{item.official!.requirements}</p>
-    <code>{item.official!.url}</code>
-    {open ? <PluginEditor desk={desk} first={first} preset={{ name: item.name, config: item.config! }} raw={false} close={() => setOpen(false)} /> :
+    <p>Previously added · Requires an API key. Compatibility is not verified. Provider charges may apply.</p>
+    <code>{item.url}</code>
+    {open ? <PluginEditor desk={desk} first={first} preset={{ name: item.name, config: item.config }} raw={false} close={() => setOpen(false)} /> :
       <div class="plugin-actions"><button class="btn" onClick={() => setOpen(true)}>Set up {item.name}</button>
         <button class="link" onClick={() => void act.run("remove", { action: "plugin-install", bot: "profile", plugin: item.id, remove: true })}>Remove</button></div>}
     <Refusal act={act} />
