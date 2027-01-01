@@ -104,7 +104,7 @@ export function Home({ launcher: active, client, home: current, settings: curren
   const [menu, setMenu] = useState(false);
   const [typing, setTyping] = useState(false);
   const [busy, setBusy] = useState<"new" | "pick">();
-  const attachments = useAttachments(busy === "new", "home");
+  const attachments = useAttachments(!!busy, "home");
   useLayoutEffect(() => {
     const first = opening.current?.first;
     // Le modèle affiché après connexion peut différer du défaut conservé par le lanceur.
@@ -126,8 +126,8 @@ export function Home({ launcher: active, client, home: current, settings: curren
   const first = justSetUp || (newcomer && settings?.defaults.onboarded);
   const choosing = !first && !enabled.length && !host && home?.choosing && !answered.current;
   useEffect(() => input.current?.focus(), [choosing, justSetUp]);
-  useEffect(() => () => picking.current?.abort(), []);
-  useEffect(() => { if (typing) path.current?.focus(); }, [typing]);
+  useLayoutEffect(() => () => picking.current?.abort(), [launcher]);
+  useEffect(() => { if (typing && !busy) path.current?.focus(); }, [typing, busy]);
   // Le menu se ferme sur Échap ou sur un clic ailleurs.
   useEffect(() => {
     if (!menu) return;
@@ -141,15 +141,19 @@ export function Home({ launcher: active, client, home: current, settings: curren
   const reason = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback;
   const pick = async () => {
     setMenu(false);
-    if (busy) return;
+    if (busy || picking.current || opening.current) return;
     const controller = new AbortController();
     picking.current = controller;
     setBusy("pick"); setFailure(undefined);
     try {
       const chosen = await launcher.pickFolder(controller.signal);
-      if (chosen) { setFolder(chosen); setTyping(false); }
+      if (!controller.signal.aborted && chosen?.trim()) {
+        setFolder(chosen); setTyping(false);
+        return chosen;
+      }
+      input.current?.focus();
     } catch (cause) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) { input.current?.focus(); return; }
       // Sans fenêtre du système, le chemin se saisit à la main.
       setFailure(reason(cause, "Folder picker unavailable. Enter the path."));
       setTyping(true);
@@ -157,14 +161,25 @@ export function Home({ launcher: active, client, home: current, settings: curren
       if (picking.current === controller) { picking.current = undefined; setBusy(undefined); }
     }
   };
+  const manual = typing || !!host || !!launcher.host;
+  const action = folder.trim() ? undefined : manual ? "Enter folder path"
+    : message.trim() || attachments.files.length ? "Choose folder & send" : "Choose folder & start";
   const submit = async () => {
     setMenu(false);
-    if (!folder.trim() || busy || opening.current || !attachments.canSend(message)) return;
+    if (busy || picking.current || opening.current || !attachments.canSend(message)) return;
+    if (!folder.trim() && manual) {
+      setTyping(true);
+      path.current?.focus();
+      return;
+    }
+    // Seul ce geste enchaîne choix et envoi. Ni le bouton du dossier ni une restauration ne passent ici.
+    const target = folder.trim() || await pick();
+    if (!target) return;
     const draft = opening.current = { first: message, next: "" };
     setMessage(""); setBusy("new"); setFailure(undefined);
     input.current?.focus();
     try {
-      await launcher.open(folder.trim(), { message, attachments: attachments.files, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+      await launcher.open(target, { message, attachments: attachments.files, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
         onOpened(sessionId) {
           if (!sessionId && draft.next) throw new Error("This launcher cannot transfer your draft. Your text is still here.");
           keepDraft(sessionId, draft.next, launcher.host);
@@ -249,41 +264,56 @@ export function Home({ launcher: active, client, home: current, settings: curren
           {typing && (
             <>
               <label class="sr-only" for="accueil-chemin">Folder path</label>
-              <input id="accueil-chemin" ref={path} class="home-path" disabled={busy === "new"} value={folder} spellcheck={false} placeholder={host ? "Existing folder on the server" : "/path/to/project or ~/project"}
-                onInput={event => setFolder(event.currentTarget.value)} />
+              <input id="accueil-chemin" ref={path} class="home-path" disabled={!!busy} value={folder} spellcheck={false} placeholder={host ? "Existing folder on the server" : "/path/to/project or ~/project"}
+                onInput={event => { setFolder(event.currentTarget.value); setFailure(undefined); }}
+                onKeyDown={event => {
+                  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+                  event.preventDefault();
+                  if (folder.trim()) input.current?.focus();
+                }} />
             </>
           )}
         </div>
         <div class={`composer home-input${attachments.dragging ? " dropping" : ""}`} {...attachments.dropZone}>
           <AttachmentList selection={attachments} />
           <label class="sr-only" for="accueil-message">First message (optional)</label>
-          <textarea id="accueil-message" ref={input} onPaste={attachments.paste} rows={3} value={message} placeholder={busy === "new" ? "Draft your next message…" : "What would you like to do?"}
+          <textarea id="accueil-message" ref={input} onPaste={attachments.paste} rows={3} value={message} readOnly={busy === "pick"}
+            aria-describedby={action ? "home-send-action" : undefined} placeholder={busy === "new" ? "Draft your next message…" : "What would you like to do?"}
             onInput={event => {
               const text = event.currentTarget.value;
               if (opening.current) opening.current.next = text;
               setMessage(text);
             }}
-            onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); void submit(); } }} />
+            onKeyDown={event => {
+              if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+              event.preventDefault();
+              if (!event.repeat) void submit();
+            }} />
           <div class="composer-bar">
             <AttachButton selection={attachments} />
             <div class="grow" />
             {settings ? (
               <>
-                <ModelPicker id="accueil-modele" label="New session model" value={model} settings={settings} client={client} disabled={busy === "new"} onChange={setModel}
+                <ModelPicker id="accueil-modele" label="New session model" value={model} settings={settings} client={client} disabled={!!busy} onChange={setModel}
                   empty={defaults ? `Default · ${shortModel(defaults.model)}` : "Default model"} />
                 <label class="sr-only" for="accueil-effort">New session effort</label>
-                <EffortSelect id="accueil-effort" value={effort} levels={EFFORT_CHOICES} disabled={busy === "new"} onChange={setEffort}
+                <EffortSelect id="accueil-effort" value={effort} levels={EFFORT_CHOICES} disabled={!!busy} onChange={setEffort}
                   empty={defaults ? `Default · ${effortLabel[defaults.effort] ?? defaults.effort}` : "Default effort"} />
               </>
             ) : defaults && (
               <span class="meta" title="New session defaults">{shortModel(defaults.model)} · {effortLabel[defaults.effort] ?? defaults.effort}</span>
             )}
-            <button class="round primary" type="submit" aria-label="New session" title={folder.trim() ? `New session in ${folder.trim()}` : "Choose a folder first"}
-              disabled={!folder.trim() || busy !== undefined || attachments.reading}><Send /></button>
+            <button class={action ? "btn primary home-send" : "round primary"} type="submit" aria-label={action ?? "New session"}
+              title={action ?? `New session in ${folder.trim()}`} disabled={!!busy || attachments.reading}
+              onClick={event => { if (event.detail > 1) event.preventDefault(); }}>
+              {action && <span id="home-send-action"><span class="sr-only">Enter: </span>{action}</span>}
+              {(!action || !manual) && <Send />}
+            </button>
           </div>
         </div>
         <div class="home-note sub" role={failure ? "alert" : "status"}>
-          {failure ? <span class="bad-text">{failure}</span> : busy === "new" ? "Starting session…" : host ? `Runs on ${host}. Files you attach go to this server.` : null}
+          {failure ? <span class="bad-text">{failure}</span> : busy === "new" ? "Starting session…" : host ? `Runs on ${host}. Files you attach go to this server.`
+            : typing && !folder.trim() ? "Enter a folder path, then send your message." : null}
         </div>
         {!host && settings && (needsAccess || first || newcomer) && (needsAccess ? <div role="alert" class="sub home-access">
           {settings.reason} <button type="button" class="link" onClick={onConnect}>Connect a provider</button>
@@ -293,7 +323,7 @@ export function Home({ launcher: active, client, home: current, settings: curren
         <section class="starters" aria-labelledby="accueil-pistes">
           <h2 id="accueil-pistes">Try a first task</h2>
           {STARTERS.map(([title, shows, text]) => (
-            <button key={title} class="starter" aria-pressed={message === text} disabled={busy === "new"} onClick={() => { setMessage(text); input.current?.focus(); }}>
+            <button key={title} class="starter" aria-pressed={message === text} disabled={!!busy} onClick={() => { setMessage(text); input.current?.focus(); }}>
               <b>{title}</b> <span>{shows}</span>
             </button>
           ))}

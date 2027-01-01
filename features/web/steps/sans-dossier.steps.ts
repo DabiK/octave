@@ -2,6 +2,7 @@ import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { HomePanel } from "../pages/home.ts";
+import { bindControl } from "../support/fake-control.ts";
 import { homeLauncher } from "../support/home-launcher.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
@@ -114,4 +115,48 @@ Then("les deux chemins des dossiers {texte} sont lisibles en entier", async func
     await expect(path).toBeInViewport({ ratio: 1 });
     expect(await path.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   }
+});
+
+Given("un premier accueil connecté sans projet", function (this: OctaveWorld) {
+  this.withoutProject = true;
+  bindControl(this, "openai/gpt-essai", { openai: "oauth" }).defaults = { onboarded: true };
+});
+
+Given("une fenêtre de choix de dossier indisponible", function (this: OctaveWorld) {
+  homeLauncher(this).pickFolder = async () => { throw new Error("Folder picker unavailable. Enter the path."); };
+});
+
+When("je prépare sur l'accueil {texte}", async function (this: OctaveWorld, text: string) {
+  await home(this).message.fill(text);
+});
+
+Then("le bouton et la saisie annoncent le choix du dossier suivi de l'envoi", async function (this: OctaveWorld) {
+  await expect(home(this).pickAndSend).toHaveText(/Choose folder & send/);
+  await expect(home(this).pickAndSend).toBeEnabled();
+  await expect(home(this).message).toHaveAccessibleDescription(/Enter.*Choose folder & send/);
+});
+
+When("j'appuie sur Entrée dans le premier message", async function (this: OctaveWorld) {
+  await home(this).message.press("Enter");
+});
+
+When("je clique sur le choix du dossier avec envoi", async function (this: OctaveWorld) {
+  await home(this).pickAndSend.click();
+});
+
+When("je choisis {texte} par le bouton du dossier seul", async function (this: OctaveWorld, name: string) {
+  const launcher = homeLauncher(this);
+  launcher.picked = launcher.path(name);
+  await home(this).folderButton.click();
+});
+
+When("je confirme le chemin manuel {texte} au clavier", async function (this: OctaveWorld, name: string) {
+  const path = home(this).path;
+  await path.fill(homeLauncher(this).path(name));
+  await path.press("Enter");
+});
+
+Then("une seule session a été lancée dans {texte}", function (this: OctaveWorld, name: string) {
+  const folders = [...this.engines.values()].filter(engine => engine !== this.engine).map(engine => engine.log.identity.cwd);
+  expect(folders).toEqual([homeLauncher(this).path(name)]);
 });

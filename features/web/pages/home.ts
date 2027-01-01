@@ -77,5 +77,6 @@ export class HomePanel {
   get recentFoldersKnown(): Locator { return this.start; }
 
   /** Bouton d'envoi de l'accueil, distinct de « Nouvelle session » de la barre latérale. */
+  get pickAndSend(): Locator { return this.root.getByRole("button", { name: "Choose folder & send", exact: true }); }
   get start(): Locator { return this.root.getByRole("button", { name: "New session", exact: true }); }
 }

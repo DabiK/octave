@@ -653,6 +653,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .home-chip:hover:not(:disabled), .home-chip[aria-expanded="true"] { background: var(--hover); color: var(--text); }
 .home-path { flex: 1; min-width: 0; padding: 3px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); font: 12.5px var(--mono); }
 .home-input textarea { min-height: 3lh; }
+.home-send { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .home-menu { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 10; width: min(440px, 80vw); max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--panel); box-shadow: var(--lift); }
 .home-menu-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .home-menu-line .sub { flex: none; margin-left: auto; }

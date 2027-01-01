@@ -67,6 +67,62 @@ Fonctionnalité: Ouvrir Octave sans projet
     Et je demande la fenêtre de choix de dossier
     Alors l'accueil propose de créer dans le dossier « projet-c »
 
+  Scénario: Entrée annonce le choix du dossier puis envoie le premier message une seule fois
+    Étant donné un premier accueil connecté sans projet
+    Et la fenêtre de choix de dossier du système, où l'on choisira le dossier « atlas »
+    Quand j'ouvre l'interface sans projet
+    Et je prépare sur l'accueil « Explique ce projet »
+    Alors le bouton et la saisie annoncent le choix du dossier suivi de l'envoi
+    Quand j'appuie sur Entrée dans le premier message
+    Alors le seul message envoyé dans le fil est « Explique ce projet »
+    Et une seule session a été lancée dans « atlas »
+
+  Scénario: annuler le choix à l'envoi garde le brouillon et ses pièces, choisir ensuite par le bouton du dossier n'envoie rien
+    Étant donné un premier accueil connecté sans projet
+    Quand j'ouvre l'interface sans projet
+    Et je prépare sur l'accueil « Compare ces fichiers »
+    Et je joins les fichiers « a.txt » et « b.txt »
+    Et je choisis sur l'accueil le modèle « gpt-essai-pro » et l'effort « High »
+    Et je clique sur le choix du dossier avec envoi
+    Alors le champ du premier message a le focus
+    Et la saisie de l'accueil contient « Compare ces fichiers »
+    Et je peux retirer la pièce jointe « a.txt »
+    Et je peux retirer la pièce jointe « b.txt »
+    Et l'accueil annonce le modèle « gpt-essai-pro » et l'effort « High »
+    Quand je choisis « atlas » par le bouton du dossier seul
+    Alors l'accueil propose de créer dans le dossier « atlas »
+    Et la saisie de l'accueil contient « Compare ces fichiers »
+    Et la barre latérale ne montre aucune session en cours
+
+  Scénario: sans sélecteur, saisir un chemin puis confirmer l'envoi séparément
+    Étant donné un premier accueil connecté sans projet
+    Et une fenêtre de choix de dossier indisponible
+    Quand j'ouvre l'interface sans projet
+    Et je prépare sur l'accueil « Résume le projet »
+    Et je clique sur le choix du dossier avec envoi
+    Alors le champ du chemin reste ouvert
+    Et la saisie de l'accueil contient « Résume le projet »
+    Quand je choisis un dossier dans la fenêtre du système depuis l'accueil
+    Alors le champ du chemin reste ouvert
+    Quand je confirme le chemin manuel « atlas » au clavier
+    Alors le champ du premier message a le focus
+    Et l'accueil propose de créer dans le dossier « atlas »
+    Et la barre latérale ne montre aucune session en cours
+    Quand j'appuie sur Entrée dans le premier message
+    Alors le seul message envoyé dans le fil est « Résume le projet »
+
+  Scénario: la création refusée après le choix du dossier conserve la demande pour un nouvel essai
+    Étant donné un premier accueil connecté sans projet
+    Et la fenêtre de choix de dossier du système, où l'on choisira le dossier « atlas »
+    Et un lanceur qui attend avant de créer la session
+    Quand j'ouvre l'interface sans projet
+    Et je prépare sur l'accueil « Relis mon travail »
+    Et je clique sur le choix du dossier avec envoi
+    Et le lanceur refuse la création
+    Alors l'accueil propose de créer dans le dossier « atlas »
+    Et la saisie de l'accueil contient « Relis mon travail »
+    Et le champ du premier message a le focus
+
   Scénario: le premier message peut se préparer avant de choisir un dossier
     Étant donné Octave ouvert sans projet
     Et un moteur dont aucun fournisseur n'est connecté
