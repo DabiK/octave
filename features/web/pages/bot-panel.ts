@@ -19,11 +19,16 @@ export class BotPanelPage {
 
   get obsoletePluginsTab(): Locator { return this.root.getByRole("button", { name: "Plugins", exact }); }
   tab(name: BotTab): Locator { return this.root.getByRole("navigation", { name: "Bot views" }).getByRole("button", { name: new RegExp(`^${name}`) }); }
+  /** Les canaux se règlent depuis les réglages, sans onglet à eux. */
   async show(name: BotTab): Promise<void> {
-    await this.tab(name).click();
+    await this.tab(name === "Channels" ? "Settings" : name).click();
+    if (name === "Channels") await this.button("Open channels").click();
     await this.checkShown(name);
   }
-  async checkShown(name: BotTab): Promise<void> { await expect(this.tab(name)).toHaveAttribute("aria-current", "page"); }
+  async checkShown(name: BotTab): Promise<void> {
+    await expect(this.tab(name === "Channels" ? "Settings" : name)).toHaveAttribute("aria-current", "page");
+    if (name === "Channels" || name === "Settings") await expect(this.headline).toHaveText(name);
+  }
   get close(): Locator { return this.root.getByRole("button", { name: "Close panel" }); }
   button(name: string | RegExp): Locator { return this.root.getByRole("button", typeof name === "string" ? { name, exact } : { name }); }
   /** Grand titre de la vue : ce qui compte, puis ce qu'il reste à faire. */

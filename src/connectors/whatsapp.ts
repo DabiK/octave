@@ -27,7 +27,7 @@ interface Baileys {
 }
 type Purpose = { kind: "pair"; qr(dataUrl: string): void } | { kind: "check" } | { kind: "listen"; line: Listening } | { kind: "logout" };
 const silent = { level: "silent", child() { return this; }, trace() {}, debug() {}, info() {}, warn() {}, error() {} };
-const invalid = () => new ConnectorError("credentials", "Link the dedicated WhatsApp account again in Channels.");
+const invalid = () => new ConnectorError("credentials", "Link the dedicated WhatsApp account again in the bot's Settings > Channels.");
 const interrupted = () => new ConnectorError("retry", "WhatsApp disconnected. Waiting to reconnect.");
 const conflict = () => new ConnectorError("conflict", "Another connection is using this WhatsApp device.");
 const busy = new Set<string>();

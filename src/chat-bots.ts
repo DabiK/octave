@@ -136,7 +136,7 @@ async function connections(ui: ChatUI, bots: BotDesk, { id, name }: BotDetail): 
   }
   const connector = connectors.find(item => item.type === type);
   if (!connector) return;
-  if (connector.qr) { ui.note("Use Channels in Octave to link a device by QR code."); return; }
+  if (connector.qr) { ui.note("Open the bot's Settings > Channels in the Octave app to link a device by QR code."); return; }
   const credentials: Record<string, string> = {}, steps = connector.steps.map((step, index) => `${index + 1}. ${step}`).join("\n");
   for (const { name: field, label, help, secret } of connector.fields) {
     const value = secret ? await ui.promptSecret({ title: `Connect ${name} to ${connector.label}`, about: `${steps}\n\n${help}`, label }) : await ui.promptText({ title: label, value: "" });

@@ -4,7 +4,7 @@
 
 ## Associer le bot
 
-1. Préparer un numéro WhatsApp dédié à ce bot et un téléphone connecté à ce compte. Utiliser un **autre compte** pour le titulaire. Dans **Connections**, choisir WhatsApp et l’appairage par QR pour ce bot. Aucun jeton ni chemin à saisir.
+1. Préparer un numéro WhatsApp dédié à ce bot et un téléphone connecté à ce compte. Utiliser un **autre compte** pour le titulaire. Dans **Settings → Open channels**, choisir WhatsApp et l’appairage par QR pour ce bot. Aucun jeton ni chemin à saisir.
 2. Sur le téléphone dédié, ouvrir **Appareils connectés → Connecter un appareil** et scanner le QR affiché localement. Ne jamais partager cette image ni le code qui suit. Si le QR expire, utiliser le nouveau ; recommencer après annulation ou expiration de l’appairage.
 3. Depuis le compte personnel du titulaire, envoyer le code privé Octave au numéro dédié, en message direct. Le QR lie un appareil ; seul ce second code associe la personne autorisée. Essayer ensuite `/status`. Une réponse proposée se choisit en recopiant la commande `/choice …` correspondante, sans son libellé.
 

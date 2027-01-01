@@ -7,7 +7,7 @@ Créer **une application dédiée par bot Octave**. Pour Slack, une même applic
 1. Dans [Your Apps](https://api.slack.com/apps), créer une application pour un seul espace de travail. Activer **Socket Mode**. Dans **Basic Information**, créer un jeton d’application `xapp-…` avec `connections:write`.
 2. Dans **OAuth & Permissions**, donner au bot `im:history` et `chat:write`. Dans **App Home**, activer l’onglet **Messages** et autoriser l’envoi de messages au bot. Dans **Event Subscriptions**, abonner le bot à `message.im`.
 3. Pour les mentions seulement, ajouter `app_mentions:read` et l’événement `app_mention`, puis inviter le bot dans les canaux concernés. Inutile de lui donner accès à tout l’historique des canaux. Installer ou réinstaller l’application dans cet espace après modification des droits.
-4. Dans **Connections** du bot Octave, choisir **Slack** et renseigner le jeton OAuth du **bot** `xoxb-…` et le jeton **d’application** de la même application. La vérification interroge `auth.test` et demande une URL Socket Mode sans ouvrir le socket. Elle ne prouve pas que les deux jetons correspondent : à la réception, l’espace et l’installation autorisée doivent aussi correspondre au compte vérifié.
+4. Dans **Settings → Open channels** du bot Octave, choisir **Slack** et renseigner le jeton OAuth du **bot** `xoxb-…` et le jeton **d’application** de la même application. La vérification interroge `auth.test` et demande une URL Socket Mode sans ouvrir le socket. Elle ne prouve pas que les deux jetons correspondent : à la réception, l’espace et l’installation autorisée doivent aussi correspondre au compte vérifié.
 
 Seuls les DM individuels et les `app_mention` commençant par la mention explicite du bot sont retenus. La copie `message` d’une mention de canal est ignorée. Octave conserve le canal et la racine du fil Slack ; même dans un fil, **chaque intervention publique exige la mention**. Les espaces partagés externes Slack Connect ne sont pas pris en charge.
 
@@ -15,7 +15,7 @@ Seuls les DM individuels et les `app_mention` commençant par la mention explici
 
 1. Dans le [Developer Portal](https://discord.com/developers/applications), créer une application et un bot. Conserver les intents privilégiés désactivés, y compris **Message Content**. Les DM et les messages mentionnant directement le bot bénéficient de l’exception prévue par Discord.
 2. Installer l’application avec le périmètre `bot` sur un serveur commun. Autoriser **View Channels** seulement là où lire les mentions. Ne pas donner les droits d’administration ni d’écriture dans les salons. Autoriser les messages privés sur ce serveur.
-3. Renseigner le jeton de **bot** dans **Connections → Discord**. Ne jamais utiliser un jeton de compte personnel. La vérification REST lit le compte du bot ; le Gateway est réservé à l’écoute. Les groupes privés et les messages de webhook ne sont pas acceptés. Les mentions de rôle, `@everyone` et les réponses implicites ne réveillent pas le bot.
+3. Renseigner le jeton de **bot** dans **Settings → Open channels → Discord**. Ne jamais utiliser un jeton de compte personnel. La vérification REST lit le compte du bot ; le Gateway est réservé à l’écoute. Les groupes privés et les messages de webhook ne sont pas acceptés. Les mentions de rôle, `@everyone` et les réponses implicites ne réveillent pas le bot.
 
 ## Appairer et utiliser
 

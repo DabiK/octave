@@ -5,7 +5,7 @@ Gmail ne sert pas à donner des ordres au bot. Une arrivée produit un identifia
 ## Préparer et connecter
 
 1. Dans un [projet Google Cloud](https://developers.google.com/workspace/gmail/api/quickstart/nodejs), activer l’API Gmail, configurer l’écran de consentement et, en mode test, déclarer le compte test. Créer un client OAuth de type **application de bureau**, pas une clé d’API ni un compte de service. Préférer un projet dédié : révoquer l’accès d’un compte peut affecter ses autres autorisations dans le même projet.
-2. Dans Connections du bot concerné, choisir Gmail et seulement les permissions utiles. Saisir l’identifiant et le secret du client **dans les champs privés**, jamais dans le chat, le REPL, les journaux ou le dépôt. Lancer la connexion et choisir le compte voulu dans le navigateur de la **même machine**. Vérifier l’adresse retournée et tester la connexion.
+2. Dans **Settings → Open channels** du bot concerné, choisir Gmail et seulement les permissions utiles. Saisir l’identifiant et le secret du client **dans les champs privés**, jamais dans le chat, le REPL, les journaux ou le dépôt. Lancer la connexion et choisir le compte voulu dans le navigateur de la **même machine**. Vérifier l’adresse retournée et tester la connexion.
 3. Le retour OAuth de bureau utilise temporairement `127.0.0.1` sur un port libre, avec `state` aléatoire et PKCE S256. Le navigateur doit pouvoir y accéder dans les trois minutes. Aucun service public, webhook, tunnel ni code à copier. Annuler ferme l’écoute. L’accès hors ligne permet de renouveler le jeton d’accès ; Octave conserve le jeton de renouvellement et les paramètres du client du côté hôte.
 
 Les portées Google sont plus larges que les permissions d’Octave :

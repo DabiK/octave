@@ -4,9 +4,11 @@ import { expect } from "playwright/test";
 import { BotPanelPage } from "../pages/bot-panel.ts";
 import type { BotTab } from "../pages/bot-panel.ts";
 import { BotsPage } from "../pages/bots.ts";
+import { FilesPanel } from "../pages/files-panel.ts";
 import { FakeControl } from "../support/fake-control.ts";
 import { fakeBots } from "../support/fake-bots.ts";
 import { joinedBots, realBots } from "../support/real-bots.ts";
+import { admitWorker, settleWorker } from "../support/workers.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 export const bots = (world: OctaveWorld) => new BotsPage(world.app.page);
@@ -166,6 +168,32 @@ Then("le panneau du bot cache la conversation", async function (this: OctaveWorl
   await expect(panel(this).root).toBeVisible();
   await expect(this.app.composer.message).toBeHidden();
 });
+const header = (world: OctaveWorld) => ({ files: new FilesPanel(world.app).shortcut, session: world.app.openPanel });
+Then("l'en-tête propose les fichiers et le panneau de session", async function (this: OctaveWorld) {
+  await expect(header(this).files).toBeVisible();
+  await expect(header(this).session).toBeVisible();
+});
+Then("l'en-tête ne propose ni les fichiers ni le panneau de session", async function (this: OctaveWorld) {
+  await expect(header(this).files).toHaveCount(0);
+  await expect(header(this).session).toHaveCount(0);
+});
+Then("l'en-tête propose le panneau de session, sans les fichiers", async function (this: OctaveWorld) {
+  // D'abord l'absence des fichiers : avant la liste des bots, l'en-tête d'une session montre les deux boutons.
+  await expect(header(this).files).toHaveCount(0);
+  await expect(header(this).session).toBeVisible();
+});
+When("le bot {texte} confie une vérification au sous-agent {texte}", function (this: OctaveWorld, name: string, agent: string) {
+  admitWorker(fakeBots(this).engineOf(name), { id: "child:1", name: agent });
+});
+When("le sous-agent du bot {texte} a fini", function (this: OctaveWorld, name: string) { settleWorker(fakeBots(this).engineOf(name), "child:1", { status: "done" }); });
+When("j'ouvre la vue {texte} de la conversation du bot {texte} par son adresse", async function (this: OctaveWorld, view: string, name: string) {
+  await this.app.visit(`/sessions/${fakeBots(this).named(name).bot.sessionId}/${view}`);
+  await expect(this.app.sessionPanel).toBeVisible();
+  // Avant la liste des bots, l'en-tête est encore celui d'une session.
+  await expect(bots(this).title).toHaveText(name);
+});
+When("j'ouvre l'adresse des canaux du bot {texte}", async function (this: OctaveWorld, name: string) { await this.app.visit(`/bots/${fakeBots(this).named(name).bot.id}/connections`); });
+Then("le bouton du panneau du bot a le focus", async function (this: OctaveWorld) { await expect(bots(this).openPanel).toBeFocused(); });
 When("je choisis {texte} dans le panneau", async function (this: OctaveWorld, name: string) { await panel(this).button(name).click(); });
 When("je confirme {texte}", async function (this: OctaveWorld, name: string) { await panel(this).confirm(name); });
 Then("le panneau demande de confirmer {texte}", async function (this: OctaveWorld, name: string) { await expect(panel(this).confirmation(name)).toBeVisible(); });

@@ -376,7 +376,10 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, wait
   const wasOpen = useRef(panelOpen);
   useLayoutEffect(() => {
     // La capsule peut déjà avoir placé le focus sur une communication dans le fil.
-    if (wasOpen.current && !panelOpen && document.activeElement === document.body) panelButton.current?.focus({ preventScroll: true });
+    if (wasOpen.current && !panelOpen && document.activeElement === document.body) {
+      // Sans rien à montrer, le panneau de session d'un bot n'a plus de bouton : celui du bot, à sa place, reçoit le focus.
+      (panelButton.current ?? chat.current?.querySelector<HTMLButtonElement>(".bot-panel-open"))?.focus({ preventScroll: true });
+    }
     wasOpen.current = panelOpen;
   }, [panelOpen]);
   const openThread = (agent?: string, id = sessionId) => {
@@ -515,9 +518,10 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, wait
                 }} />
                 <div class="panel-actions" hidden={panelOpen}>
                   {mobilePlugins}
-                  {launcher && <button class="icon-btn panel-open" aria-label="Open files" title="Open files" onClick={() => openView("files")}><Folder /></button>}
-                  <button ref={panelButton} class="icon-btn panel-open" aria-label="Open session panel"
-                    title="Open session panel" onClick={panel.reopen}>{bot ? <Prompt size={16} /> : <PanelRight />}</button>
+                  {launcher && !bot && <button class="icon-btn panel-open" aria-label="Open files" title="Open files" onClick={() => openView("files")}><Folder /></button>}
+                  {/* Un bot délègue rarement à un sous-agent : ce bouton attend que le panneau ait quelque chose à montrer. */}
+                  {(!bot || agents.length > 0 || panel.tabs.length > 0) && <button ref={panelButton} class="icon-btn panel-open" aria-label="Open session panel"
+                    title="Open session panel" onClick={panel.reopen}>{bot ? <Prompt size={16} /> : <PanelRight />}</button>}
                   {botOpener}
                 </div>
               </div>
