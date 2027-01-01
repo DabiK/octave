@@ -150,6 +150,7 @@ When("j'ouvre la notification du système", async function (this: OctaveWorld) {
 
 // ---------------------------------------------------------------- Réglages
 
+Given("l'app dont la fenêtre de choix reste ouverte", function (this: OctaveWorld) { homeLauncher(this).picking = true; });
 Given("l'app dont la fenêtre de choix rend le dossier {texte}", function (this: OctaveWorld, folder: string) { const launcher = homeLauncher(this); launcher.picked = launcher.path(folder); });
 When("j'écris {texte} dans le réglage {texte} et j'enregistre", async function (this: OctaveWorld, value: string, label: string) {
   await panel(this).field(label).fill(value);
@@ -175,6 +176,7 @@ When("je passe au réglage {texte}, et la page enregistre", async function (this
   await kept;
 });
 When("je règle {texte} sur {texte}", async function (this: OctaveWorld, label: string, value: string) { await panel(this).set(label, value); });
+Then("le réglage {texte} commence par {texte}", async function (this: OctaveWorld, label: string, start: string) { await expect(panel(this).field(label)).toHaveValue(new RegExp(`^${start.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)); });
 Then("le réglage {texte} vaut {texte}", async function (this: OctaveWorld, label: string, value: string) { await expect(panel(this).field(label)).toHaveValue(value); });
 When("je coupe le réglage {texte}", async function (this: OctaveWorld, label: string) { await panel(this).switch(label).click(); await expect(panel(this).switch(label)).not.toBeChecked(); });
 When("j'active le réglage {texte}", async function (this: OctaveWorld, label: string) { await panel(this).switch(label).click(); await expect(panel(this).switch(label)).toBeChecked(); });
@@ -222,6 +224,9 @@ Then("le QR WhatsApp a disparu", async function (this: OctaveWorld) { await expe
 When("le fournisseur confirme la connexion de {texte}", function (this: OctaveWorld, name: string) { fakeBots(this).authorize(name); });
 When("je renseigne le client OAuth de bureau", async function (this: OctaveWorld) { await panel(this).fillOAuth(); });
 When("je filtre les nouveaux mails par {texte}", async function (this: OctaveWorld, filter: string) { await panel(this).field("Event filter").fill(filter); });
+Then("rien ne dépasse du canal {texte}", async function (this: OctaveWorld, name: string) {
+  expect(await panel(this).connection(name).evaluate(element => [element, ...element.querySelectorAll("*")].filter(item => item.scrollWidth > item.clientWidth && getComputedStyle(item).display !== "inline").map(item => item.className))).toEqual([]);
+});
 Then("le lien Google est affiché sans le secret du client", async function (this: OctaveWorld) {
   await expect(panel(this).google).toHaveAttribute("href", /^https:\/\/accounts\.google\.com\//);
   await expect(panel(this).field("Client secret")).toHaveCount(0);

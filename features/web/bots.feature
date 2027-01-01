@@ -17,8 +17,10 @@ Fonctionnalité: Bots persistants
     Étant donné un service sans aucun bot
     Et l'interface ouverte sur la session
     Quand j'accepte l'invitation à créer un premier bot
+    Et je propose le nom « Iris » pour ce bot
     Et je choisis le modèle « gpt-essai-pro » pour ce bot
-    Et je crée le bot « Iris »
+    Et je valide la création du bot
+    Et je passe l'étape du canal
     Et j'ouvre la vue « Settings » du bot
     Alors le bot tourne sur le modèle « gpt-essai-pro »
     Quand je choisis le modèle « gpt-essai » pour ce bot
@@ -30,7 +32,7 @@ Fonctionnalité: Bots persistants
     Étant donné le bot « Nestor » qui travaille depuis deux semaines
     Et l'interface ouverte sur la session
     Quand je demande un nouveau bot
-    Et je crée le bot « Nestor »
+    Et je propose le nom « Nestor » pour ce bot
     Alors la création répond « A bot is already named Nestor. »
     Et le nom saisi reste « Nestor »
 
@@ -217,7 +219,7 @@ Fonctionnalité: Bots persistants
     Étant donné le bot « Nestor » qui travaille depuis deux semaines
     Et l'interface ouverte sur la session
     Quand je demande un nouveau bot
-    Et je crée le bot « nestor  »
+    Et je propose le nom « nestor  » pour ce bot
     Alors la création répond « A bot is already named nestor. »
 
   Scénario: sans aucun bot, la page ne garde pas de connexion

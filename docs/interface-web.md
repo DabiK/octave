@@ -142,7 +142,13 @@ Si le système demande moins d’animations, tout est dessiné sans bouger et un
 
 La barre latérale liste les bots au-dessus des sessions, avec leur état, leurs messages non lus et, en ambre, ce qui attend une décision. L’ambre ne sert qu’à cela. Un service d’une version sans bots ne montre pas cette section.
 
-Pour créer un bot, un nom suffit. Son rôle, son modèle et son effort de raisonnement se choisissent sur la même page, et se changent ensuite dans ses réglages. La pieuvre se rassemble à mesure qu’on le décrit.
+Créer un bot se fait en trois étapes, et seul le nom est demandé :
+
+1. **Identity.** Son nom, et à quoi il sert.
+2. **Work.** Son modèle et son effort, son dossier, et s’il demande avant d’envoyer un message. « Create bot » le crée.
+3. **Channel**, facultative. Relier une messagerie ou Gmail, avec les mêmes formulaires que sa vue **Channels**. « Skip for now » ouvre le bot sans rien relier.
+
+Relier un canal demande un bot qui existe : il est donc créé avant la troisième étape, qui a son adresse (`/bots/new?bot=…`) et survit à un rechargement. Ce qui est saisi aux deux premières reste quand on va voir une session et qu’on revient, tant que la fenêtre n’est pas rechargée. Un bot ouvert avant que son code d’association soit envoyé s’ouvre sur **Channels**, où le code reste affiché. Tout se change ensuite dans ses réglages. La pieuvre se rassemble à mesure.
 
 Ouvrir un bot montre sa conversation, la même page que pour une session, sans le raccourci des fichiers. Le bouton du panneau de session n’y apparaît que lorsqu’il a quelque chose à montrer, par exemple un sous-agent lancé par le bot. À droite, un panneau s’ouvre et se ferme (Échap, ou le bouton en haut) et réunit le reste :
 
@@ -152,7 +158,7 @@ Ouvrir un bot montre sa conversation, la même page que pour une session, sans l
 - **Sessions.** Les sessions que le bot a lancées : où elles en sont, ce qu’elles demandent ou ce qu’elles ont répondu. Un clic sur le titre ouvre la session, ou la relit si elle est fermée. « Stop » l’arrête et prévient le bot. Dans la barre latérale, ces sessions portent « Started by » et le nom du bot.
 - **Automations.** Réveils réguliers, dates uniques et adresses à appeler. Le rythme se choisit par une phrase à trous ; l’expression cron reste possible. Le secret d’une adresse n’est montré qu’à sa création, avec un exemple `curl` : la page ne le garde ni dans son store, ni dans le navigateur.
 - **Activity.** Envois à approuver, notifications, puis ce qui est entré et sorti.
-- **Channels.** Sans onglet : **Settings → Open channels**. Les [messageries](bots.md#écrire-au-bot-depuis-telegram) d’où parler au bot. Relier demande un jeton, jamais montré ensuite, puis affiche le lien et le code qui associent la personne. L’onglet **Settings** signale une messagerie coupée et les brouillons Gmail à relire.
+- **Channels.** Sans onglet : **Settings → Open channels**. Les [messageries](bots.md#écrire-au-bot-depuis-telegram) d’où parler au bot, chacune avec son logo, et Gmail. Relier demande un jeton, jamais montré ensuite, puis affiche le lien et le code qui associent la personne. L’onglet **Settings** signale une messagerie coupée et les brouillons Gmail à relire.
 - **Settings.** Nom, identité, dossier, modèle, fuseau, souvenirs rappelés, sessions ouvertes à la fois, heures de consolidation, règle d’envoi, destinations, notifications et suppression. Une ligne y rappelle les canaux reliés et mène à leur vue.
 
 Le panneau garde sa dernière vue dans ce navigateur. Sous 812 pixels pour la conversation et le panneau, il prend toute la place ; dans une fenêtre de moins de 860 pixels, sans barre latérale, le nom du bot ouvre la liste des autres, et l’en-tête d’une session ordinaire, comme l’accueil, porte un bouton qui ouvre ou crée un bot. Un bot que son moteur quitte revient à son adresse, puis se rouvre seul : changer de modèle ne ferme donc pas le panneau. Si son moteur tombe, la page dit pourquoi et attend que le service le relance. Un bot arrêté attend un geste ; ouvrir un bot en panne tente de le réveiller. Un bot sans accès à son modèle garde sa conversation lisible, et « Restart » dans ses réglages le relance une fois l’accès rétabli.

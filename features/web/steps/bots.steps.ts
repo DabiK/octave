@@ -1,6 +1,8 @@
 // Étapes communes aux bots : préparer le faux service, ouvrir un bot, et ce que la barre latérale et le panneau en montrent.
 import { Given, Then, When } from "@cucumber/cucumber";
+import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
+import type { Locator } from "playwright";
 import { BotPanelPage } from "../pages/bot-panel.ts";
 import type { BotTab } from "../pages/bot-panel.ts";
 import { BotsPage } from "../pages/bots.ts";
@@ -37,6 +39,8 @@ Given("les données du bot {texte} ne se lisent plus", function (this: OctaveWor
 Given("le bot {texte} n'a pas pu démarrer : {texte}", function (this: OctaveWorld, name: string, problem: string) { fakeBots(this).setState(name, "error", problem); });
 Given("le bot {texte} a gardé {int} vieilles nouvelles et autant de vieilles demandes", function (this: OctaveWorld, name: string, count: number) { fakeBots(this).bury(name, count); });
 Given("un service des bots qui tarde à répondre", function (this: OctaveWorld) { fakeBots(this).hold("list"); });
+Given("un service des bots qui tarde à créer", function (this: OctaveWorld) { catalog(this); fakeBots(this).hold("create"); });
+When("le service crée le bot", function (this: OctaveWorld) { fakeBots(this).release("create"); });
 Given("un service qui refuse d'enregistrer un souvenir : {texte}", function (this: OctaveWorld, reason: string) { fakeBots(this).refusals.set("remember", reason); });
 Given("un service qui refuse de lire la mémoire : {texte}", function (this: OctaveWorld, reason: string) { fakeBots(this).refusals.set("memory", reason); });
 When("le service sait de nouveau lire la mémoire", function (this: OctaveWorld) { fakeBots(this).refusals.delete("memory"); });
@@ -60,12 +64,55 @@ Given("la vue {texte} du bot {texte} ouverte", async function (this: OctaveWorld
 When("j'accepte l'invitation à créer un premier bot", async function (this: OctaveWorld) { await bots(this).invitation.click(); });
 Then("la barre latérale invite à créer un premier bot", async function (this: OctaveWorld) { await expect(bots(this).invitation).toBeVisible(); });
 When("je demande un nouveau bot", async function (this: OctaveWorld) { await bots(this).newBot.click(); });
+When("je propose le nom {texte} pour ce bot", async function (this: OctaveWorld, name: string) {
+  await bots(this).name.fill(name);
+  await bots(this).next.click();
+});
+When("je valide la création du bot", async function (this: OctaveWorld) { await bots(this).create.click(); });
+When("je passe l'étape du canal", async function (this: OctaveWorld) { await bots(this).skip.click(); });
+/** Le chemin le plus court : un nom, et rien d'autre. */
 When("je crée le bot {texte}", async function (this: OctaveWorld, name: string) {
   await bots(this).name.fill(name);
+  await bots(this).next.click();
   await bots(this).create.click();
+  await bots(this).skip.click();
+});
+Then("la création en est à l'étape {texte}", async function (this: OctaveWorld, step: string) { await expect(bots(this).step).toContainText(step); });
+Then("le formulaire de création tient sans défiler", async function (this: OctaveWorld) { expect(await bots(this).overflow()).toBe(0); });
+When("je reviens à l'étape précédente de la création", async function (this: OctaveWorld) { await bots(this).back.click(); });
+When("je choisis l'exemple {texte} pour décrire le bot", async function (this: OctaveWorld, name: string) { await bots(this).example(name).click(); });
+When("je choisis un dossier pour ce bot", async function (this: OctaveWorld) { await bots(this).chooseFolder.click(); });
+When("je renonce à choisir un dossier", async function (this: OctaveWorld) { await bots(this).cancelFolder.click(); });
+Then("le bot ne peut pas encore être créé", async function (this: OctaveWorld) { await expect(bots(this).cancelFolder).toBeVisible(); await expect(bots(this).create).toBeDisabled(); });
+Then("le dossier et la règle d'envoi ne se changent plus", async function (this: OctaveWorld) {
+  await expect(bots(this).birth.getByRole("button", { name: "Creating…", exact: true })).toBeVisible();
+  await expect(bots(this).chooseFolder).toBeDisabled();
+  for (const rule of ["Ask me first", "Send freely"]) await expect(bots(this).sendingRule(rule)).toBeDisabled();
+});
+When("je laisse ce bot envoyer ses messages sans accord", async function (this: OctaveWorld) { await bots(this).sendingRule("Send freely").click(); });
+Then("la règle d'envoi {texte} se voit choisie", async function (this: OctaveWorld, name: string) { await bots(this).checkSendingRule(name); });
+When("je recharge la page pendant la création", async function (this: OctaveWorld) { await this.app.page.reload(); });
+When("je relie {texte} au nouveau bot avec le jeton {texte}", async function (this: OctaveWorld, app: string, token: string) { await bots(this).link(app, token); });
+When("je corrige le jeton de {texte} par {texte}", async function (this: OctaveWorld, app: string, token: string) { await bots(this).retoken(app, token); });
+Then("le canal {texte} du nouveau bot dit {texte}", async function (this: OctaveWorld, app: string, text: string) { await expect(bots(this).channel(app)).toContainText(text); });
+When("j'ouvre le nouveau bot {texte}", async function (this: OctaveWorld, name: string) { await bots(this).birth.getByRole("button", { name: `Open ${name}`, exact: true }).click(); });
+/** Un tracé vide ou absent ne dessinerait rien : la figure doit avoir une surface. */
+async function logosShown(table: DataTable, channel: (name: string) => Locator): Promise<void> {
+  for (const { canal } of table.hashes()) {
+    const drawing = BotsPage.logo(channel(canal!)).locator("svg path").first();
+    await expect(drawing).toBeVisible();
+    expect((await drawing.boundingBox())!.width).toBeGreaterThan(5);
+  }
+}
+Then("les canaux proposés au nouveau bot montrent leur logo :", async function (this: OctaveWorld, table: DataTable) { await logosShown(table, name => bots(this).channel(name)); });
+Then("les canaux du bot montrent leur logo :", async function (this: OctaveWorld, table: DataTable) { await logosShown(table, name => panel(this).connection(name)); });
+Then("le canal {texte} du bot montre l'initiale {texte} à la place d'un logo", async function (this: OctaveWorld, app: string, letter: string) {
+  await expect(BotsPage.logo(panel(this).connection(app))).toHaveText(letter);
+  await expect(BotsPage.logo(panel(this).connection(app)).locator("svg")).toHaveCount(0);
 });
 Then("la création répond {texte}", async function (this: OctaveWorld, reason: string) { await expect(bots(this).birth.getByRole("alert")).toHaveText(reason); });
 Then("le nom saisi reste {texte}", async function (this: OctaveWorld, name: string) { await expect(bots(this).name).toHaveValue(name); });
+Then("aucun nom n'est saisi", async function (this: OctaveWorld) { await expect(bots(this).name).toHaveValue(""); });
 When("je choisis le modèle {texte} pour ce bot", async function (this: OctaveWorld, model: string) { await bots(this).model.choose(model); });
 Then("le bot tourne sur le modèle {texte}", async function (this: OctaveWorld, model: string) { await expect(panel(this).model.button).toHaveText(model); });
 
