@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { roughDuration } from "../gui/src/lib/format.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
-import { threadPlan } from "../gui/src/store/steps.ts";
+import { holdsOpened, keysOf, threadPlan } from "../gui/src/store/steps.ts";
 import type { Entry } from "../gui/src/store/steps.ts";
 import type { AppState } from "../gui/src/store/state.ts";
 import { createStore } from "../gui/src/store/store.ts";
@@ -73,7 +73,7 @@ test("une étape réunit un titre et les cellules sans titre qui le suivent ; sa
 
 test("un texte écrit entre le titre et la cellule du même message ne prive pas la cellule de son nom", () => {
   const live = new Live().ask("Vérifie").cell("a").think("**Running checks**").say("Je lance la suite.");
-  assert.deepEqual(live.plan({ live: true }), ["user", "worked(-[1] Running checks[])", "assistant"]);
+  assert.deepEqual(live.plan({ live: true }), ["user", "-[1]", "Running checks[]", "assistant"], "le travail se replie quand la suite commence, pas avant");
   live.cell("b").cell("c");
   assert.deepEqual(live.plan({ live: true }), ["user", "-[1]", "assistant", "Running checks[2,3]"]);
   live.think("**Summing up**").say("Tout passe.").done("Tout passe.");
@@ -97,11 +97,81 @@ test("une étape dépliée par la personne ne disparaît pas dans le groupe des 
   const keys = threadPlan(live.state.thread, live.state.cells, { live: true }).flatMap(entry => entry.kind === "fold" ? entry.entries : [entry]);
   const third = keys.flatMap(entry => entry.kind === "step" ? entry.step.cells : []).find(cell => cell.number === 3)!.key;
   assert.deepEqual(live.plan({ live: true, opened: { [third]: true } }), ["user", "earlier(-[1] -[2])", "-[3]", "-[4]", "-[5]", "-[6]", "-[7]", "-[8]", "-[9]"]);
+  live.cells(4);
+  assert.deepEqual(live.plan({ live: true, opened: { [third]: true } }), ["user", "earlier(-[1] -[2])", "-[3]", "earlier(-[4] -[5] -[6] -[7] -[8])", "-[9]", "-[10]", "-[11]", "-[12]", "-[13]"],
+    "les étapes fermées se replient de part et d'autre de celle qui est lue");
 });
 
-test("pendant le tour, un texte de l'agent ou une réorientation replie le travail qui le précède", () => {
-  const live = new Live().ask("Vérifie").cells(3).say("Je passe aux tests.").cells(2).steer("Plus vite").cells(1);
-  assert.deepEqual(live.plan({ live: true }), ["user", "worked(-[1] -[2] -[3])", "assistant", "worked(-[4] -[5])", "user", "-[6]"]);
+test("pendant le tour, les dernières étapes restent visibles à travers un texte ou une réorientation, et une seule se replie à la fois", () => {
+  const live = new Live().ask("Vérifie").cells(4).say("Je passe aux tests.").cells(2).steer("Plus vite").cells(1);
+  assert.deepEqual(live.plan({ live: true }), ["user", "earlier(-[1] -[2])", "-[3]", "-[4]", "assistant", "-[5]", "-[6]", "user", "-[7]"]);
+  live.cells(2);
+  assert.deepEqual(live.plan({ live: true }), ["user", "worked(-[1] -[2] -[3] -[4])", "assistant", "-[5]", "-[6]", "user", "-[7]", "-[8]", "-[9]"]);
+  assert.deepEqual(live.plan({ live: true, waiting: true }).slice(3, 5), ["-[5]", "-[6]"], "une étape seule ne se groupe pas");
+});
+
+test("la ligne d'attente prend la place d'une étape, et la hauteur du fil ne change pas quand l'étape suivante arrive", () => {
+  const live = new Live().ask("Vérifie").cells(8);
+  const waiting = live.plan({ live: true, waiting: true });
+  assert.deepEqual(waiting, ["user", "earlier(-[1] -[2] -[3] -[4])", "-[5]", "-[6]", "-[7]", "-[8]"]);
+  live.cell("suivante", { open: true });
+  const next = live.plan({ live: true });
+  assert.deepEqual(next, ["user", "earlier(-[1] -[2] -[3] -[4])", "-[5]", "-[6]", "-[7]", "-[8]", "-[9]"]);
+  assert.equal(next.length, waiting.length + 1, "la ligne d'attente laisse sa place à l'étape");
+});
+
+test("la cellule en cours reste visible quand une délégation, une question, un widget ou un avis arrive pendant qu'elle tourne", () => {
+  const during: [string, (live: Live) => unknown][] = [
+    ["delegation", live => live.event("worker_created", { name: "relecteur" }, "child:1")],
+    ["question", live => live.feed({ type: "user", event: { type: "question", id: "q1", text: "Lequel ?", options: [] } } as unknown as Frame)],
+    ["widget", live => live.feed({ type: "widget", op: "open", widget: { id: "w1", agentId: "main", cellId: "c3", title: "Suivi", html: "", data: null, version: 1, pinned: false } } as unknown as Frame)],
+    ["note", live => live.event("resume_save_failed", { transcriptSaved: true })],
+    ["user", live => live.steer("Plus vite")],
+  ];
+  for (const [kind, happen] of during) {
+    const live = new Live().ask("Vérifie").cells(2).cell("longue", { open: true });
+    happen(live);
+    assert.deepEqual(live.plan({ live: true }), ["user", "-[1]", "-[2]", "-[3]", kind]);
+  }
+});
+
+test("un message fait d'une réflexion, d'un texte et d'une cellule ne range pas chaque cellule seule dans un groupe", () => {
+  const live = new Live().ask("Vérifie");
+  for (const code of ["a", "b", "c"]) live.think("Je regarde.").say("Je continue.").cell(code);
+  assert.deepEqual(live.plan({ live: true }), ["user", "-[]", "assistant", "-[1]", "-[]", "assistant", "-[2]", "-[]", "assistant", "-[3]"]);
+  live.say("Fini.").done();
+  assert.deepEqual(live.plan(), ["user", "worked(-[] assistant -[1] -[] assistant -[2] -[] assistant -[3])", "assistant"]);
+});
+
+test("un groupe ou une délégation ouverts par la personne le restent quand le tour se termine", () => {
+  const live = new Live().ask("Vérifie").cell("a").say("Je continue.").cells(9);
+  const earlier = threadPlan(live.state.thread, live.state.cells, { live: true }).find(entry => entry.kind === "fold")!;
+  live.say("Fini.").done();
+  const [, worked] = threadPlan(live.state.thread, live.state.cells);
+  assert.ok(worked?.kind === "fold");
+  assert.equal(holdsOpened(worked, {}), false);
+  assert.equal(holdsOpened(worked, { [earlier.key]: true }), true);
+  assert.ok(keysOf(worked).includes(earlier.key), "refermer le nouveau groupe oublie l'ancien");
+
+  const team = new Live().ask("Délègue").cells(2).event("worker_created", { name: "relecteur" }, "child:1").cells(2);
+  const delegation = team.state.thread.find(item => item.kind === "delegation")!;
+  team.say("Fini.").done();
+  const [, block] = threadPlan(team.state.thread, team.state.cells);
+  assert.ok(block?.kind === "fold");
+  assert.equal(holdsOpened(block, { [delegation.key]: true }), true);
+});
+
+test("une étape nommée et sa réflexion en prose s'ouvrent séparément", () => {
+  const live = new Live().ask("Vérifie").think("**Running checks**\n\nJe lance la suite.").cell("a");
+  const keys = threadPlan(live.state.thread, live.state.cells, { live: true }).flatMap(keysOf);
+  assert.equal(keys.length, 3);
+  assert.equal(new Set(keys).size, 3, "étape, réflexion et cellule ont chacune leur clé");
+});
+
+test("la réponse reste visible si la personne arrête le tour pendant la réflexion suivante", () => {
+  const live = new Live().ask("Vérifie").cells(2).event("worker_created", { name: "relecteur" }, "child:1").say("Fini.")
+    .event("agent_settled", { status: "done" }, "child:1").think("**Checking the handoff**").event("turn_interrupted");
+  assert.deepEqual(live.plan().slice(0, 5), ["user", "worked(-[1] -[2] delegation)", "assistant", "handoff", "Checking the handoff[]"]);
 });
 
 test("le tour fini ne laisse que les messages, une ligne par bloc de travail et la réponse", () => {
@@ -144,6 +214,12 @@ test("le groupe compte ses cellules, ses agents, ses échecs et sa durée", () =
   assert.deepEqual(facts, { cells: 3, agents: 1, failed: 1, running: 0 });
   // Du début de la cellule 1 à la fin de la cellule 3 : 30 s d'attente et douze événements d'une seconde.
   assert.equal(ms, 42_000);
+});
+
+test("la durée d'un groupe va jusqu'à la fin de sa dernière cellule finie, même lancée plus tôt", () => {
+  const live = new Live().ask("Vérifie").cell("longue", { open: true }).cell("b").wait(600).event("cell_finished", { cellId: "c1", status: "ok" }).say("Fini.").done();
+  const fold = threadPlan(live.state.thread, live.state.cells).find(entry => entry.kind === "fold");
+  assert.ok(fold?.kind === "fold" && fold.facts.ms !== undefined && fold.facts.ms > 600_000);
 });
 
 test("la page se redessine quand le titre arrive dans une réflexion déjà affichée", () => {

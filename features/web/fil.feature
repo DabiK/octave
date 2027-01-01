@@ -76,9 +76,12 @@ Fonctionnalité: Fil de la session
       | Testing the fix        |
       | Checking types         |
       | Running the full suite |
-    Et la cellule 8 du fil est en cours
+    Et la ligne « Running the full suite » du fil est repliée
+    Quand je déplie la ligne « Running the full suite » du fil
+    Alors la cellule 8 du fil est en cours
     Et la cellule 8 du fil montre son code « check() »
-    Quand l'agent finit sa dernière étape
+    Quand je replie la ligne « Running the full suite » du fil
+    Et l'agent finit sa dernière étape
     Alors le fil montre la réponse « Tout passe. »
     Et les lignes de travail du fil sont, dans l'ordre :
       | Worked for 1 s8 cells1 failed |
@@ -115,7 +118,9 @@ Fonctionnalité: Fil de la session
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Calcule »
     Alors la cellule 2 du fil est en cours
-    Et la cellule 2 du fil montre son code « x = 6 * 7 »
+    Et la cellule 2 du fil est repliée
+    Quand je déplie les cellules du fil
+    Alors la cellule 2 du fil montre son code « x = 6 * 7 »
     Quand la cellule longue se termine
     Alors le fil montre la réponse « Fini. »
     Quand je déplie les cellules du fil

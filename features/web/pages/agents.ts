@@ -47,11 +47,6 @@ export class AgentsView {
     return this.app.thread.root.getByRole("button", { name: new RegExp(`^${escape(label)}(\\s|$)`) });
   }
 
-  /** Le fil connaît la délégation : sa ligne, ou le groupe replié qui compte ses agents. */
-  delegated(name: string): Locator {
-    return this.delegation(name).or(this.app.thread.root.locator(".group > .step-head").filter({ hasText: /\d agents?/ })).first();
-  }
-
   /** Carte de remise d'un agent dans le fil, article « Remise de … » : « revue-contrat a terminé », « ouvrier a échoué »… */
   handoff(name: string): Locator { return this.page.getByRole("article", { name: `Handoff from ${name}`, exact: true }); }
 

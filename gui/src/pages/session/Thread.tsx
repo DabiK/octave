@@ -1,5 +1,5 @@
 import { AgentMark, AgentResult, answerPreview } from "../../components/thread/AgentResult.tsx";
-import { createContext } from "preact";
+import { createContext, Fragment } from "preact";
 import type { ComponentChildren } from "preact";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { formatDuration, plural, retryNotice, roughDuration } from "../../lib/format.ts";
@@ -16,6 +16,7 @@ import { BackgroundButton, CellCode, CellOutput, CellDuration, foldAttributes } 
 import { CopyButton } from "../../components/content/CopyButton.tsx";
 import { Markdown } from "../../components/content/Markdown.tsx";
 import { ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
+import { Glide } from "../../components/thread/Glide.tsx";
 import { WidgetCard } from "../../components/thread/Widget.tsx";
 import { Speck } from "../../particles/Particles.tsx";
 import { particles } from "../../particles/particles.ts";
@@ -43,9 +44,12 @@ interface Props {
 /** Ce que la personne a ouvert ou fermé dans un fil. Gardé au niveau du fil : une ligne change de groupe sans perdre son état. */
 interface Folds { opened: Opened; /** `inner` : lignes contenues, refermées avec leur groupe. */ set(key: string, open: boolean, inner?: string[]): void }
 
-/** `alone` : seule cellule d'une étape dépliée, ouverte avec elle. */
+/**
+ * Une cellule ne s'ouvre et ne se ferme que sur un clic : des cellules courtes feraient sauter le fil à chaque étape.
+ * `alone` : seule cellule d'une étape dépliée, ouverte avec elle.
+ */
 function CellStep({ cell, onOpen, client, folds, alone = false }: { cell: Cell; client?: EngineClient; onOpen?: () => void; folds: Folds; alone?: boolean }) {
-  const open = folds.opened[cell.key] ?? (alone || cell.status === "running");
+  const open = folds.opened[cell.key] ?? alone;
   const bad = cell.status === "error";
   const title = `Cell ${cell.number}${bad ? " failed" : ""}${cell.label ? ` · ${cell.label}` : ""}`;
   const fold = foldAttributes(useId(), open);
@@ -97,37 +101,43 @@ function ThinkingStep({ item, store, agentId, onGrow, folds }: {
   );
 }
 
-/** Ligne qui replie d'autres lignes du fil : une étape nommée et ses cellules, ou tout un groupe d'étapes. */
-function Group({ open, onToggle, head, children }: { open: boolean; onToggle(): void; head: ComponentChildren; children: ComponentChildren }) {
+/** Ligne qui replie d'autres lignes du fil : une étape nommée et ses cellules, ou tout un groupe d'étapes. Sans `onToggle`, elle n'a rien à déplier. */
+function Group({ open, onToggle, head, action, children }: { open: boolean; onToggle?: () => void; head: ComponentChildren; action?: ComponentChildren; children?: ComponentChildren }) {
   const fold = foldAttributes(useId(), open);
   return (
     <div class="step group">
-      <button class="step-head" {...fold.head} onClick={onToggle}>
-        <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        {head}
-      </button>
+      <div class="cell-heading">
+        {onToggle ? <button class="step-head" {...fold.head} onClick={onToggle}>
+          <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
+          {head}
+        </button> : <div class="step-head plain"><span class="chevron" />{head}</div>}
+        {action}
+      </div>
       {open && <div class="group-body" {...fold.body}>{children}</div>}
     </div>
   );
 }
 
-/** Étape nommée par le modèle. Repliée, sa ligne montre aussi sa première cellule ; elle reste dépliée tant qu'une cellule court. */
+/** Étape nommée par le modèle. Repliée, sa ligne montre aussi sa cellule en cours, sinon la première. */
 function NamedStep({ step, options }: { step: Step; options: ItemOptions }) {
   const { folds } = options, { cells, title } = step;
-  const live = step.thoughts.some(thought => thought.live) || cells.some(cell => cell.status === "running" && !cell.background);
-  const name = <span class={`step-title ${live ? "glint" : ""}`}>{title}</span>;
+  const entry: Entry = { kind: "step", key: step.key, step };
+  const current = cells.find(cell => cell.status === "running" && !cell.background);
+  const live = !!current || step.thoughts.some(thought => thought.live);
   const thoughts = step.thoughts.filter(hasProse);
-  // Rien d'autre que son titre : une ligne sans contenu à déplier.
-  if (!cells.length && !thoughts.length) return (
-    <div class="step"><div class="step-head plain"><span class="chevron" />{name}{live && <span class="step-meta">running</span>}</div></div>
-  );
-  const open = folds.opened[step.key] ?? (cells.some(cell => cell.status === "running") || holdsOpened({ kind: "step", key: step.key, step }, folds.opened));
-  const [first] = cells, failed = cells.filter(cell => cell.status === "error").length;
+  const empty = !cells.length && !thoughts.length;
+  const open = !empty && (folds.opened[step.key] ?? holdsOpened(entry, folds.opened));
+  const shown = current ?? cells[0], failed = cells.filter(cell => cell.status === "error").length;
+  const toggle = () => {
+    folds.set(step.key, !open, keysOf(entry));
+    // Sa seule cellule s'ouvre avec elle, et le reste quand une autre la rejoint.
+    if (!open && cells.length === 1) folds.set(cells[0]!.key, true);
+  };
   return (
-    <Group open={open} onToggle={() => folds.set(step.key, !open, keysOf({ kind: "step", key: step.key, step }))} head={<>
-      {name}
-      {!open && first && <span class="ellipsis step-hint">Cell {first.number}{first.label && ` · ${first.label}`}</span>}
-      {!open && first && <span class={`step-meta ${failed ? "bad-text" : ""}`}>{cells.length === 1 ? <CellDuration cell={first} />
+    <Group open={open} onToggle={empty ? undefined : toggle} action={!open && current && <BackgroundButton cell={current} client={options.client} />} head={<>
+      <span class={`step-title ${live ? "glint" : ""}`}>{title}</span>
+      {!open && shown && <span class="ellipsis step-hint">Cell {shown.number}{shown.label && ` · ${shown.label}`}</span>}
+      {!open && shown && <span class={`step-meta ${failed ? "bad-text" : ""}`}>{current || cells.length === 1 ? <CellDuration cell={shown} />
         : [plural(cells.length, "cell"), failed ? `${failed} failed` : ""].filter(Boolean).join(" · ")}</span>}
     </>}>
       {thoughts.map(item => <ThinkingStep key={item.key} item={item} store={options.store} agentId={options.agentId} onGrow={options.onGrow} folds={folds} />)}
@@ -139,13 +149,13 @@ function NamedStep({ step, options }: { step: Step; options: ItemOptions }) {
 /** Groupe d'étapes : « Worked for 5 min · 25 cells » une fois fini, « 12 earlier cells · 2 min » pendant le travail. */
 function WorkGroup({ entry, options }: { entry: Extract<Entry, { kind: "fold" }>; options: ItemOptions }) {
   const { folds } = options, { cells, agents, failed, running, ms } = entry.facts;
-  const open = folds.opened[entry.key] ?? entry.entries.some(inner => holdsOpened(inner, folds.opened));
+  const open = folds.opened[entry.key] ?? holdsOpened(entry, folds.opened);
   const time = ms === undefined ? "" : roughDuration(ms), steps = entry.entries.length;
   const [label, ...facts] = entry.label === "earlier"
     ? [cells ? plural(cells, "earlier cell") : plural(steps, "earlier step"), time]
     : [time ? `Worked for ${time}` : "Worked", cells ? plural(cells, "cell") : ""];
   return (
-    <Group open={open} onToggle={() => folds.set(entry.key, !open, entry.entries.flatMap(keysOf))} head={<>
+    <Group open={open} onToggle={() => folds.set(entry.key, !open, keysOf(entry))} head={<>
       <span>{label}</span>
       <span class="step-facts">{[...facts, agents ? plural(agents, "agent") : "", running ? `${running} running` : ""].filter(Boolean).join(" · ")}</span>
       {failed > 0 && <span class="step-facts bad-text">{failed} failed</span>}
@@ -155,12 +165,12 @@ function WorkGroup({ entry, options }: { entry: Extract<Entry, { kind: "fold" }>
   );
 }
 
-function Delegation({ agent, onOpenAgent }: { agent: AgentInfo; onOpenAgent?: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
+function Delegation({ agent, line, folds, onOpenAgent }: { agent: AgentInfo; line: string; folds: Folds; onOpenAgent?: (id: string) => void }) {
+  const open = folds.opened[line] ?? false;
   const fold = foldAttributes(useId(), open);
   return (
     <div class={`step ${open ? "open" : ""}`}>
-      <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
+      <button class="step-head" {...fold.head} onClick={() => folds.set(line, !open)}>
         <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
         <span class="delegation-name">{agent.kind === "fork" ? "Opened branch" : "Delegated to"} {agent.name}</span>
         <span class="step-meta">{agent.model}</span>
@@ -262,17 +272,18 @@ function threadEntry(entry: Entry, options: ItemOptions): ComponentChildren {
   if (entry.kind === "fold") return <WorkGroup key={entry.key} entry={entry} options={options} />;
   const { step } = entry;
   if (step.title) return <NamedStep key={entry.key} step={step} options={options} />;
-  return [
-    ...step.thoughts.map(item => <ThinkingStep key={item.key} item={item} store={options.store} agentId={options.agentId} onGrow={options.onGrow} folds={options.folds} />),
-    ...step.cells.map(cell => <CellStep key={cell.key} {...cellProps(cell, options)} />),
-  ];
+  // Avec sa clé, une ligne garde son élément, donc le focus et l'onglet de sortie choisi, quand les étapes voisines changent.
+  return <Fragment key={entry.key}>
+    {step.thoughts.map(item => <ThinkingStep key={item.key} item={item} store={options.store} agentId={options.agentId} onGrow={options.onGrow} folds={options.folds} />)}
+    {step.cells.map(cell => <CellStep key={cell.key} {...cellProps(cell, options)} />)}
+  </Fragment>;
 }
 
 /**
  * Un élément du fil. `state` : la session à laquelle il appartient. `archived` : fil d'une session reprise depuis,
  * relu dans son journal ; ses cellules et ses remises ne s'ouvrent pas dans les vues de la session.
  */
-function threadItem(item: ThreadItem, { state, main, onOpenAgent, archived }: ItemOptions) {
+function threadItem(item: ThreadItem, { state, main, onOpenAgent, archived, folds }: ItemOptions) {
   switch (item.kind) {
     case "user":
     case "assistant": return <MessageTurn key={item.key} item={item} main={main} />;
@@ -280,7 +291,7 @@ function threadItem(item: ThreadItem, { state, main, onOpenAgent, archived }: It
     case "cell": case "thinking": return null;
     case "delegation": {
       const agent = state.agents[item.agentId];
-      return agent ? <Delegation key={item.key} agent={agent} onOpenAgent={onOpenAgent} /> : null;
+      return agent ? <Delegation key={item.key} line={item.key} agent={agent} folds={folds} onOpenAgent={onOpenAgent} /> : null;
     }
     case "agent-result": return <AgentResult key={item.key} agent={item.agent} />;
     case "handoff": {
@@ -391,7 +402,9 @@ export function Thread({ client, store, state, live, waiting, updateTarget, onUp
     const bubble = [...scroller.current?.querySelectorAll(".thread-items > .turn.user > .bubble") ?? []].at(-1);
     if (sent !== undefined && bubble) particles.deliver(bubble);
   }, [sent]);
-  const busy = live && (main ? state.session?.activity === "turn" : !!who && working(who));
+  // Une coupure ne termine pas le tour : elle ne replie rien. Une session passée, sans store, n'a plus de tour.
+  const busy = !!store && (main ? state.session?.activity === "turn" : !!who && working(who));
+  const waits = live && !streaming && (main ? busy && !running && !thinking : busy);
   const folds = foldsOf(state.session?.id ?? "");
   const empty = items.length === 0 && !streaming && !(main && (history.some(segment => segment.state.thread.length > 0) || historyNote));
   // Fils des sessions reprises : les éléments sans widget restent mémorisés sur la lignée, et chaque widget suit l'état
@@ -434,10 +447,10 @@ export function Thread({ client, store, state, live, waiting, updateTarget, onUp
         {main && historyNote && <div class="aside" role="status">{historyNote}</div>}
         {main && earlier}
         {/* Pendant une réponse, le navigateur peut réutiliser la mise en page du bloc précédent. */}
-        <div class="thread-items">
-          {threadPlan(visibleItems, state.cells, { live: busy, opened: folds.opened })
+        <Glide key={agentId} class="thread-items" moving={() => pinned.current && !state.replaying} settle={followEnd}>
+          {threadPlan(visibleItems, state.cells, { live: busy, waiting: waits, opened: folds.opened })
             .map(entry => threadEntry(entry, { state, main, agentId, client: live ? client : undefined, store, onGrow: followEnd, onOpenCells, onOpenAgent, archived: false, folds }))}
-        </div>
+        </Glide>
         {!main && who && <AgentResult agent={who} />}
         {main && state.pendingSteers.map(item => (
           <div key={item.key} class="bubble pending" role="status">
@@ -447,8 +460,7 @@ export function Thread({ client, store, state, live, waiting, updateTarget, onUp
         ))}
         {streaming && store && <StreamingResponse key={agentId} store={store} agentId={agentId} onGrow={followEnd} />}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
-          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <Working text={activity(awaited)} />}
-          {!main && who && working(who) && !streaming && live && <Working text={`${who.name} is working…`} />}
+          {waits && <Working text={main ? activity(awaited) : `${who?.name} is working…`} />}
         </>}
       </section>
     </div>
