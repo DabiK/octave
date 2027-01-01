@@ -28,12 +28,17 @@ const PREVIEW_SIDE = 1024;
 export const PREVIEW_CHARS = 128 * 1024;
 export interface ImagePreview { cell: string; /** Nom du fichier, sans son dossier. */ name: string; mimeType: string; data: string }
 
-/** Images pour un modèle : en préparation, et demandées depuis le début. */
-let preparing = 0, asked = 0;
+/** Images pour un modèle : en préparation, demandées depuis le début, et demandées au dernier moment calme. */
+let preparing = 0, asked = 0, calm = 0;
+async function ahead<T>(prepare: () => Promise<T>): Promise<T> {
+  asked++;
+  preparing++;
+  try { return await prepare(); } finally { preparing--; }
+}
 /** Une cellule joint souvent plusieurs images de suite : un aperçu qui s'intercale les retarderait toutes. Deux secondes au plus. */
 async function quiet() {
-  for (let seen = -1, left = 10; left-- && (preparing || seen !== asked);) {
-    seen = asked;
+  for (let left = 10; left-- && (preparing || calm !== asked);) {
+    calm = asked;
     await delay(200, undefined, { ref: false });
   }
 }
@@ -55,12 +60,6 @@ async function draw(preview: () => Promise<void>) {
 }
 
 async function prepareImage(bytes: Buffer) {
-  asked++;
-  preparing++;
-  try { return await reduceImage(bytes); } finally { preparing--; }
-}
-
-async function reduceImage(bytes: Buffer) {
   const mime = bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "image/png"
     : bytes.subarray(0, 3).toString("hex") === "ffd8ff" ? "image/jpeg" : undefined;
   if (!mime) throw new Error("Unrecognized image format. Provide a PNG or JPEG.");
@@ -79,7 +78,7 @@ export class ReplImages {
     for (const file of files) {
       if (this.user.length === 4) break;
       try {
-        const image = await prepareImage(Buffer.from(file.data, "base64"));
+        const image = await ahead(() => prepareImage(Buffer.from(file.data, "base64")));
         if (image) this.user.push({ type: "image", data: image.data, mimeType: image.mimeType });
       } catch { /* Not a supported image: the original remains available to Python. */ }
     }
@@ -92,7 +91,9 @@ export class ReplImages {
     return this.pending.filter(entry => entry.cell === cell || entry.tool !== undefined).length;
   }
 
-  async add(path: unknown, cell: string, signal: AbortSignal) {
+  add(path: unknown, cell: string, signal: AbortSignal) { return ahead(() => this.load(path, cell, signal)); }
+
+  private async load(path: unknown, cell: string, signal: AbortSignal) {
     if (!this.enabled) throw new Error("This model does not support images.");
     if (typeof path !== "string" || !path) throw new Error("Image path required.");
     if (this.count(cell) >= 4) throw new Error("Up to four images per model call.");

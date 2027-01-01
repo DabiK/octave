@@ -20,6 +20,14 @@ import { AgentSession } from "../src/session.ts";
 
 const SECRET = "valeur-secrete-123";
 const logo = "assets/octave-logo.png";
+/** Image d'un pixel, pour les tests qui en joignent beaucoup. */
+const DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+function dotFile(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "octave-apercus-")), path = join(dir, "point.png");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path, DOT);
+  return path;
+}
 
 /** Page branchée au vrai hub : ses trames passent par le vrai décodage et le vrai réducteur. */
 class Page implements EnginePeer {
@@ -129,19 +137,17 @@ test("sans interface, aucun aperçu n'est préparé", async () => {
   assert.deepEqual(seen, ["cell-2"]);
 });
 
-test("les images du modèle passent avant les aperçus", async () => {
-  const images = new ReplImages(), order: string[] = [];
+test("les images du modèle passent avant les aperçus", async t => {
+  const images = new ReplImages(), order: string[] = [], dot = dotFile(t);
   images.enabled = true;
   images.onPreview = ({ cell }) => { order.push(`aperçu ${cell}`); };
-  for (const cell of ["1", "2", "3"]) { await images.add(logo, cell, new AbortController().signal); order.push("image"); }
+  for (const cell of ["1", "2", "3"]) { await images.add(dot, cell, new AbortController().signal); order.push("image"); }
   await until(() => order.length === 6);
   assert.deepEqual(order, ["image", "image", "image", "aperçu 1", "aperçu 2", "aperçu 3"]);
 });
 
 test("des images jointes sans répit retardent les aperçus sans les empêcher, et seuls les derniers restent en attente", async t => {
-  const images = new ReplImages(), seen: number[] = [], dir = mkdtempSync(join(tmpdir(), "octave-apercus-")), dot = join(dir, "point.png");
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(dot, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+  const images = new ReplImages(), seen: number[] = [], dot = dotFile(t);
   let added = 0, before = 0;
   const add = async () => {
     await images.add(dot, `${++added}`, new AbortController().signal);
@@ -149,7 +155,8 @@ test("des images jointes sans répit retardent les aperçus sans les empêcher, 
   };
   images.enabled = true;
   images.onPreview = ({ cell }) => { seen.push(Number(cell)); before ||= added; };
-  for (const limit = Date.now() + 15_000; (!seen.length || added < 45) && Date.now() < limit;) await add();
+  // Borné par le nombre d'images, pas par l'heure : une machine lente fait le même essai.
+  while ((!seen.length || added < 60) && added < 400) await add();
   assert.ok(before, "un aperçu passe même si les images n'arrêtent pas");
   // Chaque aperçu en attente retient son image entière : au-delà de 32, les plus anciens sont abandonnés.
   const last = added, drawn = seen.length;

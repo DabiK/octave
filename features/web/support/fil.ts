@@ -54,7 +54,7 @@ function imagesOf(engine: FakeEngine): ReplImages {
 async function showImage(engine: FakeEngine, agentId: string, cellId: string, name: string): Promise<void> {
   relay(engine, agentId);
   const path = join(engine.root, name), images = imagesOf(engine);
-  copyFileSync("assets/octave-logo.png", path);
+  copyFileSync("gui/src/assets/octave-mark.png", path);
   await images.add(path, cellId, new AbortController().signal);
   images.clear(); // Comme si le modèle l'avait lue : la limite de quatre vaut pour un seul appel.
 }
