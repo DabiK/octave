@@ -168,7 +168,7 @@ await memory.replace(f.id, "Les déploiements se font le jeudi")
 
 La consigne ne change pas entre deux compactions, pour garder le cache du fournisseur. Les changements passent par la note placée devant la demande. Si un souvenir déjà montré n'est plus valable, cette note le dit aussi.
 
-La recherche se fait par mots, sans vecteurs. Elle ignore les accents et les pluriels simples, mais rate les synonymes. Quand aucun souvenir n'est assez proche, la note invite le bot à chercher avec d'autres mots.
+La recherche se fait par mots, sans vecteurs. Elle ignore les accents et les pluriels simples, mais rate les synonymes. Quand aucun souvenir n'est assez proche, la note invite le bot à chercher avec d'autres mots. Si le rappel est vide et que la personne nomme un seul projet, le bot peut rappeler à la place une décision restrictive de ce projet. Il faut que la demande recoupe plusieurs sujets et qu’une seule décision active non externe porte une marque de négation en français ou en anglais. La décision doit aussi relever d’un sujet recoupé ou porter explicitement sur le projet. C’est un indice, pas une garantie de pertinence : cette décision reste un souvenir ordinaire. Voir le [rejeu et ses limites](../tools/bench/bot/rappel/README.md).
 
 ## Consolidation
 

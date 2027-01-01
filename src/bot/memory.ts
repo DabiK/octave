@@ -256,6 +256,36 @@ export class Memory {
     return kept;
   }
 
+  /** Rappel de secours si plusieurs sujets du même projet sont évoqués, sans correspondance forte.
+   * Ne pas trancher entre projets ou entre plusieurs restrictions. */
+  scopedDecision(query: string, subjects: MemoryView["subjects"]): FactRow | undefined {
+    const words = new Set(query.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*/gu));
+    const roots = new Set(subjects.map(s => s.subject.split("/")[0]!).filter(root => words.has(root)));
+    if (roots.size !== 1) return;
+    const [root] = roots;
+    if (!root || !terms(root).length) return;
+    const rows = this.store.all<FactRow>(`SELECT * FROM facts WHERE status = 'active' AND trust != 'external'
+      AND (subject = ? OR subject GLOB ?) LIMIT 101`, root, `${root}/*`);
+    if (rows.length > 100) return;
+    // Indices grammaticaux de négation (français et anglais), pas de vocabulaire du projet.
+    const restrictions = rows.filter(r => r.kind === "decision" && /(?<!\p{L})(?:(?:aucune?s?|ne|jamais|never|no|not)(?!\p{L})|n['’])/iu.test(r.text));
+    if (restrictions.length !== 1) return;
+    // Une négation dans un autre dossier du projet ne suffit pas. Exiger un sujet recoupé
+    // ou une décision explicitement portée par le projet (racine ou en-tête).
+    const rule = restrictions[0]!, heading = rule.text.slice(0, Math.max(0, rule.text.indexOf(":"))).trim().toLowerCase();
+    const project = rule.subject === root || heading.split(/\s+/).at(-1) === root && terms(heading).join(" ") === terms(root).join(" ");
+    const wanted = new Set(terms(query)), topics = new Set<string>(), hits = new Set<string>();
+    for (const word of terms(root)) wanted.delete(word);
+    for (const row of rows) {
+      if (row.kind === "decision") continue;
+      for (const term of terms(row.text)) if (wanted.has(term)) {
+        topics.add(row.subject);
+        hits.add(term);
+        if (topics.size > 1 && hits.size > 1 && (project || topics.has(rule.subject))) return rule;
+      }
+    }
+  }
+
   /** Une lecture par l'agent garde un fait en vie : la consolidation du mois archive ceux que rien ne relit. */
   count(rows: readonly FactRow[]): void {
     if (rows.length) this.store.write(() => { for (const row of rows) this.store.run("UPDATE facts SET reads = reads + 1, last_read_at = ? WHERE id = ?", this.store.iso(), row.id); });

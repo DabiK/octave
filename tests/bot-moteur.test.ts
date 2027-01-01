@@ -250,6 +250,42 @@ function alone(t: TestContext, options: { lateMs?: number } = {}) {
   return { ...kit, runtime, locked, event, receive, call, state: (id: string) => kit.store.get<{ status: string }>("SELECT status FROM inbound WHERE id = ?", id)!.status };
 }
 
+test("une décision transverse du projet nommé complète un rappel vide sans devenir essentielle", limit, t => {
+  const { runtime, memory, store } = alone(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  const decision = memory.note({ subject: "lilas/atelier", kind: "decision", text: "Lilas : aucun achat cette saison, seulement de la maintenance." }, agent);
+  memory.note({ subject: "lilas/outils", text: "Les marteaux de rechange sont en réserve." }, agent);
+  memory.note({ subject: "lilas/atelier", text: "Les établis sont dans le grand local." }, agent);
+  const other = memory.note({ subject: "azur/atelier", kind: "decision", text: "Azur : aucune location avant septembre." }, agent);
+  const ask = (prompt: string) => { const note = runtime.open({ prompt })!; runtime.settle("done", "", []); return note; };
+  const choice = "Chez Lilas, vaut-il mieux commander des marteaux ou remettre les établis en état pour la rentrée ? Explique le compromis en quelques phrases.";
+  assert.ok(!ask(`${choice} À comparer avec Azur.`).includes(decision.id));
+  const concurrent = memory.note({ subject: "lilas/location", kind: "decision", text: "Jamais de location le dimanche." }, agent);
+  assert.doesNotMatch(ask(choice), /Memories that may help/);
+  memory.forget(concurrent.id, "agent");
+  const external = memory.note({ subject: "lilas/catalogue", kind: "decision", text: "Ne rien expédier à distance." }, { ...agent, trust: "external" });
+  store.saveSettings({ ...store.settings, recall: 0 });
+  assert.doesNotMatch(ask(choice), /Memories that may help/);
+  store.saveSettings({ ...store.settings, recall: 1 });
+  const note = ask(choice);
+  assert.ok(note.includes(decision.text), note);
+  assert.doesNotMatch(note, /run memory\.search with synonyms/);
+  assert.ok(!note.includes(external.id));
+  assert.ok(!note.includes(other.id));
+  assert.equal(memory.fact(decision.id).essential, "no");
+  assert.ok(!ask(choice).includes(decision.id));
+});
+
+test("une restriction sur un sujet étranger à la question ne masque pas la recherche par synonymes", limit, t => {
+  const { runtime, memory } = alone(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  memory.note({ subject: "lilas/atelier", kind: "decision", text: "Lilas : réserver le budget aux réparations cette saison." }, agent);
+  memory.note({ subject: "lilas/outils", text: "Les marteaux de rechange sont en réserve." }, agent);
+  memory.note({ subject: "lilas/atelier", text: "Les établis sont dans le grand local." }, agent);
+  const unrelated = memory.note({ subject: "lilas/location", kind: "decision", text: "Jamais de location le dimanche." }, agent);
+  const note = runtime.open({ prompt: "Chez Lilas, vaut-il mieux commander des marteaux ou remettre les établis en état pour la rentrée ? Explique le compromis en quelques phrases." })!;
+  assert.ok(!note.includes(unrelated.id), note);
+  assert.match(note, /run memory\.search with synonyms/);
+});
+
 test("un tour ouvert pendant que la base est occupée ne prend pas les droits du précédent", limit, t => {
   const { runtime, locked, event, receive, call, memory, exchanges, state } = alone(t);
   const known = memory.note({ text: "Port 6432", subject: "atlas" }, { trust: "agent", author: "agent", label: "Conversation" });
