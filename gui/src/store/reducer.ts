@@ -1,5 +1,6 @@
 import { publicValue } from "../../../src/public-value.ts";
 import { stepTitle } from "../../../src/step-title.ts";
+import { hasProse } from "./steps.ts";
 // Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
 // et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
 import { withinWindow } from "../lib/context.ts";
@@ -80,6 +81,19 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
     }
   }
   if (type === "message_end") endThinking(state, agentId);
+}
+
+/**
+ * Étape nommée hors de la vue de cette page : son titre arrive seul, là où son message a commencé.
+ * Une section figée par la coupure le reçoit à la place de son titre inachevé, et garde la prose déjà lue.
+ */
+function missedStep(state: AppState, agentId: string, title: string): void {
+  const line = lineOf(state, agentId), current = state.thinking[agentId], item = current?.item;
+  const seen = item?.text.replace(/(^|\n)\*\*[^*\n]*\*?$/, "$1").trimEnd() ?? "";
+  const text = stepTitle(seen) === title ? seen : [seen, `**${title}**`].filter(Boolean).join("\n\n");
+  if (item) { item.text = text; item.title = title; item.partial = hasProse(item); }
+  else line.splice(Math.min(current?.at ?? line.length, line.length), 0, { kind: "thinking", key: key(state, "t"), text, title, live: false });
+  delete state.thinking[agentId];
 }
 
 /** Clôt la section en cours d'un agent : fin de son message, de son travail ou du tour. */
@@ -590,6 +604,7 @@ function apply(state: AppState, frame: Frame): void {
       }
       break;
     }
+    case "step_title": missedStep(state, frame.agentId, frame.title); break;
     case "trace": trace(state, frame.event); break;
     case "error": state.thread.push({ kind: "note", key: key(state, "t"), text: frame.reason }); break;
     case "closing": state.btw = undefined; if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;

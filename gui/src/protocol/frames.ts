@@ -137,6 +137,8 @@ export type Frame =
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
   | { type: "provider_usage"; request: string; usage: ProviderUsage }
+  /** Relecture : nom d'une étape dont la page n'a pas vu la fin du message. */
+  | { type: "step_title"; agentId: string; title: string }
   | { type: "btw_delivery"; noteId: string; text: string; status: BtwStatus }
   | { type: "btw"; chat: string | null; busy: boolean; item?: BtwItem }
   | { type: "branches"; request: string; branches: Branch[] }
@@ -415,6 +417,8 @@ export function parseFrame(raw: string): Frame | undefined {
       if (!text(value.agentId) || !isFields(event) || !text(event.type)) return;
       return { type: "agent", agentId: value.agentId, event: event as Fields & { type: string } };
     }
+    case "step_title":
+      return text(value.agentId) && text(value.title) ? { type: "step_title", agentId: value.agentId, title: value.title } : undefined;
     case "user": {
       const event = userEvent(value.event);
       return event ? { type: "user", event } : undefined;

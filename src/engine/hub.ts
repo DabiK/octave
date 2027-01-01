@@ -14,6 +14,7 @@ import type { AgentSession } from "../session.ts";
 import { SESSION_ID_PATTERN } from "../session-log.ts";
 import type { SessionLog } from "../session-log.ts";
 import { EngineLiveRelay, wireCopy } from "./live-relay.ts";
+import { StepTitles } from "./step-titles.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { Coordination, EngineActivity, EngineBranches, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
@@ -65,6 +66,7 @@ export class EngineHub {
   /** Commandes reçues pendant une relecture de l'accès, dans leur ordre : un changement de modèle ou un arrêt ne double pas le message qui l'attend. */
   private held?: [EnginePeer, string][];
   private readonly relay: EngineLiveRelay;
+  private readonly stepTitles: StepTitles;
   private pending?: Promise<void>;
   /** Dernières corrections et réponses acceptées. */
   private readonly taken = new Set<string>();
@@ -101,11 +103,12 @@ export class EngineHub {
     if (session) this.bindSession(session, options.unavailableReason);
     else this.unavailableReason = options.unavailableReason;
     this.maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
+    this.stepTitles = new StepTitles(log);
     this.relay = new EngineLiveRelay(text => log.mask(text), () => {
       if (!this.peers.size) return;
       const generation = this.peerGeneration;
       return message => this.broadcast(message, generation);
-    });
+    }, this.stepTitles.observe);
     this.unsubscribe = log.subscribe(event => {
       if (this.pending && this.turnId === undefined && event.type === "turn_started" && event.agentId === "main" && event.turnId) {
         this.turnId = event.turnId;
@@ -560,15 +563,19 @@ export class EngineHub {
       return true;
     };
     if (!replayBtw()) return;
+    // Le nom d'une étape revient là où son message a commencé, donc avant ses cellules.
+    const titles = this.stepTitles.after(seq);
+    const replayTitles = () => (titles.get(seq) ?? []).every(replay);
     // Un client qui reprend au seq d'ancrage a pu perdre le result qui le suivait : il le reçoit de nouveau et le dédoublonne par turnId.
     if (since) for (const result of this.results.get(since) ?? []) if (!replay(result)) return;
+    if (!replayTitles()) return;
     // La ligne N du journal est l'événement de seq N, déjà masqué : elle part telle quelle. Un client à jour ne fait rien relire.
     const { lastSeq } = this.log;
     for (const line of seq < lastSeq ? readFileSync(this.log.path, "utf8").split("\n").slice(seq, lastSeq) : []) {
       if (!replay(`{"type":"event","event":${line}}`)) return;
       seq++;
       for (const result of this.results.get(seq) ?? []) if (!replay(result)) return;
-      if (!replayBtw()) return;
+      if (!replayBtw() || !replayTitles()) return;
     }
     if (!replay({ type: "live", seq })) return;
     if (this.btw) {

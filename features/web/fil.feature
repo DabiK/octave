@@ -106,6 +106,25 @@ Fonctionnalité: Fil de la session
     Alors le fil montre la réponse « Tout passe. »
     Et la cellule 1 du fil montre son code « read('parser.py') »
 
+  Scénario: le nom des étapes revient quand je recharge la page, pendant le tour puis à la fin
+    Étant donné un agent qui avance par étapes puis répond « Tout passe. » :
+      | étape              | cellule           | échec |
+      | Reading the parser | read('parser.py') |       |
+      | Running the tests  | pytest()          |       |
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Vérifie le parseur »
+    Alors la cellule 2 du fil est en cours
+    Quand je recharge la page pendant le tour
+    Alors les lignes de travail du fil sont, dans l'ordre :
+      | Reading the parser |
+      | Running the tests  |
+    Quand l'agent finit sa dernière étape
+    Alors le fil montre la réponse « Tout passe. »
+    Quand je recharge la page du fil
+    Et je déplie la ligne « Worked for » du fil
+    Et je déplie la ligne « Reading the parser » du fil
+    Alors la cellule 1 du fil montre son code « read('parser.py') »
+
   Scénario: une cellule garde son code, son état et la sortie vue en direct
     Étant donné un tour passé avant l'ouverture qui a exécuté la cellule « print(open('elf.py').read()) »
     Et un agent qui exécute ses cellules puis répond « Fini. »
