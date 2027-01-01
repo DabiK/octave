@@ -20,7 +20,9 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
   mkdirSync(project);
   // Pas d'environnement du fournisseur, de clés locales ni de profil Chromium préexistant.
   const env = { HOME: root, USERPROFILE: root, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions"),
-    OCTAVE_ENV_FILE: join(root, "absent.env"), OCTAVE_DESKTOP_HIDDEN: "1" };
+    OCTAVE_ENV_FILE: join(root, "absent.env"), OCTAVE_DESKTOP_HIDDEN: "1",
+    // La fenêtre cherche une mise à jour dès son ouverture : Git ne joint aucun serveur pendant l'essai.
+    GIT_ALLOW_PROTOCOL: "file" };
   if (process.platform === "win32") {
     env.APPDATA = join(root, "Roaming");
     env.LOCALAPPDATA = join(root, "Local");

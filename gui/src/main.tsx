@@ -17,6 +17,7 @@ import { createEngineClient } from "./protocol/client.ts";
 import { createLauncher } from "./protocol/launcher.ts";
 import { createStore } from "./store/store.ts";
 import { createBotsStore } from "./store/bots.ts";
+import { createUpdatesStore } from "./store/updates.ts";
 import { showFresh } from "./lib/notify.ts";
 import { createBotPanel } from "./preferences/bot-panel.ts";
 import { Boundary } from "./components/layout/Boundary.tsx";
@@ -39,6 +40,7 @@ const makeBots = () => createBotsStore(items => showFresh(items, ({ bot, target 
   ? { view: target.view, ...(target.id ? { item: target.id } : {}) } : undefined))));
 
 let bots = makeBots();
+const updates = createUpdatesStore(window.octaveUpdates);
 particles.start(document.body);
 
 const root = document.getElementById("app")!;
@@ -129,7 +131,7 @@ function show(next: ReturnType<typeof prepare>, initialSession?: string, matched
   if (!host && initialSession) { remember("moteur", next.engine); remember("session", initialSession); }
   render(<Boundary name="Octave">
     <App {...next} generation={++generation} initialSession={initialSession} matched={matched}
-      theme={theme} sidebar={sidebar} detailWidth={detailWidth} widgetScale={widgetScale} bots={bots} botPanel={botPanel} />
+      theme={theme} sidebar={sidebar} detailWidth={detailWidth} widgetScale={widgetScale} bots={bots} botPanel={botPanel} updates={updates} />
   </Boundary>, root);
   previous?.close();
 }
