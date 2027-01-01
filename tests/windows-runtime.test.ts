@@ -78,31 +78,39 @@ test("Documents sortants : remplacer un parent par une jonction ne donne pas acc
   try {
     const result = await runtime.execute(`import os, pathlib, harness_bot
 from unittest.mock import patch
-folder = pathlib.Path.cwd() / 'docs'
+assert harness_bot._PROJECT.samefile(pathlib.Path.cwd())
+folder = harness_bot._PROJECT / 'docs'
 other = folder.parent.parent / 'externe'
 folder.mkdir()
 other.mkdir()
 (folder / 'été.bin').write_bytes(b'ok')
 (other / 'été.bin').write_bytes(b'outside')
 assert harness_bot._documents(['docs/été.bin'])[0]['data'] == 'b2s='
+swapped = []
 def swap():
-    folder.rename('ancien')
+    folder.rename(folder.with_name('ancien'))
     if os.name == 'nt':
         import _winapi
         _winapi.CreateJunction(str(other), str(folder))
     else:
         folder.symlink_to(other)
-original = pathlib.Path.lstat
+    assert folder.samefile(other)
+    swapped.append(True)
+original = type(folder).lstat
 def racing(path):
     info = original(path)
-    if path == folder: swap()
+    if path == folder and not swapped: swap()
     return info
 if os.name != 'nt': swap()
-with patch.object(pathlib.Path, 'lstat', racing):
-    try: harness_bot._documents(['docs/été.bin'])
-    except ValueError: pass
-    else: raise AssertionError('Read outside the project')
-assert folder.is_junction() or folder.is_symlink()`);
+refusal = None
+with patch.object(type(folder), 'lstat', racing):
+    try: returned = harness_bot._documents(['docs/été.bin'])
+    except ValueError as error: refusal = str(error)
+assert swapped, 'The parent was never replaced'
+assert folder.is_junction() or folder.is_symlink()
+if refusal is None:
+    raise AssertionError('Read outside the project' if returned[0]['data'] == 'b3V0c2lkZQ==' else 'Unexpected original file')
+if os.name == 'nt': assert refusal == 'Cannot verify a file inside the project.', refusal`);
     assert.equal(result.status, "ok", result.error?.evalue);
   } finally { await runtime.close(); }
 });
