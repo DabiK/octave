@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Fields, Refusal, Switch } from "../../components/bots/parts.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
 import type { Plugin, PluginResult, PluginTool } from "../../protocol/bots.ts";
@@ -26,7 +26,9 @@ export function Unlock({ desk }: { desk: Desk }) {
 
 type Card = { desk: Desk; plugin: Plugin; refresh(): void };
 
-export function PluginCard({ desk, plugin, refresh }: Card) {
+export function PluginCard({ desk, plugin, refresh, focus }: Card & { focus?: boolean }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (focus) heading.current?.focus(); }, [focus]);
   const { id, label, enabled, blocked, mcp } = plugin;
   const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${id}/access`);
   const toggle = async (on: boolean) => {
@@ -37,7 +39,7 @@ export function PluginCard({ desk, plugin, refresh }: Card) {
   return (
     <section class="sheet plugin" aria-label={label}>
       <div class="plugin-head">
-        <h3>{label}</h3>
+        <h3 ref={heading} tabIndex={-1}>{label}</h3>
         <span class="sub">{act.busy ? "Working…" : enabled ? "On" : mcp?.tools ? "Inspected · Off" : "Off"}</span>
         {!mcp && <Switch label={label} on={enabled} disabled={!!act.busy || (!enabled && blocked !== undefined)} onChange={toggle} />}
       </div>
@@ -96,9 +98,9 @@ function argument(field: Field, raw: string) {
   return undefined;
 }
 
-function Parameter({ field, value, search, change }: { field: Field; value: string; search: boolean; change(value: string): void }) {
+function Parameter({ field, value, search, change, friendly }: { friendly: boolean; field: Field; value: string; search: boolean; change(value: string): void }) {
   const { name, original, required, choices, type } = field;
-  const label = search ? "Search for" : `${name}${name === original ? "" : ` (${original})`} · ${type}${required ? "" : " · optional"}`;
+  const label = friendly ? (name === "libraryName" ? "Library name" : name === "libraryId" ? "Library ID" : "Search for") : search ? "Search for" : `${name}${name === original ? "" : ` (${original})`} · ${type}${required ? "" : " · optional"}`;
   return <label class="name">{label}
     {choices || type === "boolean"
       ? <select class="field" value={value} required={required} onChange={event => change(event.currentTarget.value)}>
@@ -112,10 +114,15 @@ function Parameter({ field, value, search, change }: { field: Field; value: stri
 }
 
 function TryTool({ desk, plugin, tool, refresh }: Card & { tool: PluginTool }) {
-  const [values, setValues] = useState(() => tool.fields.map(field => initialValue(field, tool.example)));
+  const friendly = plugin.publicPreset && plugin.mcp?.allowedTools !== undefined;
+  const [values, setValues] = useState(() => tool.fields.map(field => {
+    if (friendly && field.name === "libraryName") return "Preact";
+    if (friendly && field.name === "libraryId") return "/preactjs/preact";
+    return initialValue(field, tool.example);
+  }));
   const [result, setResult] = useState<PluginResult>();
   const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${plugin.id}/${tool.name}`);
-  const search = !plugin.mcp && tool.fields[0]?.name === "query";
+  const search = (friendly || !plugin.mcp) && tool.fields[0]?.name === "query";
   const supported = tool.fields.every(field => ["boolean", "string", "integer", "number"].includes(field.type));
   const entries = tool.fields.map((field, index) => [field.name, argument(field, values[index]!)] as const);
   const ready = !act.busy && supported && (!search || !!values[0]?.trim())
@@ -130,15 +137,15 @@ function TryTool({ desk, plugin, tool, refresh }: Card & { tool: PluginTool }) {
   };
   return (
     <form aria-label={`Try ${plugin.label} ${tool.name}`} autoComplete="off" onSubmit={event => { event.preventDefault(); void run(); }}>
-      {plugin.mcp && <p><strong>{tool.name}</strong> · Original: <code>{tool.original}</code><br /><code>{tool.signature}</code></p>}
+      {plugin.mcp && !friendly && <p><strong>{tool.name}</strong> · Original: <code>{tool.original}</code><br /><code>{tool.signature}</code></p>}
       <p>{tool.description}</p>
-      {plugin.mcp && <p class="sub">Testing calls the server. Tools may change data. Do not enter secrets.</p>}
+      {plugin.mcp && <p class="sub">{friendly ? "Your search goes to the publisher. Use public information only. Results are excerpts." : "Testing calls the server. Tools may change data. Do not enter secrets."}</p>}
       {!supported && <p class="bad-text">This tool uses an unsupported field type.</p>}
       <Fields busy={!!act.busy}>
-        {tool.fields.map((field, index) => <Parameter key={field.name} field={field} value={values[index]!} search={search && index === 0} change={value => {
+        {tool.fields.map((field, index) => <Parameter friendly={!!friendly} key={field.name} field={field} value={values[index]!} search={search && index === 0} change={value => {
           setValues(values.map((before, i) => i === index ? value : before)); setResult(undefined); if (act.error) act.clear();
         }} />)}
-        <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready}>{act.busy ? "Running…" : search ? "Test search" : "Test tool"}</button></div>
+        <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready}>{act.busy ? "Running…" : friendly ? "Search" : search ? "Test search" : "Test tool"}</button></div>
       </Fields>
       <Refusal act={act} />
       {result && <Results result={result} />}

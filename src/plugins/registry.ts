@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { AgentRunError } from "../agent-run.ts";
 import { invoke, operations } from "../bot/actions.ts";
 import type { BotStore } from "../bot/store.ts";
-import { direct, type Listing } from "./catalog.ts";
+import { catalog, type Listing } from "./catalog.ts";
+import { previousURLs } from "./previous.ts";
 import { bind, parseConfig, type Draft } from "./config.ts";
 import type { ProfileMail } from "./mail.ts";
 import { PluginArchive, type PluginStore } from "./archive.ts";
@@ -23,7 +24,7 @@ export function ownerTurn(store: BotStore, scope: Extract<Request, { action: "pl
 }
 type Connection = Awaited<ReturnType<typeof import("./mcp.ts").connect>>;
 interface Entry {
-  publicItem?: Listing; settings: Settings; reviewRequired?: boolean; restartOffered?: boolean;
+  publicItem?: Listing | { id: string; url: string }; settings: Settings; reviewRequired?: boolean; restartOffered?: boolean;
   id: string; revision: string; draft?: Draft; gmailEpoch?: string;
   controller?: AbortController; connection?: Connection; approved?: PluginTool[];
 }
@@ -61,21 +62,23 @@ export class PluginRegistry {
     if (this.closed) return;
     await this.archive.retryCleanup();
     await this.restore();
-    if (!this.legacy && !this.closed) for (const item of direct) {
+    if (this.legacy || this.closed) return;
+    for (const item of [...catalog, ...Array.from(previousURLs, ([id, url]) => ({ id, url }))]) {
       if (this.store.meta(`added:${item.id}`) === "yes" && !this.rows.has(item.id)) this.addPublic(item);
     }
   }
   // Les fiches publiques sans entrée privée gardent uniquement leur identifiant.
   // Pas de clé de coffre, d’argument libre, de reconnexion ou de délégation implicite.
-  private addPublic(item: Listing) {
-    const [draft] = parseConfig(item.config!);
+  private addPublic(item: NonNullable<Entry["publicItem"]>) {
+    const allowedTools = "tools" in item ? item.tools : undefined;
+    const [draft] = parseConfig(JSON.stringify({ servers: { [item.id]: { url: item.url, allowedTools } } }));
     if (!draft || draft.id !== item.id || draft.blocked || draft.review.inputs.length || draft.review.transport !== "http") return refuse();
     this.rows.set(item.id, { ...entry(item.id, draft), publicItem: item });
   }
   async install(id: string, remove = false) {
     await this.ready;
     if (this.closed || this.legacy || this.managing || this.version(id)) return refuse();
-    const item = direct.find(p => p.id === id);
+    const item = catalog.find(p => p.id === id);
     if (item) {
       if (remove || this.rows.has(id) || this.archive.state === "locked" || this.archive.damaged) return refuse();
       this.addPublic(item);
@@ -147,8 +150,8 @@ export class PluginRegistry {
   }
   private view(row: Entry): Plugin {
     const { id, draft, revision } = row;
-    if (draft) return { id, revision, label: row.publicItem?.name ?? draft.label, publicPreset: !!row.publicItem,
-      source: row.publicItem ? `${row.publicItem.publisher} · Public MCP` : `Imported MCP · ${draft.review.transport}`, enabled: enabled(row),
+    if (draft) return { id, revision, label: row.publicItem && "name" in row.publicItem ? row.publicItem.name : draft.label, publicPreset: !!row.publicItem,
+      source: row.publicItem ? "publisher" in row.publicItem ? row.publicItem.publisher : "Previously added · Check compatibility" : `Imported MCP · ${draft.review.transport}`, enabled: enabled(row),
       access: this.legacy ? "Only tools you approve for this bot." : "Choose tools, then grant access separately.", blocked: draft.blocked,
       mcp: { ...draft.review, revision, selected: row.settings.selected, reviewRequired: row.reviewRequired,
         manualRestart: !!row.connection && !row.restartOffered,
@@ -181,7 +184,8 @@ export class PluginRegistry {
       const stamp = draft && target(draft, bindings);
       row.restartOffered = !!draft && !row.publicItem && automatic(draft);
       if (resume && (!row.restartOffered || settings.target !== stamp)) { settings.selected = undefined; return refuse(); }
-      const connection = await connect(draft, values, secrets, controller.signal, revoke);
+      const connection = await connect(draft, values, secrets, controller.signal, revoke,
+        row.publicItem && "tools" in row.publicItem ? row.publicItem : undefined);
       if (controller.signal.aborted) { await connection.close(); return refuse(); }
       row.connection = connection;
       if (!draft) row.approved = connection.tools;

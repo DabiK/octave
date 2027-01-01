@@ -29,6 +29,7 @@ type Access = { desk: Desk; plugin: Plugin; mcp: PluginReview; act: BotAct; refr
 function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
   const [consent, setConsent] = useState(false);
   const missing = mcp.missing ?? mcp.inputs;
+  const docs = plugin.publicPreset && mcp.allowedTools !== undefined;
   const local = mcp.transport === "stdio";
   const inspect = async (form: HTMLFormElement) => {
     if (act.busy || !consent || !form.reportValidity()) return;
@@ -39,12 +40,13 @@ function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
   };
   // Enter in a password input must never launch a program. Only the explicit button can inspect.
   return <details class="more" open={!mcp.tools && !plugin.enabled}>
-    <summary>{mcp.tools || plugin.enabled ? "Inspect again and review access" : "1 · Review and inspect"}</summary>
+    <summary>{mcp.tools || plugin.enabled ? "Inspect again and review access" : docs ? "1 · Connect to review tools" : "1 · Review and inspect"}</summary>
     <form method="post" autoComplete="off" onSubmit={event => event.preventDefault()}>
-      <p class="plugin-caution">{local
+      {docs ? <p>Octave will check which tools are available. Searches go to {plugin.source} only when you run a tool. Free usage limits apply.</p>
+        : <p class="plugin-caution">{local
         ? "This program runs with your account permissions, not in a sandbox. It can read or change files and use the network. It inherits HOME, LOGNAME, PATH, SHELL, TERM and USER when set."
         : "Octave will contact this URL and send the configured headers. Use HTTPS. Loopback HTTP cannot verify who owns the port. Use test data only."}
-        {" "}Only proceed if you trust the destination with your values. Inspection can have side effects.</p>
+        {" "}Only proceed if you trust the destination with your values. Inspection can have side effects.</p>}
       <Fields busy={!!act.busy}>
         {mcp.inputs.length > missing.length && <p class="sub">Saved values will be reused for this destination. Edit to replace them.</p>}
         {missing.map((name, index) => <label key={index} class="name">{name}
@@ -52,10 +54,11 @@ function Inspection({ desk, plugin, mcp, act, refresh }: Access) {
         </label>)}
         <label class="plugin-check">
           <input type="checkbox" checked={consent} onChange={event => setConsent(event.currentTarget.checked)} />
-          I approve {local ? "running this program" : "contacting this URL"} to inspect tools for {desk.target.name}.
+          {docs ? `I approve contacting ${new URL(mcp.url!).hostname} to check available tools.`
+            : `I approve ${local ? "running this program" : "contacting this URL"} to inspect tools for ${desk.target.name}.`}
         </label>
         <button type="button" class="btn" disabled={!consent} onClick={event => void inspect(event.currentTarget.form!)}>
-          {act.busy === "inspect" ? "Inspecting…" : local ? "Run and inspect" : "Connect and inspect"}
+          {act.busy === "inspect" ? "Inspecting…" : docs ? "Connect" : local ? "Run and inspect" : "Connect and inspect"}
         </button>
       </Fields>
     </form>
@@ -71,12 +74,13 @@ function ToolGrant({ desk, plugin, mcp, tools, act, refresh }: Access & { tools:
   if (!tools.length) return <p class="sub">No eligible tools. Check the filter or stop this server.</p>;
   return <div class="plugin-grant">
     <strong>2 · Choose tools for {desk.target.name}</strong>
-    <p class="sub">{desk.target.id === "profile" ? "Tools remain private until you share them." : "Only checked tools will be available to this bot."} {mcp.manualRestart ? "Inspect again after each restart." : "Enabling also allows this server to restart with Octave."} Server claims, including read-only annotations, are not guarantees.</p>
+    <p class="sub">{desk.target.id === "profile" ? "Tools remain private until you share them." : "Only checked tools will be available to this bot."} {mcp.manualRestart ? "Reconnect after each restart." : "Enabling also allows this server to restart with Octave."} Only enable tools from providers you trust.</p>
     <Fields busy={!!act.busy}>
       {tools.map(tool => <label class="plugin-check" key={tool.name}>
         <input type="checkbox" checked={selected.includes(tool.name)} onChange={event => setSelected(event.currentTarget.checked
           ? [...selected, tool.name] : selected.filter(name => name !== tool.name))} />
-        <span><code>{tool.name}</code> · Original: <code>{quoted(tool.original)}</code><br /><code>{tool.signature}</code></span>
+        {plugin.publicPreset && mcp.allowedTools ? <span>{tool.description} <code class="sub">{tool.original}</code></span>
+          : <span><code>{tool.name}</code> · Original: <code>{quoted(tool.original)}</code><br /><code>{tool.signature}</code></span>}
       </label>)}
       <button type="button" class="btn primary" disabled={!selected.length} onClick={grant}>Enable selected tools</button>
     </Fields>
@@ -97,13 +101,13 @@ export function ServerReview(props: Access) {
   const ready = plugin.blocked === undefined && supported;
   const active = plugin.enabled || mcp.tools !== undefined;
   return <>
-    <Target mcp={mcp} />
+    {plugin.publicPreset && mcp.allowedTools ? <p class="sub">Destination: <bdi>{mcp.url}</bdi></p> : <Target mcp={mcp} />}
     {mcp.reviewRequired && <p role="alert">The server changed or could not be verified. Review and inspect it again before enabling.</p>}
     {!active && !!mcp.selected?.length && <p class="sub">Saved selection: {mcp.selected.join(", ")}. Inspect again to reactivate.</p>}
     {!supported && plugin.blocked === undefined && <p class="bad-text">Unsupported transport. Use stdio or Streamable HTTP.</p>}
     {active && <div class="plugin-actions">
       <button type="button" class="btn" disabled={!!act.busy} onClick={stop}>{plugin.enabled ? "Turn off and stop" : "Stop"}</button>
-      <span class="sub">Stops the transport and revokes access. Inspect again before enabling.</span>
+      <span class="sub">Closes the connection and revokes access. Reconnect before enabling.</span>
     </div>}
     {ready && !edit && <Inspection {...props} />}
     {ready && !edit && !plugin.enabled && act.busy !== "inspect" && mcp.tools && <ToolGrant {...props} tools={mcp.tools} />}

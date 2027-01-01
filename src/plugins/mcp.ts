@@ -9,9 +9,13 @@ import { maskCredentialPatterns } from "../secrets.ts";
 import { argumentsFor, convertTools } from "./schema.ts";
 import type { Draft } from "./config.ts";
 import type { PluginTool } from "./types.ts";
+import type { Listing } from "./catalog.ts";
+import { documentationExcerpt, documentationTools } from "./documentation.ts";
 import { demoServer } from "./notes.ts";
 
-export async function connect(draft: Draft | undefined, values: Record<string, string>, secrets: string[], signal: AbortSignal, revoke: () => void) {
+export async function connect(draft: Draft | undefined, values: Record<string, string>, secrets: string[], signal: AbortSignal, revoke: () => void, docs?: Listing) {
+  if (docs && (draft?.review.url !== docs.url || draft.id !== docs.id || Object.keys(values).length || secrets.length ||
+      !isDeepStrictEqual(draft.review.allowedTools, docs.tools))) throw new Error("Invalid documentation preset.");
   const client = new Client({ name: "octave", version: "1" });
   const view = draft?.review, timeout = view?.timeoutMs ?? 3000;
   const local = !draft ? demoServer() : undefined;
@@ -26,7 +30,7 @@ export async function connect(draft: Draft | undefined, values: Record<string, s
     // listTools() compilerait les outputSchema du serveur avant notre validation.
     const result = await client.request({ method: "tools/list" }, ListToolsResultSchema, options());
     if (result.nextCursor !== undefined) throw new Error("Pagination unsupported.");
-    const tools = convertTools(result.tools, secrets, view?.allowedTools);
+    const tools = docs ? documentationTools(docs, result.tools) : convertTools(result.tools, secrets, view?.allowedTools);
     if (!tools.length) throw new Error("No read-only tools.");
     return tools;
   };
@@ -71,12 +75,19 @@ export async function connect(draft: Draft | undefined, values: Record<string, s
       if (secrets.some(secret => JSON.stringify(input).includes(secret))) throw new Error("Private argument.");
       // Ne jamais réinterpréter un accord avec une nouvelle signature ou un autre nom.
       if (!isDeepStrictEqual(await list(), tools) || !current()) throw new Error("Review required.");
+      if (docs?.id === "openai_docs") input.limit = 2;
       const result = await client.callTool({ name: tool.original, arguments: input }, undefined, options());
       if (result.isError || !Array.isArray(result.content) || result.content.length > 20 || !current()) throw new Error("Invalid result.");
+      const checked = (text: string, limit: number) => {
+        if (text.length > limit || /[\p{Cf}\p{Cs}\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(text) ||
+            secrets.some(secret => text.includes(secret)) || maskCredentialPatterns(text) !== text) throw new Error("Unsafe text.");
+        return text;
+      };
+      if (docs && result.content.length !== 1) throw new Error("Expected one documentation response.");
       return result.content.map(item => {
-        if (item.type !== "text" || typeof item.text !== "string" || item.text.length > 2000 || /[\p{Cf}\p{Cs}\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(item.text) ||
-            secrets.some(secret => item.text.includes(secret)) || maskCredentialPatterns(item.text) !== item.text) throw new Error("Unsafe text.");
-        return item.text as string;
+        if (item.type !== "text" || typeof item.text !== "string") throw new Error("Unsafe text.");
+        const text = docs ? documentationExcerpt(docs, checked(item.text, 65536)) : item.text;
+        return checked(text, 2000);
       });
     } };
   } catch (error) { await close(); throw error; }

@@ -9,8 +9,38 @@ const plugins = (world: OctaveWorld) => new PluginsPage(world.app.page);
 When("j'ouvre les plugins globaux", async function (this: OctaveWorld) { await plugins(this).entry.click(); });
 When("je ferme les plugins", async function (this: OctaveWorld) { await plugins(this).button("Close plugins").click(); });
 Then("le catalogue de plugins est accessible", async function (this: OctaveWorld) {
-  await expect(plugins(this).title).toBeVisible();
-  await expect(plugins(this).button("Catalog")).toBeVisible();
+  const page = plugins(this);
+  await expect(page.title).toBeVisible();
+  await expect(page.categories).toHaveText(["All", "Productivity", "Development", "Design", "Data", "Other"]);
+  for (const name of ["Discover", "Installed"]) {
+    const tab = page.button(name);
+    await expect(tab).toBeVisible();
+    await expect(tab).toHaveAttribute("aria-pressed", String(name === "Discover"));
+    await expect(tab).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(tab).toHaveCSS("border-top-width", "0px");
+  }
+});
+When("je choisis la catégorie de plugins {texte}", async function (this: OctaveWorld, name: string) {
+  await plugins(this).button(name).click();
+});
+When("je cherche le plugin {texte}", async function (this: OctaveWorld, query: string) {
+  await plugins(this).search.fill(query);
+});
+Then("seul le plugin {texte} est proposé", async function (this: OctaveWorld, name: string) {
+  await expect(plugins(this).listings).toHaveAccessibleName(name);
+});
+When("j'ouvre la démonstration de notes dans les options avancées", async function (this: OctaveWorld) {
+  const page = plugins(this);
+  await page.button("Installed").click();
+  await page.advanced.click();
+  await page.button("Add Notes demo").click();
+});
+Then("le plugin {texte} attend mon accord pour la connexion", async function (this: OctaveWorld, name: string) {
+  const page = plugins(this);
+  await expect(page.button("Installed")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.pluginChoice(name, /I approve contacting/)).not.toBeChecked();
+  await expect(page.pluginButton(name, "Connect")).toBeDisabled();
+  await expect(page.pluginButton(name, "Explore tools")).toBeHidden();
 });
 When("j'ajoute le plugin {texte} du catalogue", async function (this: OctaveWorld, name: string) {
   await plugins(this).button(`Add ${name}`).click();
@@ -18,7 +48,7 @@ When("j'ajoute le plugin {texte} du catalogue", async function (this: OctaveWorl
 Then("les plugins indiquent {texte}", async function (this: OctaveWorld, text: string) { await expect(plugins(this).root).toContainText(text); });
 When("je choisis le bot {texte} dans mes plugins", async function (this: OctaveWorld, name: string) {
   const page = plugins(this);
-  await page.button("My plugins").click();
+  await page.button("Installed").click();
   await page.target.selectOption({ label: name });
 });
 When("j'ouvre l'ancien lien des plugins de la conversation du bot", async function (this: OctaveWorld) {

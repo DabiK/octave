@@ -9,6 +9,7 @@ import { standard } from "./standard.ts";
 import { TestVault } from "./test-vault.ts";
 import { readHome } from "../../gui/server/home.ts";
 import { startGuiServer, type GuiServer } from "../../gui/server/static.ts";
+import { documentationFixture } from "./docs-fixture.ts";
 import { fixtures } from "./fixtures.ts";
 
 const settings = mkdtempSync(join(tmpdir(), "octave-plugins-"));
@@ -27,17 +28,9 @@ const boot = async () => (await startService({ settings, port: 0, release: { hom
     async check() { return "demo@example.invalid"; }, async revoke() {}, async poll() { return { cursor: "0", ids: [] }; },
   }),
 } ))!;
-// Les deux parcours de catalogue proposés dans cette démo aboutissent uniquement à la fixture.
 const transport = globalThis.fetch;
-globalThis.fetch = async (url, init) => {
-  const target = String(url);
-  if (target.startsWith("http://127.0.0.1:")) return transport(url, init);
-  if (!["https://developers.openai.com/mcp", "https://mcp.render.com/mcp"].includes(target)) throw new Error("Offline demo");
-  const headers = new Headers(init?.headers);
-  if (target.includes("openai.com")) headers.set("Authorization", "Bearer demo-local");
-  headers.set("X-Collection", "cities");
-  return transport(demo.origin + "/mcp", { ...init, headers });
-};
+globalThis.fetch = async (url, init) => String(url).startsWith("http://127.0.0.1:")
+  ? transport(url, init) : documentationFixture(String(url), init);
 let service = await boot();
 const refuse = async (): Promise<never> => { throw new Error("Unavailable in this offline demo."); };
 let gui: GuiServer | undefined;
