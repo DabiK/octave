@@ -399,10 +399,14 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .step.open > .cell-heading > .thumbs { margin: 0 12px 0 0; }
 .step-body > .thumbs { flex-wrap: wrap; margin: 0; }
 .thumbs .narrow { display: none; }
-@container row (width < 620px) {
+@container row (width < 520px) {
   .thumbs .narrow { display: inline; }
   .thumbs .wide, .thumbs.capped .thumb:not(:last-of-type) { display: none; }
-  /* Avec le bouton Background et une miniature, la durée ne laisserait rien au nom. */
+}
+/* Le bouton Background prend la place de deux miniatures, et avec lui la durée ne laisserait rien au nom. */
+@container row (width < 620px) {
+  .background-cell ~ .thumbs .narrow { display: inline; }
+  .background-cell ~ .thumbs .wide, .background-cell ~ .thumbs.capped .thumb:not(:last-of-type) { display: none; }
   .cell-heading:has(.background-cell):has(.thumbs) .step-meta { display: none; }
 }
 .thumb { all: unset; box-sizing: border-box; flex: none; width: 40px; height: 24px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--raised); cursor: zoom-in; }
