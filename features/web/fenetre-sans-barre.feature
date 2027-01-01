@@ -14,6 +14,7 @@ Fonctionnalité: Fenêtre sans barre de titre
     Alors la commande de la barre latérale et le titre de la session sont à la hauteur des boutons de la fenêtre
     Et rien ne passe sous les boutons de la fenêtre
     Et la fenêtre se déplace par le haut de la page, hors de ses commandes
+    Et aucun trait ne borde la barre des conversations repliée
     Quand j'ouvre la vue des cellules
     Et j'agrandis le panneau de session
     Alors rien ne passe sous les boutons de la fenêtre
@@ -89,7 +90,7 @@ Fonctionnalité: Fenêtre sans barre de titre
     Et rien ne passe sous les boutons de la fenêtre
     Et la fenêtre se déplace par le haut de la page, hors de ses commandes
 
-  Scénario: sur une page sans en-tête, le bandeau de connexion passe sous les boutons de la fenêtre
+  Scénario: sur une page sans en-tête, le bandeau de connexion se place plus bas que les boutons de la fenêtre
     Étant donné une fenêtre de bureau sans barre de titre
     Et une connexion entre la page et le moteur qui peut tomber
     Et l'interface ouverte sur la session

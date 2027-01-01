@@ -36,6 +36,7 @@ Fonctionnalité: Largeur de la barre latérale
     Alors le panneau de session remplit l'espace à droite des conversations
     Quand je replie la barre des conversations
     Alors seule la commande de réouverture de la barre des conversations reste à gauche
+    Et aucun trait ne borde la barre des conversations repliée
     Et le fil et le panneau de droite sont visibles côte à côte
     Et la zone de saisie contient « Brouillon »
     Quand la fenêtre passe à 861 pixels de large

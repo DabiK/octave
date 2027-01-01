@@ -13,10 +13,9 @@ dialog, [popover], .nav-session-menu, .home-menu, .ctx-panel, .peek-panel { app-
 .sidebar-frame::before { content: ""; position: absolute; top: 0; right: 0; width: 1px; height: var(--controls-height); pointer-events: none; background: var(--speckle) left top / 1px 4px repeat-y; }
 .sidebar { padding-top: calc(14px - min(10px, var(--controls-height))); }
 .sidebar-frame .sidebar-toggle { top: calc(14px - min(3px, var(--controls-height))); }
-/* Repliée, elle est plus étroite que les boutons : sa commande les suit, et son bord commence sous l'en-tête. */
+/* Repliée, elle est plus étroite que les boutons : sa commande les suit. Rien ne la borde. */
 .sidebar-frame.collapsed .sidebar-toggle { right: auto; left: max(8px, calc(var(--controls-x) - 8px)); }
-.sidebar-frame.collapsed { background: none; }
-.sidebar-frame.collapsed::before { top: calc(var(--controls-height) * 1.25); right: -1px; bottom: 0; height: auto; }
+.sidebar-frame.collapsed::before { content: none; }
 
 /* Barre repliée (48px) ou masquée : l'en-tête qui touche le bord gauche commence après les boutons. */
 .sidebar-frame.collapsed ~ .stage { --bar-start: calc(var(--controls-x) - 16px); }

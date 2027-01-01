@@ -13,6 +13,17 @@ export class SidebarPanel {
   get collapse(): Locator { return this.page.getByRole("button", { name: "Collapse conversations sidebar" }); }
   get expand(): Locator { return this.page.getByRole("button", { name: "Expand conversations sidebar" }); }
 
+  /** Traits que dessine la place restante quand la barre est repliée : fond ou bordure, pseudo-éléments compris. */
+  foldedEdges(): Promise<string[]> {
+    return this.expand.locator("..").evaluate(place => [null, "::before", "::after"].flatMap(part => {
+      const style = getComputedStyle(place, part), name = part ?? "place";
+      if (part && style.content === "none") return [];
+      const visible = (width: string, color: string) => width !== "0px" && color !== "rgba(0, 0, 0, 0)";
+      return [style.backgroundImage !== "none" && `${name} : fond`, visible(style.borderLeftWidth, style.borderLeftColor) && `${name} : bord gauche`,
+        visible(style.borderRightWidth, style.borderRightColor) && `${name} : bord droit`].filter(edge => edge !== false);
+    }));
+  }
+
   get ready(): Locator { return this.root.getByText("ready", { exact: true }); }
   /** Session que suit cette fenêtre, au repos : les autres sessions ouvertes portent l'état « open ». */
   own(title: string): Locator { return this.root.getByRole("button", { name: `${title} ready` }); }
