@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { externalLink, findHome, finderEnvironment, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, workFolder } from "../desktop/rules.mjs";
+import { externalLink, findHome, finderEnvironment, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, windowFrame, workFolder } from "../desktop/rules.mjs";
 import { APP_FILES, dependenciesReady, electronBinary, packagedApp, windowAvailable } from "../desktop/state.mjs";
 
 const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
@@ -90,6 +90,18 @@ test("seul le cadre principal du lanceur peut écrire dans le presse-papiers et 
   }
   for (const permission of ["clipboard-read", "notifications", "media", "geolocation", "automatic-fullscreen", "openExternal", "fileSystem", "pointerLock", "hid"])
     assert.equal(permissionAllowed(origin, permission, `${origin}/`, true), false, permission);
+});
+
+test("sous macOS, la fenêtre n'a pas de barre de titre et ses boutons tiennent dans la bande que la page leur laisse ; ailleurs, le système garde son cadre", () => {
+  const { titleBarStyle, titleBarOverlay, trafficLightPosition } = windowFrame("darwin");
+  assert.equal(titleBarStyle, "hidden");
+  assert.ok(titleBarOverlay && trafficLightPosition, "Electron annonce à la page la zone des boutons");
+  // Les boutons mesurent 14 pixels de haut ; leur milieu suit celui du titre de la session (10 + 34 / 2).
+  assert.equal(trafficLightPosition.y + 14 / 2, 27);
+  assert.ok(trafficLightPosition.y + 14 < titleBarOverlay.height);
+  for (const platform of ["linux", "win32"] as const) assert.deepEqual(windowFrame(platform), {});
+  // Service d'une autre version gardé : sa page peut ne pas laisser de place aux boutons ni déplacer la fenêtre.
+  assert.deepEqual(windowFrame("darwin", true), {});
 });
 
 test("la fenêtre transmet au lanceur les options de npm run gui et trouve node et le dépôt", () => {

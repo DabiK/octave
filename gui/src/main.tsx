@@ -3,6 +3,7 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./styles.css";
 import "./pages/bot/bots.css";
+import "./window-controls.css";
 import { App } from "./app/App.tsx";
 import { resumingDraft } from "./hooks/index.ts";
 import { beginOpening, cancelOpening, navigate } from "./app/history.ts";

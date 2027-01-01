@@ -44,6 +44,15 @@ export function removedGuiOption(arg) {
 const FOREIGN = /^(--(inspect(-brk|-port)?|remote-debugging-(port|pipe)|user-data-dir)(=.*)?|-psn_.*)$/;
 
 /**
+ * macOS : pas de barre de titre. Ses boutons se posent sur la page, à la hauteur du titre de la session, et Electron annonce leur
+ * zone à la page (`titlebar-area-*`, gui/src/window-controls.css). Ailleurs, le cadre du système. `kept` : la personne garde le service
+ * d'une autre version ou d'un autre dépôt, dont la page peut ignorer cette zone ; sans barre de titre, elle couvrirait les boutons et rien ne déplacerait la fenêtre.
+ */
+export function windowFrame(platform, kept = false) {
+  return platform === "darwin" && !kept ? { titleBarStyle: "hidden", titleBarOverlay: { height: 44 }, trafficLightPosition: { x: 20, y: 20 } } : {};
+}
+
+/**
  * Options de la fenêtre : `--cwd dossier` (dossier de travail, défaut : celui de la commande), le reste pour le lanceur.
  * Avec `electron desktop …`, le premier argument qui n'est pas une option est le chemin de l'app, comme pour Electron.
  */
