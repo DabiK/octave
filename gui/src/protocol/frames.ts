@@ -137,6 +137,8 @@ export type Frame =
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
   | { type: "provider_usage"; request: string; usage: ProviderUsage }
+  /** Relecture : étape dont la page n'a pas vu la fin du message, notée au journal à `seq`. `title` nul : elle n'a pas de nom. `open` : message encore en cours, sans `title` tant qu'il n'a rien donné à lire. */
+  | { type: "step_title"; agentId: string; seq: number; title?: string | null; open?: true }
   | { type: "btw_delivery"; noteId: string; text: string; status: BtwStatus }
   | { type: "btw"; chat: string | null; busy: boolean; item?: BtwItem }
   | { type: "branches"; request: string; branches: Branch[] }
@@ -415,6 +417,9 @@ export function parseFrame(raw: string): Frame | undefined {
       if (!text(value.agentId) || !isFields(event) || !text(event.type)) return;
       return { type: "agent", agentId: value.agentId, event: event as Fields & { type: string } };
     }
+    case "step_title":
+      if (!text(value.agentId) || typeof value.seq !== "number" || (value.title !== undefined && value.title !== null && !text(value.title))) return;
+      return { type: "step_title", agentId: value.agentId, seq: value.seq, ...(value.title === undefined ? {} : { title: value.title }), ...(value.open === true ? { open: true as const } : {}) };
     case "user": {
       const event = userEvent(value.event);
       return event ? { type: "user", event } : undefined;

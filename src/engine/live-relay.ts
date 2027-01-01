@@ -207,16 +207,20 @@ export class EngineLiveRelay {
   private readonly subscriptions = new Map<string, () => void>();
   private readonly mask: (text: string) => string;
   private readonly delivery: () => ((value: EngineLiveMessage) => void) | undefined;
+  private readonly observe?: (event: AgentEvent, agentId: string) => void;
 
-  constructor(mask: (text: string) => string, delivery: EngineLiveRelay["delivery"]) {
+  /** `observe` reçoit chaque événement d'agent, même sans client connecté. */
+  constructor(mask: (text: string) => string, delivery: EngineLiveRelay["delivery"], observe?: EngineLiveRelay["observe"]) {
     this.mask = mask;
     this.delivery = delivery;
+    this.observe = observe;
   }
 
   readonly onAgent = (agent: Agent, agentId: string): void => {
     this.subscriptions.get(agentId)?.();
     let sentText = false;
     this.subscriptions.set(agentId, agent.subscribe(event => {
+      this.observe?.(event, agentId);
       // La fin contient le texte complet et remplace toute mise à jour encore en attente.
       if (event.type === "message_start" || event.type === "message_end") {
         this.text.cancel(agentId);
