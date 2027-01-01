@@ -60,6 +60,8 @@ export class FakeBots {
     if (!found) throw new Error(`La conversation de « ${name} » n'est pas encore ouverte.`);
     return found;
   }
+  /** L'heure de consolidation change sans passer par cette page. */
+  consolidateAt(name: string, time: string): void { this.named(name).bot.settings.consolidation.time = time; this.touch(); }
   setState(name: string, state: BotState, problem?: string): void {
     const kept = this.named(name), { bot } = kept;
     bot.state = state;

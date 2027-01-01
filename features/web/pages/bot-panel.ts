@@ -113,9 +113,35 @@ export class BotPanelPage {
   /** Heure ou nombre, gardé en quittant le champ : attend la réponse du service, qu'un rechargement couperait. */
   async set(label: string, value: string): Promise<void> {
     await this.field(label).fill(value);
+    await this.keep(() => this.field(label).press("Enter"));
+  }
+  private async keep(leave: () => Promise<void>): Promise<void> {
     const kept = this.page.waitForResponse(response => response.url().endsWith("/api/bots") && !!response.request().postData()?.includes('"action":"update"'));
-    await this.field(label).press("Enter");
+    await leave();
     await kept;
+  }
+  /** Passer à une autre application : le champ reçoit `blur` mais reste l'élément actif. Chromium piloté ne perd jamais le focus, l'événement est donc envoyé. */
+  async setLeavingWindow(label: string, value: string): Promise<void> {
+    await this.field(label).fill(value);
+    await this.keep(() => this.field(label).dispatchEvent("blur"));
+    await expect(this.field(label)).toBeFocused();
+  }
+  /** Comme `set`, quand le service retient sa réponse : attend seulement que la demande soit partie. */
+  async send(label: string, value: string): Promise<void> {
+    await this.field(label).fill(value);
+    const asked = this.page.waitForRequest(request => request.url().endsWith("/api/bots") && !!request.postData()?.includes('"action":"update"'));
+    await this.field(label).press("Enter");
+    await asked;
+  }
+  /** Ouvre les réglages et y tape avant les effets que la page remet après l'affichage : l'horloge arrêtée les retient, quelle que soit la machine. */
+  async setAtOnce(label: string, value: string): Promise<void> {
+    await this.page.clock.install();
+    await this.page.clock.pauseAt(Date.now() + 10_000);
+    await this.tab("Settings").click();
+    await this.field(label).fill(value);
+    await expect(this.field(label)).toHaveValue(value);
+    await this.page.clock.resume();
+    await this.keep(() => this.field(label).press("Enter"));
   }
   switch(label: string): Locator { return this.root.getByRole("switch", { name: label, exact }); }
   /** Ce que les réglages disent des messageries reliées. */
