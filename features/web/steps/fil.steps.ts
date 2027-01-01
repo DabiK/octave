@@ -45,6 +45,14 @@ Given("un agent qui réfléchit {texte} en direct, exécute une cellule puis ré
   });
 });
 
+Given("un agent qui réfléchit {texte} en direct, nomme son étape {texte} puis répond {texte}", function (this: OctaveWorld, thought: string, title: string, answer: string) {
+  playTurns(this.engine, async (_prompt, engine) => {
+    await thinkLive(engine, thought, "main", title);
+    await runCell(engine, { code: "compare()", gate: LAST_STEP });
+    return answer;
+  });
+});
+
 Given("un agent qui exécute ses cellules puis répond {texte}", function (this: OctaveWorld, answer: string) {
   const plan = cellPlan(this);
   playTurns(this.engine, async (_prompt, engine) => {

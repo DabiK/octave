@@ -91,7 +91,8 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
  * le reçoit à la place de son titre inachevé, et garde la prose déjà lue. Un titre nul marque une étape sans nom, pour que ses cellules
  * ne se rangent pas sous la précédente. Un message encore en cours continue en direct ; s'il n'a rien donné à lire, sa place est retenue.
  */
-function missedStep(state: AppState, { agentId, seq, title, open = false }: Extract<Frame, { type: "step_title" }>): void {
+function missedStep(state: AppState, { agentId, seq, title, open: running }: Extract<Frame, { type: "step_title" }>): void {
+  const open = running === true;
   if (title === undefined) { state.thinking[agentId] ??= { at: (agentId === "main" ? state.thread : state.conversations[agentId])?.length ?? 0 }; return; }
   if (!open) {
     if (seq <= (state.named[agentId] ?? 0)) return;

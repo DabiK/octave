@@ -104,6 +104,17 @@ Fonctionnalité: Fil de la session
     Alors le fil montre la réponse « Tout passe. »
     Et aucune ligne du fil n'a sauté ni ne s'est ouverte toute seule
 
+  Scénario: une réflexion que je lis reste ouverte quand elle nomme son étape
+    Étant donné un agent qui réfléchit « Je compare les deux parseurs » en direct, nomme son étape « Comparing parsers » puis répond « Le second. »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Lequel choisir ? »
+    Et je déplie la réflexion du fil
+    Alors la réflexion du fil montre « Je compare les deux parseurs »
+    Quand l'agent finit sa réflexion
+    Alors les lignes de travail du fil sont, dans l'ordre :
+      | Comparing parsers |
+    Et la réflexion du fil montre « Je compare les deux parseurs »
+
   Scénario: une étape que je lis reste ouverte quand le tour se termine
     Étant donné un agent qui avance par étapes puis répond « Tout passe. » :
       | étape              | cellule           | échec |

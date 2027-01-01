@@ -96,9 +96,9 @@ test("une étape dépliée par la personne ne disparaît pas dans le groupe des 
   const live = new Live().ask("Vérifie").cells(9);
   const keys = threadPlan(live.state.thread, live.state.cells, { live: true }).flatMap(entry => entry.kind === "fold" ? entry.entries : [entry]);
   const third = keys.flatMap(entry => entry.kind === "step" ? entry.step.cells : []).find(cell => cell.number === 3)!.key;
-  assert.deepEqual(live.plan({ live: true, opened: { [third]: true } }), ["user", "earlier(-[1] -[2])", "-[3]", "-[4]", "-[5]", "-[6]", "-[7]", "-[8]", "-[9]"]);
+  assert.deepEqual(live.plan({ live: true, opened: { [third]: true } }), ["user", "earlier(-[1] -[2] -[3] -[4])", "-[3]", "-[5]", "-[6]", "-[7]", "-[8]", "-[9]"]);
   live.cells(4);
-  assert.deepEqual(live.plan({ live: true, opened: { [third]: true } }), ["user", "earlier(-[1] -[2])", "-[3]", "earlier(-[4] -[5] -[6] -[7] -[8])", "-[9]", "-[10]", "-[11]", "-[12]", "-[13]"],
+  assert.deepEqual(live.plan({ live: true, opened: { [third]: true } }), ["user", "earlier(-[1] -[2] -[3] -[4] -[5] -[6] -[7] -[8])", "-[3]", "-[9]", "-[10]", "-[11]", "-[12]", "-[13]"],
     "les étapes fermées se replient de part et d'autre de celle qui est lue");
 });
 
@@ -156,8 +156,8 @@ test("entre deux étapes, une réflexion, un texte ou une coupure ne font ni res
 });
 
 test("pendant un tour quelconque, une étape repliée ne ressort pas, rien ne se perd et une ligne ouverte reste visible", () => {
-  const lines = (entries: Entry[]): string[] => entries.flatMap(entry => entry.kind === "fold" ? lines(entry.entries)
-    : entry.kind === "item" ? [entry.key] : [...entry.step.thoughts.map(thought => thought.key), ...entry.step.cells.map(cell => cell.key)]);
+  const lines = (entries: Entry[]): string[] => [...new Set(entries.flatMap(entry => entry.kind === "fold" ? lines(entry.entries)
+    : entry.kind === "item" ? [entry.key] : [...entry.step.thoughts.map(thought => thought.key), ...entry.step.cells.map(cell => cell.key)]))];
   let seed = 7;
   const draw = (count: number) => (seed = seed * 48271 % 2147483647) % count;
   for (let run = 0; run < 300; run++) {
@@ -170,7 +170,7 @@ test("pendant un tour quelconque, une étape repliée ne ressort pas, rien ne se
       for (const key of Object.keys(opened)) assert.ok(shown.has(key), `${moment} : une ligne ouverte disparaît`);
       // Une cellule qui rejoint une étape déjà là retire la ligne d'attente sans en ajouter : la place revient à l'étape d'avant.
       if (!joins) assert.deepEqual([...folded].filter(key => shown.has(key)), [], `${moment} : une étape ressort`);
-      folded = new Set(lines(plan.filter(entry => entry.kind === "fold")));
+      folded = new Set(lines(plan.filter(entry => entry.kind === "fold")).filter(key => !shown.has(key)));
     };
     for (let n = 0; n < 14; n++) {
       const kind = draw(6), moment = `tirage ${run}, message ${n}, sorte ${kind}`;
@@ -181,7 +181,7 @@ test("pendant un tour quelconque, une étape repliée ne ressort pas, rien ne se
       if (kind === 3) { live.say(`Texte ${n}`); look(moment); }
       live.message("message_end", thinking);
       if (kind === 4) live.event("worker_created", { name: `agent ${n}` }, `child:${n}`);
-      if (!thinking) look(moment);
+      look(moment);
       live.cell(`x${n}`, { open: true });
       look(moment, true);
       const cell = live.state.cellOrder.at(-1)!;
@@ -201,9 +201,9 @@ test("un groupe ne s'ouvre jamais seul : une ligne que la personne lit reste deh
   const live = new Live().ask("Vérifie").cells(5);
   const opened = { [cellKey(live, 3)]: true };
   live.say("Je continue.").cells(5, 6);
-  assert.deepEqual(live.plan({ live: true, opened }), ["user", "worked(-[1] -[2])", "-[3]", "worked(-[4] -[5])", "assistant", "-[6]", "-[7]", "-[8]", "-[9]", "-[10]"]);
+  assert.deepEqual(live.plan({ live: true, opened }), ["user", "worked(-[1] -[2] -[3] -[4] -[5])", "-[3]", "assistant", "-[6]", "-[7]", "-[8]", "-[9]", "-[10]"]);
   live.say("Fini.").done();
-  assert.deepEqual(live.plan({ opened }), ["user", "worked(-[1] -[2])", "-[3]", "worked(worked(-[4] -[5]) assistant worked(-[6] -[7] -[8] -[9] -[10]))", "assistant"]);
+  assert.deepEqual(live.plan({ opened }), ["user", "worked(worked(-[1] -[2] -[3] -[4] -[5]) -[3] assistant worked(-[6] -[7] -[8] -[9] -[10]))", "-[3]", "assistant"]);
   assert.deepEqual(live.plan(), ["user", "worked(worked(-[1] -[2] -[3] -[4] -[5]) assistant worked(-[6] -[7] -[8] -[9] -[10]))", "assistant"], "refermée, elle rentre dans le groupe");
 });
 
@@ -211,15 +211,22 @@ test("un groupe ou une délégation ouverts par la personne le restent quand le 
   const live = new Live().ask("Vérifie").cell("a").say("Je continue.").cells(9);
   const earlier = foldOf(live, { live: true }, 2);
   live.say("Fini.").done();
-  const open = threadPlan(live.state.thread, live.state.cells, { opened: { [earlier]: true } }).find(entry => entry.kind === "fold");
-  assert.equal(open?.key, earlier, "le groupe ouvert garde sa clé, donc son ouverture");
+  const shown = live.plan({ opened: { [earlier]: true } });
+  assert.deepEqual(shown, ["user", "worked(-[1] assistant -[2] -[3] -[4] -[5] -[6] -[7] -[8] -[9] -[10])", "-[2]", "-[3]", "-[4]", "-[5]", "-[6]", "-[7]", "-[8]", "-[9]", "-[10]", "assistant"]);
   const whole = threadPlan(live.state.thread, live.state.cells).find(entry => entry.kind === "fold")!;
-  assert.ok(keysOf(whole).includes(earlier), "refermer le grand groupe oublie l'ouverture du petit");
+  assert.ok(keysOf(whole).includes(earlier), "ouvrir puis refermer le grand groupe oublie l'ouverture du petit");
+
+  const two = new Live().ask("Vérifie").cells(9), first = foldOf(two, { live: true }, 1);
+  two.say("Je continue.").cells(7);
+  const reading = { [first]: true, [cellKey(two, 3)]: true };
+  assert.deepEqual(two.plan({ live: true, opened: reading }).slice(0, 3), ["user", "worked(-[1] -[2] -[3] -[4] -[5] -[6] -[7] -[8] -[9])", "assistant"], "ouvrir une ligne ne coupe pas un groupe ouvert");
+  two.say("Fini.").done();
+  assert.deepEqual(two.plan({ opened: reading }).at(-2), "worked(-[1] -[2] -[3] -[4] -[5] -[6] -[7] -[8] -[9])", "le groupe ouvert reste sous celui du tour");
 
   const team = new Live().ask("Délègue").cells(2).event("worker_created", { name: "relecteur" }, "child:1").cells(2);
   const delegation = team.state.thread.find(item => item.kind === "delegation")!;
   team.say("Fini.").done();
-  assert.deepEqual(team.plan({ opened: { [delegation.key]: true } }), ["user", "worked(-[1] -[2])", "delegation", "worked(-[3] -[4])", "assistant"]);
+  assert.deepEqual(team.plan({ opened: { [delegation.key]: true } }), ["user", "worked(worked(-[1] -[2]) delegation worked(-[3] -[4]))", "delegation", "assistant"]);
 });
 
 test("une étape nommée et sa réflexion en prose s'ouvrent séparément", () => {
@@ -235,6 +242,8 @@ test("la réponse reste visible si la personne arrête le tour pendant la réfle
   assert.deepEqual(live.plan().slice(0, 5), ["user", "worked(-[1] -[2] delegation)", "assistant", "handoff", "Checking the handoff[]"]);
   const stopped = new Live().ask("Vérifie").cells(2).say("Je lance la suite.").cells(2).event("turn_interrupted");
   assert.deepEqual(stopped.plan().slice(0, 4), ["user", "worked(-[1] -[2])", "assistant", "worked(-[3] -[4])"], "le dernier texte aussi, même si du travail le suit");
+  const asked = new Live().ask("Vérifie").cells(2).say("Je lance la suite.").cells(2).feed({ type: "user", event: { type: "question", id: "q1", text: "Lequel ?", options: [] } } as unknown as Frame).cells(2).say("Fini.").done();
+  assert.deepEqual(asked.plan(), ["user", "worked(worked(-[1] -[2]) assistant worked(-[3] -[4]))", "question", "worked(-[5] -[6])", "assistant"], "un texte du travail se replie aussi avant une question");
 });
 
 test("le tour fini ne laisse que les messages, une ligne par bloc de travail et la réponse", () => {
