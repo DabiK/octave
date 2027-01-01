@@ -32,7 +32,7 @@ const bearer = /(?:(?:^|[:"'])\s*Bearer\s+([^\s"'\\,;-][^\s"'\\,;]{3,})(?=\s*(?:
 /** `Authorization: schéma clé` : chaque service nomme son schéma comme il veut. */
 const authorization = /(?:(?:^|["'])[\w-]*authorization["']?\s*[:=]\s*["']?|authorization:\s+)([A-Za-z][\w-]*)\s+([^\s"',;-][^\s"',;]*)(?=\s*(?:["',;]|$))/gi;
 /** `nom=valeur`, `Nom: valeur` ou `"nom": "valeur"`, avec un éventuel schéma qui n'est pas secret. */
-const pair = /(?<![\w.-])["']?([A-Za-z][\w.-]{0,63})(["']?\s*[:=])(?!\/\/)\s*(?:"([^"]+)"|'([^']+)'|((?:Bearer|Basic|Token)\s+[^\s;&,"'}]+|[^\s;&,"'}]+))/gi;
+const pair = /(?<![\w.-])["']?([A-Za-z][\w.-]{0,63})(["']?\s*[:=])\s*(?:"([^"]+)"|'([^']+)'|((?:Bearer|Basic|Token)\s+[^\s;&,"'}]+|[^\s;&,"'}]+))/gi;
 /** Un long identifiant aléatoire : certains services mettent leur clé dans le chemin de l'adresse. */
 const random = /^(?=.*\d)(?=.*[A-Za-z])[\w.~+=-]{20,}$/;
 
@@ -52,7 +52,7 @@ function accounts(text: string): string[] {
 
 /** Les clés glissées dans une adresse : un morceau de chemin qui ne veut rien dire, ou un paramètre au nom ou à la valeur d'une clé. */
 function addressed(text: string): string[] {
-  return [...text.matchAll(/(?:https?|wss?):\/\/[^\s"'<>;|]+/gi)].flatMap(([url]) => {
+  return [...text.matchAll(/(?<![\w+.-])[a-z][\w+.-]*:\/\/[^\s"'<>;|]+/gi)].flatMap(([url]) => {
     const [place, query = ""] = url.split(/[?#](.*)/s), path = place!.split("/").slice(3).filter(part => dense(part, 16));
     const settings = query.split(/[&#]/).flatMap(setting => {
       const [, name, value] = /^([^=]*)=(.+)$/s.exec(setting) ?? [];
