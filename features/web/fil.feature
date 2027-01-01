@@ -135,7 +135,9 @@ Fonctionnalité: Fil de la session
       | Running the tests  | pytest()          |       |
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Vérifie le parseur »
-    Alors la cellule 2 du fil est en cours
+    Alors les lignes de travail du fil sont, dans l'ordre :
+      | Reading the parser |
+      | Running the tests  |
     Quand je recharge la page pendant le tour
     Alors les lignes de travail du fil sont, dans l'ordre :
       | Reading the parser |
