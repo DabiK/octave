@@ -4,6 +4,7 @@ export function removedGuiOption(arg: string): boolean;
 export function navigationAllowed(origin: string | undefined, url: string): boolean;
 export function externalLink(url: string): string | undefined;
 export function permissionAllowed(origin: string | undefined, permission: string, requesting: string, isMainFrame: boolean): boolean;
+export function windowFrame(platform: NodeJS.Platform, kept?: boolean): { titleBarStyle?: "hidden"; titleBarOverlay?: { height: number }; trafficLightPosition?: { x: number; y: number } };
 export function windowArgs(argv: readonly string[], defaultApp: boolean | undefined): { folder?: string; launcher: string[] };
 export function findHome(env: Record<string, string | undefined>, start: string, exists: (path: string) => boolean, installed?: string): string | undefined;
 export function installedCommand(script: string | undefined): { home?: string; node?: string };

@@ -112,17 +112,22 @@ export class ThreadDetails {
   /** Hauteur de la ligne entière, avec ce qui suit son bouton. */
   async rowHeight(name: string): Promise<number> { return (await this.line(name).locator("../..").boundingBox())!.height; }
 
+  /** Groupes et étapes nommées encore repliés. */
+  private get foldedGroups(): Locator { return this.thread.root.locator('.group > .cell-heading > .step-head[aria-expanded="false"]'); }
+
   /** Déplie les groupes et les étapes nommées, jusqu'à ce que chaque cellule du fil ait sa ligne. */
-  async unfoldGroups(): Promise<void> {
-    const folded = this.thread.root.locator('.group > .cell-heading > .step-head[aria-expanded="false"]');
-    while (await folded.count()) await folded.first().click();
+  async unfoldGroups(): Promise<void> { await this.unfoldEach(this.foldedGroups); }
+
+  /**
+   * Déplie toutes les cellules du fil. Le tour peut se terminer pendant ce temps : les cellules encore repliées rentrent alors dans
+   * un groupe, à rouvrir, et celles déjà dépliées restent visibles. D'où une seule liste, relue à chaque clic, sans compte fixé d'avance.
+   */
+  async unfoldAll(): Promise<void> {
+    await this.unfoldEach(this.foldedGroups.or(this.thread.root.getByRole("button", { name: /^Cell \d+/, expanded: false })));
   }
 
-  /** Déplie toutes les cellules du fil. */
-  async unfoldAll(): Promise<void> {
-    await this.unfoldGroups();
-    const count = await this.cellHeads.count();
-    for (let number = 1; number <= count; number++) await this.unfold(number);
+  private async unfoldEach(folded: Locator): Promise<void> {
+    while (await folded.count()) await folded.first().click();
   }
 
   /** Code de la cellule dépliée. */

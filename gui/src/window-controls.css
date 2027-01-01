@@ -1,0 +1,35 @@
+/* Fenêtre de bureau sans barre de titre (macOS, desktop/rules.mjs) : ses boutons se posent dans le coin de la page, qui leur laisse la place.
+   Electron annonce leur zone, qui suit le zoom et disparaît en plein écran. Partout ailleurs elle est vide, et ces règles ne changent rien. */
+:root { --controls-x: env(titlebar-area-x, 0px); --controls-height: env(titlebar-area-height, 0px); }
+
+/* La fenêtre se déplace par le haut de la page. Electron lit ces zones dans l'ordre du document, sans tenir compte de ce qui est au-dessus :
+   la bande vient donc la première, et les commandes, les menus et les dialogues s'en retirent ensuite. */
+#app::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--controls-height); pointer-events: none; app-region: drag; }
+.sidebar-toggle, .sidebar-resizer, :is(.topbar, .banner, .home-bots, .panel-bar, .boundary) :is(button, a, select), .panel-tabs,
+dialog, [popover], .nav-session-menu, .home-menu, .ctx-panel, .peek-panel { app-region: no-drag; }
+
+/* Barre latérale : les boutons et la commande qui la replie sur une ligne, la marque dessous. */
+.sidebar-frame { padding-top: var(--controls-height); }
+.sidebar-frame::before { content: ""; position: absolute; top: 0; right: 0; width: 1px; height: var(--controls-height); pointer-events: none; background: var(--speckle) left top / 1px 4px repeat-y; }
+.sidebar { padding-top: calc(14px - min(10px, var(--controls-height))); }
+.sidebar-frame .sidebar-toggle { top: calc(14px - min(3px, var(--controls-height))); }
+/* Repliée, elle est plus étroite que les boutons : sa commande les suit. Rien ne la borde. */
+.sidebar-frame.collapsed .sidebar-toggle { right: auto; left: max(8px, calc(var(--controls-x) - 8px)); }
+.sidebar-frame.collapsed::before { content: none; }
+
+/* Barre repliée (48px) ou masquée : l'en-tête qui touche le bord gauche commence après les boutons. */
+.sidebar-frame.collapsed ~ .stage { --bar-start: calc(var(--controls-x) - 16px); }
+@media (max-width: 860px) { .sidebar-frame ~ .stage, .sidebar-frame.collapsed ~ .stage { --bar-start: var(--controls-x); } }
+.topbar, .banner { padding-left: max(20px, var(--bar-start, 0px)); }
+.session-panel.expanded { --panel-start: var(--bar-start, 0px); }
+@container workspace (width < 812px) { .session-panel { --panel-start: var(--bar-start, 0px); } }
+@container stage (width < 812px) { .bot-panel { --panel-start: var(--bar-start, 0px); } }
+.panel-bar { padding-left: max(12px, var(--panel-start, 0px)); }
+@container tools (width < 515px) { .panel-bar { padding-left: max(6px, var(--panel-start, 0px)); } }
+
+/* Une page sans en-tête commence sous les boutons. */
+.main:not(:has(.topbar))::before, .app.column::before { content: ""; flex: none; height: var(--controls-height); }
+.main:not(:has(.topbar)), .app.column { --bar-start: 0px; }
+.introduction { margin-top: var(--controls-height); }
+/* Message d'erreur à la place de toute la page. */
+#app > .boundary { margin-top: calc(16px + var(--controls-height)); }
