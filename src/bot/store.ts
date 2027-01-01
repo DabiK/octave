@@ -98,6 +98,15 @@ UPDATE inbound SET link = ref, association = CASE WHEN EXISTS (
   SELECT 1 FROM links WHERE id = inbound.ref AND address = inbound.address AND person IS NOT NULL AND disabled = 0 AND association = 0
 ) THEN 0 ELSE -1 END WHERE origin = 'channel';
 UPDATE inbound SET status = 'failed' WHERE origin = 'channel' AND association = -1 AND status IN ('waiting', 'working');
+`, `
+-- L’historique ne garde que les métadonnées. La file privée ne garde les octets que jusqu’à l’issue de l’envoi.
+ALTER TABLE outbound ADD COLUMN files TEXT;
+CREATE TABLE outbound_files (message TEXT NOT NULL REFERENCES outbound(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(message, position)) STRICT;
+CREATE TRIGGER discard_files AFTER UPDATE OF status ON outbound
+  WHEN NEW.files IS NOT NULL AND NEW.status NOT IN ('waiting','sending') BEGIN
+  DELETE FROM outbound_files WHERE message = NEW.id;
+END;
 `];
 
 export type Row = Record<string, SQLInputValue>;

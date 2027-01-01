@@ -306,8 +306,9 @@ export class BotLinks {
     const { connector, line } = live;
     // Avant de prendre un message : pendant cette attente il reste à envoyer, même si Octave s'arrête ou si la personne est remplacée.
     live.sending = this.hide(live).then(() => bot.outbox.carry(id, {
+      group: connector.files?.group,
       split: row => connector.split(row.purpose === "send" && row.trust === "external" ? `${row.text}\n\n(Written after reading text from outside.)` : row.text),
-      send: async (part, last, row) => {
+      send: async (part, last, row, files) => {
         const link = bot.links.get(id), to = row.address ? JSON.parse(row.address) as Address : link?.address;
         if (!link || link.disabled || !to) throw new ConnectorError("refused", "Nobody is connected yet.");
         // À chaque morceau, avant même de créer les boutons. Un rappel de code n’a pas encore de titulaire.
@@ -322,7 +323,7 @@ export class BotLinks {
           signal.throwIfAborted();
           return line.fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
         };
-        await connector.send({ ...line, signal, listener: line.signal, fetch }, to, { text: part, ...(choices ? { choices } : {}), ...(!awaited && this.host.quiet(bot) ? { quiet: true } : {}) });
+        await connector.send({ ...line, signal, listener: line.signal, fetch }, to, { text: part, ...(files ? { files } : {}), ...(choices ? { choices } : {}), ...(!awaited && this.host.quiet(bot) ? { quiet: true } : {}) });
         // Ce message a pris la place du signe : si le bot travaille encore, un autre le suit aussitôt.
         live.sign = 0; delete live.waiting;
       } }, line.signal)).then(result => {

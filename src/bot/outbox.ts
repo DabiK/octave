@@ -3,7 +3,8 @@
 import type { BotActivity, BotChannel, OutboundStatus, Trust } from "../../gui/bot-contract.ts";
 import { AgentRunError } from "../agent-run.ts";
 import type { Reply } from "../connectors/commands.ts";
-import type { Address } from "../connectors/contract.ts";
+import { decodeFiles, MAX_FILES, metadata, queueFiles, TOTAL_BYTES } from "./documents.ts";
+import type { Address, DocumentFile, FileSupport } from "../connectors/contract.ts";
 import { ConnectorError, CONNECTORS, trackedFetch, unreached } from "../connectors/index.ts";
 import { maskCredentialPatterns } from "../secrets.ts";
 import { Inbound } from "./inbound.ts";
@@ -17,15 +18,20 @@ const PAGE = 50, MAX_CHANNELS = 32, TIMEOUT_MS = 20_000;
 const GUI: BotChannel = { id: "gui", type: "gui", name: "gui", enabled: true };
 const refuse = (message: string): never => { throw new AgentRunError(message); };
 
-export interface OutboundRow { association: number | null; id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string;
+export interface OutboundRow { files: string | null; association: number | null; id: string; at: string; channel: string | null; channel_name: string; text: string; status: OutboundStatus; error: string | null; decided_at: string | null; changed_at: string;
   /** Confiance du tour qui l'a écrit. */
   trust: Trust;
   /** `send` : demandé par l'agent. `reply` : réponse à un message reçu. `notice`, `command` : écrits par Octave. */
   purpose: "send" | "reply" | "notice" | "command"; /** Dans une messagerie, sans adresse : la conversation de la personne. */ address: string | null; choices: string | null; /** Morceaux déjà partis. */ parts: number; event: string | null }
 /** Envoie un morceau d'un message à une messagerie. */
-export interface Carrier { split(row: OutboundRow): string[]; send(part: string, last: boolean, row: OutboundRow): Promise<void> }
+export interface Carrier {
+  group?: boolean;
+  split(row: OutboundRow): string[];
+  send(part: string, last: boolean, row: OutboundRow, files?: DocumentFile[]): Promise<void>;
+}
 interface ChannelRow { id: string; name: string; url: string; enabled: number }
-const activity = (row: OutboundRow): Extract<BotActivity, { type: "out" }> => ({ type: "out", id: row.id, at: row.at, channel: row.channel_name, text: row.text, status: row.status,
+const activity = (row: OutboundRow): Extract<BotActivity, { type: "out" }> => ({ type: "out", id: row.id, at: row.at, channel: row.channel_name, status: row.status,
+  text: row.files ? [row.text, ...metadata(row.files).map(file => `${file.name} (${file.size} bytes)`)].filter(Boolean).join("\n") : row.text,
   ...(row.error ? { error: row.error } : {}), ...(row.decided_at ? { decidedAt: row.decided_at } : {}), ...(row.trust === "external" ? { fromOutside: true } : {}) });
 
 export class Outbox {
@@ -34,15 +40,24 @@ export class Outbox {
   constructor(store: BotStore, mask: (text: string) => string = text => text) { this.store = store; this.mask = mask; }
 
   /** L’association accompagne le choix du canal, sans changer les fiches de la page ou du modèle. */
-  private targets(): (BotChannel & { association?: number })[] {
+  private targets(): (BotChannel & { association?: number; files?: FileSupport })[] {
     const webhooks = this.store.all<ChannelRow>("SELECT * FROM channels ORDER BY name"), taken = (name: string) => webhooks.some(item => item.name.toLowerCase() === name.toLowerCase());
     return [GUI, ...this.store.all<{ id: string; type: string; association: number }>("SELECT id, type, association FROM links WHERE disabled = 0 AND person IS NOT NULL ORDER BY type").map(({ id, type, association }) => {
-      const name = CONNECTORS.find(item => item.type === type)?.label ?? type;
+      const connector = CONNECTORS.find(item => item.type === type), name = connector?.label ?? type;
       // Un webhook créé avant les messageries peut porter ce nom : l'agent qui l'écrit vise toujours le webhook.
-      return { id, association, type: "link" as const, name: taken(name) ? `${name} (you)` : name, enabled: true };
+      return { id, association, files: connector?.files, type: "link" as const, name: taken(name) ? `${name} (you)` : name, enabled: true };
     }), ...webhooks.map(({ enabled, ...row }): BotChannel => ({ ...row, type: "webhook", enabled: !!enabled }))];
   }
-  channels(): BotChannel[] { return this.targets().map(({ association: _, ...channel }) => channel); }
+  channels(): BotChannel[] { return this.targets().map(({ association: _, files: _files, ...channel }) => channel); }
+  associations(): Map<string, number> {
+    return new Map(this.targets().flatMap(channel => channel.association === undefined ? [] : [[channel.id, channel.association] as const]));
+  }
+  capabilities() {
+    return Object.fromEntries(this.targets().filter(channel => channel.enabled).map(({ name, files }) => [name, files ? {
+      max_files: MAX_FILES, max_bytes: files.maxBytes, max_total_bytes: TOTAL_BYTES, caption_chars: files.captionChars,
+      grouped: files.group, ...(files.requirement ? { requirement: files.requirement } : {}),
+    } : { max_files: 0 }]));
+  }
   saveChannel(input: { id?: string; name: unknown; url: unknown; enabled?: unknown }): BotChannel {
     const name = typeof input.name === "string" ? oneLine(input.name, 60) : "", url = typeof input.url === "string" ? URL.parse(input.url.trim()) : null;
     // Le nom d'une messagerie désigne la personne : un webhook qui le prendrait recevrait ses messages.
@@ -74,19 +89,36 @@ export class Outbox {
   }
 
   /** Demande de l'agent. Vers la personne, dans l'interface ou sa messagerie, il part sans accord. Vers l'interface, le message arrive tout de suite comme notification. */
-  send(text: unknown, to: unknown = "gui", title?: unknown, trust: Trust = "agent", from?: string): OutboundRow {
-    if (typeof text !== "string" || !text.trim() || text.length > MESSAGE_CHARS) return refuse(`A message must be 1 to ${MESSAGE_CHARS} characters long.`);
+  send(text: unknown, to: unknown = "gui", title?: unknown, trust: Trust = "agent", from?: string,
+    batch?: { files: unknown; associations: Map<string, number> }): OutboundRow {
+    if (batch && trust === "external") refuse("Outside events cannot send files. Ask the owner to request them directly.");
+    if (typeof text !== "string" || (!batch && !text.trim()) || text.length > MESSAGE_CHARS) return refuse(`A message must be 1 to ${MESSAGE_CHARS} characters long.`);
     if (maskCredentialPatterns(text) !== text || this.mask(text) !== text) return refuse("Outgoing messages refuse passwords, keys and tokens.");
     const channel = this.targets().find(item => typeof to === "string" && (item.id === to || item.name.toLowerCase() === to.toLowerCase()))
-      ?? refuse(`Unknown channel. Available channels: ${this.channels().filter(item => item.enabled).map(item => item.name).join(", ")}.`);
+      ?? refuse(batch ? "Files require a linked private chat. Check outbox.capabilities(); Gmail cannot send files." : `Unknown channel. Available channels: ${this.channels().filter(item => item.enabled).map(item => item.name).join(", ")}.`);
     if (!channel.enabled) refuse("The owner disabled this channel.");
+    let files: DocumentFile[] | undefined;
+    if (batch) {
+      if (channel.type !== "link" || !channel.files) return refuse("Files require a linked private chat, not Octave or a webhook. Check outbox.capabilities().");
+      if (batch.associations.get(channel.id) !== channel.association) refuse("This connection has changed.");
+      if (text.length > channel.files.captionChars || text.includes("\0")) refuse(`Use a caption of at most ${channel.files.captionChars} characters without NUL.`);
+      const secrets = new Links(this.store).all().flatMap(link => Object.values(link.credentials)).filter(value => value.length >= 4);
+      for (const { url } of this.store.all<{ url: string }>("SELECT url FROM channels")) secrets.push(url);
+      const protect = (value: string) => secrets.some(secret => value.includes(secret)) ? "" : this.mask(value);
+      files = decodeFiles(batch.files, text, channel.files, protect);
+    }
     return this.store.write(() => {
       // Le service peut avoir révoqué la source du tour ou la destination pendant que le moteur attendait le verrou.
-      if (from !== undefined && new Inbound(this.store).revoked(from)) refuse("This connection has changed.");
+      const inbound = new Inbound(this.store);
+      if (from !== undefined && inbound.revoked(from)) refuse("This connection has changed.");
       if (channel.type === "link" && (channel.association === undefined || !new Links(this.store).current(channel.id, channel.association)))
         refuse("This connection has changed.");
       const id = shortId("o"), at = this.store.iso(), settings = this.store.settings, gui = channel.type === "gui", ask = channel.type === "webhook" && settings.outbox !== "allow";
-      this.store.insert("outbound", { id, at, channel: gui ? null : channel.id, channel_name: channel.name, association: channel.association ?? null, text: text.trim(), status: gui ? "sent" : "waiting", decided_at: ask || gui ? null : at, changed_at: at, trust });
+      // Réponse dans le même fil privé, jamais la route publique d’une mention.
+      const source = files && from ? inbound.inbound(from) : undefined;
+      const address = source?.link === channel.id ? source.address : null;
+      this.store.insert("outbound", { id, at, address, files: files ? JSON.stringify(files.map(({ name, size, mime }) => ({ name, size, mime }))) : null, channel: gui ? null : channel.id, channel_name: channel.name, association: channel.association ?? null, text: text.trim(), status: gui ? "sent" : "waiting", decided_at: ask || gui ? null : at, changed_at: at, trust });
+      if (files) queueFiles(this.store, id, files);
       if (gui) this.store.notify("message", typeof title === "string" && title.trim() ? title : settings.name, text, { view: "activity", id });
       else if (ask) this.store.notify("approval", `Send to ${channel.name}?`, `${text}${trust === "external" ? "\nWritten after an outside event. Check it before you send it." : ""}`, { view: "activity", id });
       return this.row(id);
@@ -139,7 +171,7 @@ export class Outbox {
     // Arrêté, il laisse les suivants en attente : ils n'ont pas été tentés.
     this.settle();
     const first = () => this.store.get<OutboundRow & { url: string | null }>(`SELECT outbound.*, channels.url AS url FROM outbound LEFT JOIN channels ON channels.id = outbound.channel AND channels.enabled = 1
-      WHERE outbound.status = 'waiting' AND outbound.decided_at IS NOT NULL AND outbound.channel NOT IN (SELECT id FROM links) ORDER BY outbound.at LIMIT 1`);
+      WHERE outbound.files IS NULL AND outbound.status = 'waiting' AND outbound.decided_at IS NOT NULL AND outbound.channel NOT IN (SELECT id FROM links) ORDER BY outbound.at LIMIT 1`);
     // Lu d'abord : sans rien à envoyer, le service ne demande pas la base au moteur.
     while (!signal?.aborted && first()) {
       const next = this.store.write(() => {
@@ -178,16 +210,37 @@ export class Outbox {
    * coupé en route devient `unknown` et ne repart pas, même s'il lui restait des morceaux. Si la personne est remplacée pendant ce temps,
    * `Links` l'a déjà mis en échec : le reste ne part pas, et il ne revient pas en attente.
    */
-  async carry(link: string, { split, send }: Carrier, signal?: AbortSignal): Promise<{ retryMs?: number; failure: ConnectorError } | undefined> {
+  async carry(link: string, { split, send, group }: Carrier, signal?: AbortSignal): Promise<{ retryMs?: number; failure: ConnectorError } | undefined> {
     this.settle();
     const first = () => this.next(link);
     while (!signal?.aborted && first()) {
       const next = this.store.write(() => { const row = first(); if (row) this.store.run("UPDATE outbound SET status = 'sending', changed_at = ? WHERE id = ?", this.store.iso(), row.id); return row; });
       if (!next) return undefined;
-      const pieces = split(next), kept = () => this.row(next.id).status === "sending";
+      const kept = () => this.row(next.id).status === "sending";
       let done = next.parts, failure: ConnectorError | undefined;
-      try { for (; done < pieces.length; done++) { signal?.throwIfAborted(); if (!kept()) return undefined; await send(pieces[done]!, done === pieces.length - 1, next); } }
-      catch (error) { failure = error instanceof ConnectorError ? error : signal?.aborted ? new ConnectorError("retry", "Octave is stopping.") : new ConnectorError("unknown", "The connection was cut."); }
+      try {
+        if (next.files) {
+          if (group === undefined) throw new ConnectorError("refused", "This connection does not support files.");
+          const saved = this.store.all<{ bytes: Uint8Array }>("SELECT bytes FROM outbound_files WHERE message = ? ORDER BY position", next.id);
+          const files = metadata(next.files).map((info, i) => {
+            const bytes = saved[i]?.bytes;
+            if (bytes?.length !== info.size) throw new ConnectorError("refused", "The queued documents are unavailable.");
+            return { ...info, bytes };
+          });
+          while (done < files.length) {
+            if (!kept()) return undefined;
+            if (signal?.aborted) throw new ConnectorError("retry", "Octave is stopping.");
+            const end = group ? files.length : done + 1;
+            await send(done ? "" : next.text, end === files.length, next, files.slice(done, end));
+            done = end;
+            if (done < files.length) this.store.run("UPDATE outbound SET parts = ? WHERE id = ? AND status = 'sending'", done, next.id);
+          }
+        } else {
+          const pieces = split(next);
+          for (; done < pieces.length; done++) { signal?.throwIfAborted(); if (!kept()) return undefined; await send(pieces[done]!, done === pieces.length - 1, next); }
+        }
+      }
+      catch (error) { failure = error instanceof ConnectorError ? error : !next.files && signal?.aborted ? new ConnectorError("retry", "Octave is stopping.") : new ConnectorError("unknown", "The connection was cut."); }
       // Identifiants refusés ou compte déjà pris : la personne va le régler, et ce message l'attend.
       const status = !failure ? "sent" : failure.kind === "unknown" ? "unknown" : failure.kind === "refused" ? "failed" : "waiting";
       // Une révocation pendant la préparation est définitive. Ne pas ralentir le nouveau titulaire ni réarmer
@@ -196,6 +249,7 @@ export class Outbox {
       this.late.set(next.id, () => {
         revoked = !kept();
         if (revoked && status !== "unknown") return;
+        if (next.files && done !== next.parts) this.store.run("UPDATE outbound SET parts = ? WHERE id = ?", done, next.id);
         if (status === "waiting") this.hold(next.id, done);
         else this.finish(next.id, status, failure && (status === "unknown" ? `${failure.message} Part of the message may have arrived.` : failure.message));
       });

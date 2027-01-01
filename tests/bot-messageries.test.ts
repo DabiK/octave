@@ -501,7 +501,7 @@ for (const version of [1, 2]) test(`la base d'un bot créé en version ${version
     const store = new BotStore(directory);
     const [row] = store.all<InboundRow>("SELECT * FROM inbound"), outbox = new Outbox(store);
     assert.deepEqual([row!.status, row!.address, row!.joined, outbox.pending().map(item => item.text), outbox.row("o_1").purpose], ["waiting", null, null, ["bonjour"], "send"]);
-    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 6);
+    assert.equal(store.get<{ user_version: number }>("PRAGMA user_version")!.user_version, 7);
     assert.deepEqual([store.all("SELECT * FROM links"), store.all("SELECT * FROM sessions")], [[], []]);
     store.close();
   }
@@ -1324,4 +1324,25 @@ for (const action of ["disable", "remove"] as const) for (const phase of ["tour 
     assert.equal(await read(), "nouvelle lecture");
     runtime.settle("done", "OK", []);
   } finally { runtime.close(); }
+});
+
+test("Documents sortants : le service livre les octets une fois au fil privé d'origine et ne les journalise pas", limit, async t => {
+  const wire = messagerie({ type: telegram.type, max: 32 });
+  wire.connector.files = telegram.files;
+  const { ask, create, traces } = await setup(t, { connectors: [wire.connector] }), bot = await create();
+  const { link, invite } = await ask({ action: "link", bot: bot.id, type: telegram.type, credentials: { key: CLE } });
+  wire.write(invite!.code);
+  await until(() => wire.texts().some(text => text.includes("You are connected")), "association");
+  const address = { conversation: "c-7001", thread: "23" };
+  wire.write("Mes fichiers", { address });
+  await until(() => bot.rows().length, "demande privée");
+  const bytes = Buffer.from("\0\x80DOCUMENT-DE-TEST", "latin1"), text = "Légende unique plus longue qu’un morceau de texte";
+  const { id } = bot.outbox.send(text, link.id, undefined, "agent", bot.rows()[0]!.id, {
+    associations: bot.outbox.associations(), files: [{ name: "résumé.bin", data: bytes.toString("base64") }] });
+  await until(() => bot.outbox.row(id).status === "sent", "livraison");
+  const sent = wire.sent.filter(message => message.files);
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0]!.to, sent[0]!.text, Buffer.from(sent[0]!.files![0]!.bytes)], [address, text, bytes]);
+  assert.equal(bot.outbox.row(id).parts, 1);
+  assert.doesNotMatch(traces.join(), /DOCUMENT-DE-TEST|résumé/);
 });
