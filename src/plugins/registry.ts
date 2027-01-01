@@ -107,8 +107,8 @@ export class PluginRegistry {
       row.tried = Date.now();
       try { await this.inspect(row, {}, true); }
       catch (error) {
-        // La personne a repris la main pendant l'attente : ne rien défaire.
-        if (this.closed || row.controller) return;
+        // La personne a repris la main pendant l'attente, ou a éteint le plugin : ne rien défaire, et rien à signaler.
+        if (this.closed || row.controller || row.settings.resume !== true) return;
         // Un réseau absent au démarrage ne retire pas un accord : le prochain essai suffira.
         row.problem = error instanceof AgentRunError ? error.message : undefined;
         if (error instanceof ReviewRequired) { row.settings.resume = false; row.reviewRequired = true; this.save(row); }
@@ -201,7 +201,8 @@ export class PluginRegistry {
     // Des noms seulement, que le bot lit pour sa consigne.
     if (this.legacy) this.store.setMeta("pluginNames", this.active().join(" ") || undefined);
   }
-  private revoke(row: Entry) {
+  /** `same` : un essai d'Octave, pas un changement. La révision que la page montre reste bonne. */
+  private revoke(row: Entry, same = false) {
     const { connection, controller } = row;
     this.abandon(row);
     row.refused = row.connection = row.controller = row.approved = row.restartOffered = row.lost = row.reconnecting = row.problem = undefined;
@@ -210,7 +211,7 @@ export class PluginRegistry {
       const done = connection.close().catch(() => {}).finally(() => this.pending.delete(done));
       this.pending.add(done);
     }
-    this.changed(row);
+    if (!same) this.changed(row);
   }
   /** Une connexion que personne n'a terminée. L'accès déjà approuvé est rendu à l'éditeur. */
   private abandon(row: Entry) {
@@ -362,7 +363,7 @@ export class PluginRegistry {
     if (draft) bind(draft, bindings);
     if (resume && (!draft || !settings.target || !automatic(draft, settings))) throw new ReviewRequired("Connect this plugin again after a restart.");
     const leftOn = !resume && settings.resume === true;
-    this.revoke(row);
+    this.revoke(row, resume);
     const controller = row.controller = new AbortController(), watch = setInterval(() => { if (!connected()) controller.abort(); }, 250);
     row.tried = Date.now();
     try {
@@ -405,7 +406,7 @@ export class PluginRegistry {
     } catch (error) {
       const aborted = controller.signal.aborted;
       if (row.controller === controller) {
-        this.revoke(row);
+        this.revoke(row, resume && !(error instanceof ReviewRequired || error instanceof KeyRefused || error instanceof SignInRequired));
         // Abandonné par la personne : ce qui était allumé repart à la prochaine demande.
         if (aborted && leftOn) row.tried = undefined;
       }

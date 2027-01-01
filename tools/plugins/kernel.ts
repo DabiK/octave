@@ -12,15 +12,14 @@ export const model = "openai/gpt-4.1-mini";
 
 /** `long` : des réponses assez longues pour qu'une compaction demandée ait de quoi résumer. `extension` : la session d'un bot. */
 export async function kernel(settings: string, log: SessionLog, long = false, extension?: SessionExtension) {
-  let next = "", seq = 0;
+  let next: string[] = [], seq = 0;
   /** Ce que le modèle reçoit à chaque appel : la consigne, puis les messages. */
   const sent: { role: string; text: string }[][] = [];
   const stream: StreamFn = (m, context, options) => {
     const summary = !!options?.sessionId?.endsWith(":compaction");
     if (!summary) sent.push((context as unknown as { messages: { role: string; content: string | { type: string; text?: string }[] }[] }).messages
       .map(({ role, content }) => ({ role, text: typeof content === "string" ? content : content.map(part => part.text ?? "").join("") })));
-    const reply = createAssistantMessageEventStream(), code = summary ? "" : next;
-    if (!summary) next = "";
+    const reply = createAssistantMessageEventStream(), code = summary ? "" : next.shift() ?? "";
     const message: AssistantMessage = { role: "assistant", api: m.api, model: m.id, provider: m.provider,
       content: code ? [{ type: "toolCall", id: "py" + ++seq, name: "python_repl", arguments: { code } }] : [{ type: "text", text: long && !summary ? "Done " + "x".repeat(40_000) : "Done" }],
       stopReason: code ? "toolUse" : "stop", timestamp: Date.now(),
@@ -41,16 +40,16 @@ export async function kernel(settings: string, log: SessionLog, long = false, ex
   } finally {
     if (network !== undefined) process.env.HARNESS_NETWORK_MODE = network;
   }
-  /** Un tour de la personne dont la cellule contient ses propres vérifications. */
-  async function turn(code: string, source?: "btw") {
-    next = code;
+  /** Un tour de la personne dont chaque cellule contient ses propres vérifications. */
+  async function turn(code: string | string[], source?: "btw") {
+    const cells = [code].flat();
+    next = [...cells];
     const before = session.runtime.captureHistory().sequence;
     await session.runTurn("Search", undefined, undefined, source);
     await session.waitForResumeSave();
     const calls = session.runtime.captureHistory().outputs.filter(([id]) => Number(id.slice(5)) > before);
-    assert.equal(calls.length, 1);
-    const result = calls[0]![1];
-    assert.equal(result.status, "ok", `Plugin assertions failed on turn ${seq}: ${result.error?.ename}: ${result.error?.evalue}`);
+    assert.equal(calls.length, cells.length);
+    for (const [, result] of calls) assert.equal(result.status, "ok", `Plugin assertions failed on turn ${seq}: ${result.error?.ename}: ${result.error?.evalue}`);
   }
   return { session, turn, sent };
 }

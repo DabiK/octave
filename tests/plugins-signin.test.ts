@@ -265,10 +265,11 @@ test("A server cannot point the sign-in at this computer, the local network or a
 
 test("Two customers of the same host are two sites", async () => {
   const { foreign } = await import("../src/plugins/signin.ts");
-  for (const host of ["workers.dev", "pages.dev", "github.io", "vercel.app", "eu.auth0.com", "up.railway.app", "azurestaticapps.net", "surge.sh", "pythonanywhere.com", "atlassian.net", "execute-api.us-east-1.amazonaws.com"]) {
+  for (const host of ["workers.dev", "pages.dev", "github.io", "vercel.app", "eu.auth0.com", "up.railway.app", "azurestaticapps.net", "surge.sh", "pythonanywhere.com", "atlassian.net", "ondigitalocean.app", "execute-api.us-east-1.amazonaws.com"]) {
     assert.equal(foreign(`login.${host}`, `mcp.${host}`), true, host); assert.equal(foreign(`mcp.${host}`, `mcp.${host}`), false, host);
   }
   assert.equal(foreign("api.example.com", "mcp.example.com"), false, "one publisher, two names");
   for (const publisher of ["exa.ai", "n8n.io", "example.co.uk", "example.com.au"]) assert.equal(foreign(`auth.${publisher}`, `mcp.${publisher}`), false, publisher);
+  assert.equal(foreign("auth.acme.com:8443", "mcp.acme.com"), false, "a port is not another site"); assert.equal(foreign("login.evil.co.uk:8443", "mcp.good.co.uk:8443"), true);
   for (const suffix of ["co.uk", "com.au", "ai"]) assert.equal(foreign(`login.example.${suffix}`, `mcp.other.${suffix}`), true, suffix);
 });

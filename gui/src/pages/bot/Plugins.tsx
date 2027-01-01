@@ -7,7 +7,7 @@ import { PluginJira } from "./PluginJira.tsx";
 import { PluginMail } from "./PluginMail.tsx";
 import type { Wanted } from "./PluginConnect.tsx";
 import { ServerReview } from "./PluginReview.tsx";
-import { PluginServer, serverSays } from "./PluginServer.tsx";
+import { PluginServer, returning, serverSays } from "./PluginServer.tsx";
 
 export function Unlock({ desk, recoverable }: { desk: Desk; /** Une phrase a été choisie et peut rouvrir ces réglages. */ recoverable: boolean }) {
   const act = useBotAct(desk.bots, `${desk.target.id}/plugins/unlock`);
@@ -58,7 +58,7 @@ export function PluginCard({ desk, plugin, refresh, focus, connect }: Card & { f
     <section class="sheet plugin" aria-label={label}>
       <div class="plugin-head">
         <h3 ref={heading} tabIndex={-1}>{label}</h3>
-        <span class="sub">{act.busy ? "Working…" : mcp && profile ? serverSays(plugin) : enabled ? "On" : mcp?.tools ? "Inspected · Off" : "Off"}</span>
+        <span class="sub">{act.busy ? "Working…" : mcp && profile ? serverSays(plugin) : enabled ? "On" : mcp?.tools ? "Inspected · Off" : returning(plugin) ? "Not connected" : "Off"}</span>
         {!mcp && <Switch label={label} on={enabled} disabled={!!act.busy || (!enabled && blocked !== undefined)} onChange={toggle} />}
       </div>
       {!(mcp && profile) && <><p class="sub">Source: {plugin.source}</p><p>{plugin.access}</p></>}

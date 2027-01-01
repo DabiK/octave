@@ -1,5 +1,5 @@
 // Un serveur installé : ce qu'il fait, ce qui ne va pas, et le geste qui le répare. Les détails techniques restent pliés.
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { settingsLine } from "../../../../src/plugins/paste.ts";
 import { Confirm } from "../../components/bots/parts.tsx";
 import type { BotAct } from "../../hooks/use-bots.ts";
@@ -17,7 +17,7 @@ export const again = (plugin: Plugin, { sessions, current }: Desk): Wanted => ({
   detail: plugin.mcp!.transport === "stdio" ? [plugin.mcp!.command, ...plugin.mcp!.args].join(" ") : plugin.mcp!.url?.split("?")[0] ?? "" });
 
 /** Laissé allumé, il revient seul dès que son serveur répond : rien à faire, sinon l'éteindre. */
-const returning = ({ blocked, mcp }: Plugin) => !!mcp?.waiting && blocked === undefined && !mcp.signIn && !mcp.missing?.length;
+export const returning = ({ blocked, mcp }: Plugin) => !!mcp?.waiting && blocked === undefined && !mcp.signIn && !mcp.missing?.length;
 /** État en deux ou trois mots, à côté du nom. */
 export function serverSays(plugin: Plugin): string {
   const { enabled, blocked, mcp } = plugin;
@@ -35,13 +35,7 @@ export function PluginServer({ desk, plugin, mcp, act, refresh, connect }: Props
   const hidden = [...mcp.args, mcp.url ?? ""].some(text => text.includes("••••"));
   const stop = async () => { if (!await act.run("stop", { action: "plugin-toggle", ...request, enabled: false })) refresh(); };
   const remove = async () => { if (!await act.run("remove", { action: "plugin-remove", confirmed: true, ...request })) refresh(); };
-  const name = plugin.label, away = returning(plugin) && !edit;
-  // Il peut revenir pendant que la page est ouverte : la relire tant qu'on l'attend, sauf pendant une saisie.
-  useEffect(() => {
-    if (!away) return;
-    const timer = setInterval(refresh, 2_000);
-    return () => clearInterval(timer);
-  }, [away]);
+  const name = plugin.label;
   return <>
     <p class="sub"><bdi>{remote ? mcp.url?.split("?")[0] : mcp.package ?? mcp.command}</bdi>{mcp.version && ` · ${mcp.version}`} · {remote ? "Online service" : "Runs on this computer"}</p>
     {blocked && <p class="bad-text" role="alert">{plugin.blocked || "Octave cannot use this server."}</p>}

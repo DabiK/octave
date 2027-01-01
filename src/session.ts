@@ -62,7 +62,7 @@ import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
 import { EXTENSION_NOTICE_PREFIX, type SessionExtension } from "./session-extension.ts";
 import { SESSION_ID_PATTERN } from "./session-log.ts";
 import { openPlugins, queryPlugin } from "./plugins/agent.ts";
-import { announcePlugins, pluginGuide, pluginNote, pluginState, samePlugins } from "./plugins/prompt.ts";
+import { pluginGuide, pluginNote, pluginNotice, pluginState, samePlugins } from "./plugins/prompt.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 import { environmentSecrets } from "./secrets.ts";
 import { checkResumeFiles, limitResumeNames, readPreviousArchives, resumeCompaction, resumeDelegation } from "./session-resume.ts";
@@ -319,6 +319,8 @@ export class AgentSession {
   /** Plugins nommés dans la consigne, figés entre deux compactions, et derniers annoncés à l'agent. */
   private pluginPrompt?: { ids?: readonly string[] };
   private pluginsOn?: readonly string[];
+  /** Ce que la conversation ne dit pas encore des plugins, redit à chaque appel du modèle. */
+  private pluginNotice?: string;
   private discoveryShadowed = false;
   private mainInstructions = (model: Model<Api>, shadowed = this.discoveryShadowed) => agentInstructions(this.profile.role, {
     ...this.profile, discovery: this.profile.discovery && !shadowed, displayChars: this.runtime.displayChars, completion: true,
@@ -416,6 +418,7 @@ export class AgentSession {
       get modelCallBudget() { return session.turn.budget; },
       get completion() { return session.turn.completion; },
       get reminders() { return session.turn.reminders; },
+      standing: () => session.pluginNotice,
       discovery: this.profile.discovery, begin: this.beginOperation("main"),
       ...(this.subagents === "enabled" ? { advisor: () => this.mainAdvisor() } : {}),
       afterBatch: async () => {
@@ -792,7 +795,7 @@ export class AgentSession {
         } finally { this.preparing = undefined; }
       }
       this.refreshBudget(model);
-      announcePlugins(this.runtime.processNotices);
+      this.pluginNotice = undefined;
       // La consigne ne doit plus bouger ensuite, même si ce premier tour ne peut pas utiliser les plugins.
       if (this.plugins && source) this.pluginPrompt ??= {};
       if (this.plugins && !source) {
@@ -951,21 +954,27 @@ export class AgentSession {
     this.pluginPrompt ??= { ids };
     if (!ids) return;
     this.pluginsOn = ids;
+    return this.pluginsWritten(ids) ? undefined : pluginNote(ids);
+  }
+
+  /** La conversation dit-elle déjà cette liste ? Sa dernière note fait foi, sinon la consigne. */
+  private pluginsWritten(ids: readonly string[]): boolean {
     const { messages } = this.agent.state, last = (this.compaction?.projection(messages).messages ?? messages)
       .flatMap(message => message.role === "user" && Array.isArray(message.content) ? message.content : [])
-      .findLast(part => part.type === "text" && part.text.startsWith(EXTENSION_NOTICE_PREFIX)), note = pluginNote(ids);
-    return (last?.type === "text" ? last.text === note : samePlugins(this.pluginPrompt.ids ?? [], ids)) ? undefined : note;
+      .findLast(part => part.type === "text" && part.text.startsWith(EXTENSION_NOTICE_PREFIX));
+    return last?.type === "text" ? last.text === pluginNote(ids) : samePlugins(this.pluginPrompt?.ids ?? [], ids);
   }
 
   /** Un plugin allumé ou éteint pendant le travail : l'agent l'apprend à l'appel suivant, sans jamais attendre longtemps le service. */
   private async watchPlugins(): Promise<void> {
-    const { plugins, pluginTurn } = this, line = this.options.extension?.plugins?.();
-    if (line) announcePlugins(this.runtime.processNotices, line);
+    const { plugins, pluginTurn } = this, { extension } = this.options;
+    if (extension?.plugins) { const line = extension.plugins(); this.pluginNotice = line && pluginNotice(line); }
     if (!plugins || !pluginTurn) return;
     const ids = await openPlugins(plugins.profile, plugins.session, pluginTurn.controller.signal, 300).catch(() => undefined);
-    if (!ids || this.pluginTurn !== pluginTurn || samePlugins(ids, this.pluginsOn ?? [])) return;
+    // Sans réponse, la dernière liste connue reste annoncée.
+    if (!ids || this.pluginTurn !== pluginTurn) return;
     this.pluginsOn = ids;
-    announcePlugins(this.runtime.processNotices, pluginState(ids));
+    this.pluginNotice = this.pluginsWritten(ids) ? undefined : pluginNotice(pluginState(ids));
   }
 
   private endPluginTurn(): void {

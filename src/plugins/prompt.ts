@@ -25,10 +25,7 @@ export function botPlugins(meta: (key: string) => string | undefined, now = fals
 /** Jointe à la demande suivante, et gardée dans la conversation. */
 export const pluginNote = (ids: readonly string[]) => `${EXTENSION_NOTICE_PREFIX} plugins were turned on or off. ${pluginState(ids)}]\n\n`;
 
-const passing = "[Plugins changed · ";
-/** Pendant le tour, avec le prochain appel du modèle. Une seule à la fois : la dernière. Sans `line`, retire celle que personne n'a lue. */
-export function announcePlugins(notices: string[], line?: string) {
-  notices.splice(0, Infinity, ...notices.filter(notice => !notice.startsWith(passing)), ...(line ? [`${passing}${line}]`] : []));
-}
+/** Pendant le tour, avec chaque appel du modèle tant que la conversation dit autre chose. */
+export const pluginNotice = (line: string) => `[Plugins changed · ${line}]`;
 
 export const samePlugins = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(id => b.includes(id));

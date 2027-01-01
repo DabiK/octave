@@ -55,6 +55,14 @@ test("A failed add leaves nothing behind, and an account opens from the terminal
   assert.match(output(), /work 4\.2\.0 is connected/); assert.deepEqual(await visible(), ["work"]);
 });
 
+test("octave plugins says when a server is away", async t => {
+  const { demo, run, output, profile } = await terminal(t);
+  assert.equal(await run(["add", "claude", "mcp", "add", "--transport", "http", "vendor", demo.url]), 0); output();
+  demo.state.silent = true; await profile.restart();
+  assert.equal(await run([]), 0); assert.match(output(), /vendor\s+not connected, Octave will try again/);
+  demo.state.silent = false;
+});
+
 test("Only a person at a terminal manages plugins: no script, no session, no other request", async t => {
   const { demo, run, find, profile, bot, library } = await terminal(t);
   await assert.rejects(run(["add", demo.url], { terminal: false }), /yourself in a terminal/);

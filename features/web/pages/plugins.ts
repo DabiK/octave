@@ -50,6 +50,19 @@ export class PluginsPage {
   }
   details(plugin: string, name: RegExp): Locator { return this.plugin(plugin).locator("summary").filter({ hasText: name }); }
   get categories(): Locator { return this.root.getByRole("group", { name: "Categories" }).getByRole("button"); }
+  /** Un serveur commencé à la main, pas encore ajouté ; le curseur quitte le champ. */
+  async draftServer(name: string): Promise<void> {
+    await this.advanced.click();
+    await this.button("Add server").click();
+    await this.field("Server name").fill(name);
+    await this.field("Server name").blur();
+  }
+  /** Toutes les demandes au service échouent pendant ce temps. */
+  async loseService(ms: number): Promise<void> {
+    await this.page.route("**/api/bots", route => route.abort());
+    await this.page.waitForTimeout(ms);
+    await this.page.unroute("**/api/bots");
+  }
   async importPlugins(json: string): Promise<void> {
     await this.advanced.click();
     await this.button("Import mcp.json").click();

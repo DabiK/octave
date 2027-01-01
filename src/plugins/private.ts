@@ -4,6 +4,8 @@ import { maskCredentialPatterns } from "../secrets.ts";
 /** Ce qui est montré à la place d'une valeur privée. */
 export const hidden = "••••";
 export const secretName = /(?:token|passw(?:or)?d|passphrase|passcode|pwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|authorization|credentials?|bearer|cookie|signature|jwt)$|^(?:key|auth|pat|sig|(?:pg|db)?pass)$|[-_](?:auth|pat|sig|pass)$|[a-z]key$/i;
+/** Une option qui reçoit un secret. `--no-auth` n'en reçoit pas : le mot suivant est ordinaire. */
+const secretFlag = (name: string) => secretName.test(name) && !/^(?:no|skip|disable|without|ignore)[-_]/i.test(name);
 // Les documentations d'éditeur laissent un exemple à remplacer : le demander au lieu de l'envoyer.
 export const placeholder = /^(?:|<.*>|\[.*\]|x{3,}|\*{3,}|\.{3}|(?:your|insert|replace|enter|paste)[\s_-].*|my[\s_-].*(?:key|token|secret|password)|.*[\s_-]here|.*\.\.\.|.*…|changeme)$/i;
 /** Une valeur demandée à la personne. */
@@ -41,10 +43,10 @@ export function privateParts(text: string): string[] {
   return [...new Set(found.filter(part => part.length >= 4 && !part.includes("${") && !part.includes(hidden)))].sort((a, b) => b.length - a.length);
 }
 
-/** `--api-key valeur` au milieu d'une commande écrite en un seul argument, comme dans `bash -c "…"`. */
-const spelled = /(?<![\w-])--?([A-Za-z][\w-]*)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|"'-][^\s;&|"']*))/g;
+/** `--api-key valeur` ou `--api-key=valeur` au milieu d'une commande écrite en un seul argument, comme dans `bash -c "…"`. */
+const spelled = /(?<![\w-])--?([A-Za-z][\w-]*)(?:\s+|=)(?:"([^"]+)"|'([^']+)'|([^\s;&|"'-][^\s;&|"']*))/g;
 export function commandParts(text: string): string[] {
-  return [...text.matchAll(spelled)].flatMap(([, name, ...values]) => secretName.test(name!) ? values.filter(value => value !== undefined) : [])
+  return [...text.matchAll(spelled)].flatMap(([, name, ...values]) => secretFlag(name!) ? values.filter(value => value !== undefined) : [])
     .filter(part => part.length >= 4 && !part.includes("${") && !part.includes(hidden));
 }
 
@@ -55,17 +57,22 @@ export function masked(text: string): string {
   return parts.reduce((shown, part) => shown.replaceAll(part, hidden), text);
 }
 
+/** Une commande écrite en un seul texte. Ce qui n'est pas privé reste lisible : la personne doit savoir ce qu'elle accepte. */
+export function plainCommand(text: string): string {
+  const parts = [...new Set([...privateParts(text), ...commandParts(text)])].sort((a, b) => b.length - a.length);
+  return parts.length ? parts.reduce((shown, part) => shown.replaceAll(part, hidden), text) : masked(text);
+}
+
 /** Une valeur privée dans un argument reste utilisable, mais n'est jamais affichée. Un exemple à remplacer devient une question, sauf dans un réglage déjà rempli. */
 export function argument(raw: string, before: string, examples = true): { value: string; shown: string; asks: string[] } {
   const asks = [...raw.matchAll(reference)].map(match => match[1]!);
   const [, name, text] = /^-{0,2}([A-Za-z][\w.-]*)=(.*)$/s.exec(raw) ?? [], flag = /^--?([A-Za-z][\w-]*)$/.exec(before)?.[1];
-  const label = name !== undefined && secretName.test(name) ? name : name === undefined && flag && secretName.test(flag) && !raw.startsWith("-") ? flag : undefined;
-  const plain = () => commandParts(raw).reduce((shown, secret) => shown.replaceAll(secret, hidden), masked(raw));
+  const label = name !== undefined && secretFlag(name) ? name : name === undefined && flag && secretFlag(flag) && !raw.startsWith("-") ? flag : undefined;
   const part = label === name && name !== undefined ? text! : raw, lead = raw.slice(0, raw.length - part.length);
-  if (asks.length) return { value: raw, shown: plain(), asks };
+  if (asks.length) return { value: raw, shown: plainCommand(raw), asks };
   if (examples && label && placeholder.test(part)) return { value: `${lead}\${${label}}`, shown: `${lead}\${${label}}`, asks: [label] };
   if (!label && (opaque(raw) || text !== undefined && opaque(text))) return { value: raw, shown: opaque(raw) ? hidden : `${raw.slice(0, raw.length - text!.length)}${hidden}`, asks };
-  return { value: raw, shown: label ? lead + hidden : plain(), asks };
+  return { value: raw, shown: label ? lead + hidden : plainCommand(raw), asks };
 }
 
 /** Une adresse affichable : ni compte, ni paramètre, ni clé glissée dans le chemin. */

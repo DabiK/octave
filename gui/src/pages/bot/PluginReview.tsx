@@ -103,7 +103,7 @@ export function ServerReview(props: Access) {
   return <>
     {plugin.publicPreset && mcp.allowedTools ? <p class="sub">Destination: <bdi>{mcp.url}</bdi></p> : <Target mcp={mcp} />}
     {mcp.reviewRequired && <p role="alert">The server changed or could not be verified. Review and inspect it again before enabling.</p>}
-    {!active && !!mcp.selected?.length && <p class="sub">Saved selection: {mcp.selected.join(", ")}. Inspect again to reactivate.</p>}
+    {!active && !mcp.waiting && !!mcp.selected?.length && <p class="sub">Saved selection: {mcp.selected.join(", ")}. Inspect again to reactivate.</p>}
     {!supported && plugin.blocked === undefined && <p class="bad-text">Unsupported transport. Use stdio or Streamable HTTP.</p>}
     {active && <div class="plugin-actions">
       <button type="button" class="btn" disabled={!!act.busy} onClick={stop}>{plugin.enabled ? "Turn off and stop" : "Stop"}</button>

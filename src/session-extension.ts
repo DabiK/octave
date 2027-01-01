@@ -28,7 +28,7 @@ export interface SessionExtension {
   refresh(): void;
   /** Note de l'hôte pour cette demande, ou rien. Elle reste dans le transcript, avant le texte de la demande. */
   open(turn: { prompt: string; source?: "btw" | InboxEvent }): string | undefined;
-  /** Après chaque outil du principal : les plugins ouverts, en une phrase, s'ils ont changé depuis la dernière fois. Donnée avec l'appel suivant du modèle, elle n'est pas gardée. */
+  /** Après chaque outil du principal : les plugins ouverts, en une phrase, tant que la conversation dit autre chose. Donnée avec chaque appel suivant du modèle, elle n'est pas gardée. */
   plugins?(): string | undefined;
   /** Correction de la personne pendant le tour. */
   corrected(text: string): void;

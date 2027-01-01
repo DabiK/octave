@@ -51,7 +51,7 @@ result.text, result.images
 
 Dès le premier appel, la consigne de l’agent contient un court mode d’emploi et **les noms** des plugins allumés, jamais leurs fonctions ni leurs paramètres. Il charge le détail d’un plugin quand il en a besoin, avec `tools()` puis `help(…)`.
 
-La liste est dynamique. Un plugin allumé ou éteint est annoncé par une note invisible dans la page : avec la demande suivante, ou avec le prochain appel du modèle si le changement arrive pendant qu’il travaille. La consigne, elle, ne bouge pas entre deux compactions, donc le cache du fournisseur reste valable ; une compaction la remet à jour. Un bot reçoit de la même façon les noms de ses plugins et de ceux qu’on lui partage, sauf quand il traite un événement : il ne peut pas s’en servir.
+La liste est dynamique. Un plugin allumé ou éteint est annoncé par une note invisible dans la page : avec la demande suivante, ou avec chaque appel du modèle si le changement arrive pendant qu’il travaille, tant que sa demande dit autre chose. Un bot relancé, ou une conversation résumée, reçoit de nouveau la liste si sa dernière note n’est plus juste. La consigne, elle, ne bouge pas entre deux compactions, donc le cache du fournisseur reste valable ; une compaction la remet à jour. Un bot reçoit de la même façon les noms de ses plugins et de ceux qu’on lui partage, sauf quand il traite un événement : il ne peut pas s’en servir.
 
 Comme elle est figée, la consigne dit quels plugins étaient allumés « when these instructions were written », jamais « now ». Seules les notes disent « Plugins on now ». Avec GPT-6.2 Sol, une consigne qui disait « None is on now » l’emportait sur la note suivante : 0 bonne réponse sur 8 après l’ajout d’un plugin, 10 sur 10 depuis.
 

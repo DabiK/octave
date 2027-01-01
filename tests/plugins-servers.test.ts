@@ -227,7 +227,8 @@ test("Bots never receive a function that can change something, chosen for them o
   const share = async (enabled: boolean) => gui({ action: "plugin-grant", bot: "profile", plugin: "vendor", session: bot, enabled, revision: (await find("vendor")).revision! });
   const person = turn(); assert.equal(person(), undefined);
   const none = "Plugins on now, for requests the person writes to you: none.";
-  await share(false); assert.equal(person(), none); assert.equal(person(), undefined);
+  await share(false); assert.equal(person(), none); assert.equal(person(), none, "as long as the request says otherwise");
+  await share(true); assert.equal(person(), undefined, "the request is right again"); await share(false);
   runtime.settle("done", "x", []);
   // Au tour suivant aussi : la consigne nomme encore le plugin retiré.
   assert.ok(runtime.open({ prompt: "x" })!.includes(none)); runtime.settle("done", "x", []);
@@ -385,6 +386,45 @@ test("A plugin left on while its server is away says so, and can be turned off",
   assert.equal((await find("vendor")).mcp!.waiting, undefined);
   demo.state.status = 0; await profile.restart();
   assert.deepEqual(await visible(), []); assert.equal((await find("vendor")).enabled, false);
+});
+
+test("A bot's conversation never keeps an old list as its last word", async t => {
+  const { connect, find, gui, profile } = await setup(t), root = mkdtempSync(join(tmpdir(), "octave-bot-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  await connect("vendor");
+  const share = async (enabled: boolean) => gui({ action: "plugin-grant", bot: "profile", plugin: "vendor", session: profile.bot, enabled, revision: (await find("vendor")).revision! });
+  let runtime = new BotRuntime(profile.directory); t.after(() => runtime.close());
+  const start = (resumed = true) => { runtime.close(); runtime = new BotRuntime(profile.directory); runtime.start({ root, sessionId: "s", resumed }); };
+  const ask = (outcome: "done" | "withdrawn" = "done") => { const note = runtime.open({ prompt: "x" })!; runtime.settle(outcome, "ok", []); return /Plugins on now[^\n]*: ([^\n]*)\./.exec(note)?.[1]; };
+  start(false); assert.equal(ask(), undefined, "the instructions already say it");
+  await share(true); assert.equal(ask("withdrawn"), "vendor"); assert.equal(ask(), "vendor", "an unanswered request leaves no trace"); assert.equal(ask(), undefined);
+  // Le bot s'arrête : sa consigne est récrite, mais la conversation garde la note.
+  for (const [enabled, now] of [[false, "none"], [true, "vendor"]] as const) { await share(enabled); start(); assert.equal(ask(), now); assert.equal(ask(), undefined); start(); assert.equal(ask(), undefined); }
+  // Un résumé a pu emporter la note, ou la garder.
+  await share(false); runtime.refresh(); assert.equal(ask(), "none"); assert.equal(ask(), undefined);
+  runtime.open({ prompt: "x" }); await share(true); runtime.refresh(); assert.match(runtime.plugins()!, /: vendor\.$/); runtime.settle("done", "ok", []);
+  assert.equal(ask(), "vendor"); assert.equal(ask(), undefined);
+  // Coupé pendant un tour : personne ne sait si la note est restée.
+  await share(false); runtime.open({ prompt: "x" }); start(); assert.equal(ask(), "none"); assert.equal(ask(), undefined);
+  // Une autre conversation n'a aucune note.
+  await share(true); start(false); assert.equal(ask(), undefined);
+});
+
+test("Waiting for a server changes nothing under the person's hands", async t => {
+  const { demo, connect, find, gui, visible, profile, bot } = await setup(t);
+  await connect("vendor"); demo.state.status = 503; await profile.restart(); await visible();
+  const { revision } = await find("vendor"), before = demo.state.requests;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 });
+  await visible(); while (demo.state.requests === before) await new Promise(next => setTimeout(next, 5));
+  await new Promise(next => setTimeout(next, 100));
+  assert.equal((await find("vendor")).revision, revision, "a failed try is not a change");
+  // Éteint pendant un essai qui n'aboutit pas : c'est éteint, sans rien à réparer.
+  Object.assign(demo.state, { status: 0, silent: true }); t.mock.timers.tick(60_000); await visible();
+  while (!demo.state.waiting) await new Promise(next => setTimeout(next, 5));
+  await gui({ action: "plugin-toggle", bot, plugin: "vendor", revision, enabled: false });
+  while (demo.state.waiting) await new Promise(next => setTimeout(next, 5));
+  await new Promise(next => setTimeout(next, 50));
+  const { mcp, enabled } = await find("vendor"); assert.deepEqual([enabled, mcp!.waiting, mcp!.problem], [false, undefined, undefined]);
 });
 
 test("Sessions that wait for a plugin never get another program in its place", async t => {

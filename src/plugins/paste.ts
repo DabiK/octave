@@ -1,5 +1,5 @@
 // Ce que les éditeurs donnent à copier : adresse, commande, `claude mcp add …` ou mcp.json. Lecture seule, partagée par la page et le terminal.
-import { argument, hidden, masked, plainAddress, privateSegment } from "./private.ts";
+import { argument, hidden, masked, plainAddress, plainCommand, privateSegment } from "./private.ts";
 
 export interface Pasted { name: string; /** mcp.json équivalent, que le service valide. */ json: string; kind: "url" | "program"; /** Adresse ou commande, sans valeur privée. */ detail: string; /** Ce que le fichier règle en plus : dossier, variables ou en-têtes, par leur nom. */ also?: string }
 
@@ -78,7 +78,7 @@ function fromCommand(command: string, args: string[]): string {
 }
 
 const quoted = (text: string) => /^[\w@%+=:,./•-]+$/.test(text) ? text : `'${text}'`;
-const shown = (command: string, args: string[]) => [command.split(/\s+/).map((part, i, all) => argument(part, all[i - 1] ?? "").shown).join(" "),
+const shown = (command: string, args: string[]) => [plainCommand(command).split(/\s+/).map((part, i, all) => argument(part, all[i - 1] ?? "").shown).join(" "),
   ...args.map((arg, i) => quoted(argument(arg, args[i - 1] ?? command).shown))].join(" ");
 
 /** Dossier, variables et en-têtes d'un serveur, en une ligne : ils peuvent changer ce qui tourne ou ce qui est envoyé. Jamais une valeur. */

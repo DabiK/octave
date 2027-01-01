@@ -330,6 +330,39 @@ Fonctionnalité: Les plugins sans bot
       | accepte de nouveau mon ancienne clé | j'attends sans rien faire                           | On · 6 functions |
       | reste muet                          | je clique sur « Turn off » dans la fiche « vendor » | Off              |
 
+  Scénario: garder ce que j’écris pendant qu’Octave attend un serveur absent
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur attend une clé dans ses réglages
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle un mcp.json qui laisse cette clé à remplir
+    Et je demande à ajouter « vendor »
+    Et je réponds « Connect » dans la fenêtre
+    Et je saisis la valeur « X-Api-Key » demandée
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « vendor is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Et cet éditeur remplace ma clé
+    Et j'explore les outils du plugin « vendor »
+    Et je lance la fonction « whoami » de « vendor »
+    Alors le plugin « vendor » est « Needs attention »
+    Quand cet éditeur ne répond plus
+    Et je clique sur « Replace the key » dans la fiche « vendor »
+    Et je réponds « Connect » dans la fenêtre
+    Et je saisis la valeur « X-Api-Key » demandée
+    Et je réponds « Connect » dans la fenêtre
+    Alors Octave attend cet éditeur
+    Quand je réponds « Cancel » dans la fenêtre
+    Et je commence à écrire un serveur nommé « brouillon »
+    Et la page ne joint plus le service pendant quelques secondes
+    Alors le serveur que j'écris s'appelle toujours « brouillon »
+    Quand j'abandonne ce serveur
+    Et la page ne joint plus le service pendant quelques secondes
+    Alors la fiche « vendor » dit « Octave will try again »
+    Quand cet éditeur accepte de nouveau mon ancienne clé
+    Alors le plugin « vendor » est « On · 6 functions »
+
   Scénario: voir les réglages d’un programme collé avant de l’accepter
     Étant donné le vrai service des bots
     Et l'interface ouverte sur la session

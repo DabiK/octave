@@ -1,4 +1,4 @@
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { discover, categories, popular, type Popular } from "../../../src/plugins/catalog.ts";
 import { distinct, readPaste, type Pasted } from "../../../src/plugins/paste.ts";
 import { previousSetup } from "../../../src/plugins/previous.ts";
@@ -11,6 +11,7 @@ import type { BotsStore } from "../store/bots.ts";
 import { PluginConnect, type Wanted } from "./bot/PluginConnect.tsx";
 import { PluginEditor } from "./bot/PluginEditor.tsx";
 import { PluginCard, Unlock } from "./bot/Plugins.tsx";
+import { returning } from "./bot/PluginServer.tsx";
 import "./plugins.css";
 
 type Library = BotAnswer<"plugins">;
@@ -41,9 +42,11 @@ export function Plugins({ bots, session, bot, close, ask }: Props) {
         {[local, ...bots.state.bots].map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
       </select>
     </label>}
-    {error || !data || stale || !recipient ? <Pending error={error} onRetry={again} /> : mine
+    {/* Un service qui ne répond plus se dit au-dessus : ce qui est ouvert ou en cours de saisie reste. */}
+    {(error || !data || stale || !recipient) && <Pending error={error} onRetry={again} />}
+    {data && !stale && recipient && (mine
       ? <Installed key={target} desk={{ bots, target: recipient, sessions: data.sessions ?? [], current: session }} data={data} refresh={again} focus={focus} connect={connect} />
-      : <Discover bots={bots} data={data} show={id => { select(id); setMine(true); }} connect={connect} pasted={pasted} paste={paste} />}
+      : <Discover bots={bots} data={data} show={id => { select(id); setMine(true); }} connect={connect} pasted={pasted} paste={paste} />)}
     {wanted && data && <PluginConnect key={wanted.name} bots={bots} wanted={wanted} session={data.sessions?.find(item => item.id === session)} ask={ask}
       close={added => {
         connect(undefined); again();
@@ -140,6 +143,10 @@ function Discover({ bots, data, show, connect, pasted, paste }: { bots: BotsStor
   </>;
 }
 
+/** Une saisie en cours : un champ actif, ou qui ne contient plus ce qu'il avait au départ. */
+const typing = (shelf: HTMLElement) => [...shelf.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=checkbox]), textarea")]
+  .some(field => field === document.activeElement || field.value !== field.defaultValue);
+
 function Installed({ desk, data, refresh, focus, connect }: { desk: PluginDesk; data: Library; refresh(): void; focus?: string; connect(wanted: Wanted): void }) {
   const [add, setAdd] = useState<"form" | "json">();
   const profile = desk.target.id === local.id;
@@ -148,7 +155,14 @@ function Installed({ desk, data, refresh, focus, connect }: { desk: PluginDesk; 
   const visible = data.plugins.filter(p => !profile || p.mcp || installed.includes(p.id) || p.enabled || p.account);
   const pending = previousSetup.filter(item => profile && installed.includes(item.id) && !visible.some(p => p.id === item.id));
   const locked = data.storage === "locked" || data.storage === "damaged";
-  return <div class="plugin-shelf">
+  // Un serveur absent peut revenir pendant que la page est ouverte : la relire tant qu'on l'attend, jamais pendant une saisie.
+  const shelf = useRef<HTMLDivElement>(null), away = data.plugins.some(returning);
+  useEffect(() => {
+    if (!away) return;
+    const timer = setInterval(() => { if (shelf.current && !typing(shelf.current)) refresh(); }, 2_000);
+    return () => clearInterval(timer);
+  }, [away]);
+  return <div class="plugin-shelf" ref={shelf}>
     <p class="plugin-intro">{profile ? <>Turn a plugin off, choose its functions and who can use it.{!!desk.bots.state.bots.length && " To manage a bot’s own plugins, select it above."}</>
       : `Only ${desk.target.name} can use these tools. Existing connections, permissions and approvals stay with this bot.`}</p>
     {data.cleanup && <p role="alert">Vault key cleanup pending. Check your system vault before restarting.</p>}

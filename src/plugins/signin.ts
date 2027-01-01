@@ -39,9 +39,11 @@ function belongs(point: string, issuer: string): boolean {
 /** Chez ces hébergeurs, deux noms voisins appartiennent à deux clients. */
 const rented = new RegExp(`\\.(?:${["workers.dev", "pages.dev", "vercel.app", "netlify.app", "github.io", "gitlab.io", "onrender.com", "herokuapp.com", "fly.dev", "railway.app", "web.app", "firebaseapp.com", "azurewebsites.net",
   "azurecontainerapps.io", "azure-api.net", "cloudapp.net", "cloudapp.azure.com", "cloudfront.net", "amazonaws.com", "on.aws", "run.app", "appspot.com", "cloudfunctions.net", "ngrok.io", "ngrok.app", "ngrok.dev", "ngrok-free.app", "ngrok-free.dev", "trycloudflare.com", "loca.lt",
-  "replit.app", "replit.dev", "deno.dev", "hf.space", "supabase.co", "azurestaticapps.net", "surge.sh", "pythonanywhere.com", "atlassian.net", "modal.run", "lovable.app", "auth0.com", "okta.com", "oktapreview.com", "amazoncognito.com", "b2clogin.com", "ciamlogin.com"].map(name => name.replaceAll(".", "\\.")).join("|")})(?::\\d+)?$`, "i");
+  "replit.app", "replit.dev", "deno.dev", "hf.space", "supabase.co", "azurestaticapps.net", "surge.sh", "pythonanywhere.com", "ondigitalocean.app", "atlassian.net", "modal.run", "lovable.app", "auth0.com", "okta.com", "oktapreview.com", "amazoncognito.com", "b2clogin.com", "ciamlogin.com"].map(name => name.replaceAll(".", "\\.")).join("|")})$`, "i");
 /** La page de connexion n'est pas sur le site du serveur : c'est permis, mais la personne doit le savoir. */
 export function foreign(page: string, server: string): boolean {
+  // Un port ne change pas le propriétaire d'un nom. Sur cet ordinateur, c'est un autre programme.
+  [page, server] = [page, server].map(host => /\.[a-z][\w-]*:\d+$/i.test(host) ? host.replace(/:\d+$/, "") : host) as [string, string];
   if (rented.test(page) || rented.test(server)) return page !== server;
   const site = (host: string) => { const parts = host.split("."); return /^[\d.]+(?::\d+)?$|^\[/.test(host) ? host : parts.slice(parts.at(-1)!.length === 2 && /^(?:co|com|net|org|gov|edu|ac|or|ne|go|gob|gouv|nom|ltd|plc|sch)$/.test(parts.at(-2) ?? "") ? -3 : -2).join("."); };
   return site(page) !== site(server);

@@ -147,6 +147,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   getThinkingLevel?: () => ModelThinkingLevel;
   teamNotice?: () => TeamNotice | undefined;
   reminders?: Reminders;
+  /** Jointe à chaque appel du modèle tant qu'elle est rendue, sans entrer dans la conversation. */
+  standing?(): string | undefined;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string };
   resume?: { messages: AgentMessage[]; sessionId: string } } = {}): Agent {
@@ -196,6 +198,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       const widgetNotice = options.widgets?.notice();
       if (widgetNotice) notices.push(widgetNotice);
       runtime.images.enabled = currentModel.input.includes("image");
+      const standing = options.standing?.();
+      if (standing) notices.push(standing);
       announced = runtime.processNotices.splice(0);
       if (announced.length) notices.push(announced.join("\n"));
       widgetsAnnounced = !!widgetNotice;

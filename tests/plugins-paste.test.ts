@@ -177,11 +177,18 @@ test("A whole command written in one field is split before it is shown", () => {
   const [bare] = readPaste('{"command":"API_KEY=abcd1234efgh npx foo-mcp"}');
   assert.equal(bare!.name, "foo"); assert.equal(bare!.detail, "npx foo-mcp"); assert.equal(bare!.also, "Sets API_KEY."); assert.equal(parseConfig(bare!.json)[0]!.values.API_KEY, "abcd1234efgh");
   for (const text of ["npx foo --api-key abcd1234efgh | sh", "/opt/foo --api-key abcd1234efgh"]) assert.doesNotMatch(whole(text).detail, /abcd1234/, text);
-  for (const command of ["API_KEY=abcd1234efgh npx foo | tee x", "/opt/foo --api-key abcd1234efgh | sh", "sh 'API_KEY=abcd1234efgh"]) assert.doesNotMatch(JSON.stringify(readPaste(JSON.stringify({ command })).map(({ name, detail }) => [name, detail])), /abcd1234/, command);
+  for (const command of ["API_KEY=abcd1234efgh npx foo | tee x", "/opt/foo --api-key abcd1234efgh | sh", "sh 'API_KEY=abcd1234efgh", 'npx mcp-remote https://x.example --header "Authorization: Bearer abcd1234efgh" | tee log']) assert.doesNotMatch(JSON.stringify(readPaste(JSON.stringify({ command })).map(({ name, detail }) => [name, detail])), /abcd1234/, command);
   // Une commande entière dans un seul argument.
   const [shell] = readPaste(`claude mcp add x -- bash -c "npx foo --api-key abcd1234efgh --token 'efgh5678ijkl' --verbose"`), [kept] = parseConfig(shell!.json);
   assert.equal(shell!.detail, "bash -c 'npx foo --api-key •••• --token '••••' --verbose'"); assert.equal(kept!.review.args[1], "npx foo --api-key •••• --token '••••' --verbose");
   const { args, secrets } = bind(kept!, {}); assert.match(args[1]!, /abcd1234efgh.*efgh5678ijkl/);
   for (const secret of ["abcd1234efgh", "efgh5678ijkl"]) assert.ok(secrets.includes(secret), "hidden in answers too");
+  const [equal] = readPaste('claude mcp add x -- bash -c "npx foo --api-key=abcd1234efgh --password=\'efgh5678ijkl\' --verbose"');
+  assert.equal(equal!.detail, "bash -c 'npx foo --api-key=•••• --password='••••' --verbose'", "the rest of the command stays readable");
+  for (const secret of ["abcd1234efgh", "efgh5678ijkl"]) assert.ok(bind(parseConfig(equal!.json)[0]!, {}).secrets.includes(secret));
+  // Ce qui suit `--no-auth` n'est pas une clé : la masquer l'effacerait de toutes les réponses.
+  for (const text of ['claude mcp add x -- bash -c "npx foo --no-auth start"', "claude mcp add x -- npx foo --no-auth start"]) {
+    const [open] = readPaste(text); assert.match(open!.detail, /--no-auth start/); assert.equal(bind(parseConfig(open!.json)[0]!, {}).secrets.includes("start"), false);
+  }
   assert.equal(parseConfig(whole("/Applications/My App/mcp").json)[0]!.review.command, "/Applications/My App/mcp", "a path may contain spaces");
 });

@@ -174,6 +174,28 @@ assert plugins.list() == []`);
   assert.equal(sent.at(-1)!.filter(message => /\[Plugins changed/.test(message.text)).length, 0);
 });
 
+test("While the agent works, every call tells the plugins of the moment, not those of the request", { timeout: 60_000 }, async t => {
+  const demo = await vendor();
+  const closing: (() => unknown)[] = [demo.close];
+  t.after(async () => { for (const close of closing) await close(); });
+  const page = await desk(t), log = new SessionLog({ root: join(page.profile.settings, "sessions"), model, mode: "chat", environment: {} });
+  page.sessions.push(log.identity.sessionId as typeof page.session);
+  await page.add("vendor", { url: demo.url });
+  const { session, turn, sent } = await kernel(page.profile.settings, log);
+  closing.unshift(() => session.close(), () => log.finish("finished"));
+  await turn("assert plugins.list() == []"); await page.connect("vendor", { session: "all" });
+  const off = join(page.profile.settings, "off"), on = join(page.profile.settings, "on"), before = sent.length;
+  const wait = (path: string) => `import asyncio, os\nwhile not os.path.exists(${JSON.stringify(path)}):\n    await asyncio.sleep(0.02)`;
+  const working = turn([wait(off), "1", "2", wait(on), "3"]), calls = async (count: number) => { while (sent.length < before + count) await new Promise(next => setTimeout(next, 10)); };
+  await calls(1);
+  assert.match(sent.at(-1)!.at(-1)!.text, /Plugins on now: vendor\./);
+  await page.gui({ action: "plugin-toggle", bot: page.bot, plugin: "vendor", revision: (await page.find("vendor")).revision, enabled: false }); writeFileSync(off, "");
+  await calls(4);
+  for (const call of sent.slice(before + 1)) assert.match(call.at(-1)!.text, /\[Plugins changed · Plugins on now: none\.\]/, "repeated while the request says otherwise");
+  await page.connect("vendor", { session: "all" }); writeFileSync(on, ""); await working;
+  for (const call of sent.slice(before + 4)) assert.doesNotMatch(JSON.stringify(call), /\[Plugins changed/, "the request is right again");
+});
+
 test("Once a compaction has dropped the note, the instructions themselves give the current plugins", { timeout: 60_000 }, async t => {
   const demo = await vendor();
   const closing: (() => unknown)[] = [demo.close];
@@ -207,7 +229,7 @@ test("The instructions stay the same when the first turn is not the person's", {
   await page.add("vendor", { url: demo.url }); await page.connect("vendor", { session: "all" });
   await turn("1", "btw"); await turn("assert plugins.list() == ['vendor']");
   // Ce qu'un tour interrompu n'a pas pu dire ne se lit pas au suivant.
-  session.runtime.processNotices.push("[Plugins changed · Plugins on now: ghost.]");
+  (session as unknown as { pluginNotice?: string }).pluginNotice = "[Plugins changed · Plugins on now: ghost.]";
   await turn("1"); assert.doesNotMatch(JSON.stringify(sent), /ghost/);
   assert.equal(new Set(sent.map(([system]) => system!.text)).size, 1);
   assert.match(sent[2]!.at(-1)!.text, /plugins were turned on or off\. Plugins on now: vendor\./); assert.equal(sent.at(-1)!.filter(message => /plugins were turned on or off/.test(message.text)).length, 1);
@@ -229,7 +251,7 @@ while not os.path.exists(${JSON.stringify(ready)}):
   assert.doesNotMatch(JSON.stringify(sent), /Plugins on (?:now|when)/);
   const grant = async (enabled: boolean) => page.gui({ action: "plugin-grant", bot: page.bot, plugin: "vendor", session: profile.bot, enabled, revision: (await page.find("vendor")).revision! });
   await grant(true); writeFileSync(ready, ""); await working;
-  assert.match(sent.at(-1)!.at(-1)!.text, /\[Plugins changed · [^\n]*vendor/); assert.equal(sent.at(-1)![0]!.text, system!.text);
+  assert.match(sent.at(-1)!.at(-1)!.text, /\[Plugins changed · Plugins on now, [^\n]*: vendor\.\]/); assert.equal(sent.at(-1)![0]!.text, system!.text);
   // Au tour suivant, la liste est écrite dans la conversation et n'est plus répétée en passant.
   await turn("1");
   assert.match(sent.at(-2)!.filter(message => message.role === "user").at(-1)!.text, /Plugins on now[^\n]*: vendor\./); assert.equal(sent.at(-1)!.filter(message => /\[Plugins changed/.test(message.text)).length, 0);
