@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { BotAct } from "../../hooks/use-bots.ts";
 import { day, daysAway, inline, time } from "../../lib/when.ts";
-import type { BotSummary } from "../../protocol/bots.ts";
+import type { BotSettings, BotSummary } from "../../protocol/bots.ts";
 
 /** Ce que fait le bot, en deux ou trois mots. */
 export function botSays(bot: BotSummary, now: number, zone?: string): string {
@@ -22,6 +22,15 @@ export function Say({ first, second, children }: { first: ComponentChildren; sec
 }
 
 export const Heading = ({ title, children }: { title: string; children?: ComponentChildren }) => <div class="bot-h2"><h3>{title}</h3>{children}</div>;
+
+/** Un réglage : son nom et ce qu'il change, puis de quoi le changer. */
+export const Row = ({ name, sub, tall, children }: { name: string; sub?: ComponentChildren; tall?: boolean; children: ComponentChildren }) =>
+  <div class={`row ${tall ? "tall" : ""}`}><div><span class="provider-name">{name}</span>{sub && <span class="sub">{sub}</span>}</div><div>{children}</div></div>;
+
+const RULES = [["ask", "Ask me first"], ["allow", "Send freely"]] as const;
+export const SendingRule = ({ value, onChange }: { value: BotSettings["outbox"]; onChange(value: BotSettings["outbox"]): void }) =>
+  <div class="seg" role="group" aria-label="Sending rule">{RULES.map(([rule, label]) =>
+    <button type="button" key={rule} class="nav-control" aria-pressed={value === rule} onClick={() => onChange(rule)}>{label}</button>)}</div>;
 
 /** Refus du service, près du geste qui l'a provoqué. */
 export const Refusal = ({ act, name }: { act: BotAct; name?: string }) =>

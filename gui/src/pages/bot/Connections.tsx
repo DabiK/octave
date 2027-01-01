@@ -1,5 +1,7 @@
 // Canaux de réception du bot. Le service décrit les messageries ; Gmail a ses propres permissions.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { gmailLogo } from "../../../../src/connectors/logos.ts";
+import { ChannelLogo } from "../../components/bots/ChannelLogo.tsx";
 import { arrive, Confirm, Fields, Refusal, useRegain } from "../../components/bots/parts.tsx";
 import { useBotAct, useBotData, type BotAct } from "../../hooks/use-bots.ts";
 import { useKept } from "../../hooks/use-kept.ts";
@@ -23,7 +25,7 @@ const mailLine = ({ account, drafts, problem, disabled }: Gmail) => disabled ? "
 export const channelsLine = ({ links, gmail }: Bot) => [...links.map(linkLine), ...gmail ? [mailLine(gmail)] : []].join(" ");
 
 const gmailAccess: BotConnector = {
-  type: "gmail", label: "Gmail",
+  type: "gmail", label: "Gmail", logo: gmailLogo,
   steps: ["In Google Cloud, enable the Gmail API and configure the OAuth consent screen.", "Create a Desktop app OAuth client. Enter its details here, then sign in on this computer."],
   fields: [{ name: "clientId", label: "Desktop client ID", help: "" }, { name: "clientSecret", label: "Client secret", help: "", secret: true }],
 };
@@ -36,8 +38,25 @@ const permissions = [
 
 type Gmail = NonNullable<Bot["gmail"]>;
 type Linked = { link?: BotLink; invite?: BotInvite };
+/** Ce dont la liste a besoin. La création d'un bot la montre aussi, avant que son panneau existe. */
+type Place = Pick<Desk, "bots" | "bot" | "now" | "zone">;
 
 export function Connections({ desk }: { desk: Desk }) {
+  const { bot } = desk;
+  return (
+    <div class="bot-page single channels connections">
+      <button type="button" class="link" onClick={() => desk.go({ view: "settings" })}>Back to settings</button>
+      <h2 class="settings-title">Channels</h2>
+      <p class="lead">Messages and events reach {bot.name} here. Private messages and selected inbox events wake this bot. Keep Octave running to receive them.</p>
+      <p class="sub">For tools that a bot or session can use on request, open Plugins. Connecting a channel does not give other sessions access.</p>
+      <p class="sub">Use a trusted computer and dedicated accounts. Bots run as your system user: code running under that account can read local connection files.</p>
+      <ChannelList desk={desk} />
+    </div>
+  );
+}
+
+/** Les canaux qu'Octave sait relier, et où en est chacun. `brief` : seulement de quoi relier, sans les gestes d'entretien. */
+export function ChannelList({ desk, brief }: { desk: Place; brief?: true }) {
   const { bot, bots } = desk;
   const [open, setOpen] = useState<string>();
   const act = useBotAct(bots, `${bot.id}/connections`, open);
@@ -56,12 +75,7 @@ export function Connections({ desk }: { desk: Desk }) {
   };
   if (!data) return error ? <p class="bot-refusal bad-text" role="alert">{error} <button type="button" class="link" onClick={again}>Try again</button></p> : null;
   return (
-    <div class="bot-page single channels connections" ref={root}>
-      <button type="button" class="link" onClick={() => desk.go({ view: "settings" })}>Back to settings</button>
-      <h2 class="settings-title">Channels</h2>
-      <p class="lead">Messages and events reach {bot.name} here. Private messages and selected inbox events wake this bot. Keep Octave running to receive them.</p>
-      <p class="sub">For tools that a bot or session can use on request, open Plugins. Connecting a channel does not give other sessions access.</p>
-      <p class="sub">Use a trusted computer and dedicated accounts. Bots run as your system user: code running under that account can read local connection files.</p>
+    <div ref={root}>
       {!open && act.error && <Refusal act={act} name={act.error.name} />}
       <ul aria-label="Channels">{[...data.connectors, gmailAccess].map(connector => {
         const { type, label } = connector;
@@ -72,12 +86,13 @@ export function Connections({ desk }: { desk: Desk }) {
         const hint = type === "gmail" ? "New mail, search, reading and drafts. No sending." : "Talk to this bot by private message.";
         return (
           <li key={type} class="channel">
-            <div><span>{label}{(link || gmail) && ` · ${link?.account ?? gmail?.account}`}</span>
+            <ChannelLogo channel={connector} />
+            <div class="channel-state"><span>{label}{(link || gmail) && ` · ${link?.account ?? gmail?.account}`}</span>
               {link ? <span class={`sub ${!link.disabled && link.state === "offline" ? "bad-text" : ""}`}>{says(link)}</span>
-                : gmail ? <MailStatus gmail={gmail} desk={desk} /> : <span class="sub">Not connected. {hint}</span>}
+                : gmail ? <MailStatus gmail={gmail} desk={desk} /> : <span class="sub">{!brief && "Not connected. "}{hint}</span>}
             </div>
-            {link || gmail ? <Controls connector={connector} desk={desk} act={act} link={link} locked={locked} edit={edit} onCode={close} />
-              : <div><button type="button" class="btn" disabled={locked} onClick={edit}>Connect</button></div>}
+            {link || gmail ? <Controls brief={brief} connector={connector} desk={desk} act={act} link={link} locked={locked} edit={edit} onCode={close} />
+              : <div class="channel-connect"><button type="button" class="btn" disabled={locked} onClick={edit}>Connect</button></div>}
             {link && invite?.link === link.id && !over && <Invite invite={invite} link={link} />}
             {gmail?.drafts.map(draft => <Proposal key={draft.id} draft={draft} desk={desk} act={act} locked={locked || !!gmail.disabled} />)}
           </li>
@@ -87,7 +102,7 @@ export function Connections({ desk }: { desk: Desk }) {
   );
 }
 
-function MailStatus({ gmail, desk }: { gmail: Gmail; desk: Desk }) {
+function MailStatus({ gmail, desk }: { gmail: Gmail; desk: Place }) {
   const grants = permissions.filter(([id]) => gmail.grants.includes(id)).map(([, label]) => label);
   return <>
     <span class="sub">{gmail.disabled ? "Disabled" : "Connected"} · {grants.join(" · ")}</span>
@@ -97,7 +112,7 @@ function MailStatus({ gmail, desk }: { gmail: Gmail; desk: Desk }) {
   </>;
 }
 
-function Controls({ connector, desk: { bot }, link, act, edit, locked, onCode }: { connector: BotConnector; desk: Desk; link?: BotLink; act: BotAct; edit(): void; locked: boolean; onCode(reply: Linked): void }) {
+function Controls({ brief, connector, desk: { bot }, link, act, edit, locked, onCode }: { brief?: true; connector: BotConnector; desk: Place; link?: BotLink; act: BotAct; edit(): void; locked: boolean; onCode(reply: Linked): void }) {
   const [removing, setRemoving] = useState(false), [message, setMessage] = useState<string>();
   const id = link?.id ?? "gmail", disabled = link ? link.disabled : bot.gmail?.disabled;
   const run = async (what: CallOf<"integration">["do"]) => {
@@ -117,17 +132,19 @@ function Controls({ connector, desk: { bot }, link, act, edit, locked, onCode }:
   };
   return <>
     <div class="integration-actions">
-      {!disabled && <>
+      {!disabled && !brief && <>
         <button type="button" class="link" disabled={locked} onClick={() => void run("test")}>Test access</button>
         {link?.person && <button type="button" class="link" disabled={locked} onClick={() => void run("ping")}>Send test</button>}
         {link && connector.mentions && <button type="button" class="link" disabled={locked} onClick={() => void run(link.mentions ? "mentions-off" : "mentions-on")}>{link.mentions ? "Turn off mentions" : "Turn on mentions"}</button>}
-        {link?.state === "offline" && !connector.qr && <button type="button" class="link" disabled={locked} onClick={edit}>Change its access</button>}
-        {link && <button type="button" class="link" disabled={locked} onClick={() => void code()}>{link.person ? "Link another account" : "New code"}</button>}
       </>}
-      <button type="button" class="link" disabled={locked} onClick={() => void run(disabled ? "enable" : "disable")}>{disabled ? "Enable" : "Disable"}</button>
+      {!disabled && <>
+        {link?.state === "offline" && !connector.qr && <button type="button" class="link" disabled={locked} onClick={edit}>Change its access</button>}
+        {link && !(brief && link.person) && <button type="button" class="link" disabled={locked} onClick={() => void code()}>{link.person ? "Link another account" : "New code"}</button>}
+      </>}
+      {!brief && <button type="button" class="link" disabled={locked} onClick={() => void run(disabled ? "enable" : "disable")}>{disabled ? "Enable" : "Disable"}</button>}
       <button type="button" class="link" disabled={locked} onClick={() => { setMessage(undefined); setRemoving(true); }}>Disconnect</button>
     </div>
-    {link && !disabled && (link.person || connector.mentions) && <div class="integration-note">
+    {!brief && link && !disabled && (link.person || connector.mentions) && <div class="integration-note">
       {connector.mentions && <span class="sub">{link.mentions ? "Your channel mentions are on. Replies stay private." : "Only private messages. You can also allow your own channel mentions."}</span>}
       {link.person && <span class="sub">To test reception, send <code>{connector.prefix ?? "/"}help</code> privately to {link.account}. Send test sends a private ping to {link.person} only.</span>}
     </div>}
@@ -137,7 +154,7 @@ function Controls({ connector, desk: { bot }, link, act, edit, locked, onCode }:
   </>;
 }
 
-function Proposal({ draft, desk, act, locked }: { draft: Gmail["drafts"][number]; desk: Desk; act: BotAct; locked: boolean }) {
+function Proposal({ draft, desk, act, locked }: { draft: Gmail["drafts"][number]; desk: Place; act: BotAct; locked: boolean }) {
   const decide = (approve: boolean) => act.run(draft.id, { action: "draft", bot: desk.bot.id, id: draft.id, approve });
   return <div class="sheet mail-proposal" role="group" aria-label="Proposed draft">
     <h3>Proposed draft</h3>
@@ -158,7 +175,7 @@ const Invite = ({ invite: { code, url }, link }: { invite: BotInvite; link: BotL
 );
 
 /** Les secrets et le défi d'autorisation n'existent que pendant l'ouverture de ce formulaire. */
-function Access({ desk: { bot, bots }, connector, act, close }: { desk: Desk; connector: BotConnector; act: BotAct; close(reply?: Linked): void }) {
+function Access({ desk: { bot, bots }, connector, act, close }: { desk: Place; connector: BotConnector; act: BotAct; close(reply?: Linked): void }) {
   const { type, label, fields, steps } = connector;
   const [typed, setTyped] = useState<Record<string, string>>({}), first = useRef<HTMLInputElement>(null);
   const [mentions, setMentions] = useState(() => !!bot.links.find(link => link.type === type)?.mentions);
@@ -184,7 +201,7 @@ function Access({ desk: { bot, bots }, connector, act, close }: { desk: Desk; co
   return (
     <form class="sheet" aria-label={`Connect ${label}`} autoComplete="off" onSubmit={event => { event.preventDefault(); if (ready) void save(); }}>
       <Fields busy={act.busy === "link"}>
-        <h3>Connect {label}</h3>
+        <div class="channel-head"><ChannelLogo channel={connector} /><h3>Connect {label}</h3></div>
         {!gmail && <p class="sub">Connect to allow private messages with the account you pair. Only send the pairing code privately.</p>}
         <ol class="steps">{steps.map(step => <li key={step}>{step}</li>)}</ol>
         {fields.map((field, index) => <label class="name" key={field.name}>{field.label}<Entry secret={field.secret} input={index ? undefined : first} value={typed[field.name] ?? ""} onType={value => setTyped(now => ({ ...now, [field.name]: value }))} />

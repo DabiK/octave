@@ -238,7 +238,7 @@ export interface BotChannel { id: string; type: "gui" | "webhook" | "link"; name
 // ---------------------------------------------------------------- Messageries
 
 /** Messagerie qu'Octave sait relier. Les écrans se font à partir d'ici : une nouvelle n'en demande pas d'autre. */
-export interface BotConnector { primary?: true; mentions?: true; qr?: string; prefix?: string; type: string; label: string; steps: string[]; fields: { name: string; label: string; help: string; secret?: true }[] }
+export interface BotConnector { /** Tracés dans un carré de 24 unités. Absent : la page montre l'initiale. */ logo?: { color: string; path: string }[]; primary?: true; mentions?: true; qr?: string; prefix?: string; type: string; label: string; steps: string[]; fields: { name: string; label: string; help: string; secret?: true }[] }
 export interface BotLink {
   id: string;
   type: string;

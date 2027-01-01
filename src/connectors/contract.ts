@@ -1,6 +1,7 @@
 // Ce qu'une messagerie doit savoir faire pour qu'un bot y parle. Rien ici ne dépend de l'une d'elles, et rien ailleurs ne doit
 // regarder laquelle c'est : en ajouter une, c'est écrire un fichier et l'inscrire dans index.ts.
 
+import type { Logo } from "./logos.ts";
 import { Unsent } from "./request.ts";
 
 /** Où répondre. `thread` : fil de discussion, pour les messageries qui en ont. */
@@ -40,7 +41,7 @@ export interface Connector {
   device?: { pair(directory: string, signal: AbortSignal, qr: (url: string) => void): Promise<Account>; revoke(directory: string): Promise<void> };
   /** Identité et DM stables ; ne jamais répondre à un inconnu. */
   strictDM?: true;
-  setup: { primary?: true; mentions?: true; qr?: string; steps: string[]; fields: Field[] };
+  setup: { /** Sans logo, la page montre l'initiale du nom. */ logo?: Logo; primary?: true; mentions?: true; qr?: string; steps: string[]; fields: Field[] };
   /** Ce que l'agent doit savoir de l'écran où sa réponse sera lue. */ style: string;
   /** Ce qui ouvre une commande. Slack garde « / » pour les siennes. */ prefix: string;
   /** Vérifie les identifiants sans rien changer sur la messagerie. */

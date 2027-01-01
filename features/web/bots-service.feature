@@ -78,7 +78,7 @@ Fonctionnalité: Les bots avec le vrai service
 
   Scénario: deux bots ne portent pas le même nom
     Quand je demande un nouveau bot
-    Et je crée le bot « iris »
+    Et je propose le nom « iris » pour ce bot
     Alors la création répond « A bot is already named iris. »
     Quand je crée le bot « Orca »
     Alors la conversation du bot « Orca » est ouverte
