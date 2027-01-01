@@ -8,7 +8,7 @@ import { expectColoredTokens } from "../pages/code-colors.ts";
 import { fontSize } from "../pages/text-size.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
 import { ThreadThoughts } from "../pages/thoughts.ts";
-import { LIVE_TEXT, LIVE_THINKING, backgroundTurn, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, thinkLive, turnFailure, writeLive } from "../support/fil.ts";
+import { LAST_STEP, LIVE_TEXT, LIVE_THINKING, backgroundTurn, cellPlan, hostCell, hugeTraceback, nameStep, pastTurn, playTurns, runCell, settleTurn, thinkLive, turnFailure, writeLive } from "../support/fil.ts";
 import { admitWorker, settleWorker } from "../support/workers.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
@@ -45,10 +45,29 @@ Given("un agent qui réfléchit {texte} en direct, exécute une cellule puis ré
   });
 });
 
+Given("un agent qui réfléchit {texte} en direct, nomme son étape {texte} puis répond {texte}", function (this: OctaveWorld, thought: string, title: string, answer: string) {
+  playTurns(this.engine, async (_prompt, engine) => {
+    await thinkLive(engine, thought, "main", title);
+    await runCell(engine, { code: "compare()", gate: LAST_STEP });
+    return answer;
+  });
+});
+
 Given("un agent qui exécute ses cellules puis répond {texte}", function (this: OctaveWorld, answer: string) {
   const plan = cellPlan(this);
   playTurns(this.engine, async (_prompt, engine) => {
     for (const cell of plan) await runCell(engine, cell);
+    return answer;
+  });
+});
+
+Given("un agent qui avance par étapes puis répond {texte} :", function (this: OctaveWorld, answer: string, table: DataTable) {
+  const rows = table.hashes();
+  playTurns(this.engine, async (_prompt, engine) => {
+    for (const [index, row] of rows.entries()) {
+      nameStep(engine, row["étape"]!);
+      await runCell(engine, { code: row["cellule"]!, ...(row["échec"] ? { error: failure(row["échec"]) } : {}), ...(index === rows.length - 1 ? { gate: LAST_STEP } : {}) });
+    }
     return answer;
   });
 });
@@ -123,6 +142,46 @@ When("la cellule longue se termine", function (this: OctaveWorld) {
   this.engine.open(LONG_CELL);
 });
 
+Given("un agent qui enchaîne {int} étapes courtes, des réflexions et des textes puis répond {texte}", function (this: OctaveWorld, count: number, answer: string) {
+  const pause = () => new Promise(resolve => setTimeout(resolve, 100));
+  playTurns(this.engine, async (_prompt, engine) => {
+    engine.open(LIVE_THINKING);
+    for (let n = 1; n <= count; n++) {
+      await pause();
+      if (n % 5 === 0) await thinkLive(engine, `Je compare le résultat ${n}`);
+      else if (n % 5 === 3) { writeLive(engine, `Je passe au point ${n}.`); await pause(); engine.assistantMessage(`Je passe au point ${n}.`); }
+      else nameStep(engine, n % 5 === 4 ? "" : `Step ${n}`);
+      engine.open(`courte ${n}`);
+      await runCell(engine, { code: `compute(${n})`, gate: `courte ${n}` });
+    }
+    return answer;
+  });
+});
+
+When("je surveille les lignes du fil", async function (this: OctaveWorld) {
+  await details(this).watchRows();
+});
+
+Then("aucune ligne du fil n'a sauté ni ne s'est ouverte toute seule", async function (this: OctaveWorld) {
+  const { jump, opened, frames } = await details(this).movements();
+  expect(frames).toBeGreaterThan(20);
+  expect(opened).toBe(0);
+  // Une ligne mesure 38 pixels : la fin d'un glissement en parcourt quelques-uns.
+  expect(jump).toBeLessThan(12);
+});
+
+When("l'agent finit sa dernière étape", function (this: OctaveWorld) {
+  this.engine.open(LAST_STEP);
+});
+
+When(/^je (?:dé|re)plie la ligne « (.*) » du fil$/, async function (this: OctaveWorld, name: string) {
+  await details(this).line(name).click();
+});
+
+When("je déplie les groupes du fil", async function (this: OctaveWorld) {
+  await details(this).unfoldGroups();
+});
+
 When("je déplie les cellules du fil", async function (this: OctaveWorld) {
   await details(this).unfoldAll();
 });
@@ -195,6 +254,18 @@ Then("la zone de saisie s'écrit en {int} px", async function (this: OctaveWorld
 
 Then("le fil ne montre qu'une cellule", async function (this: OctaveWorld) {
   await expect(details(this).cellHeads).toHaveCount(1);
+});
+
+Then("les lignes de travail du fil sont, dans l'ordre :", async function (this: OctaveWorld, table: DataTable) {
+  await expect(details(this).lines).toHaveText(table.raw().map(([line]) => new RegExp(`^${line!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)));
+});
+
+Then(/^la ligne « (.*) » du fil est repliée$/, async function (this: OctaveWorld, name: string) {
+  await expect(details(this).line(name)).toHaveAttribute("aria-expanded", "false");
+});
+
+Then("la cellule {int} du fil est repliée", async function (this: OctaveWorld, number: number) {
+  await expect(this.app.thread.cell(number)).toHaveAttribute("aria-expanded", "false");
 });
 
 Then("la cellule {int} du fil est en cours", async function (this: OctaveWorld, number: number) {

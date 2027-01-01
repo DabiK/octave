@@ -85,12 +85,13 @@ export type ThreadItem =
   | { kind: "failure"; key: string; turnId: string; reason: string }
   | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
   | { kind: "btw"; key: string; noteId: string; text: string; status: BtwStatus }
-  | { kind: "note"; key: string; text: string }
+  /** `quiet` : simple information, rangée avec le travail qui l'entoure. */
+  | { kind: "note"; key: string; text: string; quiet?: boolean }
   /**
    * Réflexion lisible d'un message de l'agent, reçue en direct seulement : le journal ne la garde pas.
-   * `partial` : figée par une coupure avant la fin de son message, son texte peut être tronqué.
+   * `title` : nom que le modèle y donne à son étape. `partial` : figée par une coupure avant la fin de son message, son texte peut être tronqué.
    */
-  | { kind: "thinking"; key: string; text: string; live: boolean; partial?: boolean }
+  | { kind: "thinking"; key: string; text: string; title?: string; live: boolean; partial?: boolean }
   /**
    * Compaction du principal : `trigger` dit qui l'a voulue (`user`, `agent`, `net`, `overflow`) ; `instructions`, qu'une consigne
    * l'a guidée ; `refused`, le motif d'un refus.
