@@ -577,7 +577,8 @@ export class PluginRegistry {
     }
     // Éteindre est toujours sûr : une page en retard d'un instant ne doit pas le voir refusé.
     const off = request.action === "plugin-toggle" && request.enabled === false, stale = !off && request.revision !== row.revision;
-    if (row.jira && stale) return refuse();
+    // Jira en cours de connexion n'est pas encore allumé : rien à éteindre, et l'essai doit pouvoir finir.
+    if (row.jira && (stale || off && !enabled(row) && request.revision !== row.revision)) return refuse();
     if (row.draft && this.managing) return refuse();
     if (row.draft && stale) return refuse("This plugin changed. Review it again.");
     if (request.action === "plugin-remove" && request.confirmed === true && row.draft) {

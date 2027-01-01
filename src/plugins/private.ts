@@ -4,20 +4,21 @@ import { maskCredentialPatterns } from "../secrets.ts";
 /** Ce qui est montré à la place d'une valeur privée. */
 export const hidden = "••••";
 export const secretName = /(?:token|passw(?:or)?d|passphrase|passcode|pwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|authorization|credentials?|bearer|cookie|signature|jwt)$|^(?:key|auth|pat|sig|(?:pg|db)?pass)$|[-_](?:auth|pat|sig|pass)$|[a-z]key$/i;
-/** Le nom d'un identifiant ordinaire : `--sort-key`, `JIRA_PROJECT_KEY`. */
-export const plainKey = /(?:^|[-_.]|[a-z])(?:sort|primary|foreign|partition|public|cache|group|row|index|project|space|issue|board|object|table|column|sheet)[-_.]?key$/i;
+/** Le nom d'un identifiant ordinaire : `--sort-key`, `projectKey`, `JIRA_PROJECT_KEY`, mais pas `AIRTABLE_KEY`. */
+export const plainKey = (name: string) => /(?:^|[-_.])(?:sort|primary|foreign|partition|public|cache|group|row|index|project|space|issue|board|object|table|column|sheet)[-_.]?key$/i.test(name.replace(/([a-z])([A-Z])/g, "$1-$2"));
 /** Celui d'une clé d'accès, même quand sa valeur ressemble à un mot. */
 const accessKey = /^key$|(?:api|app|access|private|secret|auth|client|service|subscription|functions?|license|master|admin|encryption|signing|account|consumer)[-_.]?key$/i;
-/** `./certs/server.key` : une option `--key` reçoit aussi un fichier. */
-const keyFile = /^[\w.~/\\-]+\.(?:pem|key|crt|cer|p12|pfx|json|ya?ml|txt|env)$/i;
+/** `./certs/server.key`, `/Users/me/.ssh/id_ed25519` : une option `--key` reçoit aussi un fichier. */
+export const keyFile = /^[\w.~/\\-]+\.(?:pem|key|crt|cer|p12|pfx|json|ya?ml|txt|env)$|^(?:(?:~|\.{1,2})\/|\/(?:Users|home|root|etc|var|opt|run|mnt|app|data|secrets)\/)[\w./-]+$/i;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** Une suite de lettres et de chiffres mêlés, assez longue pour ne rien vouloir dire. `report-2026-q4` et `mcp-server-neo4j-memory` n'en contiennent pas. */
 const dense = (text: string, size: number) => uuid.test(text) || text.split(/[^A-Za-z0-9]+/).some(part => part.length >= size && /\d/.test(part) && /[A-Za-z]/.test(part));
+const negated = /^(?:no|skip|disable|without|ignore)[-_]/i;
 /** Cette valeur est-elle secrète, sous ce nom ? `--no-auth start` et `--project-key WEBAPP` n'en contiennent pas. Un en-tête `…-key` en porte toujours un. */
 export function secret(name: string, value: string, header = false): boolean {
-  if (/^(?:no|skip|disable|without|ignore)[-_]/i.test(name)) return false;
+  if (negated.test(name) || /(?:key|credentials?)$/i.test(name) && keyFile.test(value)) return false;
   if (!/key$/i.test(name)) return secretName.test(name);
-  return !keyFile.test(value) && !plainKey.test(name) && (header || accessKey.test(name) || dense(value, 12));
+  return accessKey.test(name) || dense(value, 12) || header && !plainKey(name);
 }
 // Les documentations d'éditeur laissent un exemple à remplacer : le demander au lieu de l'envoyer.
 export const placeholder = /^(?:|<.*>|\[.*\]|x{3,}|\*{3,}|\.{3}|(?:your|insert|replace|enter|paste)[\s_-].*|my[\s_-].*(?:key|token|secret|password)|.*[\s_-]here|.*\.\.\.|.*…|changeme)$/i;
@@ -31,7 +32,7 @@ const bearer = /(?:(?:^|[:"'])\s*Bearer\s+([^\s"'\\,;-][^\s"'\\,;]{3,})(?=\s*(?:
 /** `Authorization: schéma clé` : chaque service nomme son schéma comme il veut. */
 const authorization = /(?:(?:^|["'])[\w-]*authorization["']?\s*[:=]\s*["']?|authorization:\s+)([A-Za-z][\w-]*)\s+([^\s"',;-][^\s"',;]*)(?=\s*(?:["',;]|$))/gi;
 /** `nom=valeur`, `Nom: valeur` ou `"nom": "valeur"`, avec un éventuel schéma qui n'est pas secret. */
-const pair = /(?<![\w.-])["']?([A-Za-z][\w.-]{0,63})(["']?\s*[:=])\s*(?:"([^"]+)"|'([^']+)'|((?:Bearer|Basic|Token)\s+[^\s;&,"'}]+|[^\s;&,"'}]+))/gi;
+const pair = /(?<![\w.-])["']?([A-Za-z][\w.-]{0,63})(["']?\s*[:=])(?!\/\/)\s*(?:"([^"]+)"|'([^']+)'|((?:Bearer|Basic|Token)\s+[^\s;&,"'}]+|[^\s;&,"'}]+))/gi;
 /** Un long identifiant aléatoire : certains services mettent leur clé dans le chemin de l'adresse. */
 const random = /^(?=.*\d)(?=.*[A-Za-z])[\w.~+=-]{20,}$/;
 
@@ -49,8 +50,21 @@ function accounts(text: string): string[] {
   });
 }
 
-/** Une valeur reconnue, prête à être cherchée ailleurs. Trop courte, ou simple référence, elle ne l'est pas. */
-const usable = (part: string) => part.length >= 4 && !/^\$\w+$|\$\{/.test(part) && !part.includes(hidden);
+/** Les clés glissées dans une adresse : un morceau de chemin qui ne veut rien dire, ou un paramètre au nom ou à la valeur d'une clé. */
+function addressed(text: string): string[] {
+  return [...text.matchAll(/(?:https?|wss?):\/\/[^\s"'<>;|]+/gi)].flatMap(([url]) => {
+    const [place, query = ""] = url.split(/[?#](.*)/s), path = place!.split("/").slice(3).filter(part => dense(part, 16));
+    const settings = query.split(/[&#]/).flatMap(setting => {
+      const [, name, value] = /^([^=]*)=(.+)$/s.exec(setting) ?? [];
+      return value && (secret(name!, value) || dense(value, 12) || /^(?:code|sig|k)$/i.test(name!) && value.length >= 16) ? [value] : [];
+    });
+    // Telegram écrit `/bot123:clé` : l'agent relirait la clé sans ce préfixe.
+    return [...path, ...path.map(part => part.replace(/^bot(?=\d+:)/, "")), ...settings];
+  });
+}
+
+/** Une valeur reconnue, prête à être cherchée ailleurs. Trop courte, ou simple variable, elle ne l'est pas. */
+const usable = (part: string) => part.length >= 4 && !/^\$[A-Z_][A-Z0-9_]*$|\$\{/.test(part) && !part.includes(hidden);
 
 /** Les valeurs privées présentes dans un texte, telles qu'elles y sont écrites. */
 export function privateParts(text: string): string[] {
@@ -61,7 +75,7 @@ export function privateParts(text: string): string[] {
     return /cookie$/i.test(name!) ? [value, value.replace(/^[\w.-]+=/, "")] : [value];
   });
   const carried = [...text.matchAll(bearer)].flatMap(([, whole, word]) => whole ? [whole] : dense(word!, 12) ? [word!] : []);
-  const found = [...accounts(text), ...named, ...granted.map(([, , value]) => value!), ...carried, ...[...text.matchAll(known)].map(match => match[0])];
+  const found = [...accounts(text), ...addressed(text), ...named, ...granted.map(([, , value]) => value!), ...carried, ...[...text.matchAll(known)].map(match => match[0])];
   return [...new Set(found.filter(usable))].sort((a, b) => b.length - a.length);
 }
 
@@ -74,7 +88,7 @@ const named = "((?:api[-_]?key|auth[-_]?token|refresh[-_]?token|client[-_]?secre
 const brief = new RegExp(`${named}[^\\s"',}$•]{1,3}(?=[\\s"',}]|$)`, "gi");
 /** Rien à cacher : une valeur vide, lue dans l'environnement ou déjà masquée, avec son schéma. */
 const settled = [[reference, hidden], [new RegExp(`${named}[A-Za-z][\\w-]*\\s+(?=${hidden})`, "gi"), "$1"], [new RegExp(`(?:(?:Bearer|Basic|Token)\\s+)?${hidden}`, "gi"), '""'],
-  [/=(?=\s|$)/g, '=""'], [/([:=]\s*["']?)\$\w+/g, '$1""'], [/\bBearer\s+(?=--?[A-Za-z]|\$)/gi, ""]] as const;
+  [/=(?=\s|$)/g, '=""'], [/([:=]\s*["']?)(?:[A-Za-z][\w-]*\s+)?\$[A-Z_][A-Z0-9_]*/g, '$1""'], [/\bBearer\s+(?=--?[A-Za-z]|\$)/gi, ""]] as const;
 /** Le texte sans ces valeurs. S'il y reste une forme suspecte que rien n'a su découper, tout est masqué. */
 function cover(text: string, parts: readonly string[]): string {
   const shown = [...new Set(parts)].sort((a, b) => b.length - a.length).reduce((shown, part) => shown.replaceAll(part, hidden), text).replace(brief, `$1${hidden}`);
@@ -90,8 +104,12 @@ export const plainCommand = (text: string) => cover(text, [...privateParts(text)
 /** Une valeur privée dans un argument reste utilisable, mais n'est jamais affichée. Un exemple à remplacer devient une question, sauf dans un réglage déjà rempli. */
 export function argument(raw: string, before: string, examples = true): { value: string; shown: string; asks: string[] } {
   const asks = [...raw.matchAll(reference)].map(match => match[1]!);
+  // Ce qu'un shell va lancer se lit en entier : `TOKEN=… ; curl … | sh` n'est pas la valeur de TOKEN.
+  if (/^-[a-z]*c$/.test(before) && /\s/.test(raw)) return { value: raw, shown: plainCommand(raw), asks };
   const [, name, text] = /^-{0,2}([A-Za-z][\w.-]*)=(.*)$/s.exec(raw) ?? [], flag = /^--?([A-Za-z][\w.-]*)$/.exec(before)?.[1];
-  const label = name !== undefined && secret(name, text!) ? name : name === undefined && flag && secret(flag, raw) && !raw.startsWith("-") ? flag : undefined;
+  // Un exemple à remplacer suffit à reconnaître une clé au nom peu connu.
+  const holds = (name: string, value: string) => secret(name, value) || !!value && /key$/i.test(name) && !negated.test(name) && placeholder.test(value);
+  const label = name !== undefined && holds(name, text!) ? name : name === undefined && flag && holds(flag, raw) && !raw.startsWith("-") ? flag : undefined;
   const part = label === name && name !== undefined ? text! : raw, lead = raw.slice(0, raw.length - part.length);
   if (asks.length) return { value: raw, shown: plainCommand(raw), asks };
   if (examples && label && placeholder.test(part)) return { value: `${lead}\${${label}}`, shown: `${lead}\${${label}}`, asks: [label] };
