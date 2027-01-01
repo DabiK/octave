@@ -112,14 +112,14 @@ function Draft({ kept, label, value, long, max, placeholder, act, name, onSave }
 /** Enregistré en quittant le champ : une heure se tape en deux fois. */
 function TimeField({ label, value, onSave }: { label: string; value: string; onSave(value: string): void }) {
   const [draft, setDraft] = useState<string>();
-  // Avant l'affichage : un effet tardif effacerait une heure déjà en train d'être tapée.
-  useLayoutEffect(() => setDraft(undefined), [value]);
+  // L'heure envoyée reste affichée jusqu'à la réponse. Une autre, tapée entre-temps, n'est pas effacée par cette réponse.
+  useLayoutEffect(() => setDraft(now => now === value ? undefined : now), [value]);
   return <input class="pick" type="time" aria-label={label} value={draft ?? value} onInput={event => setDraft(event.currentTarget.value)}
     onBlur={() => { if (draft && draft !== value) onSave(draft); else setDraft(undefined); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />;
 }
+/** Enregistré en quittant le champ, qui oublie alors la saisie. Rien d'autre ne l'efface : ni l'ouverture de la page, ni une réponse du service. */
 function NumberField({ label, value, max, onSave }: { label: string; value: number; max: number; onSave(value: number): void }) {
   const [draft, setDraft] = useState<string>();
-  useEffect(() => setDraft(undefined), [value]);
   return <input class="pick short" type="number" min={0} max={max} step={1} aria-label={label} value={draft ?? String(value)} onInput={event => setDraft(event.currentTarget.value)}
     onBlur={() => { const next = draft === undefined || !draft.trim() ? value : Math.min(max, Math.max(0, Math.round(Number(draft)))); if (next !== value && Number.isFinite(next)) onSave(next); setDraft(undefined); }}
     onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />;

@@ -68,6 +68,30 @@ Fonctionnalité: Saisies et réponses lentes d'un bot
     Et le service répond enfin à « update »
     Alors « Identity » contient encore « Première phrase. Seconde phrase. »
 
+  Scénario: un nombre tapé dès l'ouverture des réglages est enregistré
+    Étant donné la vue « Goals » du bot « Nestor » ouverte
+    Quand j'ouvre les réglages et je règle aussitôt « Sessions at once » sur « 0 »
+    Alors le panneau dit « Off. It does the work itself. »
+    Et le réglage « Sessions at once » vaut « 0 »
+
+  Scénario: une heure tapée dès l'ouverture des réglages est enregistrée
+    Étant donné la vue « Goals » du bot « Nestor » ouverte
+    Quand j'ouvre les réglages et je règle aussitôt « Consolidation time » sur « 04:15 »
+    Et je recharge la page du bot
+    Alors le réglage « Consolidation time » vaut « 04:15 »
+
+  Plan du scénario: un réglage retapé pendant son enregistrement reste dans le champ
+    Étant donné la vue « Settings » du bot « Nestor » ouverte
+    Quand je règle « <réglage> » sur « <premier> », et le service tarde à répondre
+    Et je tape « <second> » dans le réglage « <réglage> » sans l'enregistrer
+    Et le service répond enfin à « update »
+    Alors le réglage « <réglage> » vaut « <second> »
+
+    Exemples:
+      | réglage            | premier | second |
+      | Sessions at once   | 5       | 2      |
+      | Consolidation time | 04:15   | 05:30  |
+
   Scénario: un formulaire de création ne se modifie plus une fois envoyé
     Étant donné la vue « Goals » du bot « Nestor » ouverte
     Quand je crée l'objectif « Refaire les photos » fini quand « Les 64 lieux ont une photo. », et le service tarde à répondre à « goal »

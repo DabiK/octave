@@ -20,6 +20,11 @@ When("je crée l'objectif {texte} fini quand {texte}, et le service tarde à ré
   await panel(this).form("New goal").getByLabel("It is done when", { exact: true }).fill(doneWhen);
   await slowly(this, action, /^Create goal$/);
 });
+When("je règle {texte} sur {texte}, et le service tarde à répondre", async function (this: OctaveWorld, label: string, value: string) {
+  fakeBots(this).hold("update");
+  await panel(this).send(label, value);
+});
+When("j'ouvre les réglages et je règle aussitôt {texte} sur {texte}", async function (this: OctaveWorld, label: string, value: string) { await panel(this).setAtOnce(label, value); });
 When("le service répond enfin à {texte}", async function (this: OctaveWorld, action: string) {
   const answered = this.app.page.waitForResponse(response => !!response.request().postData()?.includes(`"action":"${action}"`));
   fakeBots(this).release(action as BotCall["action"]);
