@@ -75,8 +75,11 @@ export type EngineMessage =
   | { type: "hello"; protocol: 1; schemaVersion: 1; sessionId: string; model: string; activity: EngineActivity }
   | { type: "event"; event: SessionEvent }
   | { type: "live"; seq: number }
-  /** Relecture seulement : nom d'une étape dont le client n'a pas vu la fin du message. En direct, il se lit dans la réflexion. */
-  | { type: "step_title"; agentId: string; title: string }
+  /**
+   * Relecture seulement : nom d'une étape dont le client n'a pas vu la fin du message. En direct, il se lit dans la réflexion.
+   * `seq` : numéro du journal à la fin de ce message, pour reconnaître un titre déjà reçu. Sans `title`, le message est encore en cours.
+   */
+  | { type: "step_title"; agentId: string; seq: number; title?: string }
   | { type: "ack"; id: string; ok: true }
   | { type: "ack"; id: string; ok: false; reason: string }
   | { type: "error"; reason: string }

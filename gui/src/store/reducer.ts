@@ -80,14 +80,21 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
       state.thinking[agentId] = { at, item: section };
     }
   }
-  if (type === "message_end") endThinking(state, agentId);
+  if (type !== "message_end") return;
+  endThinking(state, agentId);
+  // Le journal vient d'inscrire la fin de ce message : son titre, rendu après une coupure, serait un doublon.
+  state.named[agentId] = state.lastSeq;
 }
 
 /**
  * Étape nommée hors de la vue de cette page : son titre arrive seul, là où son message a commencé.
  * Une section figée par la coupure le reçoit à la place de son titre inachevé, et garde la prose déjà lue.
+ * Sans titre, le message est encore en cours : sa place est retenue.
  */
-function missedStep(state: AppState, agentId: string, title: string): void {
+function missedStep(state: AppState, { agentId, seq, title }: Extract<Frame, { type: "step_title" }>): void {
+  if (title === undefined) { state.thinking[agentId] ??= { at: (agentId === "main" ? state.thread : state.conversations[agentId])?.length ?? 0 }; return; }
+  if (seq <= (state.named[agentId] ?? 0)) return;
+  state.named[agentId] = seq;
   const line = lineOf(state, agentId), current = state.thinking[agentId], item = current?.item;
   const seen = item?.text.replace(/(^|\n)\*\*[^*\n]*\*?$/, "$1").trimEnd() ?? "";
   const text = stepTitle(seen) === title ? seen : [seen, `**${title}**`].filter(Boolean).join("\n\n");
@@ -604,7 +611,7 @@ function apply(state: AppState, frame: Frame): void {
       }
       break;
     }
-    case "step_title": missedStep(state, frame.agentId, frame.title); break;
+    case "step_title": missedStep(state, frame); break;
     case "trace": trace(state, frame.event); break;
     case "error": state.thread.push({ kind: "note", key: key(state, "t"), text: frame.reason }); break;
     case "closing": state.btw = undefined; if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;

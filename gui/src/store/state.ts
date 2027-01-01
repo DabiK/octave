@@ -107,6 +107,8 @@ export interface AppState {
   /** Vrai entre `hello` et `live` : les événements relus racontent le passé et ne changent pas l'activité. */
   replaying: boolean;
   lastSeq: number;
+  /** Par agent, numéro du journal à la fin du dernier message dont la page connaît l'étape : un titre relu jusque-là est un doublon. */
+  named: Record<string, number>;
   /** Journal sequence of the last message received from the user by the main agent. */
   lastUserMessageSeq?: number;
   title: string;
@@ -184,7 +186,7 @@ export interface AppState {
 export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: string; message?: string; reason?: string; options?: { id: string; label: string }[] }
 
 export function initialState(): AppState {
-  return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], running: new Set(), cellCount: 0,
+  return { session: undefined, replaying: false, lastSeq: 0, named: {}, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], running: new Set(), cellCount: 0,
     streaming: {}, thinking: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, liveVariables: {}, variable: undefined, coordination: undefined, context: undefined, providerUsage: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], widgets: {}, drafts: [], nextKey: 0 };
 }
 

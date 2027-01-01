@@ -14,20 +14,31 @@ import { SessionLog } from "../src/session-log.ts";
 
 type Block = { type: "thinking"; thinking: string; redacted?: boolean } | { type: "text"; text: string };
 
-/** Page branchée au vrai hub : ses trames passent par le vrai décodage et le vrai réducteur. `cut` : la connexion tombe, la page garde son état. */
+/**
+ * Page branchée au vrai hub : ses trames passent par le vrai décodage et le vrai réducteur. `cut` : la connexion tombe, la page garde
+ * son état. `cutAt` : elle tombe juste avant la première trame qui lui répond vrai.
+ */
 class Page implements EnginePeer {
+  readonly replayJsonl: boolean;
+  cutAt?: (json: string) => boolean;
+  constructor(replayJsonl = false) { this.replayJsonl = replayJsonl; }
   readonly state: AppState = initialState();
   readonly types: string[] = [];
   raw = "";
   cut = false;
   send(json: string) {
-    if (this.cut) return;
-    this.raw += json;
-    const frame = parseFrame(json);
-    assert.ok(frame, `trame illisible : ${json.slice(0, 80)}`);
-    this.types.push(frame.type);
-    reduce(this.state, frame);
+    for (const line of this.replayJsonl ? json.split("\n") : [json]) {
+      if (this.cutAt?.(line)) this.cut = true;
+      if (this.cut) return;
+      this.raw += line;
+      const frame = parseFrame(line);
+      assert.ok(frame, `trame illisible : ${line.slice(0, 80)}`);
+      this.types.push(frame.type);
+      reduce(this.state, frame);
+    }
   }
+  /** La connexion revient : la page reprend là où elle a lu le journal. */
+  rejoin(hub: EngineHub) { hub.detach(this); this.cut = false; this.cutAt = undefined; hub.attach(this, this.state.lastSeq); }
   close() {}
   buffered() { return 0; }
   /** Le fil en clair : « titre[cellules] » par étape, sinon la sorte de l'élément. */
@@ -61,6 +72,7 @@ function engine(t: TestContext) {
     journal: () => readFileSync(log.path, "utf8"),
     ask: (text: string) => emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text }] } }),
     start: (agentId?: string) => emit({ type: "message_start", message: { role: "assistant", content: [] } }, agentId),
+    worker: (agentId: string, name: string) => log.onTrace({ type: "child_admitted", agentId, parentAgentId: "main", depth: 1, name, kind: "spawn", model: "openai/gpt-essai", objective: "Relire" } as never),
     update: (content: Block[], agentId?: string) => emit({ type: "message_update", message: { role: "assistant", content } }, agentId),
     end: (content: Block[], agentId?: string) => emit({ type: "message_end", message: { role: "assistant", content, stopReason: "toolUse" } }, agentId),
     cell(code: string, agentId?: string) {
@@ -113,7 +125,7 @@ test("un message repris en direct après la coupure garde une seule étape", t =
   ask("Vérifie"); start(); update([{ type: "thinking", thinking: "**Running" }]);
   hub.detach(page);
   hub.attach(page, page.state.lastSeq);
-  assert.equal(page.types.includes("step_title"), false, "un message en cours n'a pas encore de nom à rendre");
+  assert.doesNotMatch(page.raw, /"title"/, "un message en cours n'a pas encore de nom à rendre");
   end(named("Running checks")); cell("a");
   assert.deepEqual(page.lines(), ["user", "Running checks[a]"]);
 });
@@ -150,10 +162,74 @@ test("le moteur ne garde que le titre, masqué : ni prose, ni bloc chiffré, et 
   start(); end([{ type: "thinking", thinking: "Seulement de la prose privée." }]); cell("b");
   start(); end([{ type: "thinking", thinking: "**Titre chiffré**", redacted: true }]); cell("c");
   start(); end(named("Using valeur-secrete-123")); cell("d");
-  const page = new Page();
+  const page = new Page(true);
   hub.attach(page);
   assert.equal(page.types.filter(type => type === "step_title").length, 2);
   assert.deepEqual(page.lines(), ["user", "Comparing parsers[a,b,c]", "Using [REDACTED][d]"]);
   assert.doesNotMatch(page.raw, /privée|chiffré|valeur-secrete/);
   assert.doesNotMatch(journal(), /Comparing parsers|Using|privée|chiffré|valeur-secrete/);
+});
+
+test("le titre relu passe par le même masque que le direct : même nom, et aucun secret", t => {
+  for (const thinking of ["La configuration contient password:\n\n**hunter2-prod**", "**Testing Bearer authentication**", "**Reviewing authorization: middleware**", "**Checking password: rotation rules**\n\nSuite."]) {
+    const { hub, ask, start, end, cell } = engine(t);
+    const connected = new Page(), reloaded = new Page();
+    hub.attach(connected);
+    ask("Vérifie"); start(); end([{ type: "thinking", thinking }]); cell("a");
+    hub.attach(reloaded);
+    assert.deepEqual(reloaded.lines(), connected.lines(), thinking);
+    assert.doesNotMatch(reloaded.raw, /hunter2/);
+  }
+});
+
+test("un titre vu en direct revient même si la fin du message ne le contient plus : arrêt, ou nouvel essai sans réflexion", async t => {
+  for (const finish of ["arrêt", "nouvel essai"] as const) {
+    const { hub, ask, start, update, end, cell } = engine(t);
+    const connected = new Page(), reloaded = new Page();
+    hub.attach(connected);
+    ask("Vérifie"); start(); end(named("Reading files")); cell("a");
+    start(); update(named("Running checks"));
+    await new Promise(resolve => setTimeout(resolve, 120));
+    if (finish === "nouvel essai") update([{ type: "text", text: "Je lance." }]);
+    end([]);
+    if (finish === "nouvel essai") cell("b");
+    hub.attach(reloaded);
+    assert.match(connected.lines().join(), /Running checks/);
+    assert.deepEqual(reloaded.lines(), connected.lines(), finish);
+  }
+});
+
+test("une coupure entre l'événement du journal et la trame de fin du même message ne perd pas l'étape", t => {
+  const { hub, ask, start, end, cell } = engine(t);
+  const page = new Page();
+  hub.attach(page);
+  ask("Vérifie"); start(); end(named("Reading files")); cell("a");
+  page.cutAt = json => json.includes('"message_end"');
+  start(); end(named("Running checks")); cell("b");
+  page.rejoin(hub);
+  assert.deepEqual(page.lines(), ["user", "Reading files[a]", "Running checks[b]"]);
+});
+
+test("une coupure pendant la relecture ne double pas une étape déjà rendue", t => {
+  const { hub, ask, start, end, cell, worker } = engine(t);
+  ask("Vérifie"); start(); worker("child:1", "relecteur"); end(named("Running checks")); cell("b");
+  const page = new Page(), whole = new Page();
+  page.cutAt = json => json.includes('"assistant_message"');
+  hub.attach(page);
+  assert.equal(page.types.includes("step_title"), true, "le titre est arrivé avant la coupure");
+  page.rejoin(hub);
+  hub.attach(whole);
+  assert.deepEqual(page.lines(), whole.lines());
+  assert.equal(page.lines().filter(line => line.startsWith("Running checks")).length, 1);
+});
+
+test("une page rechargée pendant un message place son étape où il a commencé, avant ce qui est arrivé depuis", t => {
+  const { hub, ask, start, end, cell, worker } = engine(t);
+  const connected = new Page(), reloaded = new Page();
+  hub.attach(connected);
+  ask("Vérifie"); cell("a"); start(); worker("child:1", "relecteur");
+  hub.attach(reloaded);
+  end([...named("Summing up"), { type: "text", text: "Tout passe." }]);
+  assert.deepEqual(connected.lines(), ["user", "-[a]", "Summing up[]", "delegation", "assistant"]);
+  assert.deepEqual(reloaded.lines(), connected.lines());
 });
