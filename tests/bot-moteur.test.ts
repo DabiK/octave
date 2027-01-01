@@ -570,16 +570,25 @@ test("un accord met l'objectif au travail tout de suite, sans attendre la premi�
   assert.equal(wakes(), 4);
 });
 
-test("après une compaction, un souvenir périmé est encore signalé et un souvenir valable revient", limit, t => {
-  const { runtime, memory } = alone(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
-  const port = memory.note({ text: "Le serveur Atlas écoute sur le port 5433", subject: "atlas" }, agent), langue = memory.note({ text: "Le serveur Atlas tourne à Paris", subject: "atlas" }, agent);
-  const ask = () => { const note = runtime.open({ prompt: "Parle-moi du serveur Atlas" })!; runtime.settle("done", "", []); return note; };
-  assert.ok([port, langue].every(row => ask().includes(row.text) || true));
-  assert.doesNotMatch(ask(), /Memories that may help/);
-  runtime.refresh();
+test("après une compaction, un souvenir périmé est encore signalé et un souvenir valable revient", limit, async t => {
+  const { start, memory } = setup(t), agent = { trust: "agent", author: "agent", label: "Conversation" } as const;
+  const port = memory.note({ text: "Le serveur Atlas écoute sur le port 5433", subject: "atlas" }, agent), lieu = memory.note({ text: "Le serveur Atlas tourne à Paris", subject: "atlas" }, agent);
+  const bot = await start(["Détails. ".repeat(1500), "Détails. ".repeat(1500), "Synthèse.", "OK.", "Vu."],
+    { compaction: { objective: "Conversation", keepRecentTokens: 150 } });
+  const ask = async (turn: number) => {
+    bot.say("Parle-moi du serveur Atlas");
+    assert.ok((await bot.turn(turn)).ok);
+    return sent(bot.inputs.at(-1)!);
+  };
+  const first = await ask(1);
+  for (const row of [port, lieu]) assert.ok(first.includes(row.text), first);
+  assert.doesNotMatch(await ask(2), /Memories that may help/);
+  bot.session.compact();
+  await ask(3);
+  assert.ok(bot.journal().some(row => row.type === "compaction_finished"));
   let last = port.id;
   for (const text of ["Le serveur Atlas écoute sur le port 6432", "Le serveur Atlas écoute sur le port 7000"]) last = memory.replace(last, { text }, agent).id;
-  const note = ask();
+  const note = await ask(4);
   assert.ok(note.includes(`${port.id} was replaced by ${last}: Le serveur Atlas écoute sur le port 7000`), note);
   assert.match(note, /Memories that may help:\n- \S+ \(atlas[^)]*\) Le serveur Atlas tourne à Paris/);
 });
