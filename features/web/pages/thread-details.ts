@@ -75,11 +75,11 @@ export class ThreadDetails {
   get lines(): Locator { return this.thread.root.locator(".thread-items > .step"); }
 
   /** Étape nommée ou groupe d'étapes, par le début de sa ligne. */
-  line(name: string): Locator { return this.thread.root.locator(".group > .step-head").filter({ hasText: new RegExp(`^${name}`) }); }
+  line(name: string): Locator { return this.thread.root.locator(".group > .cell-heading > .step-head").filter({ hasText: new RegExp(`^${name}`) }); }
 
   /** Déplie les groupes et les étapes nommées, jusqu'à ce que chaque cellule du fil ait sa ligne. */
   async unfoldGroups(): Promise<void> {
-    const folded = this.thread.root.locator('.group > .step-head[aria-expanded="false"]');
+    const folded = this.thread.root.locator('.group > .cell-heading > .step-head[aria-expanded="false"]');
     while (await folded.count()) await folded.first().click();
   }
 

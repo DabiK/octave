@@ -224,6 +224,10 @@ Then("les lignes de travail du fil sont, dans l'ordre :", async function (this: 
   await expect(details(this).lines).toHaveText(table.raw().map(([line]) => new RegExp(`^${line!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)));
 });
 
+Then(/^la ligne « (.*) » du fil est repliée$/, async function (this: OctaveWorld, name: string) {
+  await expect(details(this).line(name)).toHaveAttribute("aria-expanded", "false");
+});
+
 Then("la cellule {int} du fil est repliée", async function (this: OctaveWorld, number: number) {
   await expect(this.app.thread.cell(number)).toHaveAttribute("aria-expanded", "false");
 });
