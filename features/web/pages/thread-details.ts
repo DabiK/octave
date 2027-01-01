@@ -74,6 +74,32 @@ export class ThreadDetails {
   /** Lignes de travail visibles sans rien déplier : étapes, cellules seules et groupes, hors messages et réponses. */
   get lines(): Locator { return this.thread.root.locator(".thread-items > .step"); }
 
+  /** Relève à chaque image le déplacement des lignes et celles qui s'ouvrent, jusqu'à `movements`. */
+  async watchRows(): Promise<void> {
+    await this.app.page.evaluate(() => {
+      const report = { jump: 0, opened: 0, frames: 0 }, seen = new Map<Element, number>();
+      (window as unknown as { rows: typeof report }).rows = report;
+      let last = performance.now();
+      const look = (now: number) => {
+        // Une image en retard cumule plusieurs pas d'un mouvement : elle ne dit rien d'un saut.
+        const late = now - last > 34;
+        last = now;
+        report.frames++;
+        for (const row of document.querySelectorAll(".thread-items > *")) {
+          const { top } = row.getBoundingClientRect(), was = seen.get(row);
+          seen.set(row, top);
+          if (was !== undefined && !late) report.jump = Math.max(report.jump, Math.abs(top - was));
+          if (row.querySelector('[aria-expanded="true"]')) report.opened++;
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+  }
+  async movements(): Promise<{ jump: number; opened: number; frames: number }> {
+    return await this.app.page.evaluate(() => (window as unknown as { rows: { jump: number; opened: number; frames: number } }).rows);
+  }
+
   /** Étape nommée ou groupe d'étapes, par le début de sa ligne. */
   line(name: string): Locator { return this.thread.root.locator(".group > .cell-heading > .step-head").filter({ hasText: new RegExp(`^${name}`) }); }
 

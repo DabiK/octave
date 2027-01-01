@@ -511,6 +511,10 @@ h2.nav-title { margin: 0; font-weight: inherit; }
   :is(.working, .step) .glint { background: linear-gradient(90deg, var(--muted) 40%, var(--text) 50%, var(--muted) 60%) 100% 0 / 280% 100%; background-clip: text; -webkit-text-fill-color: transparent; animation: glint 3.2s linear infinite; }
   /* L'étape en cours garde la couleur des autres titres : la lueur l'assombrit en passant. */
   .step .glint { background-image: linear-gradient(90deg, var(--text) 40%, var(--muted) 50%, var(--text) 60%); }
+  /* La ligne d'attente, puis la cellule d'une étape en cours, arrivent au même rythme que les lignes qui glissent (Glide.tsx). */
+  .working { animation: arrive 340ms cubic-bezier(.22, .8, .22, 1); }
+  .step .glint ~ :is(.step-hint, .step-meta) { animation: appear 340ms ease-out; }
+  @keyframes appear { from { opacity: 0; } }
   @keyframes glint { to { background-position: 0 0; } }
   .brand::before { transition: transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1); }
   .brand:hover::before { transform: rotate(-45deg); }

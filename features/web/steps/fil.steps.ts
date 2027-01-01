@@ -134,6 +134,30 @@ When("la cellule longue se termine", function (this: OctaveWorld) {
   this.engine.open(LONG_CELL);
 });
 
+Given("un agent qui enchaîne {int} étapes courtes puis répond {texte}", function (this: OctaveWorld, count: number, answer: string) {
+  playTurns(this.engine, async (_prompt, engine) => {
+    for (let n = 1; n <= count; n++) {
+      await new Promise(resolve => setTimeout(resolve, 120));
+      nameStep(engine, n % 4 ? `Step ${n}` : "");
+      engine.open(`courte ${n}`);
+      await runCell(engine, { code: `compute(${n})`, gate: `courte ${n}` });
+    }
+    return answer;
+  });
+});
+
+When("je surveille les lignes du fil", async function (this: OctaveWorld) {
+  await details(this).watchRows();
+});
+
+Then("aucune ligne du fil n'a sauté ni ne s'est ouverte toute seule", async function (this: OctaveWorld) {
+  const { jump, opened, frames } = await details(this).movements();
+  expect(frames).toBeGreaterThan(20);
+  expect(opened).toBe(0);
+  // Une ligne mesure 38 pixels : un saut la franchit d'un coup, un glissement en plusieurs images.
+  expect(jump).toBeLessThan(30);
+});
+
 When("l'agent finit sa dernière étape", function (this: OctaveWorld) {
   this.engine.open(LAST_STEP);
 });
