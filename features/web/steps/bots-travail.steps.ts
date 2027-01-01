@@ -150,6 +150,7 @@ When("j'ouvre la notification du système", async function (this: OctaveWorld) {
 
 // ---------------------------------------------------------------- Réglages
 
+Given("l'app dont la fenêtre de choix ne s'ouvre pas", function (this: OctaveWorld) { homeLauncher(this).pickerMissing = true; });
 Given("l'app dont la fenêtre de choix reste ouverte", function (this: OctaveWorld) { homeLauncher(this).picking = true; });
 Given("l'app dont la fenêtre de choix rend le dossier {texte}", function (this: OctaveWorld, folder: string) { const launcher = homeLauncher(this); launcher.picked = launcher.path(folder); });
 When("j'écris {texte} dans le réglage {texte} et j'enregistre", async function (this: OctaveWorld, value: string, label: string) {

@@ -49,6 +49,20 @@ Fonctionnalité: Création d'un bot
     Et je valide la création du bot
     Alors la création en est à l'étape « Channel »
 
+  Scénario: taper le chemin du dossier quand la fenêtre de choix ne s'ouvre pas
+    Étant donné un service sans aucun bot
+    Et l'app dont la fenêtre de choix ne s'ouvre pas
+    Et l'interface ouverte sur la session
+    Quand j'accepte l'invitation à créer un premier bot
+    Et je propose le nom « Iris » pour ce bot
+    Et je choisis un dossier pour ce bot
+    Alors la création répond « The folder picker requires a graphical display. Enter the path. »
+    Quand je tape le dossier « ~/boutique » pour ce bot
+    Et je valide la création du bot
+    Et je passe l'étape du canal
+    Et j'ouvre la vue « Settings » du bot
+    Alors le panneau dit « ~/boutique »
+
   Scénario: revenir en arrière dans le navigateur ne rouvre pas une création terminée
     Étant donné un service sans aucun bot
     Et l'interface ouverte sur la session

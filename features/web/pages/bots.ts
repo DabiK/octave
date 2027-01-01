@@ -38,6 +38,7 @@ export class BotsPage {
   get skip(): Locator { return this.birth.getByRole("button", { name: "Skip for now", exact: true }); }
   example(name: string): Locator { return this.birth.getByRole("group", { name: "Examples" }).getByRole("button", { name, exact: true }); }
   get chooseFolder(): Locator { return this.birth.getByRole("button", { name: "Choose a folder", exact: true }); }
+  get folderPath(): Locator { return this.birth.getByRole("textbox", { name: "Folder path" }); }
   get cancelFolder(): Locator { return this.birth.getByRole("button", { name: "Cancel", exact: true }); }
   sendingRule(name: string): Locator { return this.birth.getByRole("group", { name: "Sending rule" }).getByRole("button", { name, exact: true }); }
   /** La règle choisie se dit au lecteur d'écran, et se distingue de l'autre à l'œil. */

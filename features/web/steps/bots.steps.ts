@@ -82,6 +82,7 @@ Then("le formulaire de création tient sans défiler", async function (this: Oct
 When("je reviens à l'étape précédente de la création", async function (this: OctaveWorld) { await bots(this).back.click(); });
 When("je choisis l'exemple {texte} pour décrire le bot", async function (this: OctaveWorld, name: string) { await bots(this).example(name).click(); });
 When("je choisis un dossier pour ce bot", async function (this: OctaveWorld) { await bots(this).chooseFolder.click(); });
+When("je tape le dossier {texte} pour ce bot", async function (this: OctaveWorld, folder: string) { await bots(this).folderPath.fill(folder); });
 When("je renonce à choisir un dossier", async function (this: OctaveWorld) { await bots(this).cancelFolder.click(); });
 Then("le bot ne peut pas encore être créé", async function (this: OctaveWorld) { await expect(bots(this).cancelFolder).toBeVisible(); await expect(bots(this).create).toBeDisabled(); });
 Then("le dossier et la règle d'envoi ne se changent plus", async function (this: OctaveWorld) {

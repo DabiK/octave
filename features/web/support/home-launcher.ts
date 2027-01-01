@@ -292,7 +292,10 @@ export class HomeLauncher implements Supervisor {
 
   /** La fenêtre de choix reste ouverte jusqu'à ce que la page y renonce. */
   picking = false;
+  /** La fenêtre de choix ne s'ouvre pas, comme sur un serveur sans écran. */
+  pickerMissing = false;
   async pickFolder(_engine: string, signal: AbortSignal): Promise<string | undefined> {
+    if (this.pickerMissing) throw new Error("The folder picker requires a graphical display. Enter the path.");
     if (this.picking) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
     return this.picked;
   }
