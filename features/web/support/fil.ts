@@ -69,16 +69,16 @@ export const LIVE_THINKING = "réflexion en cours";
 
 /**
  * Message d'un agent qui réfléchit puis appelle Python. Comme dans la vraie session, chaque événement va au journal
- * et au relais du direct ; le fournisseur y joint une signature de la réflexion.
+ * et au relais du direct ; le fournisseur y joint une signature de la réflexion. `title` : nom qu'il donne à son étape en finissant.
  */
-export async function thinkLive(engine: FakeEngine, thought: string, agentId = "main"): Promise<void> {
+export async function thinkLive(engine: FakeEngine, thought: string, agentId = "main", title?: string): Promise<void> {
   const both = (event: unknown) => { engine.agentEvent(event, agentId); relay(engine, agentId)(event); };
   const thinking = { type: "thinking", thinking: thought, thinkingSignature: "signature-de-la-réflexion" };
   both({ type: "message_start", message: { role: "assistant", content: [] } });
   both({ type: "message_update", message: { role: "assistant", content: [thinking] } });
   await engine.wait(LIVE_THINKING);
   both({ type: "message_end", message: { role: "assistant", stopReason: "toolUse",
-    content: [thinking, { type: "toolCall", id: "fil-appel-réflexion", name: "python_repl", arguments: {} }] } });
+    content: [title ? { ...thinking, thinking: `${thought}\n\n**${title}**` } : thinking, { type: "toolCall", id: "fil-appel-réflexion", name: "python_repl", arguments: {} }] } });
 }
 
 /** Dernière étape d'un travail découpé : sa cellule court jusqu'à l'étape « l'agent finit sa dernière étape ». */
