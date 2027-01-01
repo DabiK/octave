@@ -111,11 +111,12 @@ function Draft({ kept, label, value, long, max, placeholder, act, name, onSave }
 
 /** Enregistré en quittant le champ : une heure se tape en deux fois. */
 function TimeField({ label, value, onSave }: { label: string; value: string; onSave(value: string): void }) {
-  const [draft, setDraft] = useState<string>();
-  // L'heure envoyée reste affichée jusqu'à la réponse. Une autre, tapée entre-temps, n'est pas effacée par cette réponse.
-  useLayoutEffect(() => setDraft(now => now === value ? undefined : now), [value]);
-  return <input class="pick" type="time" aria-label={label} value={draft ?? value} onInput={event => setDraft(event.currentTarget.value)}
-    onBlur={() => { if (draft && draft !== value) onSave(draft); else setDraft(undefined); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />;
+  const [draft, setDraft] = useState<string>(), typing = useRef(false);
+  // L'heure envoyée reste affichée jusqu'à ce que la valeur change. Celle qu'on est en train de taper n'est pas effacée pour autant.
+  // Le focus ne le dirait pas : en quittant la fenêtre, le champ enregistre mais reste l'élément actif.
+  useLayoutEffect(() => { if (!typing.current) setDraft(undefined); }, [value]);
+  return <input class="pick" type="time" aria-label={label} value={draft ?? value} onInput={event => { typing.current = true; setDraft(event.currentTarget.value); }}
+    onBlur={() => { typing.current = false; if (draft && draft !== value) onSave(draft); else setDraft(undefined); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />;
 }
 /** Enregistré en quittant le champ, qui oublie alors la saisie. Rien d'autre ne l'efface : ni l'ouverture de la page, ni une réponse du service. */
 function NumberField({ label, value, max, onSave }: { label: string; value: number; max: number; onSave(value: number): void }) {

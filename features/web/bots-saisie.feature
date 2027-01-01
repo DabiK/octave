@@ -92,6 +92,21 @@ Fonctionnalité: Saisies et réponses lentes d'un bot
       | Sessions at once   | 5       | 2      |
       | Consolidation time | 04:15   | 05:30  |
 
+  Scénario: une heure refusée laisse la place à celle choisie ailleurs
+    Étant donné la vue « Settings » du bot « Nestor » ouverte
+    Et un service qui refuse de changer un réglage : « This time cannot be used. »
+    Quand je règle « Consolidation time » sur « 04:15 »
+    Alors le panneau refuse avec « This time cannot be used. »
+    Et le réglage « Consolidation time » vaut « 04:15 »
+    Quand la consolidation du bot « Nestor » passe à « 06:00 » depuis une autre fenêtre
+    Alors le réglage « Consolidation time » vaut « 06:00 »
+
+  Scénario: une heure enregistrée en quittant la fenêtre suit celle choisie ailleurs
+    Étant donné la vue « Settings » du bot « Nestor » ouverte
+    Quand je tape « 04:15 » dans « Consolidation time », puis je quitte la fenêtre
+    Et la consolidation du bot « Nestor » passe à « 06:00 » depuis une autre fenêtre
+    Alors le réglage « Consolidation time » vaut « 06:00 »
+
   Scénario: un formulaire de création ne se modifie plus une fois envoyé
     Étant donné la vue « Goals » du bot « Nestor » ouverte
     Quand je crée l'objectif « Refaire les photos » fini quand « Les 64 lieux ont une photo. », et le service tarde à répondre à « goal »

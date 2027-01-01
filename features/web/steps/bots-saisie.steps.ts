@@ -24,6 +24,9 @@ When("je règle {texte} sur {texte}, et le service tarde à répondre", async fu
   fakeBots(this).hold("update");
   await panel(this).send(label, value);
 });
+Given("un service qui refuse de changer un réglage : {texte}", function (this: OctaveWorld, reason: string) { fakeBots(this).refusals.set("update", reason); });
+When("la consolidation du bot {texte} passe à {texte} depuis une autre fenêtre", function (this: OctaveWorld, name: string, time: string) { fakeBots(this).consolidateAt(name, time); });
+When("je tape {texte} dans {texte}, puis je quitte la fenêtre", async function (this: OctaveWorld, value: string, label: string) { await panel(this).setLeavingWindow(label, value); });
 When("j'ouvre les réglages et je règle aussitôt {texte} sur {texte}", async function (this: OctaveWorld, label: string, value: string) { await panel(this).setAtOnce(label, value); });
 When("le service répond enfin à {texte}", async function (this: OctaveWorld, action: string) {
   const answered = this.app.page.waitForResponse(response => !!response.request().postData()?.includes(`"action":"${action}"`));
