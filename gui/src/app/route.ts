@@ -2,7 +2,7 @@ import { SESSION_ID } from "../../session-id.ts";
 
 export type Section = "setup" | "providers" | "model" | "workers" | "discovery" | "sandbox" | "servers" | "appearance" | "updates";
 export type View = "thread" | "panel" | "btw" | "agents" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files" | "bot";
-/** Vues du panneau d'un bot, dans l'ordre des onglets. */
+/** Vues du panneau d'un bot, dans l'ordre des onglets. « connections », les canaux, s'ouvre depuis les réglages, sans onglet. */
 export const BOT_VIEWS = ["memory", "passes", "goals", "sessions", "automations", "activity", "connections", "settings"] as const;
 export type BotView = typeof BOT_VIEWS[number];
 /** Ce que montre le panneau d'un bot. `item` : le souvenir, le passage, l'objectif ou l'automatisation ouverte. */

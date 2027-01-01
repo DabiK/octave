@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { arrive, Confirm, Fields, Refusal, useRegain } from "../../components/bots/parts.tsx";
 import { useBotAct, useBotData, type BotAct } from "../../hooks/use-bots.ts";
 import { useKept } from "../../hooks/use-kept.ts";
+import { plural } from "../../lib/format.ts";
 import { moment } from "../../lib/when.ts";
 import type { Bot, BotAnswer, BotConnector, BotInvite, BotLink, CallOf } from "../../protocol/bots.ts";
 import type { Desk } from "./desk.ts";
@@ -14,7 +15,12 @@ interface Shown extends BotInvite { link: string; linkedAt: string | undefined; 
 const says = ({ person, pairing, state, problem, disabled }: BotLink) => disabled ? "Disabled. Enable to receive messages again." : state === "offline" ? problem ?? "Offline." : !person ? pairing ? "Waiting for your code." : "Not linked to you yet." : `${state === "online" ? "Online" : "Connecting"}. Only ${person} can write to it.`;
 
 /** La même chose en quelques mots, pour les réglages. */
-export const linkLine = ({ label, person, state, problem, disabled }: BotLink) => disabled ? `${label} is disabled.` : state === "offline" ? `${label} is offline. ${problem ?? ""}`.trimEnd() : person ? `${label}, for ${person}.` : `${label}, not linked to you yet.`;
+const linkLine = ({ label, person, state, problem, disabled }: BotLink) => disabled ? `${label} is disabled.` : state === "offline" ? `${label} is offline. ${problem ?? ""}`.trimEnd() : person ? `${label}, for ${person}.` : `${label}, not linked to you yet.`;
+
+const mailLine = ({ account, drafts, problem, disabled }: Gmail) => disabled ? "Gmail is disabled."
+  : [problem ? `Gmail has a problem. ${problem}` : `Gmail, for ${account}.`, drafts.length > 0 && `${plural(drafts.length, "Gmail draft")} ${drafts.length > 1 ? "wait" : "waits"} for you.`].filter(Boolean).join(" ");
+/** Tous les canaux reliés, pour les réglages. Vide s'il n'y en a pas. */
+export const channelsLine = ({ links, gmail }: Bot) => [...links.map(linkLine), ...gmail ? [mailLine(gmail)] : []].join(" ");
 
 const gmailAccess: BotConnector = {
   type: "gmail", label: "Gmail",
@@ -51,6 +57,7 @@ export function Connections({ desk }: { desk: Desk }) {
   if (!data) return error ? <p class="bot-refusal bad-text" role="alert">{error} <button type="button" class="link" onClick={again}>Try again</button></p> : null;
   return (
     <div class="bot-page single channels connections" ref={root}>
+      <button type="button" class="link" onClick={() => desk.go({ view: "settings" })}>Back to settings</button>
       <h2 class="settings-title">Channels</h2>
       <p class="lead">Messages and events reach {bot.name} here. Private messages and selected inbox events wake this bot. Keep Octave running to receive them.</p>
       <p class="sub">For tools that a bot or session can use on request, open Plugins. Connecting a channel does not give other sessions access.</p>

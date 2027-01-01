@@ -65,13 +65,13 @@ Ce sont les bots de l'app : un changement fait d'un côté se voit de l'autre. U
 
 ## Intégrations par bot
 
-Ouvrir **Connections** sur le bot voulu. Rien n’est activé à l’installation. Une connexion existante à Telegram conserve son compte, son titulaire et son curseur. Les [manifestes et capacités](plugins-natifs.md) sont livrés avec Octave ; pas de serveur MCP ni de chargement de code tiers à configurer.
+Dans les réglages du bot voulu, ouvrir **Settings → Open channels**. Rien n’est activé à l’installation. Une connexion existante à Telegram conserve son compte, son titulaire et son curseur. Les [manifestes et capacités](plugins-natifs.md) sont livrés avec Octave ; pas de serveur MCP ni de chargement de code tiers à configurer.
 
 **Changement de titulaire.** Une nouvelle association invalide les anciennes commandes et leurs boutons, y compris dans le même lot. Les envois directs préparés pour une association ne sont pas redirigés vers la suivante. À la première reprise, un ancien envoi direct `outbox.send` vers une messagerie encore en attente et sans association enregistrée échoue par précaution : vérifier son état avant de le redemander. Un message déjà transmis ne peut pas être rappelé.
 
 - **Messaging** : [Telegram](#écrire-au-bot-depuis-telegram), [Slack Socket Mode et Discord](plugins-chat.md) en DM. Les mentions du titulaire seul sont une option distincte : réponse en privé, jamais dans le groupe. [WhatsApp via Baileys](plugins-whatsapp.md) est expérimental, **non officiel, avec risque de suspension**. Numéro dédié, appareil lié par QR puis code privé, sans Meta Business.
 - **Events** : [Gmail OAuth](plugins-gmail.md), case **New mail** et filtre facultatif. Le service vérifie l’historique au plus une fois par minute quand le bot tourne. Un seul lot en attente, 50 identifiants par réveil, au plus six réveils par heure. Le surplus attend ; la reprise n’importe pas les anciens mails. Les événements restent externes. Même avec le droit de lecture, ce tour ne peut lire que les messages de son lot.
-- **Actions** : choisir séparément recherche, lecture et proposition de brouillons Gmail. `discover("gmail search")` cherche dans les seules opérations permises ; sans découverte globale, `integrations.discover("gmail search")` fait de même. Exemple : `await integrations.call("gmail.search", query="is:unread")`. Une proposition n’est pas un brouillon créé : la personne relit adresse, objet et texte puis l’accepte ou la refuse dans **Connections**. Pas d’envoi Gmail.
+- **Actions** : choisir séparément recherche, lecture et proposition de brouillons Gmail. `discover("gmail search")` cherche dans les seules opérations permises ; sans découverte globale, `integrations.discover("gmail search")` fait de même. Exemple : `await integrations.call("gmail.search", query="is:unread")`. Une proposition n’est pas un brouillon créé : la personne relit adresse, objet et texte puis l’accepte ou la refuse dans **Channels**. Pas d’envoi Gmail.
 
 **Test access** vérifie les accès sans envoyer de message. Pour tester la réception, envoyer soi-même la commande d’aide indiquée en privé. **Send test** met un texte fixe en file uniquement sur demande, pour le titulaire déjà associé. Vérifier son arrivée ; la mise en file ne vaut pas livraison. **Disable** arrête l’écoute et retire les droits sans perdre l’association. Les brouillons en attente sont annulés. **Disconnect** efface les accès locaux et tente aussi la révocation Gmail ou le retrait de l’appareil lié. En cas de doute, révoquer chez le fournisseur. Pour modifier les droits Gmail, déconnecter puis réautoriser.
 
@@ -80,7 +80,7 @@ Ouvrir **Connections** sur le bot voulu. Rien n’est activé à l’installatio
 ## Écrire au bot depuis Telegram
 
 1. Dans Telegram, ouvrez **@BotFather** et envoyez `/newbot`. Il donne un jeton.
-2. Donnez ce jeton à Octave : `octave bot connect Nova telegram`, l'onglet **Connections** du bot dans l'app, ou `/bots` puis **Tab** et **Connections**.
+2. Donnez ce jeton à Octave : `octave bot connect Nova telegram`, **Settings → Open channels** dans le panneau du bot, ou `/bots` puis **Tab** et **Channels**.
 3. Ouvrez le lien affiché et appuyez sur **Démarrer**. Il porte un code qui vous relie, vous seul.
 
 Écrivez ensuite comme dans Octave. C'est la même conversation : ce que vous écrivez depuis Telegram se lit aussi dans l'app et dans le terminal, et la réponse revient là où vous avez posé la question.

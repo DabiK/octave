@@ -1,7 +1,7 @@
 # language: fr
 # Canaux de réception d'un bot : les messageries d'où la personne lui écrit, reliées sans quitter l'app.
 Fonctionnalité: Canaux de réception d'un bot
-  Un bot se relie à une messagerie depuis son propre onglet : ce qu'il faut préparer, le jeton à coller, puis le code qui
+  Un bot se relie à une messagerie depuis ses réglages : ce qu'il faut préparer, le jeton à coller, puis le code qui
   réserve le bot à une seule personne. Les champs des messageries viennent du service. Chaque capacité supplémentaire reste facultative.
 
   Contexte:
@@ -31,10 +31,18 @@ Fonctionnalité: Canaux de réception d'un bot
     Alors les réglages disent « No messaging app yet. »
     Quand je choisis « Open channels » dans le panneau
     Alors la vue « Channels » du bot est affichée
+    Et les canaux n'ont pas d'onglet à eux
     Quand je relie « Telegram » avec le jeton « 123456:jeton-essai »
     Et « @camille » envoie le code de « Nestor »
-    Et j'ouvre la vue « Settings » du bot
+    Et je choisis « Back to settings » dans le panneau
+    Alors la vue « Settings » du bot est affichée
     Alors les réglages disent « Telegram, for @camille. »
+
+  Scénario: l'ancienne adresse des canaux les ouvre toujours
+    Étant donné l'interface ouverte sur la session
+    Quand j'ouvre l'adresse des canaux du bot « Nestor »
+    Alors la conversation du bot « Nestor » est ouverte
+    Et la vue « Channels » du bot est affichée
 
   Scénario: une messagerie de plus se relie sans que la page la connaisse
     Étant donné un service qui sait aussi relier « Relais », avec « App token » et « Bot token »
@@ -45,7 +53,7 @@ Fonctionnalité: Canaux de réception d'un bot
   Scénario: une messagerie coupée se voit et se répare
     Étant donné le bot « Nestor » relié à « Telegram » pour « @camille », dont le jeton est refusé
     Et la vue « Settings » du bot « Nestor » ouverte
-    Alors l'onglet « Channels » signale une messagerie coupée
+    Alors l'onglet « Settings » signale une messagerie coupée
     Et les réglages disent « Telegram is offline. Telegram refused this token. »
     Quand j'ouvre la vue « Activity » du bot
     Et j'ouvre la notification « Telegram is disconnected »
@@ -120,7 +128,11 @@ Fonctionnalité: Canaux de réception d'un bot
     Et la messagerie « Gmail » ne montre plus « Search mail »
     Et la messagerie « Gmail » ne montre plus « Read mail »
     Et le brouillon proposé à « camille@example.org » a pour objet « Projet » et pour texte « Salut ! »
-    Quand je choisis « Reject » pour la connexion « Gmail »
+    Et l'onglet « Settings » signale un brouillon à relire
+    Quand j'ouvre la vue « Settings » du bot
+    Alors les réglages disent « 1 Gmail draft waits for you. »
+    Quand je choisis « Open channels » dans le panneau
+    Et je choisis « Reject » pour la connexion « Gmail »
     Alors la messagerie « Gmail » ne montre plus « camille@example.org »
     Quand le bot « Nestor » propose un autre brouillon
     Et je choisis « Approve draft » pour la connexion « Gmail »

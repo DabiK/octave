@@ -1,6 +1,6 @@
 # Plugins — bibliothèque locale, sans accès par défaut
 
-**Plugins** se trouve au-dessus de **Settings**, même sans bot ni projet. **Discover** propose les outils utilisables directement ; **Installed** sépare le profil local des réglages privés de chaque bot. **Channels** dans le bot indique où arrivent les messages et événements ; ses comptes, brouillons, approbations, notifications et anciennes adresses restent utilisables. Les liens historiques Plugins ouvrent la bibliothèque sur le bot concerné, sans en créer un.
+**Plugins** se trouve au-dessus de **Settings**, même sans bot ni projet. **Discover** propose les outils utilisables directement ; **Installed** sépare le profil local des réglages privés de chaque bot. **Settings → Open channels** dans le bot indique où arrivent les messages et événements ; ses comptes, brouillons, approbations, notifications et anciennes adresses restent utilisables. Les liens historiques Plugins ouvrent la bibliothèque sur le bot concerné, sans en créer un.
 
 Ce choix s’inspire du [répertoire et de la liste des installations de Codex](https://learn.chatgpt.com/docs/plugins) et de [Discover et des périmètres de Claude Code](https://code.claude.com/docs/en/plugins/install). Octave sépare explicitement ajout, connexion, choix des outils et destinataires. Les droits de l’hôte restent distincts de ceux des agents : un test manuel n’ouvre pas le plugin au modèle.
 

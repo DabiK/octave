@@ -55,7 +55,7 @@ export class BotLinks {
 
   /** Vérifie puis garde les identifiants. `taken` : nom du bot qui tient déjà ce compte. */
   async connect(bot: LinkedBot, type: string, given: Record<string, unknown>, taken: (type: string, account: string, reservation?: string) => string | undefined, mentions = false): Promise<{ link: BotLink; invite?: BotInvite }> {
-    if (this.connector(type).device) refuse("Use the QR code in Channels.");
+    if (this.connector(type).device) refuse("Use the QR code in Settings > Channels.");
     if (typeof mentions !== "boolean" || mentions && !this.connector(type).setup.mentions) refuse("Invalid permission.");
     const connector = this.connector(type), credentials: Credentials = {};
     for (const { name, label } of connector.setup.fields) {

@@ -65,6 +65,42 @@ Fonctionnalité: Bots persistants
     Quand je rouvre le panneau du bot
     Alors la vue « Goals » du bot est affichée
 
+  Scénario: l'en-tête d'un bot ne propose ni ses fichiers ni un panneau de session vide
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+    Et l'interface ouverte sur la session
+    Alors l'en-tête propose les fichiers et le panneau de session
+    Quand j'ouvre le bot « Nestor »
+    Alors la conversation du bot « Nestor » est ouverte
+    Et l'en-tête ne propose ni les fichiers ni le panneau de session
+
+  Scénario: un sous-agent lancé par le bot se retrouve depuis l'en-tête
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le bot « Nestor »
+    Alors la conversation du bot « Nestor » est ouverte
+    Quand le bot « Nestor » confie une vérification au sous-agent « Relecteur »
+    Alors l'en-tête propose le panneau de session, sans les fichiers
+    Quand j'ouvre le panneau de session
+    Et je choisis la carte « Agents »
+    Alors l'onglet actif du panneau est « Agents »
+    Quand le sous-agent du bot « Nestor » a fini
+    Et j'ouvre le bot « Nestor »
+    Et je recharge la page du bot
+    Alors l'en-tête propose le panneau de session, sans les fichiers
+
+  Scénario: refermer le panneau de session d'un bot ne perd ni le focus ni un onglet ouvert
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le bot « Nestor »
+    Alors la conversation du bot « Nestor » est ouverte
+    Quand j'ouvre la vue « panel » de la conversation du bot « Nestor » par son adresse
+    Et je ferme le panneau de session
+    Alors l'en-tête ne propose ni les fichiers ni le panneau de session
+    Et le bouton du panneau du bot a le focus
+    Quand j'ouvre la vue « cells » de la conversation du bot « Nestor » par son adresse
+    Et je ferme le panneau de session
+    Alors l'en-tête propose le panneau de session, sans les fichiers
+
   Scénario: recharger la page garde le bot et la vue du panneau
     Étant donné le bot « Nestor » qui travaille depuis deux semaines
     Et l'interface ouverte sur la session
