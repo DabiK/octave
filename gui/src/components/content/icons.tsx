@@ -24,6 +24,7 @@ export const Warning = ({ size = 16 }: { size?: number }) => <Icon size={size}><
 export const Stop = () => <Icon><rect x="7" y="7" width="10" height="10" rx="1.5" /></Icon>;
 export const Paperclip = () => <Icon size={17}><path d="m20.5 11.5-8.8 8.8a6 6 0 0 1-8.5-8.5l9.5-9.5a4 4 0 0 1 5.7 5.7l-9.5 9.5a2 2 0 0 1-2.8-2.8l8.8-8.8" /></Icon>;
 export const Send = () => <Icon size={16}><path d="M12 19V5M6 11l6-6 6 6" /></Icon>;
+export const Download = () => <Icon size={16}><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" /></Icon>;
 export const Search = () => <Icon><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></Icon>;
 export const Star = () => <Icon><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" /></Icon>;
 export const Folder = () => <Icon><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></Icon>;

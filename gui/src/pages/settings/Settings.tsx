@@ -8,6 +8,7 @@ import { Servers } from "./Servers.tsx";
 import { Updates } from "./Updates.tsx";
 import type { ServersControl } from "../../hooks/use-servers.ts";
 import type { Launcher } from "../../protocol/launcher.ts";
+import type { UpdatesStore } from "../../store/updates.ts";
 import { Setup } from "./Setup.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { THEMES, THEME_LABEL } from "../../preferences/theme.ts";
@@ -25,7 +26,7 @@ import { ProviderAnalytics, useProviderUsage } from "../../components/providers/
 const sections = [["setup", "Setup"], ["providers", "Providers"], ["model", "Model, effort and context"], ["workers", "Worker models"], ["discovery", "Discover"], ["sandbox", "Subagent sandbox"], ["servers", "Servers"], ["appearance", "Appearance"], ["updates", "Updates"]] as const;
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. */
-export function Settings({ state, client, live, theme, discoveryRequest, section: chosenSection, servers, launcher, onIntroduction }: { servers: ServersControl; launcher?: Launcher; onIntroduction(): void; discoveryRequest: DiscoveryRequest; section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
+export function Settings({ state, client, live, theme, discoveryRequest, section: chosenSection, servers, launcher, updates, onIntroduction }: { servers: ServersControl; updates: UpdatesStore; launcher?: Launcher; onIntroduction(): void; discoveryRequest: DiscoveryRequest; section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
   const [switchError, setSwitchError] = useState<string>();
   const section = chosenSection ?? "setup";
   const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
@@ -65,7 +66,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
         {switchError && <p role="alert" class="bad-text">{switchError}</p>}
         {section === "providers" ? <p class="sub">Keys and sign-ins are saved in {settings?.storage || "the Octave settings folder"}, for every project.</p>
           : section !== "setup" && section !== "updates" && section !== "servers" && <p class="sub">Each row shows where the setting is saved.</p>}
-        {section === "updates" && <Updates />}
+        {section === "updates" && <Updates updates={updates} launcher={launcher} />}
         {section === "servers" && <Servers servers={servers} launcher={launcher} />}
         {section === "appearance" && (
           <>

@@ -38,7 +38,9 @@ function sandbox(t) {
   const env = { ...process.env, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "",
     OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", ANTHROPIC_API_KEY: "", OPENROUTER_API_KEY: "", GEMINI_API_KEY: "", XAI_API_KEY: "", OLLAMA_HOST: "",
     MISTRAL_API_KEY: "", DEEPSEEK_API_KEY: "", GROQ_API_KEY: "", CEREBRAS_API_KEY: "", FIREWORKS_API_KEY: "", HF_TOKEN: "", AI_GATEWAY_API_KEY: "", MOONSHOT_API_KEY: "", KIMI_API_KEY: "", MINIMAX_API_KEY: "", ZAI_API_KEY: "", XIAOMI_API_KEY: "", OPENCODE_ZEN_API_KEY: "",
-    OCTAVE_ENV_FILE: envFile, OCTAVE_DESKTOP_HIDDEN: "1" };
+    OCTAVE_ENV_FILE: envFile, OCTAVE_DESKTOP_HIDDEN: "1",
+    // La fenêtre cherche une mise à jour dès son ouverture : Git ne joint aucun serveur pendant les essais.
+    GIT_ALLOW_PROTOCOL: "file" };
   // Sans OCTAVE_NODE ni OCTAVE_HOME, la fenêtre prend node du PATH et le dépôt qui contient desktop/.
   for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_DESKTOP_ENTRY", "ELECTRON_RUN_AS_NODE"]) delete env[name];
   return { root, project, env, envFile, profile: join(root, "profil"), directory };
@@ -209,6 +211,8 @@ test("la mise à jour du bureau attend la sortie de la fenêtre et du service av
   box.env.OCTAVE_DESKTOP_ANSWER = "Update and restart";
   const { app, child, exited } = await launch(t, box);
   const page = await threadPage(app);
+  const badge = page.getByRole("button", { name: "Update Octave", exact: true });
+  await badge.waitFor({ timeout: 10000 });
   await openUpdates(page);
   await page.getByRole("button", { name: "Check for updates" }).click();
   await page.getByText("Update available · bbbbbbbbbb").waitFor({ timeout: 10000 });
@@ -220,7 +224,7 @@ test("la mise à jour du bureau attend la sortie de la fenêtre et du service av
   await other.app.close();
   await other.exited;
   writeFileSync(join(home, "pid"), String(child.pid));
-  await page.getByRole("button", { name: "Update and restart" }).click();
+  await badge.click();
   assert.equal((await exited).code, 0);
   const marker = join(home, "restarted");
   for (let i = 0; i < 100 && !existsSync(marker); i++) await sleep(100);

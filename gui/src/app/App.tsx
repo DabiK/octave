@@ -27,6 +27,7 @@ import { agentRows, continuesConversation, sessionCollection } from "../store/se
 import { Folder, PanelLeft, PanelRight, Plug, Prompt } from "../components/content/icons.tsx";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
+import { UpdateButton } from "../components/layout/UpdateButton.tsx";
 import { Questions } from "../components/thread/Questions.tsx";
 import { UpdateCapsule } from "../components/thread/UpdateCapsule.tsx";
 import { Thread, WakeNames } from "../pages/session/Thread.tsx";
@@ -57,6 +58,7 @@ import type { BotPanel as Panel, Route, SessionRoute } from "./route.ts";
 import { botOf, doorRoute, talkRoute, useBotDoor } from "./bot-door.ts";
 import type { ComponentChildren } from "preact";
 import { wakeNamesOf, type BotsStore } from "../store/bots.ts";
+import type { UpdatesStore } from "../store/updates.ts";
 import type { BotPanelControl } from "../preferences/bot-panel.ts";
 import type { BotSummary } from "../protocol/bots.ts";
 import { BotPanel } from "../pages/bot/BotPanel.tsx";
@@ -69,6 +71,7 @@ interface Props {
   /** Moteur d'attente d'une app ouverte sans projet. */ waiting?: true;
   theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl; widgetScale?: WidgetScaleControl;
   /** Bots persistants : un seul store pour la fenêtre, quel que soit le moteur affiché. */ bots: BotsStore; botPanel: BotPanelControl;
+  /** Mises à jour de l'app de bureau : un seul store pour la fenêtre. */ updates: UpdatesStore;
 }
 
 // Le réducteur modifie l'état en place. Ne remonter vers la barre que les valeurs qu'elle lit.
@@ -116,9 +119,10 @@ function PluginEntry({ route, bots, launcher, session, from }: {
 }
 
 export function App(props: Props) {
-  const { store, client, generation, sidebar, launcher, matched, initialSession, waiting: withoutProject, bots, botPanel } = props;
+  const { store, client, generation, sidebar, launcher, matched, initialSession, waiting: withoutProject, bots, botPanel, updates } = props;
   useSidebarChanges(store);
   useStore(bots);
+  useEffect(() => updates.follow(), [updates]);
   const { state, connection } = store;
   const route = usePageRoute(matched, state.session?.id);
   const sessionId = state.session?.id ?? initialSession;
@@ -291,6 +295,7 @@ export function App(props: Props) {
             bots={launcher && bots.state} shownBot={bot?.id} creatingBot={route.page === "new-bot"} onBot={id => openBot(id)} onNewBot={newBot}
             onMove={launcher && servers.state && !servers.state.moveBlocked ? servers.choose : undefined} onSelect={returnToSession} onPlugins={openPlugins} onSettings={openSettings} onIntroduction={openIntroduction} />
         </Boundary>
+        <UpdateButton updates={updates} launcher={launcher} />
       </div>
       {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
       <div class={`stage${bot && panel && !onboarding ? " with-panel" : ""}`}>
@@ -322,7 +327,7 @@ export function App(props: Props) {
 }
 
 /** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
-function Workspace({ engine, initialSession, store, client, launcher, bots, waiting: waitingForProject, theme, detailWidth, widgetScale, route, home, homeError,
+function Workspace({ engine, initialSession, store, client, launcher, bots, updates, waiting: waitingForProject, theme, detailWidth, widgetScale, route, home, homeError,
   readHome, onboarding, setOnboarding, offered, homeReady, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener, botMenu, servers, left, onHome }: Props & {
   servers: ServersControl; /** La session de la page a été fermée par un déplacement. */ left: boolean; onHome(): void;
   /** Bot à qui appartient la conversation du moteur affiché, quelle que soit la page montrée. */
@@ -492,7 +497,7 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, wait
             {!moving && <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />}
           </Boundary>
           <Boundary name="Settings">
-            <Settings discoveryRequest={discoveryRequest} section={route.section} state={state} client={client} live={live} theme={theme} servers={servers} launcher={launcher} onIntroduction={onIntroduction} />
+            <Settings discoveryRequest={discoveryRequest} section={route.section} state={state} client={client} live={live} theme={theme} servers={servers} launcher={launcher} updates={updates} onIntroduction={onIntroduction} />
           </Boundary>
         </main>
       )}
