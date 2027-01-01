@@ -25,9 +25,10 @@ test("le retour compare les trois versions, sans toucher aux fichiers privés, o
   const { root, metadata, staged, capture, review, write, receive, read } = project(t);
   const files = ["deleted", "both", "local", "remote", "ignored", "mode"];
   for (const file of files) write(file, "before");
-  write(".env", "private");
+  // Pas « private » : base.json garde le chemin du projet, et le dossier temporaire de macOS est sous /private.
+  write(".env", "secret-value");
   await capture(files);
-  assert.doesNotMatch(readFileSync(join(metadata, "base.json"), "utf8"), /private|before/);
+  assert.doesNotMatch(readFileSync(join(metadata, "base.json"), "utf8"), /secret-value|before/);
   write("local", "local edit"); write("both", "same edit");
   receive("local", "before"); receive("both", "same edit"); receive("remote", "remote edit");
   receive("mode", "before"); chmodSync(join(staged, "mode"), 0o755);
@@ -43,7 +44,7 @@ test("le retour compare les trois versions, sans toucher aux fichiers privés, o
   await assert.rejects(plan.apply(true), /worktree/i);
   assert.equal(await plan.apply(false), root);
   assert.equal(read("remote"), "remote edit"); assert.equal(read("src/new"), "new");
-  assert.equal(read(".env"), "private"); assert.equal(read("ignored"), "before");
+  assert.equal(read(".env"), "secret-value"); assert.equal(read("ignored"), "before");
   assert.equal(read("local"), "local edit"); assert.equal(read("both"), "same edit");
   assert.equal(statSync(join(root, "mode")).mode & 0o777, 0o755);
   for (const file of ["deleted", ".git", ".harness-state/session"]) assert.ok(!existsSync(join(root, file)));

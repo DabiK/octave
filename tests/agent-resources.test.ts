@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,7 +37,8 @@ test("le projet charge les trois fonctions publiques de Pi sans initialiser tout
 });
 
 test("sans les fichiers internes de Pi, le projet utilise son point d'entrée public", async t => {
-  const cwd = mkdtempSync(join(tmpdir(), "octave-pi-"));
+  // Node charge un module par son chemin réel : sur macOS, le dossier temporaire est un lien vers /private.
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "octave-pi-")));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   writeFileSync(join(cwd, "AGENTS.md"), "Guide de repli");
   const bundled = join(cwd, "pi.mjs");
