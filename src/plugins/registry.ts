@@ -575,9 +575,11 @@ export class PluginRegistry {
       if (!tool) return refuse();
       return { result: await this.call(row, tool, request.args, current) };
     }
-    if (row.jira && request.revision !== row.revision) return refuse();
+    // Éteindre est toujours sûr : une page en retard d'un instant ne doit pas le voir refusé.
+    const off = request.action === "plugin-toggle" && request.enabled === false, stale = !off && request.revision !== row.revision;
+    if (row.jira && stale) return refuse();
     if (row.draft && this.managing) return refuse();
-    if (row.draft && request.revision !== row.revision) return refuse("This plugin changed. Review it again.");
+    if (row.draft && stale) return refuse("This plugin changed. Review it again.");
     if (request.action === "plugin-remove" && request.confirmed === true && row.draft) {
       this.revoke(row); this.rows.delete(row.id); this.save(row);
       if (row.settings.access) void forget(row.settings.access);
@@ -585,7 +587,7 @@ export class PluginRegistry {
     }
     else if (request.action === "plugin-inspect" && request.consent === true && row.draft) await this.track(this.inspect(row, request.bindings, false, connected));
     else if (request.action === "plugin-toggle" && typeof request.enabled === "boolean") {
-      if (row.id === "gmail" && request.revision !== this.mailRevision(row)) return refuse("Gmail changed. Review the connection again.");
+      if (!off && row.id === "gmail" && request.revision !== this.mailRevision(row)) return refuse("Gmail changed. Review the connection again.");
       if (!request.enabled) {
         this.suspend(row);
         if (!row.draft && !row.jira) this.store.setMeta(row.id === "notes" ? "pluginNotes" : "pluginGmail", undefined);

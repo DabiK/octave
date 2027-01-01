@@ -434,6 +434,16 @@ test("Waiting for a server changes nothing under the person's hands", async t =>
   const { mcp, enabled } = await find("vendor"); assert.deepEqual([enabled, mcp!.waiting, mcp!.problem], [false, undefined, undefined]);
 });
 
+test("Turning a plugin off always works, even from a page that has not caught up", async t => {
+  const { demo, connect, find, gui, visible, profile, bot } = await setup(t), off = { action: "plugin-toggle", bot, plugin: "vendor", revision: "stale", enabled: false } as const;
+  await connect("vendor"); await gui(off); assert.equal((await find("vendor")).enabled, false); assert.deepEqual(await visible(), []);
+  // Renoncer à un essai change l'état juste avant que la page ne le sache : le clic suivant compte quand même.
+  await connect("vendor"); demo.state.silent = true; await profile.restart(); await visible();
+  assert.equal((await find("vendor")).mcp!.waiting, true); await gui(off); assert.equal((await find("vendor")).mcp!.waiting, undefined);
+  demo.state.silent = false;
+  await assert.rejects(gui({ action: "plugin-connect", bot, plugin: "vendor", revision: "stale", consent: true, session: "all" }), "turning on needs what the person saw");
+});
+
 test("A server that comes back with other functions needs a new agreement", async t => {
   const { demo, connect, find, gui, visible, profile, bot } = await setup(t);
   await connect("vendor"); demo.state.status = 503; await profile.restart(); await visible();
