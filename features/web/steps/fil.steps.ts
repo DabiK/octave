@@ -134,11 +134,15 @@ When("la cellule longue se termine", function (this: OctaveWorld) {
   this.engine.open(LONG_CELL);
 });
 
-Given("un agent qui enchaîne {int} étapes courtes puis répond {texte}", function (this: OctaveWorld, count: number, answer: string) {
+Given("un agent qui enchaîne {int} étapes courtes, des réflexions et des textes puis répond {texte}", function (this: OctaveWorld, count: number, answer: string) {
+  const pause = () => new Promise(resolve => setTimeout(resolve, 100));
   playTurns(this.engine, async (_prompt, engine) => {
+    engine.open(LIVE_THINKING);
     for (let n = 1; n <= count; n++) {
-      await new Promise(resolve => setTimeout(resolve, 120));
-      nameStep(engine, n % 4 ? `Step ${n}` : "");
+      await pause();
+      if (n % 5 === 0) await thinkLive(engine, `Je compare le résultat ${n}`);
+      else if (n % 5 === 3) { writeLive(engine, `Je passe au point ${n}.`); await pause(); engine.assistantMessage(`Je passe au point ${n}.`); }
+      else nameStep(engine, n % 5 === 4 ? "" : `Step ${n}`);
       engine.open(`courte ${n}`);
       await runCell(engine, { code: `compute(${n})`, gate: `courte ${n}` });
     }
@@ -154,8 +158,8 @@ Then("aucune ligne du fil n'a sauté ni ne s'est ouverte toute seule", async fun
   const { jump, opened, frames } = await details(this).movements();
   expect(frames).toBeGreaterThan(20);
   expect(opened).toBe(0);
-  // Une ligne mesure 38 pixels : un saut la franchit d'un coup, un glissement en plusieurs images.
-  expect(jump).toBeLessThan(30);
+  // Une ligne mesure 38 pixels : la fin d'un glissement en parcourt quelques-uns.
+  expect(jump).toBeLessThan(12);
 });
 
 When("l'agent finit sa dernière étape", function (this: OctaveWorld) {

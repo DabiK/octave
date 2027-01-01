@@ -74,21 +74,27 @@ export class ThreadDetails {
   /** Lignes de travail visibles sans rien déplier : étapes, cellules seules et groupes, hors messages et réponses. */
   get lines(): Locator { return this.thread.root.locator(".thread-items > .step"); }
 
-  /** Relève à chaque image le déplacement des lignes et celles qui s'ouvrent, jusqu'à `movements`. */
+  /**
+   * Relève à chaque image les sauts des lignes et celles qui s'ouvrent, jusqu'à `movements`. Une ligne qui glisse ne franchit en une
+   * image qu'une partie du chemin qui lui reste, vers sa place ; elle saute quand elle s'en éloigne ou y arrive d'un coup.
+   */
   async watchRows(): Promise<void> {
     await this.app.page.evaluate(() => {
       const report = { jump: 0, opened: 0, frames: 0 }, seen = new Map<Element, number>();
       (window as unknown as { rows: typeof report }).rows = report;
       let last = performance.now();
       const look = (now: number) => {
-        // Une image en retard cumule plusieurs pas d'un mouvement : elle ne dit rien d'un saut.
-        const late = now - last > 34;
+        // Une image très en retard cumule plusieurs pas d'un mouvement : elle ne dit rien d'un saut.
+        const late = now - last > 60;
         last = now;
         report.frames++;
         for (const row of document.querySelectorAll(".thread-items > *")) {
           const { top } = row.getBoundingClientRect(), was = seen.get(row);
           seen.set(row, top);
-          if (was !== undefined && !late) report.jump = Math.max(report.jump, Math.abs(top - was));
+          if (was !== undefined && !late) {
+            const left = top - new DOMMatrix(getComputedStyle(row).transform).m42 - was, step = top - was;
+            if (step * left < 0 || Math.abs(step) > Math.abs(left) * .8) report.jump = Math.max(report.jump, Math.abs(step));
+          }
           if (row.querySelector('[aria-expanded="true"]')) report.opened++;
         }
         requestAnimationFrame(look);

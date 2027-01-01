@@ -97,7 +97,7 @@ Fonctionnalité: Fil de la session
       | Worked for 1 s8 cells1 failed |
 
   Scénario: le fil ne saute pas quand des cellules courtes s'enchaînent
-    Étant donné un agent qui enchaîne 14 étapes courtes puis répond « Tout passe. »
+    Étant donné un agent qui enchaîne 20 étapes courtes, des réflexions et des textes puis répond « Tout passe. »
     Et l'interface ouverte sur la session
     Quand je surveille les lignes du fil
     Et j'envoie le message « Vérifie tout »
