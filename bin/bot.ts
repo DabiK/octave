@@ -129,7 +129,7 @@ export async function runBotCommand(args: readonly string[], runtime: BotRuntime
 }
 
 /** Jamais un argument : il resterait dans l'historique du terminal et dans la liste des processus. */
-export function secretReader(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, terminal: boolean): { read(label: string): Promise<string>; close(): void } {
+export function secretReader(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, terminal: boolean, /** À la place de quitter sur-le-champ. */ interrupted?: () => void): { read(label: string): Promise<string>; close(): void } {
   // Entrée redirigée : un seul lecteur pour tous les secrets, un par ligne. Le premier emporterait les lignes des suivants.
   let piped: ReturnType<typeof createInterface> | undefined, lines: AsyncIterator<string> | undefined;
   return {
@@ -143,7 +143,7 @@ export function secretReader(input: NodeJS.ReadableStream, output: NodeJS.Writab
       // Ce que readline recopierait à l'écran est jeté.
       const reader = createInterface({ input, output: new Writable({ write(_chunk, _encoding, done) { done(); } }), terminal });
       output.write(`${label} (hidden while you type): `);
-      reader.once("SIGINT", () => { output.write("\n"); process.exit(130); });
+      reader.once("SIGINT", () => { output.write("\n"); if (!interrupted) process.exit(130); reader.close(); interrupted(); });
       try { return (await reader.question("")).trim(); }
       finally { reader.close(); output.write("\n"); }
     },

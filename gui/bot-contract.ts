@@ -291,9 +291,11 @@ export type BotRequest =
   | { action: "plugin-jira"; bot: "profile"; revision: string; operation: "connect" | "disconnect"; confirmed: true }
   | { action: "plugin-jira"; bot: "profile"; revision: string; operation: "poll" | "cancel"; attempt: string }
   | { action: "plugin-install"; bot: "profile"; plugin: string; remove?: boolean }
-  | { action: "plugin-grant"; bot: "profile"; plugin: string; session: string; enabled: boolean; revision: string }
+  | { action: "plugin-grant"; bot: "profile"; plugin: string; /** `all` : toutes les sessions de cet ordinateur, même après un redémarrage. */ session: string; enabled: boolean; revision: string }
+  | { action: "plugin-signin"; bot: "profile"; plugin: string } & ({ operation: "start"; revision: string; consent: true; /** La page de connexion montrée à la personne. */ host: string } | { operation: "key"; revision: string; key: string } | { operation: "poll"; attempt: string } | { operation: "cancel"; attempt: string })
+  | { action: "plugin-connect"; bot: "profile"; plugin: string; revision: string; consent: true; bindings?: Record<string, string>; /** Absent : les lectures seulement. */ tools?: string[]; /** `all`, une session, ou personne. */ session?: string }
   | { action: "plugins"; bot: string; active?: boolean; scope?: PluginScope; session?: string }
-  | { action: "plugin-unlock"; bot: string; phrase: string }
+  | { action: "plugin-unlock"; bot: string; phrase?: string; /** Supprimer les réglages illisibles. */ reset?: true }
   | { action: "plugin-import"; bot: string; json: string; phrase?: string; replace?: string; revision?: string }
   | { action: "plugin-remove"; confirmed: true; bot: string; plugin: string; revision: string }
   | { action: "plugin-inspect"; bot: string; plugin: string; revision: string; bindings: Record<string, string>; consent: true }
@@ -352,7 +354,9 @@ interface BotReplies extends MailReplies {
   "plugin-jira": { attempt?: string; launch?: string; done?: true };
   "plugin-install": Record<string, never>;
   "plugin-grant": Record<string, never>;
-  plugins: { plugins: Plugin[]; installed?: string[]; sessions?: { id: string; name: string }[]; storage?: "new" | "damaged" | "locked" | "saved"; cleanup?: boolean };
+  "plugin-connect": { plugin: Plugin };
+  "plugin-signin": { attempt?: string; /** Lien local à ouvrir dans le navigateur de cet ordinateur. */ launch?: string; done?: true };
+  plugins: { plugins: Plugin[]; installed?: string[]; sessions?: { id: string; name: string }[]; storage?: "new" | "damaged" | "locked" | "saved"; /** Faux : aucune phrase ne peut rouvrir ces réglages. */ recoverable?: boolean; cleanup?: boolean };
   "plugin-unlock": { plugins: Plugin[] };
   "plugin-import": { plugins: Plugin[] };
   "plugin-remove": { plugins: Plugin[] };

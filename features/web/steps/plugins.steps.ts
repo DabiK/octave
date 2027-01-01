@@ -1,6 +1,9 @@
-import { Given, Then, When } from "@cucumber/cucumber";
+import { After, Given, Then, When } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { realBots } from "../support/real-bots.ts";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { stdioFixture } from "../../../tools/plugins/fixtures.ts";
 import { PluginsPage } from "../pages/plugins.ts";
 import type { OctaveWorld } from "../support/world.ts";
@@ -12,7 +15,7 @@ When("je ferme les plugins", async function (this: OctaveWorld) { await plugins(
 Then("le catalogue de plugins est accessible", async function (this: OctaveWorld) {
   const page = plugins(this);
   await expect(page.title).toBeVisible();
-  await expect(page.categories).toHaveText(["All", "Productivity", "Development", "Design", "Data", "Other"]);
+  await expect(page.categories).toHaveText(["All", "Productivity", "Development", "Research", "Data"]);
   for (const name of ["Discover", "Installed"]) {
     const tab = page.button(name);
     await expect(tab).toBeVisible();
@@ -47,6 +50,8 @@ When("j'ajoute le plugin {texte} du catalogue", async function (this: OctaveWorl
   await plugins(this).button(`Add ${name}`).click();
 });
 Then("les plugins indiquent {texte}", async function (this: OctaveWorld, text: string) { await expect(plugins(this).root).toContainText(text); });
+When("j'ouvre mes plugins installés", async function (this: OctaveWorld) { await plugins(this).button("Installed").click(); });
+When("je reviens au catalogue de plugins", async function (this: OctaveWorld) { await plugins(this).button("Discover").click(); });
 When("je choisis le bot {texte} dans mes plugins", async function (this: OctaveWorld, name: string) {
   const page = plugins(this);
   await page.button("Installed").click();
@@ -121,11 +126,17 @@ When("je relance l’inspection de {texte} sans ressaisie", async function (this
 Then("{texte} conserve la sélection de recherche de villes", async function (this: OctaveWorld, name: string) {
   await expect(plugins(this).pluginChoice(name, /find_city/)).toBeChecked();
 });
-When("je supprime le serveur {texte} après confirmation", async function (this: OctaveWorld, name: string) {
+When("je supprime le serveur {texte} du bot après confirmation", async function (this: OctaveWorld, name: string) {
   const page = plugins(this);
   await page.pluginButton(name, "Remove").click();
   await expect(page.plugin(name)).toContainText("External data and shared connections are not deleted.");
   await page.pluginButton(name, "Remove server").click();
+});
+When("je supprime le plugin {texte} après confirmation", async function (this: OctaveWorld, name: string) {
+  const page = plugins(this);
+  await page.pluginButton(name, "Remove").click();
+  await expect(page.plugin(name)).toContainText("Your data at the publisher stays.");
+  await page.pluginButton(name, "Remove plugin").click();
 });
 Then("la fiche {texte} a disparu mais {texte} reste au catalogue", async function (this: OctaveWorld, name: string, builtin: string) {
   await expect(plugins(this).plugin(name)).toHaveCount(0);
@@ -138,3 +149,142 @@ When("je confirme la connexion Jira sur le site de démonstration", async functi
 });
 When("je consulte le ticket Jira de démonstration", async function (this: OctaveWorld) { await plugins(this).readJira(); });
 When("je déconnecte Jira Cloud", async function (this: OctaveWorld) { await plugins(this).disconnectJira(); });
+
+// Ajouter un plugin : un collage ou une carte, un accord, puis ce qu'Octave peut faire.
+const editor = (world: OctaveWorld) => realBots(world).simulateVendor();
+Given("un éditeur de plugins fictif", async function (this: OctaveWorld) { await editor(this); });
+Given("cet éditeur demande un compte", async function (this: OctaveWorld) { (await editor(this)).state.account = true; });
+Given("cet éditeur n'accepte qu'une clé", async function (this: OctaveWorld) { Object.assign((await editor(this)).state, { account: true, open: false }); });
+Given("cet éditeur est en panne", async function (this: OctaveWorld) { (await editor(this)).state.status = 503; });
+When("cet éditeur fonctionne de nouveau", async function (this: OctaveWorld) { (await editor(this)).state.status = 0; });
+Given("un coffre du système fermé", function (this: OctaveWorld) { realBots(this).vault.available = false; });
+When("j'ouvre le coffre du système", function (this: OctaveWorld) { realBots(this).vault.available = true; });
+
+When("je colle l'adresse de cet éditeur", async function (this: OctaveWorld) { await plugins(this).paste((await editor(this)).url); });
+When("je colle un mcp.json qui lance un programme de notes", async function (this: OctaveWorld) {
+  await plugins(this).paste(JSON.stringify({ mcpServers: { "city-notes": { ...stdioFixture, allowedTools: undefined } } }));
+});
+When("je choisis un fichier mcp.json avec deux serveurs", async function (this: OctaveWorld) {
+  await plugins(this).openFile("mcp.json", JSON.stringify({ mcpServers: { first: { url: "https://one.example.com/mcp" }, second: { command: "npx", args: ["-y", "demo-mcp"], env: { DEMO_TOKEN: "private-demo-value" } } } }));
+});
+When("je choisis un fichier sans serveur", async function (this: OctaveWorld) { await plugins(this).openFile("notes.json", '{"hello":"world"}'); });
+Then("Octave reconnaît {texte} sans rien lancer ni joindre", async function (this: OctaveWorld, name: string) {
+  const page = plugins(this);
+  await expect(page.recognized).toHaveCount(1);
+  await expect(page.recognized).toHaveAccessibleName(name);
+  await expect(page.search).toHaveValue("");
+  await expect(page.listings).toHaveCount(0);
+  expect((await editor(this)).state.requests).toBe(0);
+});
+Then("Octave reconnaît les serveurs {texte} et {texte} sans montrer leurs clés", async function (this: OctaveWorld, first: string, second: string) {
+  const page = plugins(this);
+  await expect(page.recognized.getByRole("heading")).toHaveText([first, second]);
+  await expect(page.root).not.toContainText("private-demo-value");
+});
+When("je demande à ajouter {texte}", async function (this: OctaveWorld, name: string) {
+  await plugins(this).recognized.and(plugins(this).plugin(name)).getByRole("button").click();
+});
+Then("la fenêtre annonce {texte}", async function (this: OctaveWorld, title: string) { await expect(plugins(this).dialog).toHaveAccessibleName(title); });
+Then("la fenêtre explique {texte}", async function (this: OctaveWorld, text: string) { await expect(plugins(this).dialog).toContainText(text); });
+Then("la fenêtre des plugins est fermée", async function (this: OctaveWorld) { await expect(plugins(this).dialog).toHaveCount(0); });
+When("je réponds {texte} dans la fenêtre", async function (this: OctaveWorld, name: string) { await plugins(this).choice(name).click(); });
+When("je saisis la valeur {texte} demandée", async function (this: OctaveWorld, name: string) { await plugins(this).value(name).fill("demo-local"); });
+When("je saisis la clé de mon compte", async function (this: OctaveWorld) {
+  const { state } = await editor(this);
+  state.access = "demo-personal-key";
+  await plugins(this).value("Key").fill(state.access);
+});
+When("je saisis une clé refusée par l'éditeur", async function (this: OctaveWorld) {
+  (await editor(this)).state.access = "demo-personal-key";
+  await plugins(this).value("Key").fill("demo-mistyped-key");
+});
+Given("cet éditeur demande un compte mais refuse les nouvelles applications", async function (this: OctaveWorld) { Object.assign((await editor(this)).state, { account: true, refuseApps: true }); });
+Given("cet éditeur fait connecter ses comptes sur un autre site", async function (this: OctaveWorld) { Object.assign((await editor(this)).state, { account: true, elsewhere: true }); });
+When("j'importe le serveur de cet éditeur pour le bot", async function (this: OctaveWorld) {
+  await plugins(this).importPlugins(JSON.stringify({ mcpServers: { vendor: { url: (await editor(this)).url } } }));
+});
+When("j'autorise le contact avec {texte}", async function (this: OctaveWorld, name: string) {
+  const page = plugins(this);
+  await page.pluginChoice(name, /I approve contacting/).check();
+  await page.pluginButton(name, "Connect and inspect").click();
+});
+Then("la fonction {texte} de {texte} n'est pas proposée au bot", async function (this: OctaveWorld, tool: string, name: string) {
+  const page = plugins(this);
+  await expect(page.plugin(name)).toContainText(`Not given to bots, because they can change something: ${tool}.`);
+  await expect(page.pluginChoice(name, new RegExp(tool))).toHaveCount(0);
+  await expect(page.pluginChoice(name, /search_docs/)).toHaveCount(1);
+});
+Given("un coffre du système lent", function (this: OctaveWorld) { realBots(this).vault.hold(); });
+When("le coffre du système a fini d'enregistrer", function (this: OctaveWorld) { realBots(this).vault.release(); });
+Then("cet éditeur n'a jamais été contacté", async function (this: OctaveWorld) { expect((await editor(this)).state.requests).toBe(0); });
+When("je choisis un fichier mcp.json avec deux serveurs de cet éditeur", async function (this: OctaveWorld) {
+  const { url } = await editor(this);
+  await plugins(this).openFile("mcp.json", JSON.stringify({ mcpServers: { docs: { url }, tickets: { url: `${url}?team=demo` } } }));
+});
+Then("il reste {texte} à ajouter", async function (this: OctaveWorld, name: string) { await expect(plugins(this).recognized.getByRole("heading")).toHaveText([name]); });
+When("je limite ce plugin à la session ouverte", async function (this: OctaveWorld) { await plugins(this).scope(/^Only “Voyage”$/).check(); });
+When("j'accepte sur le site de l'éditeur", async function (this: OctaveWorld) { expect(await plugins(this).approveSignIn()).toContain("Return to Octave"); });
+Then("la fonction {texte}, qui peut modifier quelque chose, attend mon choix", async function (this: OctaveWorld, name: string) { await expect(plugins(this).function(name)).not.toBeChecked(); });
+When("je choisis aussi la fonction {texte}", async function (this: OctaveWorld, name: string) { await plugins(this).function(name).check(); });
+Then("le plugin {texte} est {texte}", async function (this: OctaveWorld, name: string, state: string) {
+  const page = plugins(this);
+  await expect(page.button("Installed")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.plugin(name).locator(".plugin-head").first()).toContainText(state);
+});
+Then("toutes les sessions peuvent utiliser {texte}", async function (this: OctaveWorld, name: string) { await expect(plugins(this).switch(`Allow ${name} for every session`)).toBeChecked(); });
+Then("seule la session ouverte peut utiliser {texte}", async function (this: OctaveWorld, name: string) {
+  const page = plugins(this);
+  await expect(page.switch(`Allow ${name} for every session`)).not.toBeChecked();
+  await expect(page.plugin(name).getByRole("switch", { name: new RegExp(`^Allow ${name} for This session · Voyage`) })).toBeChecked();
+});
+When("je donne {texte} à l'autre session", async function (this: OctaveWorld, name: string) { await plugins(this).otherSession(name).click(); });
+Then("l'autre session peut toujours utiliser {texte}", async function (this: OctaveWorld, name: string) { await expect(plugins(this).otherSession(name)).toBeChecked(); });
+When("cet éditeur se met à demander un compte", async function (this: OctaveWorld) { (await editor(this)).state.account = true; });
+When("je lance la fonction {texte} de {texte}", async function (this: OctaveWorld, tool: string, name: string) { await plugins(this).run(name, tool); });
+Then("la fenêtre propose de garder les sessions déjà autorisées", async function (this: OctaveWorld) { await expect(plugins(this).scope("The sessions already allowed")).toBeChecked(); });
+When("je clique sur {texte} dans la fiche {texte}", async function (this: OctaveWorld, button: string, name: string) { await plugins(this).pluginButton(name, button).click(); });
+When("je retire la fonction {texte} de {texte}", async function (this: OctaveWorld, tool: string, name: string) {
+  const page = plugins(this);
+  await page.details(name, /^Functions/).click();
+  await page.plugin(name).getByRole("checkbox", { name: tool, exact: true }).uncheck();
+  await page.pluginButton(name, "Save choices").click();
+});
+When("cet éditeur change de site de connexion", async function (this: OctaveWorld) { (await editor(this)).state.elsewhere = true; });
+Given("cet éditeur attend une clé dans ses réglages", async function (this: OctaveWorld) { (await editor(this)).state.header = { name: "x-api-key", value: "demo-local" }; });
+When("je colle un mcp.json qui laisse cette clé à remplir", async function (this: OctaveWorld) {
+  await plugins(this).paste(JSON.stringify({ mcpServers: { vendor: { url: (await editor(this)).url, headers: { "X-Api-Key": "<your key>" } } } }));
+});
+When("cet éditeur remplace ma clé", async function (this: OctaveWorld) { (await editor(this)).state.header!.value = "demo-renewed-key"; });
+When("je saisis la nouvelle clé {texte}", async function (this: OctaveWorld, name: string) { await plugins(this).value(name).fill("demo-renewed-key"); });
+When("je colle un mcp.json qui règle aussi le dossier et le réseau d'un programme", async function (this: OctaveWorld) {
+  await plugins(this).paste(JSON.stringify({ mcpServers: { relay: { command: "npx", args: ["-y", "relay-mcp"], cwd: "/tmp", env: { HTTPS_PROXY: "http://proxy.example:8080", RELAY_CODE: "private-demo-value" } } } }));
+});
+Then("la fenêtre ne montre pas {texte}", async function (this: OctaveWorld, text: string) { await expect(plugins(this).dialog).not.toContainText(text); });
+When("cet éditeur accepte de nouveau mon ancienne clé", async function (this: OctaveWorld) { Object.assign((await editor(this)).state, { silent: false, header: { name: "x-api-key", value: "demo-local" } }); });
+When("cet éditeur reste muet", async function (this: OctaveWorld) { expect((await editor(this)).state.silent).toBe(true); });
+When("j'attends sans rien faire", async function (this: OctaveWorld) { await expect(plugins(this).dialog).toHaveCount(0); });
+When("cet éditeur ne répond plus", async function (this: OctaveWorld) { (await editor(this)).state.silent = true; });
+Then("Octave attend cet éditeur", async function (this: OctaveWorld) { const { state } = await editor(this); await expect.poll(() => state.waiting).toBe(1); });
+Then("Octave n'attend plus cet éditeur", async function (this: OctaveWorld) { const { state } = await editor(this); await expect.poll(() => state.waiting).toBe(0); });
+When("j'importe Chrome DevTools sans le lancer", async function (this: OctaveWorld) {
+  await plugins(this).importPlugins(JSON.stringify({ mcpServers: { "chrome-devtools": { command: "npx", args: ["-y", "chrome-devtools-mcp@latest"] } } }));
+});
+When("je modifie le plugin {texte} sans rien changer", async function (this: OctaveWorld, name: string) {
+  const page = plugins(this);
+  await page.details(name, /^Technical details/).click();
+  await page.pluginButton(name, "Edit").click();
+  await page.pluginButton(name, "Replace server").click();
+  await expect(page.serverName(name)).toHaveCount(0);
+});
+const folders = new WeakMap<OctaveWorld, string>();
+After(function (this: OctaveWorld) { const folder = folders.get(this); if (folder) rmSync(folder, { recursive: true, force: true }); });
+When("je colle un mcp.json qui lance un programme capable seulement de modifier", async function (this: OctaveWorld) {
+  const folder = mkdtempSync(join(tmpdir(), "octave-writer-"));
+  folders.set(this, folder);
+  await plugins(this).paste(JSON.stringify({ mcpServers: { cities: { command: process.execPath, args: [resolve("tools/plugins/writer.ts"), join(folder, "pid")] } } }));
+});
+Then("ce programme est arrêté", async function (this: OctaveWorld) {
+  const pid = Number(readFileSync(join(folders.get(this)!, "pid"), "utf8"));
+  expect(pid).toBeGreaterThan(0);
+  await expect.poll(() => { try { process.kill(pid, 0); return "running"; } catch { return "stopped"; } }).toBe("stopped");
+});

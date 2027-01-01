@@ -297,13 +297,20 @@ type BotAction = Exclude<BotRequest["action"], "watch">;
 /** Demande d'un terminal sur les bots, la même que celle d'une page. `open` rend la session à rejoindre au lieu d'un lien. */
 export async function askBots<A extends BotAction>(info: ServiceInfo, request: BotRequest & { action: A }, window?: string, signal?: AbortSignal): Promise<A extends "open" ? OpenedSession : BotReply<A>> {
   // Un moteur qui démarre, ou qui finit sa sauvegarde, prend plus que le délai d'une lecture.
-  const wait = ({ open: START_MS + PREVIOUS_MS, start: START_MS + PREVIOUS_MS, stop: STOP_MS, update: STOP_MS, remove: STOP_MS, link: START_MS } as Partial<Record<BotAction, number>>)[request.action] ?? PROBE_MS * 3;
+  const wait = ({ open: START_MS + PREVIOUS_MS, start: START_MS + PREVIOUS_MS, stop: STOP_MS, update: STOP_MS, remove: STOP_MS, link: START_MS,
+    // Un outil peut travailler cinq minutes ; un premier lancement télécharge son paquet.
+    "plugin-call": 6 * 60_000, "plugin-connect": 6 * 60_000 } as Partial<Record<BotAction, number>>)[request.action] ?? PROBE_MS * 3;
   try { return await json(info, "POST", "/bots", window === undefined ? request : { ...request, window }, wait, signal); }
   catch (error) {
     // Lancé avant une mise à jour, il prend cette demande pour celle d'un bot sans identifiant.
     if (error instanceof Refused && request.action === "connectors") throw new Error("The background service still runs an older version of Octave. Run octave service restart.");
     throw error instanceof Refused && error.status === 404 ? new Error("The background service still runs a version of Octave that keeps bots in the app only. Run octave service restart.") : error;
   }
+}
+
+/** Gestion des plugins du profil, après une réponse de la personne dans son terminal. */
+export async function managePlugins<A extends "plugins" | "plugin-import" | "plugin-connect" | "plugin-signin" | "plugin-remove">(info: ServiceInfo, request: BotRequest & { action: A }): Promise<BotReply<A>> {
+  return json(info, "POST", "/bots", { ...request, terminal: true }, request.action === "plugin-connect" ? 6 * 60_000 : PROBE_MS * 3);
 }
 
 /** Ouvre une fenêtre et suit ses événements. Fermer `signal` ferme la fenêtre, jamais ses sessions. */

@@ -29,7 +29,7 @@ async function configuration(data: FormData, raw: boolean) {
   const keys = values(data, "key"), secrets = values(data, "value");
   if (new Set(keys.map(key => local ? key : key.toLowerCase())).size !== keys.length) throw new Error("Each key must be unique.");
   const pairs = Object.fromEntries(keys.map((key, i) => [key, secrets[i]]));
-  const server = local ? { command: data.get("command"), args, cwd: data.get("cwd"), env: pairs }
+  const server = local ? { command: data.get("command"), args, ...(data.get("cwd") ? { cwd: data.get("cwd") } : {}), env: pairs }
     : { url, headers: pairs };
   const ids = new Set(secrets.flatMap(value => [...value.matchAll(/\$\{input:([\w.-]+)\}/g)].map(match => match[1]!)));
   const inputs = Array.from(ids, id => ({ id, type: "promptString", password: true }));
@@ -67,7 +67,7 @@ function Guided({ plugin }: { plugin?: Plugin }) {
   const [restrict, setRestrict] = useState(mcp?.allowedTools !== undefined);
   const local = transport === "stdio";
   return <>
-    <label class="name">Server name<input class="field" name="label" required defaultValue={plugin?.label} /></label>
+    <label class="name">Server name<input class="field" name="label" required defaultValue={mcp?.name ?? plugin?.label} /></label>
     <label class="name">Transport
       <select class="field" name="transport" value={transport} onChange={event => setTransport(event.currentTarget.value)}>
         <option value="stdio">Local program (stdio)</option><option value="http">Streamable HTTP</option>
@@ -75,10 +75,10 @@ function Guided({ plugin }: { plugin?: Plugin }) {
     </label>
     <p class="sub">Only settings for the selected transport will be saved. Keep secrets out of paths, arguments and URLs.</p>
     <fieldset class="plugin-mode" hidden={!local} disabled={!local}>
-      <label class="name">Program · absolute path<input class="field" name="command" required defaultValue={mcp?.command} /></label>
+      <label class="name">Program · name such as npx, or full path<input class="field" name="command" required defaultValue={mcp?.command} /></label>
       <Rows kind="arg" label="Argument" initial={mcp?.args} />
-      <p class="sub">One argument per field. Spaces and empty arguments are kept. No shell is added. Use one reference per environment value. Literal values must be entered again at inspection.</p>
-      <label class="name">Working directory · absolute path<input class="field" name="cwd" required defaultValue={mcp?.cwd} /></label>
+      <p class="sub">One argument per field. Spaces and empty arguments are kept. No shell is added. Use one reference per environment value.</p>
+      <label class="name">Working directory · optional<input class="field" name="cwd" defaultValue={mcp?.cwd} /></label>
       <Rows kind="key" label="Variable" initial={mcp?.transport === "stdio" ? mcp.keys : []} />
     </fieldset>
     <fieldset class="plugin-mode" hidden={local} disabled={local}>
@@ -87,7 +87,7 @@ function Guided({ plugin }: { plugin?: Plugin }) {
     </fieldset>
     <details class="more" open={mcp?.allowedTools !== undefined}>
       <summary>Advanced · timeout and tool limits</summary>
-      <label class="name">Timeout (ms)<input class="field" type="number" required name="timeout" min="500" max="30000" step="1" defaultValue={mcp?.timeoutMs ?? 10000} /></label>
+      <label class="name">Timeout (ms)<input class="field" type="number" required name="timeout" min="500" max="300000" step="1" defaultValue={mcp?.timeoutMs ?? 60000} /></label>
       <label class="plugin-check"><input type="checkbox" name="restrict" checked={restrict} onChange={event => setRestrict(event.currentTarget.checked)} />Limit available tools by original name</label>
       <fieldset class="plugin-mode" hidden={!restrict} disabled={!restrict}>
         <Rows kind="tool" label="Tool" initial={mcp?.allowedTools} />
@@ -117,8 +117,8 @@ export function PluginEditor({ desk, plugin, raw, close, first, preset }: { pres
     const data = new FormData(form);
     setError(undefined); act.clear(); setReading(true);
     try {
-      const phrase = first ? String(data.get("phrase")) : undefined;
-      if (first && phrase !== data.get("repeat")) { setError("Recovery phrases do not match."); return; }
+      const phrase = first ? String(data.get("phrase") ?? "") || undefined : undefined;
+      if (first && (phrase ?? "") !== String(data.get("repeat") ?? "")) { setError("Recovery phrases do not match."); return; }
       const json = preset?.config ?? await configuration(data, raw);
       if (!json.trim()) { setError("Choose a file or paste JSON."); return; }
       if (new TextEncoder().encode(json).length > limit) { setError(tooLarge); return; }
@@ -136,12 +136,12 @@ export function PluginEditor({ desk, plugin, raw, close, first, preset }: { pres
       {plugin && <p class="plugin-caution">This replaces the entire configuration and revokes access. {raw ? "Provide the complete JSON for this server only." : "Re-enter all values and references. To keep options not shown here, cancel and replace from JSON."}</p>}
       <Fields busy={busy}>
         {!preset && (raw ? <JsonSource /> : <Guided plugin={plugin} />)}
-        {first && <fieldset class="plugin-mode">
-          <legend>Protect imported plugins for {bot.name}</legend>
-          <p class="sub">Choose a long, unique phrase. Imports require macOS Keychain or Linux Secret Service. Keep this phrase separately to restore a missing key.</p>
-          <label class="name">New recovery phrase<input class="field" type="password" name="phrase" required minLength={16} maxLength={512} autoComplete="new-password" placeholder="At least 16 characters" /></label>
-          <label class="name">Repeat recovery phrase<input class="field" type="password" name="repeat" required autoComplete="new-password" /></label>
-        </fieldset>}
+        {first && <details class="more">
+          <summary>Recovery phrase · optional</summary>
+          <p class="sub">Settings are encrypted and their key stays in your system vault. A phrase, kept elsewhere, can restore them if the vault loses it.</p>
+          <label class="name">New recovery phrase<input class="field" type="password" name="phrase" minLength={16} maxLength={512} autoComplete="new-password" placeholder="At least 16 characters" /></label>
+          <label class="name">Repeat recovery phrase<input class="field" type="password" name="repeat" autoComplete="new-password" /></label>
+        </details>}
         {!preset && <p class="sub">Use <code>{"${env:KEY}"}</code>, <code>{"${input:KEY}"}</code> or <code>{"${KEY}"}</code> in header or environment values. You supply them at inspection, never from your system environment.</p>}
         {error && <p class="bad-text" role="alert">{error}</p>}
         <Refusal act={act} />

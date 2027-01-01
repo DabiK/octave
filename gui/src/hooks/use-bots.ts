@@ -38,12 +38,12 @@ export function useBotAct(bots: BotsStore, key: string, place = "") {
     clear: () => setError(undefined),
     /** Faux quand la personne a quitté la vue, ou ouvert autre chose, pendant l'appel : la réponse ne l'y ramène pas. */
     here: () => alive.current && now.current === from.current,
-    async run<A extends BotCall["action"]>(name: string, request: CallOf<A>): Promise<BotAnswer<A> | undefined> {
+    async run<A extends BotCall["action"]>(name: string, request: CallOf<A>, signal?: AbortSignal): Promise<BotAnswer<A> | undefined> {
       from.current = now.current;
       setBusy(name);
       setError(undefined);
-      try { return await bots.call(request); }
-      catch (cause) { setError({ name, text: reason(cause) }); return undefined; }
+      try { return await bots.call(request, signal); }
+      catch (cause) { if (!signal?.aborted) setError({ name, text: reason(cause) }); return undefined; }
       finally { setBusy(undefined); }
     },
   };

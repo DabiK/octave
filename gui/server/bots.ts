@@ -230,7 +230,7 @@ export class Bots {
       seen: 0 };
     this.guard(bot, "load", () => { bot.seen = store.get<{ seq: number | null }>("SELECT max(seq) AS seq FROM notifications")!.seq ?? 0; });
     if (create) bot.recovered = true; else this.guard(bot, "recovery", () => this.recover(bot));
-    store.setMeta("pluginsShared", undefined);
+    for (const key of ["pluginsShared", "pluginsSharedNames"]) store.setMeta(key, undefined);
     this.bots.set(id, bot);
     this.updateTimer();
     this.broken.delete(id);
@@ -586,6 +586,9 @@ export class Bots {
     return owner;
   }
 
+  /** Un plugin déjà réglé par la personne ne se modifie que depuis la page. */
+  pluginAccepted(plugin: string) { return this.profile().accepted(plugin); }
+
   /** Une page demande, la réponse suit le contrat. `open` rend l'identifiant du moteur : seul le serveur de la page fabrique un lien. */
   async request(request: BotRequest, connected = () => true): Promise<BotReply<BotRequest["action"]> | { engine: string }> {
     try { return await this.answer(request, connected); }
@@ -596,7 +599,7 @@ export class Bots {
     finally {
       // Les consentements du profil doivent aussi réveiller les autres fenêtres sans bot.
       this.changed(typeof request?.action === "string" && request.action.startsWith("plugin-") &&
-        !(request.action === "plugin-jira" && request.operation === "poll") && !["plugin-tools", "plugin-call", "plugin-mail", "plugin-mail-authorize"].includes(request.action));
+        !((request.action === "plugin-jira" || request.action === "plugin-signin") && request.operation === "poll") && !["plugin-tools", "plugin-call", "plugin-mail", "plugin-mail-authorize"].includes(request.action));
     }
   }
 
@@ -612,6 +615,12 @@ export class Bots {
         return reply;
       }
       case "plugin-install": case "plugin-grant": return this.profile().change(request);
+      case "plugin-connect": return this.profile().connect(request, connected);
+      case "plugin-signin": {
+        const reply = await this.profile().signIn(request);
+        if (request.operation === "poll" && reply.done) this.changed(true);
+        return reply;
+      }
       case "plugins": case "plugin-unlock": case "plugin-import": case "plugin-inspect": case "plugin-remove": case "plugin-toggle": case "plugin-tools": case "plugin-call":
         if (request.bot === "profile") return this.profile().request(request, connected);
         break;

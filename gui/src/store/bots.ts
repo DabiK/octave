@@ -38,8 +38,8 @@ export interface BotsStore extends Subscription {
   readonly state: BotsState;
   /** Client de la page en cours ; `undefined` sans lanceur. */
   use(client: BotsClient | undefined): void;
-  /** Une écriture n'aboutit qu'une fois la fiche relue : la vue montre alors ce que le service a gardé. */
-  call<A extends BotCall["action"]>(request: CallOf<A>): Promise<BotAnswer<A>>;
+  /** Une écriture n'aboutit qu'une fois la fiche relue : la vue montre alors ce que le service a gardé. `signal` y renonce. */
+  call<A extends BotCall["action"]>(request: CallOf<A>, signal?: AbortSignal): Promise<BotAnswer<A>>;
   /** Retient la conversation que le service vient d'ouvrir, sans attendre la prochaine liste. */
   opened(bot: string, sessionId: string): void;
   /** Garde la fiche d'un bot à jour tant qu'une vue la montre. Rend l'arrêt. */
@@ -156,13 +156,17 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
       watching = new AbortController();
       void watch(next, watching.signal);
     },
-    async call(request) {
+    async call(request, signal) {
       if (!client) throw new Error("Bots are available when Octave runs with the launcher.");
       let answer;
       const halted = request.action === "stop" && "bot" in request ? request.bot : undefined;
       if (halted) { stopping.add(halted); listed(state.bots); notify(); }
-      try { answer = await client.call(request); }
-      catch (cause) { throw cause instanceof TypeError ? new Error(reason(cause)) : cause; }
+      try { answer = await client.call(request, signal); }
+      catch (cause) {
+        // Le service arrête l'essai abandonné juste après : relire alors ce qu'il en reste.
+        if (signal?.aborted) setTimeout(() => { state.change++; notify(); }, 500);
+        throw cause instanceof TypeError ? new Error(reason(cause)) : cause;
+      }
       finally { if (halted) { stopping.delete(halted); if (!answer) void read(halted); } }
       // Pendant le QR ou le consentement OAuth, seule la confirmation change la fiche du bot.
       if (request.action === "plugin-jira" && !(answer as BotAnswer<"plugin-jira">).done) return answer;

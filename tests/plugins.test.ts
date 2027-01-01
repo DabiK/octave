@@ -75,7 +75,12 @@ test("A real kernel and octave plugins share native permissions and live stdio a
   assert.ok(demo.state.authorized > 0);
   assert.deepEqual(JSON.parse(await cli("list")), ["notes", "gmail", "city_local", "city_http"]);
   runtime.settle("done", "ok", []);
-  assert.doesNotMatch(runtime.instructions() + runtime.open({ prompt: "Look up a city" }), /search_notes|find.city|look.up|gmail\.search|city_local|demo-local/);
+  assert.match(runtime.instructions(), /plugins\.<id>\.tools\(\)/);
+  const told = runtime.open({ prompt: "Look up a city" })!, on = (when: string) => new RegExp(`Plugins on ${when}, [^\\n]*: notes, gmail, city_local, city_http\\.`);
+  assert.match(told, on("now"), "the names, as soon as they change");
+  assert.doesNotMatch(runtime.instructions() + told, /search_notes|find.city|look.up|gmail\.search|demo-local/, "never a function or a value");
+  runtime.refresh();
+  assert.match(runtime.instructions(), on("when these instructions were written"), "and in the instructions once they are rewritten");
   const native = JSON.parse(await cli("gmail", "search", "--query", "is:unread"));
   assert.deepEqual(native.ids, ["demo-unread-1", "demo-unread-2"]);
   await cell(`
@@ -185,7 +190,8 @@ else:
   await switchOn("city_http", { "input:code": "demo-local" });
   assert.equal((await entry("city_http")).tools![0]!.name, "another_tool");
   demo.state.suffix = "demo-local";
-  await assert.rejects(gui({ ...request, tool: "another_tool", revision: await generation() }), error => !String(error).includes("demo-local"));
+  const echoed = await gui({ ...request, tool: "another_tool", revision: await generation() });
+  assert.match(JSON.stringify(echoed), /REDACTED/); assert.doesNotMatch(JSON.stringify(echoed), /demo-local/);
   demo.state.name = "demo-local";
   await assert.rejects(gui({ action: "plugin-inspect", bot, plugin: "city_http", revision: (await entry("city_http")).revision,
     consent: true, bindings: { "input:code": "demo-local" } }), error => !String(error).includes("demo-local"));
@@ -202,7 +208,7 @@ else:
 
 test("Unsupported options remain blocked and imports do not silently override security settings", () => {
   for (const options of [{ type: "sse" }, { oauth: {} }, { autoApprove: ["*"] }, { disabled: true }, { timeout: 1 }, { url: "http://example.invalid/" },
-    { url: "https://example.invalid/?token=secret" }, { headers: { Host: "other" } }, { headers: { Key: "${command:test}" } }]) {
+    { url: "https://user:secret@example.invalid/" }, { headers: { Host: "other" } }, { headers: { Key: "${command:test}" } }]) {
     const json = JSON.stringify({ mcpServers: { sample: { url: "https://example.invalid/", ...options } } });
     const [draft] = parseConfig(json);
     assert.ok(draft?.blocked); assert.equal("document" in draft, false);
@@ -219,8 +225,26 @@ test("No hidden loader configuration or header canonicalization before consent",
   const headers = { Authorization: "Bearer ${TOKEN}", "X-Key": "${env:KEY}" };
   const http = draft({ url: "https://example.invalid/", headers });
   assert.throws(() => bind(http, { TOKEN: "demo-token ", "env:KEY": " demo-value" }));
-  const stdio = draft({ command: process.execPath, env: { NOTES_CODE: "hidden-config" } });
+  const stdio = draft({ command: process.execPath, env: { API_TOKEN: "hidden-config", NOTES_CODE: "${env:NOTES_CODE}" } });
   assert.throws(() => bind(stdio, {}));
   assert.doesNotMatch(JSON.stringify(stdio.review), /hidden-config/);
-  assert.deepEqual(bind(stdio, { "env:NOTES_CODE": "explicit" }).values, { NOTES_CODE: "explicit" });
+  const bound = bind(stdio, { "env:NOTES_CODE": "explicit" });
+  assert.deepEqual(bound.values, { API_TOKEN: "hidden-config", NOTES_CODE: "explicit" });
+  assert.ok(bound.secrets.includes("hidden-config"), "a value written in the file is masked in answers too");
+});
+
+test("Settings copied from a publisher work as they are: program names, examples to replace, keys in arguments and addresses", () => {
+  const draft = (server: object) => parseConfig(JSON.stringify({ mcpServers: { demo: server } }))[0]!;
+  const npx = draft({ command: "npx", args: ["-y", "demo-mcp", "--api-key", "YOUR_API_KEY", "--token=abcd1234efgh"], env: { SERVICE_KEY: "<your key>", MODE: "fast" }, autoApprove: [] });
+  assert.equal(npx.blocked, undefined); assert.equal(npx.review.timeoutMs, 60_000); assert.equal(npx.review.cwd, undefined);
+  assert.deepEqual(npx.review.inputs, ["api-key", "env:SERVICE_KEY"]);
+  assert.deepEqual(npx.review.args, ["-y", "demo-mcp", "--api-key", "${api-key}", "--token=••••"]);
+  const bound = bind(npx, { "api-key": "live-value-01", "env:SERVICE_KEY": "live-value-02" });
+  assert.deepEqual(bound.args, ["-y", "demo-mcp", "--api-key", "live-value-01", "--token=abcd1234efgh"]);
+  assert.deepEqual(bound.values, { SERVICE_KEY: "live-value-02", MODE: "fast" });
+  for (const secret of ["live-value-01", "live-value-02", "abcd1234efgh"]) assert.ok(bound.secrets.includes(secret), secret);
+  const http = draft({ url: "https://example.invalid/mcp?apiKey=abcd1234efgh&team=core" });
+  assert.equal(http.review.url, "https://example.invalid/mcp?apiKey=••••&team=core");
+  assert.equal(bind(http, {}).url, "https://example.invalid/mcp?apiKey=abcd1234efgh&team=core");
+  assert.ok(draft({ command: "sh -c thing" }).blocked); assert.ok(draft({ command: "npx", autoApprove: ["write"] }).blocked);
 });

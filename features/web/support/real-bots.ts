@@ -3,6 +3,7 @@
 import { After } from "@cucumber/cucumber";
 import { fakeJira } from "../../../tools/plugins/jira-fixture.ts";
 import { TestVault } from "../../../tools/plugins/test-vault.ts";
+import { vendor } from "../../../tools/plugins/vendor-fixture.ts";
 import { Bots } from "../../../gui/server/bots.ts";
 import { BotStore } from "../../../src/bot/store.ts";
 import type { FakeEngine } from "./fake-engine.ts";
@@ -16,11 +17,16 @@ export class RealBots {
   refusal?: string;
   private readonly service: Bots;
   private readonly launched: Launched[] = [];
+  /** Le coffre du système, que la personne peut refuser d'ouvrir. */
+  readonly vault = new TestVault();
 
   constructor(world: OctaveWorld) {
     const launcher = homeLauncher(world);
     this.service = new Bots({
-      pluginVault: new TestVault(),
+      pluginVault: this.vault,
+      // Une session ouverte à côté de la page, comme le lanceur les donne ; jamais celle d'un bot.
+      pluginSessions: () => [...world.engines.values()].filter(engine => engine.access && !this.launched.some(row => row.engine === engine))
+        .map(engine => ({ id: engine.log.identity.sessionId, name: "Voyage" })),
       settings: launcher.settings, tickMs: 50, retryMs: [1500, 1500], ask: async () => ({ text: '{"summary":"","operations":[]}' }),
       fetch: async () => { throw new Error("Aucun envoi réel dans un scénario."); },
       session: async () => { throw new Error("Aucune session lancée par un bot dans ces scénarios."); },
@@ -36,7 +42,7 @@ export class RealBots {
       },
     });
     const started = this.service.start();
-    launcher.bots = async request => { await started; return this.service.request(request); };
+    launcher.bots = async (request, connected) => { await started; return this.service.request(request, connected); };
   }
 
   /** Lancements du bot, du premier au dernier. */
@@ -66,9 +72,17 @@ export class RealBots {
   }
   private jira?: ReturnType<typeof fakeJira>;
   simulateJira() { return this.jira ??= fakeJira(); }
+  private editor?: Awaited<ReturnType<typeof vendor>> & { restore(): void };
+  /** Un éditeur fictif, à son adresse locale et à la place d'Exa : aucun scénario ne joint un vrai service. */
+  async simulateVendor() {
+    if (this.editor) return this.editor;
+    const demo = await vendor(), original = globalThis.fetch;
+    globalThis.fetch = (input, init) => original(String(input).startsWith("https://mcp.exa.ai/") ? demo.url : input, init);
+    return this.editor = { ...demo, restore: () => { globalThis.fetch = original; } };
+  }
   async close(): Promise<void> {
     try { await this.service.close(); this.service.release(); }
-    finally { this.jira?.close(); }
+    finally { this.jira?.close(); this.editor?.restore(); this.editor?.close(); }
   }
 }
 

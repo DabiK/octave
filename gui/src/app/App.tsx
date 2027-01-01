@@ -96,8 +96,8 @@ function useSidebarChanges(store: Store) {
 const openPlugins = () => navigate({ page: "plugins" });
 
 /** Les anciens liens restent des sélections, jamais des droits. Un lien inconnu ne doit pas ouvrir le profil par défaut. */
-function PluginEntry({ route, bots, launcher, session, from }: {
-  route: Extract<Route, { page: "plugins" }>; bots: BotsStore; launcher?: Launcher; session?: string; from?: Route;
+function PluginEntry({ route, bots, launcher, session, from, draft }: {
+  route: Extract<Route, { page: "plugins" }>; bots: BotsStore; launcher?: Launcher; session?: string; from?: Route; /** Propose un message à la session d’où l’on vient. */ draft(text: string): void;
 }) {
   const { state } = bots;
   const id = route.bot ?? (route.botSession && state.sessions[route.botSession]);
@@ -115,7 +115,7 @@ function PluginEntry({ route, bots, launcher, session, from }: {
     <p role={error ? "alert" : "status"}>{error ?? "Finding the bot…"}</p>
     <button type="button" class="btn" onClick={close}>Close plugins</button>
   </div>;
-  return <Plugins key={bot?.id} bots={bots} session={linked ? undefined : session} bot={bot?.id} close={close} />;
+  return <Plugins key={bot?.id} bots={bots} session={linked ? undefined : session} bot={bot?.id} close={close} ask={text => { draft(text); close(); }} />;
 }
 
 export function App(props: Props) {
@@ -488,7 +488,7 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, upda
       {(page === "bot" || page === "new-bot") && <main class="main"><Boundary name="Bot">{botPage}</Boundary></main>}
       {route.page === "plugins" && <main class="main" aria-label="Plugins">
         <Boundary name="Plugins">
-          <PluginEntry route={route} bots={bots} launcher={launcher} session={pluginSession} from={from} />
+          <PluginEntry route={route} bots={bots} launcher={launcher} session={pluginSession} from={from} draft={text => store.proposeDraft(text)} />
         </Boundary>
       </main>}
       {route.page === "settings" && (

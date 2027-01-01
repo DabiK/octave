@@ -25,6 +25,7 @@
 .plugin-mark { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px; background: var(--raised); color: var(--live); }
 .plugin-mark.openai_docs { color: var(--text); }
 .plugin-grid .plugin-actions { margin-top: auto; padding-top: 12px; background: var(--dots-top); }
+.plugin-grid .plugin-actions .sub { flex-basis: 110px; }
 .plugin-grid .btn { min-width: 66px; min-height: 36px; }
 .plugin-info { margin-top: 18px; }
 .plugin-empty { display: grid; justify-items: center; gap: 14px; padding-block: 46px; color: var(--muted); }
@@ -49,3 +50,30 @@
 .jira-setup a.btn { text-decoration: none; }
 .jira-consent { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
 .jira-consent input { flex: none; margin-top: 3px; }
+.plugin-mark.letter { color: var(--text); font-size: 18px; font-weight: 600; }
+.plugin-file { margin: 8px 2px 0; }
+.plugin-found { display: grid; justify-items: start; gap: 14px; margin-top: 20px; }
+.plugin-found .sheet { box-sizing: border-box; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin: 0; }
+.plugin-found .sheet > div { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.plugin-found h3 { font-size: 17px; margin: 0 0 3px; }
+.plugin-found p { display: flex; align-items: flex-start; gap: 7px; margin: 0; }
+.plugin-found svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.plugin-what { display: flex; gap: 12px; padding: 14px 16px; margin: 4px 0 14px; border-radius: 12px; background: var(--bg); overflow-wrap: anywhere; }
+.plugin-what > svg { flex: none; width: 20px; height: 20px; margin-top: 2px; color: var(--muted); }
+.plugin-what p { margin: 0 0 6px; }
+.plugin-what code { font-size: 12.5px; color: var(--muted); }
+.plugin-what.good > svg { color: var(--green); }
+.plugin-scope-choice, .plugin-choices { display: grid; gap: 8px; margin: 14px 0; padding: 0; border: 0; min-width: 0; }
+.plugin-scope-choice legend, .plugin-choices legend { padding: 0 0 6px; font-size: 13px; color: var(--muted); }
+.plugin-scope-choice label { display: flex; align-items: center; gap: 10px; min-height: 28px; cursor: pointer; }
+.plugin-scope-choice input { margin: 0; accent-color: var(--text); }
+.plugin-choices .plugin-check { margin: 0; }
+.plugin-choices .plugin-check > span { min-width: 0; overflow-wrap: anywhere; }
+.plugin-choices strong { font-weight: 500; }
+.plugin-form .name, .plugin-form .fields > .name:first-child { display: block; margin-top: 14px; font-size: 13px; color: var(--muted); }
+.plugin-form .field { box-sizing: border-box; width: 100%; min-height: 38px; margin-top: 5px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg); color: var(--text); font-size: 14.5px; }
+.move-actions a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.plugin-actions > .link { align-self: center; }
+.plugin-ask { display: grid; gap: 6px; margin: 2px 0 14px; }
+.plugin-ask p { margin: 0; padding: 11px 14px; border-radius: 14px; background: var(--raised); font-size: 15px; }
+.plugin-results img { max-width: 100%; height: auto; border-radius: 8px; }

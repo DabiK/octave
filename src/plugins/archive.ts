@@ -99,12 +99,15 @@ export class PluginArchive {
       this.damaged = true;
     }
   }
-  async create(phrase: unknown) {
+  /** Sans phrase, seule la clé du coffre ouvre ces réglages. */
+  get recoverable() { return this.store.meta("pluginsRecovery") !== "none"; }
+  async create(phrase?: unknown) {
     if (this.state !== "new") throw unavailable();
-    const key = await derive(phrase, this.salt);
+    const key = phrase === undefined ? randomBytes(32) : await derive(phrase, this.salt);
     try {
       await this.remember(key);
       this.key = key;
+      this.store.setMeta("pluginsRecovery", phrase === undefined ? "none" : undefined);
     } catch (error) {
       key.fill(0);
       await this.vault.remove(this.account).catch(() => false);
@@ -119,6 +122,25 @@ export class PluginArchive {
     const verified = copy?.equals(key);
     copy?.fill(0);
     if (!verified) throw new AgentRunError("A working system vault is required for imports. Check your keychain or Secret Service.");
+  }
+  /** Repartir de zéro quand la clé est perdue : les réglages chiffrés sont illisibles pour tout le monde. */
+  async reset() {
+    if (this.state !== "locked") throw unavailable();
+    const bytes = this.read();
+    if (!bytes || digest(bytes) !== this.version) throw unavailable();
+    this.forget();
+    await this.retryCleanup();
+  }
+  private forget() {
+    this.store.write(() => {
+      this.store.setMeta("pluginsChecksum", undefined);
+      this.store.setMeta("pluginsDeleting", this.version);
+      this.store.setMeta("pluginsForget", [...this.forgotten(), this.salt.toString("hex")].join(","));
+    });
+    rmSync(this.file);
+    this.store.setMeta("pluginsDeleting", undefined);
+    this.store.setMeta("pluginsRecovery", undefined);
+    this.close(); this.salt = randomBytes(16); this.version = undefined;
   }
   async forgetBot() {
     if (this.version) await this.vault.remove(this.account).catch(() => false);
@@ -149,14 +171,7 @@ export class PluginArchive {
       const old = this.read();
       if ((old && digest(old)) !== this.version || this.store.meta("pluginsChecksum") !== this.version) throw unavailable();
       if (!rows.length) {
-        this.store.write(() => {
-          this.store.setMeta("pluginsChecksum", undefined);
-          this.store.setMeta("pluginsDeleting", this.version);
-          this.store.setMeta("pluginsForget", [...this.forgotten(), this.salt.toString("hex")].join(","));
-        });
-        rmSync(this.file);
-        this.store.setMeta("pluginsDeleting", undefined);
-        this.close(); this.salt = randomBytes(16); this.version = undefined;
+        this.forget();
         return;
       }
       const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.key, iv);

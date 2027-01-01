@@ -8,7 +8,7 @@ function card(id: string, tool: PluginTool) {
   const jira = id === "jira" && (tool.name === "get_issue" && tool.original === "getJiraIssue" ||
     tool.name === "my_open_issues" && tool.original === "searchJiraIssuesUsingJql");
   const args = tool.fields.filter(f => f.required).map(f => {
-    const value = f.type === "string" ? `'${f.choices?.[0] ?? ((f.name === "query" || jira && f.name === "key") && tool.example || "text")}'` : f.type === "boolean" ? "True" : "1";
+    const value = f.type === "array" ? "[]" : f.type === "object" ? "{}" : f.type === "any" ? "None" : f.type === "string" ? `'${f.choices?.[0] ?? ((f.name === "query" || jira && f.name === "key") && tool.example || "text")}'` : f.type === "boolean" ? "True" : "1";
     return `${f.name}=${value}`;
   });
   return { name, signature: tool.signature, description: tool.description, usage: `await ${name}(${args.join(", ")})`,
@@ -33,6 +33,15 @@ type Access = {
   signal: AbortSignal;
   allowed: (id: string) => boolean;
 };
+
+/** Les plugins ouverts à cette session, ou rien si le service ne répond pas vite : la demande de la personne n'attend pas. */
+export async function openPlugins(profile: string, session: string, signal: AbortSignal, patience = 1500): Promise<string[] | undefined> {
+  const { readService, serviceDirectory, askBots } = await import("../../gui/server/service-client.ts");
+  const info = readService(serviceDirectory(profile));
+  if (!info) return;
+  const { plugins } = await askBots(info, { action: "plugins", bot: "profile", session }, undefined, AbortSignal.any([signal, AbortSignal.timeout(patience)]));
+  return plugins.filter(plugin => plugin.enabled && !plugin.blocked).map(plugin => plugin.id).sort();
+}
 
 /** Seul l’hôte fournit la cible. Le noyau ne choisit ni le profil, ni la session, ni l’échange. */
 export async function queryPlugin(request: Record<string, unknown>, access: () => Access) {
@@ -61,11 +70,14 @@ export async function queryPlugin(request: Record<string, unknown>, access: () =
       return result;
     }
     if (type !== "plugins.call" || typeof name !== "string" || typeof revision !== "string" || !args || typeof args !== "object" || Array.isArray(args)) throw new Error();
-    const { result } = await askBots(info, { action: "plugin-call", ...target, plugin, tool: name, revision, args: args as Record<string, unknown> }, undefined, signal);
+    const { result } = await askBots(info, { action: "plugin-call", ...target, plugin, tool: name, revision, args: args as Record<string, unknown> }, undefined, signal)
+      // Le service n'écrit que des phrases sûres : l'agent doit savoir quoi corriger.
+      .catch((error: unknown) => { throw signal.aborted || !current(plugin) ? error : new AgentRunError(error instanceof Error ? error.message.slice(0, 2500) : "Plugin call failed."); });
     if (!current(plugin)) throw new Error();
     return result;
-  } catch {
+  } catch (error) {
     if (listing) return [];
+    if (error instanceof AgentRunError) throw error;
     throw new AgentRunError("Plugin unavailable, access revoked or invalid arguments. Review Plugins.");
   }
 }

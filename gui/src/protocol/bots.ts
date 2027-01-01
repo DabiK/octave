@@ -117,20 +117,23 @@ const nothing: Read<Record<string, never>> = value => { record(value); return {}
 const complete = <T>(read: Read<T>): Read<T[]> => value => Array.isArray(value) ? value.map(item => read(item)) : refuse();
 const strings = complete(text);
 const tools = complete(shape<PluginTool>({
-  revision: maybe(text), name: text, original: text, description: text, signature: text, example: text,
-  fields: complete(shape<PluginTool["fields"][number]>({ name: text, original: text, type: text, required: flag, choices: maybe(strings) })),
+  revision: maybe(text), name: text, original: text, description: text, signature: text, example: text, writes: maybe(only(true)),
+  fields: complete(shape<PluginTool["fields"][number]>({ name: text, original: text, type: text, required: flag, choices: maybe(strings), description: maybe(text) })),
 }));
 const review = shape<PluginReview>({
-  revision: text, transport: text, command: maybe(text), args: strings, cwd: maybe(text), url: maybe(text),
-  selected: maybe(strings), missing: maybe(strings), reviewRequired: maybe(flag), manualRestart: maybe(flag),
+  revision: text, name: maybe(text), transport: text, command: maybe(text), args: strings, cwd: maybe(text), url: maybe(text),
+  selected: maybe(strings), missing: maybe(strings), reviewRequired: maybe(flag), manualRestart: maybe(flag), waiting: maybe(flag),
+  package: maybe(text), version: maybe(text), skipped: maybe(strings), withheld: maybe(strings), problem: maybe(text),
+  signIn: maybe(shape<NonNullable<PluginReview["signIn"]>>({ host: text, key: maybe(only(true)), server: maybe(text) })), signedIn: maybe(only(true)),
   keys: strings, sources: strings, inputs: strings, timeoutMs: number, allowedTools: maybe(strings), tools: maybe(tools),
+});
+const plugin = shape<Plugin>({
+  id: text, revision: maybe(text), granted: maybe(strings), limited: maybe(flag), publicPreset: maybe(flag), account: maybe(text), label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
 });
 const plugins = shape<BotAnswer<"plugins">>({
   installed: maybe(strings), sessions: maybe(complete(shape<{ id: string; name: string }>({ id: text, name: text }))),
-  storage: maybe(word({ new: true, damaged: true, locked: true, saved: true })), cleanup: maybe(flag),
-  plugins: complete(shape<Plugin>({
-  id: text, revision: maybe(text), granted: maybe(strings), publicPreset: maybe(flag), account: maybe(text), label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
-})) });
+  storage: maybe(word({ new: true, damaged: true, locked: true, saved: true })), cleanup: maybe(flag), recoverable: maybe(flag),
+  plugins: complete(plugin) });
 const readers: { [A in Action]: Read<BotAnswer<A>> } = {
   "plugin-mail": shape<BotAnswer<"plugin-mail">>({
     sources: complete(shape<BotAnswer<"plugin-mail">["sources"][number]>({ source: text, name: text, account: text, revision: text })),
@@ -140,11 +143,13 @@ const readers: { [A in Action]: Read<BotAnswer<A>> } = {
   "plugin-mail-authorization": shape<BotAnswer<"plugin-mail-authorization">>({ url: maybe(text), done: maybe(only(true)) }),
   "plugin-mail-reuse": nothing, "plugin-mail-disconnect": nothing,
   "plugin-jira": shape<BotAnswer<"plugin-jira">>({ attempt: maybe(text), launch: maybe(text), done: maybe(only(true)) }),
-  "plugin-install": nothing, "plugin-grant": nothing,
+  "plugin-install": nothing, "plugin-grant": nothing, "plugin-connect": shape<BotAnswer<"plugin-connect">>({ plugin }),
+  "plugin-signin": shape<BotAnswer<"plugin-signin">>({ attempt: maybe(text), launch: maybe(text), done: maybe(only(true)) }),
   plugins, "plugin-unlock": plugins, "plugin-import": plugins, "plugin-remove": plugins, "plugin-inspect": plugins, "plugin-toggle": plugins,
   "plugin-tools": shape<BotAnswer<"plugin-tools">>({ tools }),
   "plugin-call": shape<BotAnswer<"plugin-call">>({ result: shape<PluginResult>({
     source: text, untrusted: only(true), warning: text, notes: maybe(strings), ids: maybe(strings), text: maybe(strings),
+    images: maybe(complete(shape<NonNullable<PluginResult["images"]>[number]>({ type: text, data: text }))), truncated: maybe(only(true)),
   }) }),
   list: shape<BotAnswer<"list">>({ revision: number, bots: list(summary) }),
   watch: shape<BotAnswer<"watch">>({ revision: number, bots: list(summary), fresh: list(shape<FreshNotification>({ ...notificationFields, bot: text, desktop: flag })) }),

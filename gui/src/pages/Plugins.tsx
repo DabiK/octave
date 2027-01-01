@@ -1,12 +1,14 @@
-import { useState } from "preact/hooks";
-import { discover, categories } from "../../../src/plugins/catalog.ts";
+import { useRef, useState } from "preact/hooks";
+import { discover, categories, popular, type Popular } from "../../../src/plugins/catalog.ts";
+import { distinct, readPaste, type Pasted } from "../../../src/plugins/paste.ts";
 import { previousSetup } from "../../../src/plugins/previous.ts";
 import contextIcon from "../assets/context7.svg";
 import { Pending, Refusal } from "../components/bots/parts.tsx";
-import { Close, Search } from "../components/content/icons.tsx";
+import { Close, Cloud, Laptop, Search } from "../components/content/icons.tsx";
 import { useBotAct, useBotData } from "../hooks/use-bots.ts";
 import type { BotAnswer } from "../protocol/bots.ts";
 import type { BotsStore } from "../store/bots.ts";
+import { PluginConnect, type Wanted } from "./bot/PluginConnect.tsx";
 import { PluginEditor } from "./bot/PluginEditor.tsx";
 import { PluginCard, Unlock } from "./bot/Plugins.tsx";
 import "./plugins.css";
@@ -15,17 +17,20 @@ type Library = BotAnswer<"plugins">;
 type Recipient = { id: string; name: string };
 export type PluginDesk = { bots: BotsStore; current?: string; sessions: Recipient[]; target: Recipient };
 const local = { id: "profile", name: "Local profile" };
-type Props = { bots: BotsStore; session?: string; bot?: string; close(): void };
+type Props = { bots: BotsStore; session?: string; bot?: string; close(): void; /** Revient à la session avec ce message, sans l’envoyer. */ ask(text: string): void };
 
-export function Plugins({ bots, session, bot, close }: Props) {
+export function Plugins({ bots, session, bot, close, ask }: Props) {
   const [mine, setMine] = useState(!!bot);
   const [target, choose] = useState(bot ?? local.id);
   const [focus, select] = useState<string>();
+  const [wanted, connect] = useState<Wanted>();
+  // Gardés ici : ajouter le premier serveur d'un fichier ne fait pas perdre les suivants.
+  const [pasted, paste] = useState<Pasted[]>();
   const recipient = target === local.id ? local : bots.state.bots.find(b => b.id === target);
   const { data, error, stale, again } = useBotData(bots, `plugins/${target}`, () => bots.call({ action: "plugins", bot: target }));
   return <div class="bot-body plugin-space"><div class="bot-page">
     <div class="plugin-head"><h1>Plugins</h1><button class="icon-btn" aria-label="Close plugins" onClick={close}><Close /></button></div>
-    <p class="plugin-intro">Add tools to your local profile. You choose which sessions and bots can use them.</p>
+    <p class="plugin-intro">Connect an app once. Octave can use it in your sessions.</p>
     <div class="plugin-tabs">
       <button aria-pressed={!mine} onClick={() => { choose(local.id); setMine(false); select(undefined); }}>Discover</button>
       <button aria-pressed={mine} onClick={() => setMine(true)}>Installed</button>
@@ -37,8 +42,16 @@ export function Plugins({ bots, session, bot, close }: Props) {
       </select>
     </label>}
     {error || !data || stale || !recipient ? <Pending error={error} onRetry={again} /> : mine
-      ? <Installed key={target} desk={{ bots, target: recipient, sessions: data.sessions ?? [], current: session }} data={data} refresh={again} focus={focus} />
-      : <Discover bots={bots} data={data} show={id => { select(id); setMine(true); }} />}
+      ? <Installed key={target} desk={{ bots, target: recipient, sessions: data.sessions ?? [], current: session }} data={data} refresh={again} focus={focus} connect={connect} />
+      : <Discover bots={bots} data={data} show={id => { select(id); setMine(true); }} connect={connect} pasted={pasted} paste={paste} />}
+    {wanted && data && <PluginConnect key={wanted.name} bots={bots} wanted={wanted} session={data.sessions?.find(item => item.id === session)} ask={ask}
+      close={added => {
+        connect(undefined); again();
+        if (!added) return;
+        const left = "json" in wanted.from ? pasted?.filter(item => item.name !== wanted.name) : undefined;
+        paste(left?.length ? left : undefined);
+        if (!left?.length) { choose(local.id); select(added); setMine(true); }
+      }} />}
   </div></div>;
 }
 
@@ -53,45 +66,81 @@ function Mark({ id }: { id: typeof discover[number]["id"] }) {
   </span>;
 }
 
-function Discover({ bots, data, show }: { bots: BotsStore; data: Library; show(id: string): void }) {
+const needs: Record<Popular["needs"], string> = { account: "Your account", key: "Needs an API key", computer: "Runs on this computer", nothing: "No account" };
+const wantedFrom = (item: Pasted, name = item.name): Wanted => ({ name, kind: item.kind, detail: item.detail, also: item.also, from: { json: item.json } });
+
+function Discover({ bots, data, show, connect, pasted, paste }: { bots: BotsStore; data: Library; show(id: string): void; connect(wanted: Wanted): void; pasted?: Pasted[]; paste(servers?: Pasted[]): void }) {
   const act = useBotAct(bots, "profile/discover");
   const [query, search] = useState("");
   const [group, filter] = useState<string>("All");
-  const items = discover.filter(item => (group === "All" || group === item.category) &&
-    [item.name, item.description, item.publisher, item.category].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const [problem, say] = useState<string>();
+  const file = useRef<HTMLInputElement>(null);
   const locked = data.storage === "locked" || data.storage === "damaged";
-  const add = async (id: string) => {
-    if (await act.run(id, { action: "plugin-install", bot: "profile", plugin: id }) && act.here()) show(id);
+  const taken = (id: string) => data.plugins.some(p => p.id === id);
+  const fresh = (servers: Pasted[]) => distinct(servers, taken);
+  const found = pasted ?? fresh(readPaste(query));
+  const match = (...texts: string[]) => texts.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const shown = (item: { category: string; name: string; description: string; publisher: string }) => (group === "All" || group === item.category) && match(item.name, item.description, item.publisher, item.category);
+  const items = found.length ? [] : discover.filter(shown), others = found.length ? [] : popular.filter(shown);
+  /** Un collage reconnu quitte le champ : il peut contenir une clé. */
+  const take = (text: string) => { const servers = fresh(readPaste(text)); if (servers.length) { paste(servers); search(""); say(undefined); } return servers.length > 0; };
+  const open = async (chosen?: File) => {
+    if (!chosen) return;
+    if (chosen.size > 65536 || !take(await chosen.text().catch(() => ""))) say("Octave did not find a server in this file. Choose an mcp.json of up to 64 KB.");
   };
+  const add = async (id: string) => { if (await act.run(id, { action: "plugin-install", bot: "profile", plugin: id }) && act.here()) show(id); };
   return <>
-    <label class="plugin-search"><Search /><input type="search" aria-label="Search plugins" placeholder="Search plugins" value={query} onInput={event => search(event.currentTarget.value)} /></label>
-    <div class="plugin-filters" role="group" aria-label="Categories">
-      {categories.map(name => <button key={name} aria-pressed={name === group} onClick={() => filter(name)}>{name}</button>)}
-    </div>
+    <label class="plugin-search"><Search /><input type="search" aria-label="Search or paste" placeholder="Search, or paste an address, a command or mcp.json" value={query} autoComplete="off" spellcheck={false}
+      onPaste={event => { const text = event.clipboardData?.getData("text/plain") ?? ""; if (take(text)) event.preventDefault(); }}
+      onInput={event => { paste(undefined); say(undefined); search(event.currentTarget.value); }} /></label>
+    <p class="plugin-file sub">Or <button type="button" class="link" onClick={() => file.current?.click()}>choose an mcp.json file</button>
+      <input ref={file} type="file" hidden aria-label="mcp.json file" accept=".json,application/json" onChange={event => { const input = event.currentTarget; void open(input.files?.[0]).then(() => { input.value = ""; }); }} /></p>
+    {problem && <p class="bad-text" role="alert">{problem}</p>}
     {locked && <p role="alert">Check your saved settings in Installed before adding plugins.</p>}
     <Refusal act={act} />
-    <div class="plugin-grid">{items.map(({ id, name, description, publisher, source }) => {
-      const existing = data.plugins.find(p => p.id === id);
-      const conflict = existing && !existing.publicPreset && !!existing.mcp;
-      return <article class="sheet" key={id} aria-label={name}>
-        <div class="plugin-head"><Mark id={id} /><div><h3>{name}</h3>
-          <a class="sub" href={source} target="_blank" rel="noopener noreferrer">{publisher} ↗</a></div></div>
-        <p>{description}</p>
-        <div class="plugin-actions">
-          <span class="sub">{conflict ? "Name used by a custom plugin" : id === "jira" ? "Atlassian account" : "Free · No account"}</span>
-          {existing ? <button class="btn" aria-label={conflict ? `Review custom plugin ${id}` : `Manage ${name}`} onClick={() => show(id)}>{conflict ? "Review" : "Manage"}</button>
-            : <button class="btn primary" aria-label={`Add ${name}`} disabled={!!act.busy || locked} onClick={() => void add(id)}>Add</button>}
-        </div>
-      </article>;
-    })}</div>
-    {!items.length ? <div class="plugin-empty" role="status">
-      <p>{query.trim() ? "No matching plugins." : `No plugins in ${group} yet.`}</p>
-      <button class="btn" onClick={() => { search(""); filter("All"); }}>Show all plugins</button>
-    </div> : <p class="plugin-info sub">Adding opens setup. Nothing is sent until you approve the connection. Provider limits apply.</p>}
+    {found.length ? <div class="plugin-found">{found.map(item => <section class="sheet" key={item.name} aria-label={item.name}>
+      <span class="plugin-mark letter" aria-hidden="true">{item.name.slice(0, 1).toUpperCase()}</span>
+      <div><h3>{item.name}</h3><p class="sub">{item.kind === "url" ? <Cloud /> : <Laptop />}<code>{item.detail}</code></p></div>
+      <button type="button" class="btn primary" disabled={locked} onClick={() => { paste(found); connect(wantedFrom(item)); }}>{item.kind === "url" ? "Connect" : "Add"}</button>
+    </section>)}
+      <button type="button" class="link" onClick={() => { paste(undefined); search(""); }}>Back to the list</button></div> : <>
+      <div class="plugin-filters" role="group" aria-label="Categories">
+        {categories.map(name => <button key={name} aria-pressed={name === group} onClick={() => filter(name)}>{name}</button>)}
+      </div>
+      <div class="plugin-grid">{others.map(item => {
+        const existing = taken(item.id);
+        return <article class="sheet" key={item.id} aria-label={item.name}>
+          <div class="plugin-head"><span class="plugin-mark letter" aria-hidden="true">{item.name.slice(0, 1)}</span><div><h3>{item.name}</h3>
+            <a class="sub" href={item.source} target="_blank" rel="noopener noreferrer">{item.publisher} ↗</a></div></div>
+          <p>{item.description}</p>
+          <div class="plugin-actions"><span class="sub">{needs[item.needs]}</span>
+            {existing ? <button class="btn" aria-label={`Manage ${item.name}`} onClick={() => show(item.id)}>Manage</button>
+              : <button class="btn primary" aria-label={`Add ${item.name}`} disabled={locked} onClick={() => connect({ ...wantedFrom(readPaste(item.paste)[0]!, item.name), needs: item.needs, ask: item.ask, asks: item.asks })}>{item.needs === "account" ? "Connect" : "Add"}</button>}</div>
+        </article>;
+      })}
+      {items.map(item => {
+        const { id, name, description, publisher, source } = item, existing = data.plugins.find(p => p.id === id);
+        const conflict = existing && !existing.publicPreset && !!existing.mcp;
+        return <article class="sheet" key={id} aria-label={name}>
+          <div class="plugin-head"><Mark id={id} /><div><h3>{name}</h3>
+            <a class="sub" href={source} target="_blank" rel="noopener noreferrer">{publisher} ↗</a></div></div>
+          <p>{description}</p>
+          <div class="plugin-actions">
+            <span class="sub">{conflict ? "Name used by a custom plugin" : id === "jira" ? "Atlassian account" : "No account"}</span>
+            {existing ? <button class="btn" aria-label={conflict ? `Review custom plugin ${id}` : `Manage ${name}`} onClick={() => show(id)}>{conflict ? "Review" : "Manage"}</button>
+              : <button class="btn primary" aria-label={`Add ${name}`} disabled={!!act.busy || locked} onClick={() => "url" in item ? connect({ name, kind: "url", detail: item.url, from: { preset: id }, needs: "nothing" }) : void add(id)}>Add</button>}
+          </div>
+        </article>;
+      })}</div>
+      {!items.length && !others.length ? <div class="plugin-empty" role="status">
+        <p>{query.trim() ? "No matching plugins. Paste what the publisher gives you to add another one." : `No plugins in ${group} yet.`}</p>
+        <button class="btn" onClick={() => { search(""); filter("All"); }}>Show all plugins</button>
+      </div> : <p class="plugin-info sub">Nothing is installed or contacted until you agree. Publishers may set limits or charge for use.</p>}
+    </>}
   </>;
 }
 
-function Installed({ desk, data, refresh, focus }: { desk: PluginDesk; data: Library; refresh(): void; focus?: string }) {
+function Installed({ desk, data, refresh, focus, connect }: { desk: PluginDesk; data: Library; refresh(): void; focus?: string; connect(wanted: Wanted): void }) {
   const [add, setAdd] = useState<"form" | "json">();
   const profile = desk.target.id === local.id;
   const act = useBotAct(desk.bots, `${desk.target.id}/plugins/advanced`);
@@ -100,16 +149,16 @@ function Installed({ desk, data, refresh, focus }: { desk: PluginDesk; data: Lib
   const pending = previousSetup.filter(item => profile && installed.includes(item.id) && !visible.some(p => p.id === item.id));
   const locked = data.storage === "locked" || data.storage === "damaged";
   return <div class="plugin-shelf">
-    <p class="plugin-intro">{profile ? <>Enable tools to test them here. Sharing is always separate.{!!desk.bots.state.bots.length && " To manage a bot’s own tools, select it above."}</>
+    <p class="plugin-intro">{profile ? <>Turn a plugin off, choose its functions and who can use it.{!!desk.bots.state.bots.length && " To manage a bot’s own plugins, select it above."}</>
       : `Only ${desk.target.name} can use these tools. Existing connections, permissions and approvals stay with this bot.`}</p>
     {data.cleanup && <p role="alert">Vault key cleanup pending. Check your system vault before restarting.</p>}
-    {data.storage === "saved" && <p class="sub">Imported settings encrypted · Key saved in the system vault.</p>}
-    {data.storage === "locked" ? <Unlock desk={desk} /> : data.storage === "damaged" ?
+    {data.storage === "saved" && <p class="sub">Settings, keys and sign-ins are encrypted on this computer. Their key is in the system vault.</p>}
+    {data.storage === "locked" ? <Unlock desk={desk} recoverable={data.recoverable !== false} /> : data.storage === "damaged" ?
       <p class="bad-text" role="alert">Imported settings are damaged or not private. No imported servers will run.</p>
       : null}
-    {!visible.length && !pending.length && <p class="bot-none">No plugins installed. Add one from Discover or open Advanced.</p>}
+    {!visible.length && !pending.length && <p class="bot-none">No plugins installed. Add one from Discover.</p>}
     {!locked && pending.map(item => <Preset key={item.id} desk={desk} first={data.storage === "new"} item={item} />)}
-    {visible.sort((a,b) => Number(b.id === focus) - Number(a.id === focus)).map(plugin => <PluginCard key={plugin.id} desk={desk} plugin={plugin} refresh={refresh} focus={plugin.id === focus} />)}
+    {visible.sort((a,b) => Number(b.id === focus) - Number(a.id === focus)).map(plugin => <PluginCard key={plugin.id} desk={desk} plugin={plugin} refresh={refresh} focus={plugin.id === focus} connect={connect} />)}
     <details class="plugin-advanced">
       <summary>Advanced</summary>
       {profile && !visible.some(p => p.id === "gmail") && <div class="plugin-actions">

@@ -9,7 +9,7 @@ import { PluginEditor } from "./PluginEditor.tsx";
 const quoted = (value: string) => JSON.stringify(value).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, c => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 const names = (items: string[]) => items.map(quoted).join(", ") || "None";
 
-function Target({ mcp }: { mcp: PluginReview }) {
+export function Target({ mcp }: { mcp: PluginReview }) {
   return <dl class="plugin-target">
     <dt>Transport</dt><dd>{mcp.transport}</dd>
     {mcp.command !== undefined && <><dt>Program</dt><dd>{quoted(mcp.command)}</dd></>}
@@ -109,7 +109,13 @@ export function ServerReview(props: Access) {
       <button type="button" class="btn" disabled={!!act.busy} onClick={stop}>{plugin.enabled ? "Turn off and stop" : "Stop"}</button>
       <span class="sub">Closes the connection and revokes access. Reconnect before enabling.</span>
     </div>}
+    {!active && mcp.waiting && <div class="plugin-actions">
+      <button type="button" class="btn" disabled={!!act.busy} onClick={stop}>Turn off</button>
+      <span class="sub">Not connected. Octave will try again.</span>
+    </div>}
     {ready && !edit && <Inspection {...props} />}
+    {!!mcp.withheld?.length && <p class="sub">Not given to bots, because they can change something: {mcp.withheld.join(", ")}.</p>}
+    {!!mcp.skipped?.length && <p class="sub">Not supported yet: {mcp.skipped.join(", ")}.</p>}
     {ready && !edit && !plugin.enabled && act.busy !== "inspect" && mcp.tools && <ToolGrant {...props} tools={mcp.tools} />}
     {!edit && <div class="plugin-actions">
       {ready && !plugin.publicPreset && <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("form")}>Edit</button>}
