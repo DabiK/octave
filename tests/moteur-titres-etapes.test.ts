@@ -66,12 +66,16 @@ function engine(t: TestContext) {
     }
     for (const listener of listeners.get(agentId)!) listener(event);
   };
-  let tools = 0;
+  let tools = 0, calls = 0;
   return {
     hub, log,
     journal: () => readFileSync(log.path, "utf8"),
     ask: (text: string) => emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text }] } }),
-    start: (agentId?: string) => emit({ type: "message_start", message: { role: "assistant", content: [] } }, agentId),
+    /** Comme un vrai appel au modèle : il entre au journal avant que son message commence. */
+    start: (agentId = "main") => {
+      log.onTrace({ type: "model_input", callId: `m${++calls}`, purpose: "agent", agentId } as never);
+      emit({ type: "message_start", message: { role: "assistant", content: [] } }, agentId);
+    },
     worker: (agentId: string, name: string) => log.onTrace({ type: "child_admitted", agentId, parentAgentId: "main", depth: 1, name, kind: "spawn", model: "openai/gpt-essai", objective: "Relire" } as never),
     update: (content: Block[], agentId?: string) => emit({ type: "message_update", message: { role: "assistant", content } }, agentId),
     end: (content: Block[], agentId?: string) => emit({ type: "message_end", message: { role: "assistant", content, stopReason: "toolUse" } }, agentId),
@@ -125,7 +129,8 @@ test("un message repris en direct après la coupure garde une seule étape", t =
   ask("Vérifie"); start(); update([{ type: "thinking", thinking: "**Running" }]);
   hub.detach(page);
   hub.attach(page, page.state.lastSeq);
-  assert.doesNotMatch(page.raw, /"title"/, "un message en cours n'a pas encore de nom à rendre");
+  assert.match(page.raw, /"open":true,"title":null/, "un titre inachevé n'est pas encore un nom");
+  assert.equal(page.state.thread.filter(item => item.kind === "thinking").length, 1);
   end(named("Running checks")); cell("a");
   assert.deepEqual(page.lines(), ["user", "Running checks[a]"]);
 });
@@ -157,6 +162,8 @@ test("le nom d'une étape de sous-agent revient dans sa conversation, à sa plac
 
 test("le moteur ne garde que le titre, masqué : ni prose, ni bloc chiffré, et rien au journal", t => {
   const { hub, journal, ask, start, end, cell } = engine(t);
+  const connected = new Page();
+  hub.attach(connected);
   ask("Vérifie");
   start(); end([{ type: "thinking", thinking: "**Comparing parsers**\n\nPensée privée détaillée." }]); cell("a");
   start(); end([{ type: "thinking", thinking: "Seulement de la prose privée." }]); cell("b");
@@ -164,8 +171,9 @@ test("le moteur ne garde que le titre, masqué : ni prose, ni bloc chiffré, et 
   start(); end(named("Using valeur-secrete-123")); cell("d");
   const page = new Page(true);
   hub.attach(page);
-  assert.equal(page.types.filter(type => type === "step_title").length, 2);
-  assert.deepEqual(page.lines(), ["user", "Comparing parsers[a,b,c]", "Using [REDACTED][d]"]);
+  assert.equal(page.types.filter(type => type === "step_title").length, 3);
+  assert.deepEqual(page.lines(), connected.lines(), "une réflexion sans titre ouvre son étape, comme en direct");
+  assert.deepEqual(page.lines(), ["user", "Comparing parsers[a]", "-[b]", "-[c]", "Using [REDACTED][d]"]);
   assert.doesNotMatch(page.raw, /privée|chiffré|valeur-secrete/);
   assert.doesNotMatch(journal(), /Comparing parsers|Using|privée|chiffré|valeur-secrete/);
 });
@@ -232,4 +240,46 @@ test("une page rechargée pendant un message place son étape où il a commencé
   end([...named("Summing up"), { type: "text", text: "Tout passe." }]);
   assert.deepEqual(connected.lines(), ["user", "-[a]", "Summing up[]", "delegation", "assistant"]);
   assert.deepEqual(reloaded.lines(), connected.lines());
+});
+
+test("une page qui arrive pendant un message montre tout de suite son étape, et la garde s'il finit sans sa réflexion", async t => {
+  for (const finish of ["arrêt", "nouvel essai"] as const) {
+    const { hub, ask, start, update, end, cell } = engine(t);
+    const connected = new Page(), reloaded = new Page();
+    hub.attach(connected);
+    ask("Vérifie"); start(); end(named("Reading files")); cell("a");
+    start(); update(named("Running checks"));
+    await new Promise(resolve => setTimeout(resolve, 120));
+    hub.attach(reloaded);
+    assert.deepEqual(reloaded.lines(), ["user", "Reading files[a]", "Running checks[]"], "sans attendre la prochaine mise à jour");
+    assert.ok(reloaded.state.thread.some(item => item.kind === "thinking" && item.live), "l'étape est encore en cours");
+    if (finish === "nouvel essai") update([]);
+    end([]);
+    if (finish === "nouvel essai") cell("b");
+    assert.deepEqual(reloaded.lines(), connected.lines(), finish);
+    assert.match(reloaded.lines().join(), /Running checks/);
+  }
+});
+
+test("où que tombe la coupure, la page revenue montre les mêmes étapes que celle restée connectée", t => {
+  let seed = 11;
+  const draw = (count: number) => (seed = seed * 48271 % 2147483647) % count;
+  for (let run = 0; run < 120; run++) {
+    const { hub, ask, start, update, end, cell, worker } = engine(t);
+    const connected = new Page(), broken = new Page(run % 2 === 0);
+    hub.attach(connected); hub.attach(broken);
+    let frames = 0;
+    const stop = draw(45);
+    broken.cutAt = () => frames++ === stop;
+    const back = 5 + draw(10);
+    ask("Vérifie"); worker("child:1", "relecteur");
+    for (let n = 0; n < 16; n++) {
+      if (n === back) broken.rejoin(hub);
+      const agentId = draw(4) ? "main" : "child:1";
+      const content: Block[] = [named(`Step ${n}`), [{ type: "thinking", thinking: "Seulement de la prose." }] satisfies Block[], [], [{ type: "text", text: `Texte ${n}` }] satisfies Block[]][draw(4)]!;
+      start(agentId); update(content, agentId); end(content, agentId);
+      if (draw(3)) cell(`x${n}`, agentId);
+    }
+    for (const agentId of ["main", "child:1"]) assert.deepEqual(broken.lines(agentId), connected.lines(agentId), `tirage ${run}, trame ${stop}, ${agentId}`);
+  }
 });

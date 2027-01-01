@@ -87,20 +87,26 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
 }
 
 /**
- * Étape nommée hors de la vue de cette page : son titre arrive seul, là où son message a commencé.
- * Une section figée par la coupure le reçoit à la place de son titre inachevé, et garde la prose déjà lue.
- * Sans titre, le message est encore en cours : sa place est retenue.
+ * Étape dont la page n'a pas vu la fin du message : son nom arrive seul, là où ce message a commencé. Une section figée par la coupure
+ * le reçoit à la place de son titre inachevé, et garde la prose déjà lue. Un titre nul marque une étape sans nom, pour que ses cellules
+ * ne se rangent pas sous la précédente. Un message encore en cours continue en direct ; s'il n'a rien donné à lire, sa place est retenue.
  */
-function missedStep(state: AppState, { agentId, seq, title }: Extract<Frame, { type: "step_title" }>): void {
+function missedStep(state: AppState, { agentId, seq, title, open = false }: Extract<Frame, { type: "step_title" }>): void {
   if (title === undefined) { state.thinking[agentId] ??= { at: (agentId === "main" ? state.thread : state.conversations[agentId])?.length ?? 0 }; return; }
-  if (seq <= (state.named[agentId] ?? 0)) return;
-  state.named[agentId] = seq;
-  const line = lineOf(state, agentId), current = state.thinking[agentId], item = current?.item;
-  const seen = item?.text.replace(/(^|\n)\*\*[^*\n]*\*?$/, "$1").trimEnd() ?? "";
-  const text = stepTitle(seen) === title ? seen : [seen, `**${title}**`].filter(Boolean).join("\n\n");
-  if (item) { item.text = text; item.title = title; item.partial = hasProse(item); }
-  else line.splice(Math.min(current?.at ?? line.length, line.length), 0, { kind: "thinking", key: key(state, "t"), text, title, live: false });
-  delete state.thinking[agentId];
+  if (!open) {
+    if (seq <= (state.named[agentId] ?? 0)) return;
+    state.named[agentId] = seq;
+  }
+  const line = lineOf(state, agentId), current = state.thinking[agentId], at = Math.min(current?.at ?? line.length, line.length);
+  const item: Extract<ThreadItem, { kind: "thinking" }> = current?.item ?? { kind: "thinking", key: key(state, "t"), text: "", live: open };
+  if (!current?.item) line.splice(at, 0, item);
+  const seen = item.text.replace(/(^|\n)\*\*[^*\n]*\*?$/, "$1").trimEnd();
+  item.text = title === null || stepTitle(seen) === title ? seen : [seen, `**${title}**`].filter(Boolean).join("\n\n");
+  item.title = title ?? undefined;
+  item.live = open;
+  item.partial = hasProse(item);
+  if (open) state.thinking[agentId] = { at, item };
+  else delete state.thinking[agentId];
 }
 
 /** Clôt la section en cours d'un agent : fin de son message, de son travail ou du tour. */

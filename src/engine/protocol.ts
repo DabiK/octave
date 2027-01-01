@@ -77,9 +77,10 @@ export type EngineMessage =
   | { type: "live"; seq: number }
   /**
    * Relecture seulement : nom d'une étape dont le client n'a pas vu la fin du message. En direct, il se lit dans la réflexion.
-   * `seq` : numéro du journal à la fin de ce message, pour reconnaître un titre déjà reçu. Sans `title`, le message est encore en cours.
+   * `seq` : numéro du journal à la fin de ce message, pour reconnaître une étape déjà reçue. `title` nul : ce message a réfléchi sans nommer
+   * son étape. `open` : il est encore en cours, `seq` est son début, et `title` manque tant qu'il n'a rien donné à lire.
    */
-  | { type: "step_title"; agentId: string; seq: number; title?: string }
+  | { type: "step_title"; agentId: string; seq: number; title?: string | null; open?: true }
   | { type: "ack"; id: string; ok: true }
   | { type: "ack"; id: string; ok: false; reason: string }
   | { type: "error"; reason: string }

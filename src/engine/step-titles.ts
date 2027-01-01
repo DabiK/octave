@@ -11,13 +11,13 @@ const readable = (content: Content): string[] =>
 
 /**
  * Noms que les modèles donnent à leurs étapes, gardés en mémoire le temps du moteur : la réflexion n'entre pas au journal.
- * Seul le titre masqué reste, avec les numéros du journal au début et à la fin de son message, pour le rendre à sa place.
+ * D'un message fini, seul reste son titre masqué, avec les numéros du journal à son début et à sa fin, pour le rendre à sa place.
  */
 export class StepTitles {
   private readonly log: { readonly lastSeq: number; mask(text: string): string };
-  /** Messages en cours. `seen` : dernier contenu qui portait une réflexion lisible ; un arrêt ou un nouvel essai peut finir sans elle. */
+  /** Messages en cours, tels que Pi les tient. `seen` : dernier contenu qui portait une réflexion lisible ; un arrêt ou un nouvel essai peut finir sans elle. */
   private readonly open = new Map<string, { start: number; seen?: Content }>();
-  private readonly kept: { start: number; seq: number; agentId: string; title: string }[] = [];
+  private readonly kept: { start: number; seq: number; agentId: string; title: string | null }[] = [];
 
   constructor(log: StepTitles["log"]) { this.log = log; }
 
@@ -29,13 +29,16 @@ export class StepTitles {
     const seen = readable(content).length ? content : message.seen;
     if (event.type !== "message_end") { this.open.set(agentId, { ...message, seen }); return; }
     this.open.delete(agentId);
-    // Masquer chaque bloc entier avant d'y lire le titre, comme le direct : un secret peut se reconnaître à la ligne qui le précède.
-    const title = seen && stepTitle(readable(seen).map(text => this.log.mask(text)).join("\n\n"));
-    if (title) this.kept.push({ start: message.start, seq, agentId, title });
+    if (seen) this.kept.push({ start: message.start, seq, agentId, title: this.titleOf(seen) });
   };
 
+  /** Masque chaque bloc entier avant d'y lire le titre, comme le direct : un secret peut se reconnaître à la ligne qui le précède. */
+  private titleOf(content: Content): string | null {
+    return stepTitle(readable(content).map(text => this.log.mask(text)).join("\n\n")) ?? null;
+  }
+
   /**
-   * Titres à rendre à un client qui a lu le journal jusqu'à `since`, par numéro après lequel les placer.
+   * Étapes à rendre à un client qui a lu le journal jusqu'à `since`, par numéro après lequel les placer.
    * Un message fini avant `since` a été vu en entier ; commencé avant, il reprend là où ce client s'est arrêté.
    * Fini à `since`, sa dernière trame a pu se perdre : il est rendu, et `seq` permet au client de l'ignorer.
    */
@@ -46,8 +49,8 @@ export class StepTitles {
       places.set(place, [...places.get(place) ?? [], frame]);
     };
     for (const { start, seq, agentId, title } of this.kept) if (seq >= since) add(start, { type: "step_title", agentId, seq, title });
-    // Un message en cours réserve sa place : son étape peut n'arriver qu'après d'autres événements.
-    for (const [agentId, { start }] of this.open) add(start, { type: "step_title", agentId, seq: start });
+    // Un message en cours prend déjà sa place : sa réflexion peut n'arriver qu'après d'autres événements, ou ne plus revenir.
+    for (const [agentId, { start, seen }] of this.open) add(start, { type: "step_title", agentId, seq: start, open: true, ...(seen ? { title: this.titleOf(seen) } : {}) });
     return places;
   }
 }

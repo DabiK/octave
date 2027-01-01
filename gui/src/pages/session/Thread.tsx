@@ -272,7 +272,8 @@ function threadEntry(entry: Entry, options: ItemOptions): ComponentChildren {
   if (step.title) return <NamedStep key={entry.key} step={step} options={options} />;
   // Avec sa clé, une ligne garde son élément, donc le focus et l'onglet de sortie choisi, quand les étapes voisines changent.
   return <Fragment key={entry.key}>
-    {step.thoughts.map(item => <ThinkingStep key={item.key} item={item} store={options.store} agentId={options.agentId} onGrow={options.onGrow} folds={options.folds} />)}
+    {/* Relue après coup, une réflexion n'a plus de texte : elle sépare seulement son étape de la précédente. */}
+    {step.thoughts.filter(item => item.text || item.live).map(item => <ThinkingStep key={item.key} item={item} store={options.store} agentId={options.agentId} onGrow={options.onGrow} folds={options.folds} />)}
     {step.cells.map(cell => <CellStep key={cell.key} {...cellProps(cell, options)} />)}
   </Fragment>;
 }
