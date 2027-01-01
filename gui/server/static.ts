@@ -38,7 +38,7 @@ export interface Supervisor {
   /** Ouvre la fenêtre de choix de dossier du système. Rend le dossier choisi, ou `undefined` si elle est annulée ou si `signal` la ferme. */
   pickFolder?(engine: string, signal: AbortSignal, window?: string): Promise<string | undefined>;
   /** Bots persistants (`gui/bot-contract.ts`). `open` rend l'identifiant du moteur à ouvrir. */
-  bots?(request: BotRequest): Promise<unknown>;
+  bots?(request: BotRequest, /** Faux dès que la page a renoncé à la réponse. */ connected: () => boolean): Promise<unknown>;
   /** Serveurs de la personne et déplacement d'une session (`gui/server-contract.ts`). */
   servers?(request: ServerRequest, window?: string): Promise<unknown>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
@@ -279,7 +279,7 @@ function createGuiApplication(options: GuiOptions, port: number, origins: string
         if (!supervisor.bots) { refuse(response, 404, "Bots are unavailable."); return; }
         const { launcher: _, ...asked } = fields;
         if (typeof asked.action !== "string") { refuse(response, 400, "Invalid bot request."); return; }
-        const reply = await supervisor.bots(asked as unknown as BotRequest);
+        const reply = await supervisor.bots(asked as unknown as BotRequest, () => !response.destroyed);
         const { engine } = asked.action === "open" ? reply as { engine: string } : {};
         json(response, engine === undefined ? reply : { engine, link: mint(engine, String(request.headers.origin), undefined, page.window) });
         return;

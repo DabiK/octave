@@ -29,8 +29,10 @@ export const usage = `Usage: octave [--gui [options] | bot | plugins | move | se
       --port N, --resume [id] [--here], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level (same options as npm run gui)
                             Closing the window keeps its sessions open in the background
-  octave plugins list       List granted plugins for OCTAVE_PLUGIN_SESSION or OCTAVE_PLUGIN_BOT in HARNESS_AUTH_DIR
-      ID tools              List tools; ID TOOL --help for arguments, ID TOOL --query TEXT to run
+  octave plugins            List your plugins and their state
+      add SERVER            Add a web address, an npx, uvx or docker command, or an mcp.json file
+      remove ID             Disconnect a plugin and delete its settings
+      list, ID tools, ID TOOL   Call tools from a script. See octave plugins --help
   octave bot                List your bots, their state and what waits for you
       create NAME           Create a bot and start it. Options: --folder PATH, --model provider/model, --effort level
       open NAME             Talk to it in this terminal. /bots does the same from any session

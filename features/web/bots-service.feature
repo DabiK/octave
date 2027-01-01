@@ -117,8 +117,16 @@ Fonctionnalité: Les bots avec le vrai service
     Alors « city-local » attend mon accord avant le lancement
     Quand je relance l’inspection de « city-local » sans ressaisie
     Alors « city-local » conserve la sélection de recherche de villes
-    Quand je supprime le serveur « city-local » après confirmation
+    Quand je supprime le serveur « city-local » du bot après confirmation
     Alors la fiche « city-local » a disparu mais « Notes » reste au catalogue
+
+  Scénario: ne pas proposer à un bot une fonction qui peut modifier quelque chose
+    Étant donné un éditeur de plugins fictif
+    Quand j'ouvre les plugins globaux
+    Et je choisis le bot « Iris » dans mes plugins
+    Et j'importe le serveur de cet éditeur pour le bot
+    Et j'autorise le contact avec « vendor »
+    Alors la fonction « create_issue » de « vendor » n'est pas proposée au bot
 
   Scénario: un ancien lien des plugins du bot ouvre sa sélection dans les plugins globaux
     Quand j'ouvre l'ancien lien des plugins de la conversation du bot

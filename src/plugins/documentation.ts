@@ -39,8 +39,8 @@ export function documentationTools(item: Listing, tools: Tool[]) {
       (key === "description" || key === "title") && typeof value === "string" ? undefined : value));
     if (!isDeepStrictEqual(schema, spec.schema)) return incompatible();
     const inputSchema = { type: "object", required: spec.fields, properties: Object.fromEntries(spec.fields.map(field => [field, string])) };
-    const [safe] = convertTools([{ name, annotations: tool.annotations, inputSchema }], [], item.tools);
-    if (!safe) return incompatible();
+    const [safe] = convertTools([{ name, annotations: tool.annotations, inputSchema }], [], item.tools).tools;
+    if (!safe || safe.writes) return incompatible();
     return { ...safe, description: spec.description, example: spec.example };
   });
 }

@@ -72,7 +72,7 @@ export function Composer({ engine, host, sessionId, bot, state, connection, clie
     if ("offer" in place) { setOffer(place.offer); setNotice(undefined); return; }
     setOffer(undefined);
     draft.set(place.fill);
-    setNotice({ text: "A widget suggested this message. Review it before sending.", bad: false });
+    setNotice({ text: "This message is a suggestion. Review it before sending.", bad: false });
   }, [proposed]);
 
   /**

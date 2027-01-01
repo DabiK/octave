@@ -61,6 +61,8 @@ test("Jira Cloud requires separate installation, browser consent and session gra
   assert.equal(installed.enabled, false); assert.equal(state.registered, 0);
   await assert.rejects(toggle(true)); await assert.rejects(grant(true));
   const { callback, complete } = await begin();
+  // Une page en retard ne peut pas éteindre ce qui n'est pas encore allumé : la connexion en cours doit pouvoir finir.
+  await assert.rejects(gui({ action: "plugin-toggle", bot, plugin, enabled: false, revision: "stale" }));
   for (const url of [callback + "&code=duplicate", callback + "&iss=other", callback.replace("state=", "state=bad"), callback.replace("callback?", "other?")]) {
     assert.equal((await fetch(url)).status, 400);
   }
@@ -72,6 +74,7 @@ test("Jira Cloud requires separate installation, browser consent and session gra
   for (const file of ["library.db", "jira/plugins.enc"]) assert.ok(!readFileSync(join(profile.settings, "plugins", file)).includes("demo-private-"));
   assert.doesNotMatch(JSON.stringify(await view()), /demo-private-|demo:42|demo-code/);
   await assert.rejects(gui({ action: "plugin-toggle", bot, plugin, enabled: true, revision: installed.revision }));
+  await toggle(true); await gui({ action: "plugin-toggle", bot, plugin, enabled: false, revision: installed.revision }); assert.equal((await view()).enabled, false, "turning off always works");
   await toggle(true); await assert.rejects(tools());
   await assert.rejects(gui({ action: "plugin-grant", bot, session: profile.bot, plugin, revision: (await view()).revision!, enabled: true }));
   await grant(true);

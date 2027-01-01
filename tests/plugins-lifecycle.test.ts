@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { BotReply, BotRequest } from "../gui/bot-contract.ts";
 import { askBots } from "../gui/server/service-client.ts";
 import { PluginArchive } from "../src/plugins/archive.ts";
+import type { Plugin } from "../src/plugins/types.ts";
+import { PluginRegistry } from "../src/plugins/registry.ts";
 import { BotStore } from "../src/bot/store.ts";
 import { fixtures } from "../tools/plugins/fixtures.ts";
 import { offlineProfile } from "../tools/plugins/profile.ts";
+import { TestVault } from "../tools/plugins/test-vault.ts";
+import { vendor } from "../tools/plugins/vendor-fixture.ts";
 
 const phrase = "fictional demo phrase";
 const http = "city_http", local = "city_local";
@@ -57,6 +62,10 @@ test("Plugin settings survive service replacement; disabling keeps selection, de
   assert.equal(demo.state.requests, count);
   assert.deepEqual((await review(http)).selected, ["look_up"]);
   assert.deepEqual((await review(http)).missing, []);
+  await enable(http, {});
+  // Revoir un serveur allumé l'éteint jusqu'au nouveau choix, et il ne repart pas seul.
+  await inspect(http, {}); assert.deepEqual(await active(), [local]);
+  await restart(); assert.deepEqual(await active(), [local]);
   await enable(http, {});
   await assert.rejects(gui({ action: "plugin-tools", ...off }));
   assert.equal(vault.size, 1);
@@ -302,4 +311,34 @@ test("Gmail needs fresh plugin consent after connection replacement without a se
   await assert.rejects(toggle(previous.revision));
   await toggle(updated.revision);
   assert.deepEqual(await active(), ["gmail"]);
+});
+
+test("A plugin turned on before an update stays on, unless its target changed", async t => {
+  const demo = await vendor(), directory = join(mkdtempSync(join(tmpdir(), "octave-upgrade-")), "b_000000000184"), vault = new TestVault(), bot = "b_000000000184";
+  const store = new BotStore(directory, { create: true });
+  // Le registre du profil, qui propose aussi les fonctions capables de modifier : celui d'un bot les cacherait de toute façon.
+  const open = () => new PluginRegistry({ store, mail: { epoch: () => undefined, account: () => undefined, available: () => false } as never }, vault);
+  let registry = open();
+  t.after(async () => { await registry.close(); store.close(); demo.close(); rmSync(join(directory, ".."), { recursive: true, force: true }); });
+  const find = async () => ((await registry.request({ action: "plugins", bot })).plugins as Plugin[]).find(plugin => plugin.id === "web")!;
+  const revision = async () => (await find()).revision!;
+  await registry.request({ action: "plugin-import", bot, json: JSON.stringify({ mcpServers: { web: { url: demo.url } } }) });
+  await registry.request({ action: "plugin-inspect", bot, plugin: "web", revision: await revision(), consent: true, bindings: {} });
+  await registry.request({ action: "plugin-toggle", bot, plugin: "web", revision: await revision(), enabled: true, tools: ["search_docs"] });
+  // Les réglages tels que la version précédente les écrivait.
+  const before = async (url: string) => {
+    await registry.close();
+    const archive = new PluginArchive(store, vault), [row] = await archive.open() as { draft: unknown; settings: Record<string, unknown> }[];
+    const target = createHash("sha256").update(JSON.stringify([1, "web", "http", url, undefined, undefined, [], 60_000, undefined, {}, {}, null])).digest("hex");
+    archive.save([{ draft: row!.draft, settings: { bindings: {}, selected: ["search_docs", "create_issue"], resume: true, target, schema: "0".repeat(64) } }]); archive.close();
+    registry = open();
+  };
+  await before(demo.url);
+  let web = await find();
+  assert.equal(web.enabled, true); assert.deepEqual(web.mcp!.selected, ["search_docs"], "only what promises to read comes back alone");
+  await registry.close(); registry = open();
+  assert.equal((await find()).enabled, true, "and the next restart needs nothing more");
+  await before("https://other.example.com/mcp");
+  web = await find();
+  assert.equal(web.enabled, false); assert.match(web.mcp!.problem!, /Octave was updated/);
 });

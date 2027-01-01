@@ -29,15 +29,443 @@ Fonctionnalité: Les plugins sans bot
     Alors l'accueil est affiché
     Quand j'ouvre les plugins globaux
     Alors le catalogue de plugins est accessible
-    Quand je choisis la catégorie de plugins « Design »
-    Alors les plugins indiquent « No plugins in Design yet »
+    Quand je cherche le plugin « introuvable »
+    Alors les plugins indiquent « No matching plugins »
     Quand je choisis la catégorie de plugins « Development »
     Et je cherche le plugin « Azure »
     Alors seul le plugin « Microsoft Learn » est proposé
     Quand j'ajoute le plugin « Microsoft Learn » du catalogue
-    Alors le plugin « Microsoft Learn » attend mon accord pour la connexion
-    Quand je supprime le serveur « Microsoft Learn » après confirmation
+    Alors la fenêtre annonce « Connect Microsoft Learn »
+    Et la fenêtre explique « Connects to learn.microsoft.com »
+    Quand je réponds « Cancel » dans la fenêtre
+    Alors la fenêtre des plugins est fermée
+    Quand j'ouvre mes plugins installés
     Alors les plugins indiquent « No plugins installed »
+
+  Scénario: connecter un service avec mon compte en collant son adresse
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur demande un compte
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Alors Octave reconnaît « server » sans rien lancer ni joindre
+    Quand je demande à ajouter « server »
+    Alors la fenêtre annonce « Connect server »
+    Et la fenêtre explique « Functions that only read are turned on »
+    Quand je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « Sign in to server »
+    Et la fenêtre explique « Octave never sees your password »
+    Quand je réponds « Continue » dans la fenêtre
+    Et j'accepte sur le site de l'éditeur
+    Alors la fenêtre annonce « server is ready »
+    Et la fenêtre explique « Not supported yet: météo »
+    Et la fonction « create_issue », qui peut modifier quelque chose, attend mon choix
+    Quand je choisis aussi la fonction « create_issue »
+    Et je réponds « Turn on 1 » dans la fenêtre
+    Alors la fenêtre explique « 7 functions ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors le plugin « server » est « On · 7 functions »
+    Et toutes les sessions peuvent utiliser « server »
+    Quand je retire la fonction « create_issue » de « server »
+    Alors le plugin « server » est « On · 6 functions »
+    Et toutes les sessions peuvent utiliser « server »
+
+  Scénario: ajouter un programme collé puis le couper et le rallumer sans ressaisir sa clé
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle un mcp.json qui lance un programme de notes
+    Alors Octave reconnaît « city-notes » sans rien lancer ni joindre
+    Quand je demande à ajouter « city-notes »
+    Alors la fenêtre annonce « Add city-notes »
+    Et la fenêtre explique « It can read your files and use the network »
+    Quand je limite ce plugin à la session ouverte
+    Et je réponds « Start » dans la fenêtre
+    Alors la fenêtre annonce « city-notes needs a value »
+    Quand je saisis la valeur « NOTES CODE » demandée
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « city-notes is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors le plugin « city-notes » est « On · 1 function »
+    Et seule la session ouverte peut utiliser « city-notes »
+    Quand je clique sur « Turn off » dans la fiche « city-notes »
+    Alors le plugin « city-notes » est « Off »
+    Quand je clique sur « Turn on » dans la fiche « city-notes »
+    Et je réponds « Start » dans la fenêtre
+    Alors la fenêtre annonce « city-notes is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Et j'explore les outils du plugin « city-notes »
+    Et j'essaie l'outil de « city-notes » avec son exemple
+    Alors le plugin « city-notes » trouve « Paris · Book the train on Friday. · stdio »
+    Quand je supprime le plugin « city-notes » après confirmation
+    Alors les plugins indiquent « No plugins installed »
+
+  Scénario: essayer aussitôt une demande après avoir ajouté un plugin du catalogue
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je cherche le plugin « Exa »
+    Et j'ajoute le plugin « Exa » du catalogue
+    Alors la fenêtre annonce « Connect Exa »
+    Quand je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « Exa is ready »
+    Quand je réponds « Ask it now » dans la fenêtre
+    Alors la zone de saisie contient « Find recent articles on battery recycling and summarize them. »
+    Quand j'ouvre les plugins globaux
+    Et j'ouvre mes plugins installés
+    Alors le plugin « Exa » est « On · 6 functions »
+
+  Scénario: donner une clé quand le service n’accepte pas la connexion automatique
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur n'accepte qu'une clé
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « server needs a key »
+    Quand je saisis une clé refusée par l'éditeur
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « server needs a key »
+    Et la fenêtre explique « did not accept the key saved here »
+    Quand je saisis la clé de mon compte
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « server is ready »
+
+  Scénario: prévenir quand la page de connexion appartient à un autre site que le serveur
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur fait connecter ses comptes sur un autre site
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « Sign in to server »
+    Et la fenêtre explique « Continue only if you trust both »
+
+  Scénario: redemander mon accord quand la page de connexion change en route
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur demande un compte
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « Sign in to server »
+    Et la fenêtre explique « should ask you to approve Octave »
+    Quand cet éditeur change de site de connexion
+    Et je réponds « Continue » dans la fenêtre
+    Alors la fenêtre explique « now sends you to localhost »
+    Et la fenêtre explique « Continue only if you trust both »
+    Quand je réponds « Start again » dans la fenêtre
+    Et j'accepte sur le site de l'éditeur
+    Alors la fenêtre annonce « server is ready »
+
+  Scénario: ressaisir une clé que l’éditeur n’accepte plus
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur attend une clé dans ses réglages
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle un mcp.json qui laisse cette clé à remplir
+    Et je demande à ajouter « vendor »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « vendor needs a value »
+    Quand je saisis la valeur « X-Api-Key » demandée
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « vendor is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors le plugin « vendor » est « On · 6 functions »
+    Quand cet éditeur remplace ma clé
+    Et j'explore les outils du plugin « vendor »
+    Et je lance la fonction « whoami » de « vendor »
+    Alors le plugin « vendor » est « Needs attention »
+    Quand je clique sur « Replace the key » dans la fiche « vendor »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « vendor needs a value »
+    Quand je saisis la nouvelle clé « X-Api-Key »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « vendor is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors le plugin « vendor » est « On · 6 functions »
+
+  Scénario: remettre à plus tard le choix des fonctions arrête le programme
+    Étant donné le vrai service des bots
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle un mcp.json qui lance un programme capable seulement de modifier
+    Et je demande à ajouter « cities »
+    Et je réponds « Start » dans la fenêtre
+    Alors la fenêtre annonce « Choose what cities can do »
+    Quand je réponds « Later » dans la fenêtre
+    Alors le plugin « cities » est « Off »
+    Et ce programme est arrêté
+
+  Scénario: coller une clé quand l’éditeur refuse Octave pendant la connexion
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur demande un compte mais refuse les nouvelles applications
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « Sign in to server »
+    Quand je réponds « Continue » dans la fenêtre
+    Alors la fenêtre annonce « server needs a key »
+    Et la fenêtre explique « did not accept Octave as an app »
+
+  Scénario: renoncer pendant l’enregistrement ne laisse rien
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et un coffre du système lent
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Et je réponds « Cancel » dans la fenêtre
+    Alors la fenêtre des plugins est fermée
+    Quand le coffre du système a fini d'enregistrer
+    Et j'ouvre mes plugins installés
+    Alors les plugins indiquent « No plugins installed »
+    Et cet éditeur n'a jamais été contacté
+
+  Scénario: quitter la page pendant une connexion ne laisse rien
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur demande un compte
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « Sign in to server »
+    Quand je reviens en arrière dans le navigateur
+    Et j'ouvre les plugins globaux
+    Et j'ouvre mes plugins installés
+    Alors les plugins indiquent « No plugins installed »
+
+  Scénario: rallumer un plugin réservé à une session ne l’ouvre pas aux autres
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je limite ce plugin à la session ouverte
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « server is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Et je clique sur « Turn off » dans la fiche « server »
+    Et je clique sur « Turn on » dans la fiche « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « server is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors seule la session ouverte peut utiliser « server »
+
+  Scénario: se reconnecter garde l’accès déjà donné à une autre session
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et une autre session « Budget » servie par un second moteur du lanceur
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je limite ce plugin à la session ouverte
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « server is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Et je donne « server » à l'autre session
+    Et cet éditeur se met à demander un compte
+    Et j'explore les outils du plugin « server »
+    Et je lance la fonction « whoami » de « server »
+    Alors le plugin « server » est « On »
+    Quand je clique sur « Sign in » dans la fiche « server »
+    Alors la fenêtre propose de garder les sessions déjà autorisées
+    Quand je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « Sign in to server »
+    Quand je réponds « Continue » dans la fenêtre
+    Et j'accepte sur le site de l'éditeur
+    Alors la fenêtre annonce « server is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors l'autre session peut toujours utiliser « server »
+
+  Plan du Scénario: suivre un plugin laissé allumé dont le serveur ne répond plus, quand il <suite>
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur attend une clé dans ses réglages
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle un mcp.json qui laisse cette clé à remplir
+    Et je demande à ajouter « vendor »
+    Et je réponds « Connect » dans la fenêtre
+    Et je saisis la valeur « X-Api-Key » demandée
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « vendor is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Et cet éditeur remplace ma clé
+    Et j'explore les outils du plugin « vendor »
+    Et je lance la fonction « whoami » de « vendor »
+    Alors le plugin « vendor » est « Needs attention »
+    Quand cet éditeur ne répond plus
+    Et je clique sur « Replace the key » dans la fiche « vendor »
+    Et je réponds « Connect » dans la fenêtre
+    Et je saisis la valeur « X-Api-Key » demandée
+    Et je réponds « Connect » dans la fenêtre
+    Alors Octave attend cet éditeur
+    Quand cet éditeur <suite>
+    Et je réponds « Cancel » dans la fenêtre
+    Et <geste>
+    Alors le plugin « vendor » est « <état> »
+
+    Exemples:
+      | suite                               | geste                                               | état             |
+      | accepte de nouveau mon ancienne clé | j'attends sans rien faire                           | On · 6 functions |
+      | reste muet                          | je clique sur « Turn off » dans la fiche « vendor » | Off              |
+
+  Scénario: garder ce que j’écris pendant qu’Octave attend un serveur absent
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur attend une clé dans ses réglages
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle un mcp.json qui laisse cette clé à remplir
+    Et je demande à ajouter « vendor »
+    Et je réponds « Connect » dans la fenêtre
+    Et je saisis la valeur « X-Api-Key » demandée
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « vendor is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Et cet éditeur remplace ma clé
+    Et j'explore les outils du plugin « vendor »
+    Et je lance la fonction « whoami » de « vendor »
+    Alors le plugin « vendor » est « Needs attention »
+    Quand cet éditeur ne répond plus
+    Et je clique sur « Replace the key » dans la fiche « vendor »
+    Et je réponds « Connect » dans la fenêtre
+    Et je saisis la valeur « X-Api-Key » demandée
+    Et je réponds « Connect » dans la fenêtre
+    Alors Octave attend cet éditeur
+    Quand je réponds « Cancel » dans la fenêtre
+    Et je commence à écrire un serveur nommé « brouillon »
+    Et la page ne joint plus le service pendant quelques secondes
+    Alors le serveur que j'écris s'appelle toujours « brouillon »
+    Quand j'abandonne ce serveur
+    Et la page ne joint plus le service pendant quelques secondes
+    Alors la fiche « vendor » dit « Octave will try again »
+    Quand je commence à changer l'adresse de « vendor » pour « https://brouillon.example/mcp »
+    Et cet éditeur accepte de nouveau mon ancienne clé
+    Alors le plugin « vendor » est « On · 6 functions »
+    Et l'adresse que j'écris est toujours « https://brouillon.example/mcp »
+
+  Scénario: voir les réglages d’un programme collé avant de l’accepter
+    Étant donné le vrai service des bots
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle un mcp.json qui règle aussi le dossier et le réseau d'un programme
+    Et je demande à ajouter « relay »
+    Alors la fenêtre annonce « Add relay »
+    Et la fenêtre explique « Works in /tmp. Sets HTTPS_PROXY, RELAY_CODE. »
+    Et la fenêtre ne montre pas « private-demo-value »
+
+  Scénario: renoncer à rallumer un plugin arrête l’essai et le laisse éteint
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « server is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Et je clique sur « Turn off » dans la fiche « server »
+    Et cet éditeur ne répond plus
+    Et je clique sur « Turn on » dans la fiche « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors Octave attend cet éditeur
+    Quand je réponds « Cancel » dans la fenêtre
+    Alors la fenêtre des plugins est fermée
+    Et Octave n'attend plus cet éditeur
+    Et le plugin « server » est « Off »
+
+  Scénario: modifier un plugin connu sans perdre son nom
+    Étant donné le vrai service des bots
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et j'ouvre mes plugins installés
+    Et j'importe Chrome DevTools sans le lancer
+    Et je modifie le plugin « Chrome DevTools » sans rien changer
+    Alors le plugin « Chrome DevTools » est « Off »
+
+  Scénario: ajouter l’un après l’autre les serveurs d’un même fichier
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je choisis un fichier mcp.json avec deux serveurs de cet éditeur
+    Et je demande à ajouter « docs »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « docs is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors il reste « tickets » à ajouter
+    Quand je demande à ajouter « tickets »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « tickets is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors le plugin « tickets » est « On · 6 functions »
+    Et le plugin « docs » est « On · 6 functions »
+
+  Scénario: réessayer après une panne, ou renoncer sans rien laisser
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur est en panne
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre explique « answered with an error (HTTP 503) »
+    Quand je réponds « Cancel » dans la fenêtre
+    Et j'ouvre mes plugins installés
+    Alors les plugins indiquent « No plugins installed »
+    Quand je reviens au catalogue de plugins
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre explique « answered with an error (HTTP 503) »
+    Quand cet éditeur fonctionne de nouveau
+    Et je réponds « Try again » dans la fenêtre
+    Alors la fenêtre annonce « server is ready »
+
+  Scénario: choisir un fichier mcp.json sans montrer les clés qu’il contient
+    Étant donné le vrai service des bots
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je choisis un fichier sans serveur
+    Alors les plugins indiquent « Octave did not find a server in this file »
+    Quand je choisis un fichier mcp.json avec deux serveurs
+    Alors Octave reconnaît les serveurs « first » et « second » sans montrer leurs clés
+
+  Scénario: ne rien enregistrer tant que le coffre du système reste fermé
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et un coffre du système fermé
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre explique « Check your keychain »
+    Quand j'ouvre le coffre du système
+    Et je réponds « Try again » dans la fenêtre
+    Alors la fenêtre annonce « server is ready »
 
   Scénario: retrouver la session après avoir consulté le catalogue sur téléphone
     Étant donné une fenêtre étroite comme un téléphone
@@ -56,6 +484,7 @@ Fonctionnalité: Les plugins sans bot
     Quand j'ouvre l'interface sans projet
     Et j'ouvre les plugins globaux
     Et je choisis la catégorie de plugins « Productivity »
+    Et je cherche le plugin « Jira »
     Alors seul le plugin « Jira Cloud » est proposé
     Quand j'ajoute le plugin « Jira Cloud » du catalogue
     Alors le plugin « Jira Cloud » attend mon accord pour la connexion

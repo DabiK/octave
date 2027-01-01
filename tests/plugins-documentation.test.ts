@@ -32,7 +32,7 @@ for (const item of catalog) test(`${item.name}: inspect, select and call only re
   assert.deepEqual(client.tools.map(t => t.original), item.tools);
   for (const tool of client.tools) {
     const args = Object.fromEntries(tool.fields.map(field => [field.name, field.name === "query" ? tool.example : "Preact"]));
-    const [text] = await client.call(tool, args, () => true);
+    const { text: [text] } = await client.call(tool, args, () => true);
     assert.ok(text && text.includes(tool.example) && text.length <= 2000);
     await assert.rejects(client.call(tool, { ...args, limit: 50 }, () => true));
     await assert.rejects(client.call(tool, args, () => false));

@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { exchangeAuthorization, refreshAuthorization, registerClient, startAuthorization } from "@modelcontextprotocol/sdk/client/auth.js";
+import { AgentRunError } from "../agent-run.ts";
 import { OAuthMetadataSchema, OAuthProtectedResourceMetadataSchema, type OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 
 export interface Provider {
@@ -46,7 +47,8 @@ async function discover(p: Provider, signal: AbortSignal) {
 }
 
 // L'interface n'obtient qu'un lien de départ local et éphémère. Ni état, ni code, ni jeton.
-async function browser(issuer: string, signal: AbortSignal) {
+/** `named` : le service a promis de se nommer au retour. `again` : la personne peut rouvrir la page tant qu'elle n'est pas revenue. */
+export async function browser(issuer: string, signal: AbortSignal, { named = false, again = false } = {}) {
   const state = random(), launch = `/start/${random()}`;
   let url: URL | undefined, started = false, finished = false;
   let resolveCode!: (value: string) => void, rejectCode!: (error: Error) => void;
@@ -58,7 +60,7 @@ async function browser(issuer: string, signal: AbortSignal) {
     res.setHeader("Connection", "close"); res.setHeader("Content-Type", "text/plain; charset=utf-8");
     const reject = () => res.writeHead(400).end("Invalid sign-in request.");
     if (finished || signal.aborted || req.method !== "GET" || req.headers.host !== host || !req.url || req.url.length > 8192) return reject();
-    if (!started && req.url === launch && url) {
+    if ((!started || again) && req.url === launch && url) {
       started = true; res.writeHead(302, { Location: url.href }).end(); return;
     }
     if (!started || !req.url.startsWith("/callback?") || req.url.includes("#")) return reject();
@@ -68,6 +70,10 @@ async function browser(issuer: string, signal: AbortSignal) {
     const value = args.get("code");
     if (value !== null && !/^[!-~]{1,6000}$/.test(value)) return reject();
     finished = true;
+    if (named && value && !args.has("iss")) {
+      res.writeHead(400).end("Return to Octave. This sign-in was not accepted.");
+      rejectCode(new AgentRunError(`${new URL(issuer).host} did not identify itself when you came back. Nothing was kept. Start again, or use a key.`)); return;
+    }
     res.end("Return to Octave to check the connection. You can close this tab.");
     if (value) resolveCode(value); else rejectCode(new Error("Sign-in declined."));
   });

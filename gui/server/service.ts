@@ -118,7 +118,7 @@ async function serve(options: Pick<ServiceOptions, "pluginSessions" | "gmail"> &
         const known = SESSION_ID.test(id) ? (await bots?.catch(() => undefined))?.conversation(id) : undefined;
         return known ? readJournalIn(known.root, id) : engines!.journal(id, window);
       }, pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window),
-      bots: async request => (await openBots()).request(request), servers: async (request, window) => (await openServers()).request(request, window) } });
+      bots: async (request, connected) => (await openBots()).request(request, connected), servers: async (request, window) => (await openServers()).request(request, window) } });
   // Lue dès maintenant : après une mise à jour, le service sert encore la page de sa propre version.
   const early = await page.loadPage().then(() => true, () => false);
   /** La page de la première fenêtre d'app, relue si le code installé est encore celui du service : elle a pu être construite depuis. */
@@ -160,7 +160,13 @@ async function serve(options: Pick<ServiceOptions, "pluginSessions" | "gmail"> &
   }
 
   /** Les bots, pour un terminal : les demandes d'une page. Ouvrir rend la session à rejoindre, sans lien ni fenêtre. */
-  async function botRequest({ window, ...request }: BotRequest & { window?: unknown }, response: ServerResponse): Promise<unknown> {
+  async function botRequest({ window, terminal, ...request }: BotRequest & { window?: unknown; terminal?: unknown }, response: ServerResponse): Promise<unknown> {
+    // `octave plugins add` : la personne a répondu elle-même à la question, dans son terminal. Ce canal ne prouve pas qu'une personne parle :
+    // il ajoute et retire, mais n'élargit rien. Une fonction qui peut modifier quelque chose (`tools`), un remplacement (`replace`),
+    // un autre compte ou d'autres sessions pour un plugin déjà accepté passent seulement par la page.
+    if (terminal === true && "bot" in request && request.bot === "profile" && ["plugins", "plugin-import", "plugin-connect", "plugin-signin", "plugin-remove"].includes(request.action) && !("session" in request && request.action === "plugins") && !("tools" in request) && !("replace" in request) &&
+      !((request.action === "plugin-connect" || request.action === "plugin-signin") && await (await openBots()).pluginAccepted(request.plugin)))
+      return (await openBots()).request(request as BotRequest, () => !response.destroyed);
     if (/^plugin-/.test(String(request.action)) && request.action !== "plugin-tools" && request.action !== "plugin-call") throw new Error("Review plugins in the local GUI.");
     if ("bot" in request && request.bot === "profile" && !("session" in request && typeof request.session === "string")) throw new Error("Select a session.");
     if (request.action === "plugins") request.active = true;

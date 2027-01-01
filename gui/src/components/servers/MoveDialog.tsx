@@ -1,10 +1,10 @@
-import type { ComponentChildren } from "preact";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { navigate } from "../../app/history.ts";
 import type { MoveTarget, ServersControl } from "../../hooks/use-servers.ts";
 import { byteSize, plural } from "../../lib/format.ts";
 import type { MovePlan, MoveView } from "../../protocol/servers.ts";
 import { Cloud } from "../content/icons.tsx";
+import { Modal } from "../Modal.tsx";
 import { Command } from "./Command.tsx";
 
 /** Fenêtre d'un déplacement : choisir le serveur, lire ce qui part, suivre l'envoi, puis continuer là-bas. */
@@ -22,20 +22,6 @@ export function MoveDialog({ servers, onContinue, onReopen, onTerminal, onDone }
 
 const progressText = (move: MoveView) => move.phase !== "working" ? `Moving to ${move.host || "Local"}`
   : `${move.step}${move.sent === undefined ? "" : ` ${move.total ? `${byteSize(move.sent)} of ${byteSize(move.total)}` : byteSize(move.sent)}`}`;
-
-function Modal({ title, children, actions, onEscape }: { title: string; children: ComponentChildren; actions: ComponentChildren; /** Absent : Échap ne ferme rien. */ onEscape?(): void }) {
-  const dialog = useRef<HTMLDialogElement>(null), heading = useId();
-  useLayoutEffect(() => {
-    const element = dialog.current!, from = document.activeElement;
-    element.showModal();
-    return () => { element.close(); if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true }); };
-  }, []);
-  return <dialog ref={dialog} class="move-dialog" aria-labelledby={heading} onCancel={event => { event.preventDefault(); onEscape?.(); }}>
-    <h2 id={heading}>{title}</h2>
-    <div class="move-body">{children}</div>
-    <div class="move-actions">{actions}</div>
-  </dialog>;
-}
 
 function Choice({ target, servers }: { target: MoveTarget; servers: ServersControl }) {
   const known = servers.state?.servers.filter(server => server.ready && !server.root && server.host !== target.source && (!target.source || server.enabled)) ?? [];

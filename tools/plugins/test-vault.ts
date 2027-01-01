@@ -9,7 +9,12 @@ export class TestVault implements PluginVault {
     const key = this.keys.get(id);
     return this.available && key ? Buffer.from(key) : undefined;
   }
+  private gate?: { open: Promise<void>; release(): void };
+  /** Retient l'enregistrement, comme une fenêtre du système laissée ouverte. */
+  hold() { let release!: () => void; const open = new Promise<void>(done => { release = done; }); this.gate = { open, release }; }
+  release() { this.gate?.release(); this.gate = undefined; }
   async save(id: string, key: Buffer) {
+    await this.gate?.open;
     if (this.available) this.keys.set(id, Buffer.from(key));
     return this.available;
   }
