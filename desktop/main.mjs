@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, parentRunning, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, workFolder } from "./rules.mjs";
+import { externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, parentRunning, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, windowFrame, workFolder } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -132,6 +132,8 @@ function startLauncher({ node, launch, folder, args, env }) {
 
 const tell = message => { if (launcher?.connected) launcher.send(message, () => { /* Lanceur déjà parti. */ }); };
 
+/** La personne a gardé le service d'une autre version ou d'un autre dépôt : sa page vient de lui, pas de ce dépôt. */
+let kept = false;
 /** Ce que le menu attend de l'état du service : l'afficher, ou demander l'accord avant de l'arrêter. */
 let wanted;
 function askService(purpose) {
@@ -153,7 +155,9 @@ async function answer(message) {
   if (outdated) {
     const { choices, ...box } = outdated;
     if (finder && !hidden) app.focus({ steal: true });
-    tell({ type: "answer", choice: choices[await ask(box)] ?? "cancel" });
+    const choice = choices[await ask(box)] ?? "cancel";
+    kept = choice === "keep";
+    tell({ type: "answer", choice });
   } else if (message.type === "status" && (wanted || message.confirm)) {
     if (message.confirm) wanted = "stop";
     try {
@@ -200,6 +204,7 @@ ipcMain.handle("octave:updates", async (event, action) => {
 function openWindow(link) {
   window = new BrowserWindow({
     width: 1280, height: 860, minWidth: 640, minHeight: 480, show: false, title: "Octave", ...(process.platform === "darwin" ? {} : { icon: ICON }),
+    ...windowFrame(process.platform, kept),
     webPreferences: { preload: join(import.meta.dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
       webviewTag: false, webSecurity: true, allowRunningInsecureContent: false, navigateOnDragDrop: false, spellcheck: false, safeDialogs: true,
       // Cachée pour les essais, la page tourne comme dans une fenêtre affichée : minuteries non ralenties, visibilité « visible ».
