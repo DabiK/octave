@@ -2,6 +2,7 @@
 import type { Worker } from "node:worker_threads";
 import type { Message, RESTOptions } from "discord.js";
 import { ConnectorError, splitText, type Connector, type Incoming, type Line, type Listening, type Outgoing } from "./contract.ts";
+import { discordLogo } from "./logos.ts";
 
 const snowflake = /^\d{15,20}$/;
 const invalid = () => new ConnectorError("credentials", "Check the Discord bot token and permissions.");
@@ -47,7 +48,7 @@ function content({ text, choices }: Outgoing): string {
 export const discord: Connector = {
   type: "discord", label: "Discord", prefix: "!", style: "Reply in a private Discord message. Use short paragraphs and simple Markdown.",
   strictDM: true,
-  setup: { mentions: true,
+  setup: { logo: discordLogo, mentions: true,
     steps: ["Create a dedicated bot in the Discord Developer Portal. Do not enable privileged intents.",
       "Install it with the bot scope and View Channels in a server you share. Allow direct messages and send the pairing code to the bot privately."],
     fields: [{ name: "token", label: "Bot token", help: "Bot → Reset Token. Never use a personal account token.", secret: true }],

@@ -290,7 +290,15 @@ export class HomeLauncher implements Supervisor {
     return conversationWorkflows(identity.cwd, identity.sessionId, sessionsRoot);
   }
 
-  async pickFolder(): Promise<string | undefined> { return this.picked; }
+  /** La fenêtre de choix reste ouverte jusqu'à ce que la page y renonce. */
+  picking = false;
+  /** La fenêtre de choix ne s'ouvre pas, comme sur un serveur sans écran. */
+  pickerMissing = false;
+  async pickFolder(_engine: string, signal: AbortSignal): Promise<string | undefined> {
+    if (this.pickerMissing) throw new Error("The folder picker requires a graphical display. Enter the path.");
+    if (this.picking) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    return this.picked;
+  }
 
   /**
    * Une session servie par un moteur de ce lanceur s'ouvre dans sa page. Une nouvelle session démarre un moteur simulé,

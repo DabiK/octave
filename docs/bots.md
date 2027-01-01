@@ -80,7 +80,7 @@ Dans les réglages du bot voulu, ouvrir **Settings → Open channels**. Rien n�
 ## Écrire au bot depuis Telegram
 
 1. Dans Telegram, ouvrez **@BotFather** et envoyez `/newbot`. Il donne un jeton.
-2. Donnez ce jeton à Octave : `octave bot connect Nova telegram`, **Settings → Open channels** dans le panneau du bot, ou `/bots` puis **Tab** et **Channels**.
+2. Donnez ce jeton à Octave : `octave bot connect Nova telegram`, la dernière étape de sa création ou **Settings → Open channels** dans l'app, ou `/bots` puis **Tab** et **Channels**.
 3. Ouvrez le lien affiché et appuyez sur **Démarrer**. Il porte un code qui vous relie, vous seul.
 
 Écrivez ensuite comme dans Octave. C'est la même conversation : ce que vous écrivez depuis Telegram se lit aussi dans l'app et dans le terminal, et la réponse revient là où vous avez posé la question.
@@ -128,7 +128,7 @@ Un connecteur est un fichier dans `src/connectors/`, inscrit dans `src/connector
 | À écrire | Rôle |
 | --- | --- |
 | `type`, `label`, `style`, `prefix` | Nom, consigne pour le modèle sur ce que l'écran affiche, signe qui ouvre une commande |
-| `setup` | Étapes et champs demandés à la personne |
+| `setup` | Étapes et champs demandés à la personne, et `logo`, à tracer dans `src/connectors/logos.ts`. Sans logo, la page montre l'initiale du nom. |
 | `check` | Vérifier les identifiants et rendre le compte, sans rien changer |
 | `listen` | Recevoir. `receive` écrit les messages et le curseur ensemble ; confirmer à la messagerie seulement après. `forwarded` marque un texte écrit par quelqu'un d'autre. |
 | `send`, `split` | Envoyer un morceau, couper un texte |

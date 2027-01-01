@@ -4,6 +4,7 @@ import { After } from "@cucumber/cucumber";
 import { Cron } from "croner";
 import type { Route } from "playwright";
 import type { BotAnswer, BotAutomation, BotCall, BotConnector, BotFact, BotGoal, BotLink, BotNotification, BotPass, BotSession, BotState, BotSummary, CallOf, FreshNotification, PassOperation } from "../../../gui/src/protocol/bots.ts";
+import { discordLogo, telegramLogo, whatsappLogo } from "../../../src/connectors/logos.ts";
 import { BOT_NOW, BOT_ZONE, defaults, emptyBot, seasonedBot } from "./bot-seed.ts";
 import type { Seed } from "./bot-seed.ts";
 import { homeLauncher, settledTurn } from "./home-launcher.ts";
@@ -249,10 +250,10 @@ export class FakeBots {
   }
 
   /** Messageries que ce service sait relier. */
-  readonly connectors: BotConnector[] = [{ type: "telegram", label: "Telegram", steps: ["In Telegram, open @BotFather and send /newbot.", "BotFather answers with a token. Give it to Octave."],
+  readonly connectors: BotConnector[] = [{ type: "telegram", label: "Telegram", logo: telegramLogo, steps: ["In Telegram, open @BotFather and send /newbot.", "BotFather answers with a token. Give it to Octave."],
     fields: [{ name: "token", label: "Bot token", help: "From @BotFather. It looks like 123456:ABC-DEF.", secret: true }] },
-    { type: "discord", mentions: true, prefix: "!", label: "Discord", steps: [], fields: [{ name: "token", label: "Bot token", help: "From Discord.", secret: true }] },
-    { type: "whatsapp", qr: "I understand that Baileys is unofficial and I risk account suspension. I will link a separate WhatsApp account dedicated to this bot.", label: "WhatsApp (experimental)", steps: ["Use a dedicated number."], fields: [] }];
+    { type: "discord", logo: discordLogo, mentions: true, prefix: "!", label: "Discord", steps: [], fields: [{ name: "token", label: "Bot token", help: "From Discord.", secret: true }] },
+    { type: "whatsapp", logo: whatsappLogo, qr: "I understand that Baileys is unofficial and I risk account suspension. I will link a separate WhatsApp account dedicated to this bot.", label: "WhatsApp (experimental)", steps: ["Use a dedicated number."], fields: [] }];
   private readonly setups = new Map<string, { id: string; type: string; grants: string[]; filter: string; confirmed: boolean }>();
   authorize(name: string): void {
     const setup = this.setups.get(this.named(name).bot.id) ?? refuse("No setup pending.");
