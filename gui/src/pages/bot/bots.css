@@ -279,7 +279,8 @@ input.pick { padding: 0 10px; background-image: none; } .pick.short { width: 74p
 .upcoming { margin-top: 10px; font-size: 13px; color: var(--muted); text-wrap: pretty; }
 .upcoming + .link { display: inline-block; margin-top: 4px; }
 .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
-.seg { width: fit-content; margin: 0; } .seg .nav-control { white-space: nowrap; padding: 5px 13px; font-size: 13px; }
+.seg { display: flex; gap: 2px; width: fit-content; margin: 0; padding: 2px; border: 1px solid var(--line); border-radius: 9px; } .seg .nav-control { white-space: nowrap; padding: 5px 13px; font-size: 13px; }
+.seg .nav-control[aria-pressed="true"] { color: var(--text); background: var(--raised); }
 .copybox { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); font: 12.5px var(--mono); }
 .auto-open .copybox { margin-top: 4px; } .auto-open .name { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
 .copybox > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
