@@ -87,9 +87,10 @@ function ToolGrant({ desk, plugin, mcp, tools, act, refresh }: Access & { tools:
   </div>;
 }
 
-export function ServerReview(props: Access) {
+/** `version` change avec l'accord donné ou l'état : un consentement, un mot de passe ou un choix d'avant ne vaut plus. Une configuration en cours d'écriture reste. */
+export function ServerReview({ version, ...props }: Access & { version: string }) {
   const { desk, plugin, mcp, act, refresh } = props;
-  const [edit, setEdit] = useState<"form" | "json" | "remove">();
+  const [edit, setEdit] = useState<"form" | "json">(), [asked, ask] = useState<string>(), removing = asked === version;
   const request = { bot: desk.target.id, plugin: plugin.id, revision: mcp.revision };
   const stop = async () => {
     if (!await act.run("stop", { action: "plugin-toggle", ...request, enabled: false })) refresh();
@@ -113,16 +114,16 @@ export function ServerReview(props: Access) {
       <button type="button" class="btn" disabled={!!act.busy} onClick={stop}>Turn off</button>
       <span class="sub">Not connected. Octave will try again.</span>
     </div>}
-    {ready && !edit && <Inspection {...props} />}
+    {ready && !edit && !removing && <Inspection key={`inspect:${version}`} {...props} />}
     {!!mcp.withheld?.length && <p class="sub">Not given to bots, because they can change something: {mcp.withheld.join(", ")}.</p>}
     {!!mcp.skipped?.length && <p class="sub">Not supported yet: {mcp.skipped.join(", ")}.</p>}
-    {ready && !edit && !plugin.enabled && act.busy !== "inspect" && mcp.tools && <ToolGrant {...props} tools={mcp.tools} />}
-    {!edit && <div class="plugin-actions">
+    {ready && !edit && !removing && !plugin.enabled && act.busy !== "inspect" && mcp.tools && <ToolGrant key={`grant:${version}`} {...props} tools={mcp.tools} />}
+    {!edit && !removing && <div class="plugin-actions">
       {ready && !plugin.publicPreset && <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("form")}>Edit</button>}
       {!plugin.publicPreset && <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("json")}>Replace from JSON</button>}
-      <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("remove")}>Remove</button>
+      <button type="button" class="link" disabled={!!act.busy} onClick={() => ask(version)}>Remove</button>
     </div>}
-    {edit === "remove" && <Confirm text={`Delete ${plugin.label} from ${desk.target.name}? This stops the server and permanently removes its settings and saved secrets. External data and shared connections are not deleted.`} yes="Remove server" busy={!!act.busy} onYes={remove} onNo={() => setEdit(undefined)} />}
-    {(edit === "form" || edit === "json") && <PluginEditor desk={desk} plugin={plugin} raw={edit === "json"} close={() => setEdit(undefined)} />}
+    {removing && !edit && <Confirm text={`Delete ${plugin.label} from ${desk.target.name}? This stops the server and permanently removes its settings and saved secrets. External data and shared connections are not deleted.`} yes="Remove server" busy={!!act.busy} onYes={remove} onNo={() => ask(undefined)} />}
+    {edit && <PluginEditor desk={desk} plugin={plugin} raw={edit === "json"} close={() => setEdit(undefined)} />}
   </>;
 }

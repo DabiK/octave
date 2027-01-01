@@ -360,8 +360,10 @@ Fonctionnalité: Les plugins sans bot
     Quand j'abandonne ce serveur
     Et la page ne joint plus le service pendant quelques secondes
     Alors la fiche « vendor » dit « Octave will try again »
-    Quand cet éditeur accepte de nouveau mon ancienne clé
+    Quand je commence à changer l'adresse de « vendor » pour « https://brouillon.example/mcp »
+    Et cet éditeur accepte de nouveau mon ancienne clé
     Alors le plugin « vendor » est « On · 6 functions »
+    Et l'adresse que j'écris est toujours « https://brouillon.example/mcp »
 
   Scénario: voir les réglages d’un programme collé avant de l’accepter
     Étant donné le vrai service des bots

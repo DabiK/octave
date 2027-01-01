@@ -406,6 +406,13 @@ test("A bot's conversation never keeps an old list as its last word", async t =>
   assert.equal(ask(), "vendor"); assert.equal(ask(), undefined);
   // Coupé pendant un tour : personne ne sait si la note est restée.
   await share(false); runtime.open({ prompt: "x" }); start(); assert.equal(ask(), "none"); assert.equal(ask(), undefined);
+  // Une note donnée par un tour coupé contredit peut-être la dernière connue.
+  await share(true); assert.equal(ask(), "vendor"); await share(false); runtime.open({ prompt: "x" }); await share(true); start(); assert.equal(ask(), "vendor"); assert.equal(ask(), undefined);
+  // La base refuse d'écrire la fin du tour : la conversation, elle, garde la note.
+  const store = (runtime as unknown as { store: { setMeta(key: string, value?: string): void } }).store, write = store.setMeta;
+  await share(false); assert.match(runtime.open({ prompt: "x" })!, /: none\./); await share(true); store.setMeta = () => { throw new Error("database is locked"); };
+  runtime.settle("done", "ok", []); store.setMeta = write;
+  assert.equal(ask(), "vendor"); assert.equal(ask(), undefined);
   // Une autre conversation n'a aucune note.
   await share(true); start(false); assert.equal(ask(), undefined);
 });
@@ -425,6 +432,18 @@ test("Waiting for a server changes nothing under the person's hands", async t =>
   while (demo.state.waiting) await new Promise(next => setTimeout(next, 5));
   await new Promise(next => setTimeout(next, 50));
   const { mcp, enabled } = await find("vendor"); assert.deepEqual([enabled, mcp!.waiting, mcp!.problem], [false, undefined, undefined]);
+});
+
+test("A server that comes back with other functions needs a new agreement", async t => {
+  const { demo, connect, find, gui, visible, profile, bot } = await setup(t);
+  await connect("vendor"); demo.state.status = 503; await profile.restart(); await visible();
+  const { revision } = await find("vendor"), before = demo.state.requests;
+  Object.assign(demo.state, { status: 0, tools: [{ name: "other", description: "Another function.", inputSchema: { type: "object", properties: {} } }] });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 });
+  await visible(); while (demo.state.requests === before) await new Promise(next => setTimeout(next, 5));
+  let row = await find("vendor"); for (; row.mcp!.waiting; row = await find("vendor")) await new Promise(next => setTimeout(next, 5));
+  assert.equal(row.enabled, false); assert.notEqual(row.revision, revision, "the page must show what changed before the person agrees");
+  await assert.rejects(gui({ action: "plugin-connect", bot, plugin: "vendor", revision: revision!, consent: true, session: "all" })); assert.deepEqual(await visible(), []);
 });
 
 test("Sessions that wait for a plugin never get another program in its place", async t => {

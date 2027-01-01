@@ -296,6 +296,8 @@ export class BotRuntime implements SessionExtension {
     const { turn, telling } = this;
     this.endCells();
     this.turn = this.telling = undefined;
+    // La conversation garde la note même si la base refuse la suite.
+    if (turn && telling && outcome !== "withdrawn") this.noted = telling.noted;
     this.write(() => {
       this.store.setMeta("busy", undefined);
       if (!turn) return;
@@ -309,7 +311,6 @@ export class BotRuntime implements SessionExtension {
         this.store.run("UPDATE exchanges SET reply = ?, status = ? WHERE id = ?", answer === undefined ? null : this.excerpt(answer), outcome, id);
         if (telling) {
           [this.told, this.shown, this.fresh] = [telling.told, telling.shown, telling.fresh];
-          this.noted = telling.noted;
           this.store.setMeta("pluginsNoted", this.noted);
           this.store.setMeta("shown", JSON.stringify(this.shown));
           this.store.setMeta("fresh", JSON.stringify(this.fresh));

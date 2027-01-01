@@ -57,6 +57,13 @@ export class PluginsPage {
     await this.field("Server name").fill(name);
     await this.field("Server name").blur();
   }
+  get address() { return this.field("Server URL · HTTPS or HTTP on loopback"); }
+  /** Une nouvelle adresse commencée dans la fiche d'un serveur, pas encore enregistrée. */
+  async draftAddress(name: string, url: string): Promise<void> {
+    await this.details(name, /^Technical details/).click();
+    await this.pluginButton(name, "Edit").click();
+    await this.address.fill(url);
+  }
   /** Toutes les demandes au service échouent pendant ce temps. */
   async loseService(ms: number): Promise<void> {
     await this.page.route("**/api/bots", route => route.abort());

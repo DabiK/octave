@@ -54,6 +54,8 @@ export function PluginCard({ desk, plugin, refresh, focus, connect }: Card & { f
   };
   // A new revision must not inherit consent, passwords, tool selections or test output.
   const version = JSON.stringify([plugin.revision, mcp?.revision, enabled, blocked, !!mcp?.tools]);
+  // Le même serveur, qu'il soit joint ou non : la configuration que la personne est en train d'écrire reste quand il revient.
+  const server = mcp && JSON.stringify([mcp.name, mcp.transport, mcp.command, mcp.args, mcp.cwd, mcp.url, mcp.keys, mcp.inputs, mcp.timeoutMs, mcp.allowedTools]);
   return (
     <section class="sheet plugin" aria-label={label}>
       <div class="plugin-head">
@@ -66,8 +68,8 @@ export function PluginCard({ desk, plugin, refresh, focus, connect }: Card & { f
       {!jira && !(mcp && profile) && id !== "gmail" && blocked !== undefined && <p class="bad-text" role="alert">Blocked: {blocked || "Access denied."}</p>}
       {id === "gmail" && !blocked && <p class="sub">Search with <bdi>{plugin.account}</bdi>. Turning search off keeps the connection.</p>}
       {id === "gmail" && <PluginMail key={version} account={plugin.account} bots={desk.bots} bot={desk.target.id} refresh={refresh} />}
-      {mcp && profile && <PluginServer key={`server:${version}`} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} connect={connect} />}
-      {mcp && !profile && <ServerReview key={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} />}
+      {mcp && profile && <PluginServer key={`server:${server}`} version={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} connect={connect} />}
+      {mcp && !profile && <ServerReview key={server} version={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} />}
       {enabled && profile && <Access desk={desk} plugin={plugin} refresh={refresh} />}
       <Refusal act={act} />
       {enabled && blocked === undefined && !act.busy && <Tools key={`tools:${version}`} desk={desk} plugin={plugin} refresh={refresh} />}

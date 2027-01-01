@@ -263,6 +263,8 @@ Then("la fenêtre ne montre pas {texte}", async function (this: OctaveWorld, tex
 When("cet éditeur accepte de nouveau mon ancienne clé", async function (this: OctaveWorld) { Object.assign((await editor(this)).state, { silent: false, header: { name: "x-api-key", value: "demo-local" } }); });
 When("je commence à écrire un serveur nommé {texte}", async function (this: OctaveWorld, name: string) { await plugins(this).draftServer(name); });
 Then("le serveur que j'écris s'appelle toujours {texte}", async function (this: OctaveWorld, name: string) { await expect(plugins(this).field("Server name")).toHaveValue(name); });
+When("je commence à changer l'adresse de {texte} pour {texte}", async function (this: OctaveWorld, name: string, url: string) { await plugins(this).draftAddress(name, url); });
+Then("l'adresse que j'écris est toujours {texte}", async function (this: OctaveWorld, url: string) { await expect(plugins(this).address).toHaveValue(url); });
 When("j'abandonne ce serveur", async function (this: OctaveWorld) { await plugins(this).button("Cancel").click(); });
 // Assez long pour que la page, qui attend un serveur, ait relu deux fois sa liste.
 When("la page ne joint plus le service pendant quelques secondes", async function (this: OctaveWorld) { await plugins(this).loseService(4_500); });

@@ -186,6 +186,26 @@ test("A whole command written in one field is split before it is shown", () => {
   const [equal] = readPaste('claude mcp add x -- bash -c "npx foo --api-key=abcd1234efgh --password=\'efgh5678ijkl\' --verbose"');
   assert.equal(equal!.detail, "bash -c 'npx foo --api-key=•••• --password='••••' --verbose'", "the rest of the command stays readable");
   for (const secret of ["abcd1234efgh", "efgh5678ijkl"]) assert.ok(bind(parseConfig(equal!.json)[0]!, {}).secrets.includes(secret));
+  // Un en-tête ou une option inconnus d'Octave, mais dont le nom ou la forme annonce une clé.
+  for (const [text, shown] of [
+    ['npx mcp-remote https://x.example --header "x-functions-key: abcd1234efgh"', /x-functions-key: ••••/],
+    ['npx mcp-remote https://x.example --header "Ocp-Apim-Subscription-Key: abcd1234efgh"', /Subscription-Key: ••••/],
+    ["bash -c \"npx foo --header 'X-Upstream: Bearer abcd1234efgh' --api-key efgh5678ijkl\"", /X-Upstream: Bearer ••••' --api-key ••••/],
+    ["npx foo --app-key abcd1234efgh --subscription-key efgh5678ijkl", /--app-key '?••••'? --subscription-key '?••••/],
+    ['bash -c "npx foo --app-key abcd1234efgh"', /npx foo --app-key ••••/],
+    ["npx foo --github.api_key=abcd1234efgh", /--github\.api_key=••••/], ['bash -c "npx foo --github.api_key=abcd1234efgh"', /--github\.api_key=••••/],
+    ['bash -c "npx foo --api-key=-abcd1234efgh --verbose"', /--api-key=•••• --verbose/],
+    ["npx foo GOCSPX-abcd1234efgh", /npx foo '?••••/],
+  ] as const) {
+    const [item] = readPaste(`claude mcp add x -- ${text}`); assert.match(item!.detail, shown); assert.doesNotMatch(item!.detail, /abcd1234|efgh5678/);
+    const { secrets } = bind(parseConfig(item!.json)[0]!, {});
+    for (const secret of ["abcd1234efgh", "efgh5678ijkl"]) if (text.includes(secret)) assert.ok(secrets.some(part => part.includes(secret)), `hidden in answers too: ${text}`);
+  }
+  // Une forme suspecte que rien ne sait découper : tout est caché, même à côté d'une clé reconnue.
+  assert.equal(readPaste(`claude mcp add x -- bash -c "npx foo --api-key abcd1234efgh 1//${"a1".repeat(8)}"`)[0]!.detail, "bash -c ••••");
+  for (const text of ["--sort-key city", "--primary-key city", "--partition-key=city"]) {
+    const [open] = readPaste(`claude mcp add x -- npx foo ${text}`); assert.ok(open!.detail.includes(text), open!.detail); assert.equal(bind(parseConfig(open!.json)[0]!, {}).secrets.includes("city"), false);
+  }
   // Ce qui suit `--no-auth` n'est pas une clé : la masquer l'effacerait de toutes les réponses.
   for (const text of ['claude mcp add x -- bash -c "npx foo --no-auth start"', "claude mcp add x -- npx foo --no-auth start"]) {
     const [open] = readPaste(text); assert.match(open!.detail, /--no-auth start/); assert.equal(bind(parseConfig(open!.json)[0]!, {}).secrets.includes("start"), false);

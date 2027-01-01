@@ -25,10 +25,10 @@ export function serverSays(plugin: Plugin): string {
   return enabled || blocked !== undefined || mcp?.signIn || mcp?.problem ? "Needs attention" : returning(plugin) ? "Not connected" : "Off";
 }
 
-type Props = { desk: Desk; plugin: Plugin; mcp: PluginReview; act: BotAct; refresh(): void; connect(wanted: Wanted): void };
+type Props = { /** Change avec l'accord donné ou l'état : une suppression demandée avant ne vaut plus. */ version: string; desk: Desk; plugin: Plugin; mcp: PluginReview; act: BotAct; refresh(): void; connect(wanted: Wanted): void };
 
-export function PluginServer({ desk, plugin, mcp, act, refresh, connect }: Props) {
-  const [edit, setEdit] = useState<"form" | "json" | "remove">();
+export function PluginServer({ version, desk, plugin, mcp, act, refresh, connect }: Props) {
+  const [edit, setEdit] = useState<"form" | "json">(), [asked, ask] = useState<string>(), removing = asked === version;
   const request = { bot: "profile", plugin: plugin.id, revision: mcp.revision };
   const remote = mcp.transport === "http", blocked = plugin.blocked !== undefined;
   // Une valeur masquée ne peut pas être réécrite par le formulaire : seul un JSON complet la remplace.
@@ -41,28 +41,28 @@ export function PluginServer({ desk, plugin, mcp, act, refresh, connect }: Props
     {blocked && <p class="bad-text" role="alert">{plugin.blocked || "Octave cannot use this server."}</p>}
     {!blocked && mcp.problem && <p class={plugin.enabled ? "sub" : "bad-text"} role="alert">{mcp.problem}</p>}
     {returning(plugin) && <p class="sub">Not connected. Octave will try again.</p>}
-    {!edit && <div class="plugin-actions">
+    {!edit && !removing && <div class="plugin-actions">
       {plugin.enabled && !mcp.signIn && !mcp.missing?.length ? <button type="button" class="btn" disabled={!!act.busy} onClick={() => void stop()}>{act.busy === "stop" ? "Turning off…" : "Turn off"}</button>
         : !blocked && <button type="button" class="btn primary" disabled={!!act.busy} onClick={() => connect(again(plugin, desk))}>{mcp.signIn ? mcp.signIn.key ? "Add a key" : "Sign in" : plugin.enabled ? "Replace the key" : mcp.problem ? "Try again" : "Turn on"}</button>}
       {mcp.waiting && <button type="button" class="btn" disabled={!!act.busy} onClick={() => void stop()}>{act.busy === "stop" ? "Turning off…" : "Turn off"}</button>}
-      <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("remove")}>Remove</button>
+      <button type="button" class="link" disabled={!!act.busy} onClick={() => ask(version)}>Remove</button>
     </div>}
-    {edit === "remove" && <Confirm text={`Remove ${name}? This stops it and deletes its settings, access and saved keys from this computer. Your data at the publisher stays.`} yes="Remove plugin" busy={!!act.busy} onYes={() => void remove()} onNo={() => setEdit(undefined)} />}
+    {removing && !edit && <Confirm text={`Remove ${name}? This stops it and deletes its settings, access and saved keys from this computer. Your data at the publisher stays.`} yes="Remove plugin" busy={!!act.busy} onYes={() => void remove()} onNo={() => ask(undefined)} />}
     {plugin.enabled && mcp.tools && <Functions key={`functions:${plugin.revision}`} plugin={plugin} mcp={mcp} act={act} refresh={refresh} />}
     {!!mcp.skipped?.length && <p class="sub">Not supported yet: {mcp.skipped.join(", ")}.</p>}
-    <details class="more" open={edit === "form" || edit === "json"}>
+    <details class="more" open={!!edit}>
       <summary>Technical details</summary>
       <Target mcp={mcp} />
       {!plugin.publicPreset && !edit && <div class="plugin-actions">
         {!blocked && !hidden && <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("form")}>Edit</button>}
         <button type="button" class="link" disabled={!!act.busy} onClick={() => setEdit("json")}>Replace from JSON</button>
       </div>}
-      {(edit === "form" || edit === "json") && <PluginEditor desk={desk} plugin={plugin} raw={edit === "json"} close={() => setEdit(undefined)} />}
+      {edit && <PluginEditor desk={desk} plugin={plugin} raw={edit === "json"} close={() => setEdit(undefined)} />}
     </details>
   </>;
 }
 
-function Functions({ plugin, mcp, act, refresh }: Omit<Props, "desk" | "connect">) {
+function Functions({ plugin, mcp, act, refresh }: Omit<Props, "version" | "desk" | "connect">) {
   const tools = mcp.tools!, before = mcp.selected ?? [];
   const [picked, setPicked] = useState(before);
   const reads = tools.filter(tool => !tool.writes), writes = tools.filter(tool => tool.writes);

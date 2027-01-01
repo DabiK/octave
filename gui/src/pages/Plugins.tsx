@@ -143,10 +143,6 @@ function Discover({ bots, data, show, connect, pasted, paste }: { bots: BotsStor
   </>;
 }
 
-/** Une saisie en cours : un champ actif, ou qui ne contient plus ce qu'il avait au départ. */
-const typing = (shelf: HTMLElement) => [...shelf.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=checkbox]), textarea")]
-  .some(field => field === document.activeElement || field.value !== field.defaultValue);
-
 function Installed({ desk, data, refresh, focus, connect }: { desk: PluginDesk; data: Library; refresh(): void; focus?: string; connect(wanted: Wanted): void }) {
   const [add, setAdd] = useState<"form" | "json">();
   const profile = desk.target.id === local.id;
@@ -155,14 +151,14 @@ function Installed({ desk, data, refresh, focus, connect }: { desk: PluginDesk; 
   const visible = data.plugins.filter(p => !profile || p.mcp || installed.includes(p.id) || p.enabled || p.account);
   const pending = previousSetup.filter(item => profile && installed.includes(item.id) && !visible.some(p => p.id === item.id));
   const locked = data.storage === "locked" || data.storage === "damaged";
-  // Un serveur absent peut revenir pendant que la page est ouverte : la relire tant qu'on l'attend, jamais pendant une saisie.
-  const shelf = useRef<HTMLDivElement>(null), away = data.plugins.some(returning);
+  // Un serveur absent peut revenir pendant que la page est ouverte : la relire tant qu'on l'attend. Une saisie en cours reste.
+  const away = data.plugins.some(returning);
   useEffect(() => {
     if (!away) return;
-    const timer = setInterval(() => { if (shelf.current && !typing(shelf.current)) refresh(); }, 2_000);
+    const timer = setInterval(refresh, 2_000);
     return () => clearInterval(timer);
   }, [away]);
-  return <div class="plugin-shelf" ref={shelf}>
+  return <div class="plugin-shelf">
     <p class="plugin-intro">{profile ? <>Turn a plugin off, choose its functions and who can use it.{!!desk.bots.state.bots.length && " To manage a bot’s own plugins, select it above."}</>
       : `Only ${desk.target.name} can use these tools. Existing connections, permissions and approvals stay with this bot.`}</p>
     {data.cleanup && <p role="alert">Vault key cleanup pending. Check your system vault before restarting.</p>}
