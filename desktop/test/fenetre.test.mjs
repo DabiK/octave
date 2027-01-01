@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -154,7 +154,8 @@ async function threadPage(app, welcomed = false) {
   const page = await app.firstWindow();
   await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
   // Le compositeur peut apparaître avant les réglages puis être masqué par l'accueil.
-  if (!welcomed) for (const name of ["Set up Octave", "Later"]) await page.getByRole("button", { name, exact: true }).click({ timeout: 15_000 });
+  if (!welcomed) for (const name of ["Get started", "Later"]) await page.getByRole("button", { name, exact: true }).click({ timeout: 15_000 });
+  await page.getByRole("alert").getByRole("button", { name: "Connect a provider", exact: true }).waitFor({ timeout: 15_000 });
   await page.getByRole("region", { name: "Composer", exact: true }).waitFor({ timeout: 60_000 });
   return page;
 }
@@ -376,12 +377,12 @@ test("ouverte comme depuis le Finder, l'app demande un dossier puis y lance la p
   const page = await app.firstWindow();
   await page.waitForURL(/\/sessions\/new\?moteur=principal$/, { timeout: 60_000 });
   // Aucun fournisseur dans ces réglages jetables : la bienvenue vient d'abord, sans attendre de projet.
-  await page.getByRole("button", { name: "Set up Octave", exact: true }).click({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Get started", exact: true }).click({ timeout: 60_000 });
   await page.getByRole("button", { name: "Later", exact: true }).click();
-  await page.getByRole("heading", { name: "Choose a folder", exact: true }).waitFor({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Choose a folder", exact: true }).waitFor({ timeout: 15_000 });
   await page.getByRole("button", { name: "Enter a path…", exact: true }).click();
   await page.getByRole("textbox", { name: "Folder path", exact: true }).fill(box.project);
-  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page.getByRole("button", { name: `Folder: ${basename(box.project)}`, exact: true }).waitFor();
   await page.getByRole("region", { name: "Home", exact: true }).getByRole("button", { name: "New session", exact: true }).click();
   await threadPage(app, true);
   const { tree, engines, kept } = harnessProcesses(box, child);
@@ -430,7 +431,7 @@ test("Cmd+Q laisse la session ouverte ; l'app rouverte la retrouve avec le même
   assert.equal((await exited).code, 0);
   assert.match(output.stderr, /Octave keeps running in the background with 1 open session\./);
   const again = await launch(t, box);
-  assert.equal((await threadPage(again.app)).url(), address, "même service, même session");
+  assert.equal((await threadPage(again.app, true)).url(), address, "même service, même session");
   assert.deepEqual(harnessProcesses(box, again.child).engines.map(row => row.pid), engines.map(row => row.pid));
   await again.app.evaluate(({ app }) => app.quit());
   await again.exited;
@@ -458,7 +459,7 @@ test("le menu montre l'état du service ; son arrêt, une fois accepté, ferme l
 
   box.env.OCTAVE_DESKTOP_ANSWER = "Stop Service";
   const { app, child, exited } = await launch(t, box);
-  await threadPage(app);
+  await threadPage(app, true);
   const { tree } = harnessProcesses(box, child);
   await menu(app, "service-stop").catch(() => { /* L'app a déjà quitté. */ });
   assert.equal((await exited).code, 0);
@@ -482,7 +483,7 @@ test("après une mise à jour, l'app demande avant de remplacer un service qui a
 
   box.env.OCTAVE_DESKTOP_ANSWER = "Restart Later";
   const keeping = await launch(t, box);
-  assert.equal((await threadPage(keeping.app)).url(), address);
+  assert.equal((await threadPage(keeping.app, true)).url(), address);
   await keeping.app.evaluate(({ app }) => app.quit());
   await keeping.exited;
 

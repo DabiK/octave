@@ -56,7 +56,7 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
       rmSync(root, { recursive: true, force: true, maxRetries: 8 });
     }
   });
-  async function launch() {
+  async function launch(firstRun) {
     app = await _electron.launch({ executablePath, env, args, timeout: 60_000 });
     assert.equal(await app.evaluate(({ app }) => app.isPackaged), Boolean(packaged));
     t.diagnostic("Desktop process started");
@@ -65,12 +65,19 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
     t.diagnostic("Window opened");
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
     t.diagnostic("Session loaded");
-    for (const name of ["Set up Octave", "Later"]) await page.getByRole("button", { name, exact: true }).click();
+    const start = page.getByRole("button", { name: "Get started", exact: true });
+    if (firstRun) {
+      await start.click();
+      await page.getByRole("button", { name: "Later", exact: true }).click();
+    }
+    // L’alerte attend les réglages, contrairement au compositeur qui peut précéder la bienvenue.
+    await page.getByRole("alert").getByRole("button", { name: "Connect a provider", exact: true }).waitFor();
+    assert.equal(await start.count(), 0, "Later ne redemande pas la connexion à la réouverture");
     await page.getByRole("region", { name: "Composer", exact: true }).waitFor();
     t.diagnostic("Composer ready");
     return page;
   }
-  const page = await launch();
+  const page = await launch(true);
   const address = page.url(), id = new URL(address).pathname.split("/").at(-1);
   const draft = page.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Brouillon sans envoi");
@@ -81,7 +88,7 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
   t.diagnostic("Draft and engine verified");
   await close();
   assert.equal((await active())?.pid, engine.pid, "fermer la fenêtre garde la session ouverte");
-  const reopened = await launch();
+  const reopened = await launch(false);
   assert.equal(reopened.url(), address);
   assert.equal((await active())?.pid, engine.pid);
 });
