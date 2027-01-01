@@ -1,4 +1,5 @@
 import { publicValue } from "../../../src/public-value.ts";
+import { stepTitle } from "../../../src/step-title.ts";
 // Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
 // et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
 import { withinWindow } from "../lib/context.ts";
@@ -69,10 +70,10 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
   const current = state.thinking[agentId];
   if (text) {
     const line = lineOf(state, agentId);
-    const item = current?.item;
-    if (item) { item.text = text; item.live = true; item.partial = false; }
+    const item = current?.item, title = stepTitle(text);
+    if (item) { item.text = text; item.title = title; item.live = true; item.partial = false; }
     else {
-      const section: ThreadItem = { kind: "thinking", key: key(state, "t"), text, live: true };
+      const section: ThreadItem = { kind: "thinking", key: key(state, "t"), text, title, live: true };
       const at = Math.min(current?.at ?? line.length, line.length);
       line.splice(at, 0, section);
       state.thinking[agentId] = { at, item: section };
@@ -192,9 +193,9 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     case "resume_save_failed":
       if (session && !data.transcriptSaved) session.save = `Save failed · last saved turn ${Number(data.turns) || 0}`;
-      state.thread.push({ kind: "note", key: key(state, "t"), text: data.transcriptSaved
-        ? "Conversation saved. Python snapshot unavailable."
-        : `Save failed. Last saved turn · ${Number(data.turns) || 0}.` });
+      state.thread.push(data.transcriptSaved
+        ? { kind: "note", key: key(state, "t"), text: "Conversation saved. Python snapshot unavailable.", quiet: true }
+        : { kind: "note", key: key(state, "t"), text: `Save failed. Last saved turn · ${Number(data.turns) || 0}.` });
       break;
     case "session_resumed": {
       if (session && typeof data.from === "string" && data.from) session.resumedFrom = data.from;

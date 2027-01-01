@@ -58,7 +58,7 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .particles { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .particles.sky { z-index: 0; }
 .particles.air { z-index: 2; }
-@media (forced-colors: active) { .particles, .speck { display: none; } .working .glint { -webkit-text-fill-color: currentcolor !important; } }
+@media (forced-colors: active) { .particles, .speck { display: none; } :is(.working, .step) .glint { -webkit-text-fill-color: currentcolor !important; } }
 /* Place que prend le logo : au centre d'une page vide, ou derrière tout le contenu. */
 .logo-berth { display: block; flex: none; pointer-events: none; }
 .logo-berth.hero { width: min(280px, 60vw, 34vh); aspect-ratio: 1; }
@@ -385,6 +385,13 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .step.open .step-head { min-height: 36px; padding: 0 12px; }
 .step.bad .step-head { color: var(--red); }
 .step-meta { margin-left: auto; padding-left: 12px; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Une étape nommée ou un groupe d'étapes : une ligne, puis ses lignes en retrait. Pas de cadre, celui des cellules suffit. */
+.step-title { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.step-head.plain { cursor: default; }
+.step-head .chevron:empty { width: 14px; }
+.step-hint, .step-facts { color: var(--faint); font-size: 12.5px; }
+.step-facts { white-space: nowrap; }
+.group-body { display: flex; flex-direction: column; gap: 18px; padding: 6px 0 6px 22px; }
 .step-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-top: 1px solid transparent; background: var(--dots-top); position: relative; }
 .message.md.thinking-text { font-size: 14px; color: var(--muted); }
 .code { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; color: var(--text); overflow-x: auto; white-space: pre; tab-size: 4; }
@@ -501,7 +508,13 @@ h2.nav-title { margin: 0; font-weight: inherit; }
   .home-hero > :not(.logo-berth), .home-box, .settings-body > *, .session-panel > .view, .session-panel > .scroll, .panel-start, .introduction-body > *, .wizard-body, .welcome > :not(.logo-berth), .cell-detail > * { animation: arrive 280ms cubic-bezier(.22, .8, .22, 1) backwards; }
   .model-popup, .ctx-panel, .home-menu, .nav-session-menu, .cmd-menu, .peek-panel { animation: arrive 180ms cubic-bezier(.22, .8, .22, 1); }
   @keyframes arrive { from { opacity: 0; transform: translateY(5px); } }
-  .working .glint { background: linear-gradient(90deg, var(--muted) 40%, var(--text) 50%, var(--muted) 60%) 100% 0 / 280% 100%; background-clip: text; -webkit-text-fill-color: transparent; animation: glint 3.2s linear infinite; }
+  :is(.working, .step) .glint { background: linear-gradient(90deg, var(--muted) 40%, var(--text) 50%, var(--muted) 60%) 100% 0 / 280% 100%; background-clip: text; -webkit-text-fill-color: transparent; animation: glint 3.2s linear infinite; }
+  /* L'étape en cours garde la couleur des autres titres : la lueur l'assombrit en passant. */
+  .step .glint { background-image: linear-gradient(90deg, var(--text) 40%, var(--muted) 50%, var(--text) 60%); }
+  /* La ligne d'attente, puis la cellule d'une étape en cours, arrivent au même rythme que les lignes qui glissent (Glide.tsx). */
+  .working { animation: arrive 340ms cubic-bezier(.22, .8, .22, 1); }
+  .step .glint ~ :is(.step-hint, .step-meta) { animation: appear 340ms ease-out; }
+  @keyframes appear { from { opacity: 0; } }
   @keyframes glint { to { background-position: 0 0; } }
   .brand::before { transition: transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1); }
   .brand:hover::before { transform: rotate(-45deg); }

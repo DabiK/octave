@@ -43,10 +43,11 @@ Fonctionnalité: Connexion au moteur, coupures et reprise
     Et le moteur redevient joignable
     Alors le bandeau de connexion a disparu
     Et le fil montre mon message « Compte »
-    Et le fil montre la cellule 1 terminée
+    Et le fil montre la réponse « Fini. »
+    Quand je déplie les groupes du fil
+    Alors le fil montre la cellule 1 terminée
     Et le fil montre la cellule 2 terminée
     Et le fil compte 2 cellules
-    Et le fil montre la réponse « Fini. »
     Et la session est de nouveau au repos
 
   Scénario: un message arrivé au moteur dont l'accusé s'est perdu est confirmé au retour
