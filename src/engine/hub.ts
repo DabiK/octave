@@ -18,7 +18,7 @@ import { StepTitles } from "./step-titles.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { Coordination, EngineActivity, EngineBranches, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
-import type { EngineControl } from "./control.ts";
+import { selectProvider, type EngineControl } from "./control.ts";
 import type { ContextBreakdown } from "../context-breakdown.ts";
 import type { ProviderUsage } from "../provider-usage.ts";
 import type { EnginePythons } from "./pythons.ts";
@@ -80,6 +80,8 @@ export class EngineHub {
   /** Un seul essai de VM à la fois par moteur : deux onglets ou un double clic n'en lancent pas deux. */
   private sandboxTesting = false;
   private discoveryPending = false;
+  private selecting = false;
+  private credentialChanges = 0;
   private readonly diagnosticSignal: AbortSignal;
   private readonly diagnostics = new AbortController();
   private pythons?: EnginePythons;
@@ -396,6 +398,30 @@ export class EngineHub {
           if (publish) void this.publishSettings().catch(() => {});
         });
     };
+    if (this.selecting && ["onboard", "configure", "login", "logout", "set_key", "set_default"].includes(command.type)) {
+      refuse("Finishing provider setup. Try again in a moment."); return;
+    }
+    if (command.type === "onboard" && "later" in command) {
+      settle(control.setDefault({ onboarded: true }), "Could not save your choice."); return;
+    }
+    if (command.type === "onboard" || (command.type === "set_key" && command.onboard)) {
+      if (this.pending || this.login || this.credentialChanges) { refuse("Wait for the current action to finish."); return; }
+      this.selecting = true;
+      // Un seul geste : entre vérification de la clé et choix du modèle, un autre onglet ne doit pas substituer sa clé.
+      const setup = async () => {
+        try {
+          if (command.type === "set_key") await control.setKey(command.provider, command.key);
+          await selectProvider(control, command.provider, command.type === "set_key" ? "key" : command.connection);
+          await this.publishSettings();
+        } catch (error) {
+          // La clé peut être enregistrée sans qu’aucun modèle ne soit utilisable.
+          await this.publishSettings().catch(() => {});
+          throw error;
+        } finally { this.selecting = false; }
+      };
+      settle(setup(), "Could not confirm provider setup. Try again.", false);
+      return;
+    }
     switch (command.type) {
       case "settings": settle(this.publishSettings(peer), "Could not read settings.", false); return;
       case "set_worker_filter": {
@@ -473,8 +499,13 @@ export class EngineHub {
         settle(control.setFavorite(command.model, command.favorite), "Could not save favorite models.");
         return;
       }
-      case "logout": settle(control.logout(command.provider), "Could not sign out."); return;
-      case "set_key": settle(control.setKey(command.provider, command.key), "Key rejected."); return;
+      case "logout":
+      case "set_key": {
+        this.credentialChanges++;
+        const change = command.type === "set_key" ? control.setKey(command.provider, command.key) : control.logout(command.provider);
+        settle(change.finally(() => { this.credentialChanges--; }), command.type === "logout" ? "Could not sign out." : "Key rejected.");
+        return;
+      }
       case "login_cancel": this.login?.abort.abort(); accept(); return;
       case "login_input": {
         const input = this.login?.input;

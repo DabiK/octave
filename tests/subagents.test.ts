@@ -125,7 +125,7 @@ test("solo : paires outil intactes après refus, Python/disque/bash persistants 
   const traces: Record<string, unknown>[] = [];
   const session = await AgentSession.start({ ...catalog, stream: (model, context, options) => {
     calls++;
-    assert.equal(options?.reasoning, "max");
+    assert.equal(options?.reasoning, "high");
     const systems = context.messages.filter(m => m.role === "system");
     const system = systems.map(m => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n");
     const tools = systems.flatMap(m => m.toolsAdded ?? []);

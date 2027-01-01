@@ -9,7 +9,7 @@ import type { OctaveWorld } from "../support/world.ts";
 const introduction = (world: OctaveWorld) => new IntroductionPage(world.app.page);
 
 When("je demande comment Octave travaille", async function (this: OctaveWorld) {
-  await this.app.page.getByRole("button", { name: "See how it works", exact: true }).click();
+  await this.app.page.getByRole("button", { name: "Take a tour", exact: true }).click();
 });
 
 When("j'ouvre l'introduction depuis la barre latérale", async function (this: OctaveWorld) {
@@ -55,11 +55,7 @@ When("je termine le premier lancement avec ChatGPT", async function (this: Octav
   await page.setUp.click();
   await page.connectButton("ChatGPT").click();
   this.engine.open(AUTHORIZED);
-  await page.continueButton.click();
-  await expect(page.modelTitle).toBeVisible();
-  await page.continueButton.click();
-  await expect(page.extrasTitle).toBeVisible();
-  await page.finish.click();
+  await expect(page.connectTitle).toBeHidden();
   await this.app.composer.waitLive();
 });
 

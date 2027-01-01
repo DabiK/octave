@@ -20,7 +20,7 @@ export function missingForVm(checks: Checks): Checks {
   return missing.some(check => check.id !== "uv") ? missing : [];
 }
 
-/** Prérequis de la VM et leur préparation, communs aux réglages et au premier lancement. */
+/** Prérequis de la VM et préparation depuis les réglages. */
 export function SandboxSetup({ state, client, live }: { state: AppState; client: EngineClient; live: boolean }) {
   const request = useRequest(client), prepare = useRequest(client);
   const checks = state.settings?.sandbox?.checks ?? [];

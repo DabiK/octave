@@ -19,9 +19,19 @@ function reply(model: Parameters<StreamFn>[0], content: AssistantMessage["conten
   return stream;
 }
 
+test("le premier effort est medium quand Pi le permet, sinon le niveau compatible du modèle", () => {
+  for (const [selector, effective] of [["openai/gpt-6.3-astra", "medium"], ["openai/gpt-6.2-sol", "medium"], [DEFAULT_MODEL, "high"],
+    ["openai/gpt-4.1-mini", "off"], ["opencode-go/kimi-k3", "max"]] as const) {
+    const policy = thinkingPolicy(catalog.resolve(selector));
+    assert.equal(policy.requestedThinkingLevel, "medium");
+    assert.equal(policy.effectiveThinkingLevel, effective);
+    if (effective === "max") assert.deepEqual(policy.supportedThinkingLevels, ["max"]);
+  }
+});
+
 test("MAX demandé utilise le catalogue Pi réel : max Go, high gpt-5.1, off sans reasoning", () => {
   for (const [selector, effective] of [[DEFAULT_MODEL, "max"], ["openai/gpt-5.1", "high"], ["openai/gpt-4.1-mini", "off"]]) {
-    const policy = thinkingPolicy(catalog.resolve(selector!));
+    const policy = thinkingPolicy(catalog.resolve(selector!), "max");
     assert.equal(policy.requestedThinkingLevel, "max");
     assert.equal(policy.effectiveThinkingLevel, effective);
     assert.ok(policy.supportedThinkingLevels.includes(policy.effectiveThinkingLevel));
@@ -60,8 +70,8 @@ test("modèle/effort au repos : même contexte/Python, réglage transmis au tran
     session.configure({ model: "openai/gpt-5.1" });
     assert.equal(session.thinking.effectiveThinkingLevel, "low", "requested effort survives clamping on a non-reasoning model");
     await session.runTurn("workers");
-    assert.deepEqual(calls.slice(0, 2), [{ model: "deepseek-v4.1-flash", effort: "max" }, { model: "gpt-5.1", effort: "low" }]);
-    assert.equal(calls.filter(call => call.effort === "high").length, 1);
+    assert.deepEqual(calls.slice(0, 2), [{ model: "deepseek-v4.1-flash", effort: "high" }, { model: "gpt-5.1", effort: "low" }]);
+    assert.equal(calls.filter(call => call.effort === "high").length, 2);
     assert.equal(calls.filter(call => call.effort === "low").length, 4);
     assert.ok(traces.some(e => e.type === "agent_created" && e.agentId !== "main" && e.requestedThinkingLevel === "low"));
     assert.ok(traces.some(e => e.type === "agent_configured" && e.model === "openai/gpt-5.1" && e.requestedThinkingLevel === "low"));
@@ -83,7 +93,7 @@ test("principal et enfants : effort hérité ou choisi au lancement, adapté au 
     return reply(model, [{ type: "text", text: "ok" }]);
   } }, DEFAULT_MODEL, undefined, { onTrace: event => { observed.push(event); log.onTrace(event); }, onAgent: (agent, id) => levels.set(id, agent.state.thinkingLevel) });
   try {
-    assert.equal(session.agent.state.thinkingLevel, "max");
+    assert.equal(session.agent.state.thinkingLevel, "high");
     const result = await session.runtime.execute(`
 for level in ['wat','',42]:
     try:
@@ -107,13 +117,13 @@ assert all(row.status == 'unstructured' for row in rows), rows
     assert.equal(result.status, "ok", JSON.stringify(result));
     assert.equal(await session.run("parent"), "ok");
     // Niveaux demandé puis effectif : medium n'existe pas pour DeepSeek, Pi prend high, comme pour le principal.
-    const expected = { main: ["max", "max"], default: ["max", "max"], explicit: ["max", "max"], limited: ["max", "high"], plain: ["max", "off"],
+    const expected = { main: ["medium", "high"], default: ["medium", "high"], explicit: ["max", "max"], limited: ["medium", "medium"], plain: ["max", "off"],
       low: ["low", "low"], unsupported: ["medium", "high"], medium: ["medium", "medium"] };
     const names = new Map<unknown, unknown>([["main", "main"], ...observed.filter(e => e.type === "child_admitted").map(e => [e.agentId, e.name] as const)]);
     assert.deepEqual(Object.fromEntries([...levels].map(([id, level]) => [names.get(id), level])),
       Object.fromEntries(Object.entries(expected).map(([name, [, effective]]) => [name, effective])));
-    assert.deepEqual(calls.sort(), ["deepseek-v4.1-flash high", "deepseek-v4.1-flash low", "deepseek-v4.1-flash max", "deepseek-v4.1-flash max",
-      "deepseek-v4.1-flash max", "gpt-4.1-mini off", "gpt-5.1 high", "gpt-5.1 medium"]);
+    assert.deepEqual(calls.sort(), ["deepseek-v4.1-flash high", "deepseek-v4.1-flash high", "deepseek-v4.1-flash high", "deepseek-v4.1-flash low",
+      "deepseek-v4.1-flash max", "gpt-4.1-mini off", "gpt-5.1 medium", "gpt-5.1 medium"]);
     for (const type of ["agent_created", "model_input"]) {
       const events = observed.filter(e => e.type === type);
       assert.equal(events.length, 8);
@@ -148,7 +158,7 @@ test("sérialiseur fournisseur natif : principal et chaque enfant Go en max, san
       const session = await AgentSession.start({ ...access, stream: (model, context, options) => {
         assert.equal(options?.reasoning, "max");
         return access.stream(model, context, options);
-      } }, DEFAULT_MODEL, undefined, { cwd: root, onTrace: event => observed.push(event),
+      } }, DEFAULT_MODEL, undefined, { cwd: root, effort: "max", onTrace: event => observed.push(event),
         ...(compaction ? { compaction: { directory: join(root, "compaction"), objective: "test max" } } : {}) });
       try {
         assert.equal(await session.run("parent-transport"), "ok");

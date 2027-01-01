@@ -33,7 +33,7 @@ test("l'aide est disponible sans clé et sort sur stdout", () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage/);
   assert.match(result.stdout, /default opencode-go\/deepseek-v4\.1-flash/);
-  assert.match(result.stdout, /the main agent and all children request max reasoning/);
+  assert.match(result.stdout, /the main agent and all children request medium reasoning/);
   assert.match(result.stdout, /npm run chat/);
   assert.doesNotMatch(result.stderr, /\[error\]/);
 });
@@ -152,12 +152,12 @@ test("un moteur lancé par nohup, sans sortie sur un terminal, ignore SIGHUP et 
   assert.deepEqual(project.read("events.jsonl")!.trim().split("\n").map(line => JSON.parse(line)).filter(event => event.type === "session_cancelled").map(event => event.data.reason.text), ["SIGTERM"]);
 });
 
-test("journal CLI : max effectif ou limite off honnête, avec transport entièrement intercepté", () => {
+test("journal CLI : medium par défaut et adaptations de Pi, avec transport entièrement intercepté", () => {
   const root = mkdtempSync(join(tmpdir(), "harness-cli-thinking-"));
   const fixture = join(root, "fetch.mjs");
   writeFileSync(fixture, `globalThis.fetch = async () => new Response(JSON.stringify({error:{message:'controlled-test-response',type:'test_error'}}), {status:400,headers:{'content-type':'application/json'}});`);
   try {
-    for (const [selector, effective] of [["opencode-go/deepseek-v4.1-flash", "max"], ["openai/gpt-4.1-mini", "off"]]) {
+    for (const [selector, effective] of [["opencode-go/deepseek-v4.1-flash", "high"], ["openai/gpt-4.1-mini", "off"], ["openai/gpt-6.2-sol", "medium"]]) {
       const result = spawnSync(process.execPath, ["--import", fixture, "src/cli.ts", "test offline"], {
         encoding: "utf8", timeout: 5000,
         env: { ...process.env, HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: selector, OPENAI_API_KEY: "test-openai", OPENCODE_GO_API_KEY: "test-go", OPENCODE_API_KEY: "" },
@@ -165,9 +165,9 @@ test("journal CLI : max effectif ou limite off honnête, avec transport entière
       assert.ifError(result.error);
       assert.equal(result.status, 1);
       assert.equal(result.stdout, "");
-      assert.ok(result.stderr.includes(`agent=main model=${selector} requested=max effective=${effective}`), result.stderr);
-      if (effective === "off") assert.match(result.stderr, /max is unavailable.*Highest level supported by Pi: off/);
-      else assert.doesNotMatch(result.stderr, /max is unavailable/);
+      assert.ok(result.stderr.includes(`agent=main model=${selector} requested=medium effective=${effective}`), result.stderr);
+      if (effective === "medium") assert.doesNotMatch(result.stderr, /medium is unavailable/);
+      else assert.match(result.stderr, new RegExp(`medium is unavailable.*Level selected by Pi: ${effective}`));
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

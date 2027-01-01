@@ -45,9 +45,11 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "set_favorite"; id: string; model: string; favorite: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
+  | { type: "onboard"; id: string; later: true }
+  | { type: "onboard"; id: string; provider: string; connection: "oauth" | "local" | "key" | "environment" }
   | { type: "login" | "logout"; id: string; provider: string }
   | { type: "login_input"; id: string; text: string }
-  | { type: "set_key"; id: string; provider: string; key: string }
+  | { type: "set_key"; id: string; provider: string; key: string; onboard?: true }
   | { type: "variables"; id: string; agentId: string }
   | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "coordination" | "context" | "provider_usage" | "schedules"; id: string }
@@ -157,6 +159,12 @@ export function parseCommand(text: string, current?: (link: string, association:
       ...(windowChoice !== undefined ? { windowChoice } : {}), ...(compactTarget !== undefined ? { compactTarget } : {}) };
   }
   const provider = field("provider");
+  if (value.type === "onboard") {
+    if (fields.later === true && !provider) return { type: "onboard", id, later: true };
+    const { connection } = fields;
+    if (provider && fields.later === undefined && (connection === "oauth" || connection === "key" || connection === "local" || connection === "environment"))
+      return { type: "onboard", id, provider, connection };
+  }
   if ((value.type === "login" || value.type === "logout") && provider) return { type: value.type, id, provider };
   if (value.type === "login_input" && typeof value.text === "string") return { type: "login_input", id, text: value.text };
   const agentId = field("agentId");
@@ -181,6 +189,6 @@ export function parseCommand(text: string, current?: (link: string, association:
   const name = field("name"), path = fields.path, offset = fields.offset ?? 0;
   if (value.type === "variable" && agentId && name && Array.isArray(path) && path.every(item => Number.isSafeInteger(item)) && Number.isSafeInteger(offset))
     return { type: "variable", id, agentId, name, path: path as number[], offset: offset as number };
-  if (value.type === "set_key" && provider && typeof fields.key === "string") return { type: "set_key", id, provider, key: fields.key };
+  if (value.type === "set_key" && provider && typeof fields.key === "string") return { type: "set_key", id, provider, key: fields.key, ...(fields.onboard === true ? { onboard: true as const } : {}) };
   return { type: "ack", id, ok: false, reason: "Unknown or invalid command." };
 }

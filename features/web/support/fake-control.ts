@@ -175,6 +175,13 @@ export class FakeControl implements EngineControl {
     if (change.compactTarget !== undefined) this.sessionChoice.compactTarget = change.compactTarget;
   }
 
+  async activate(model: string, connection: string): Promise<void> {
+    const provider = model.split("/")[0]!;
+    if (this.denied.has(provider) || this.connections[provider] !== connection) throw new AgentRunError("Model access unavailable.");
+    await this.configure({ model });
+    await this.setDefault({ onboarded: true, ...(!this.defaults.model ? { model } : {}) });
+  }
+
   async setDefault(change: Preferences): Promise<void> {
     this.saved.push(change);
     this.defaults = { ...this.defaults, ...change };

@@ -88,8 +88,9 @@ export const effortLabel: Record<string, string> = {
  * Un fournisseur : son logo, son état, puis le moyen de s'y connecter ou de s'en déconnecter. `card` : une tuile à choisir, entièrement
  * cliquable tant qu'elle est fermée ; sinon une ligne des réglages. `place` est l'endroit où la connexion est enregistrée.
  */
-export function Provider({ provider, step, client, place, card }: {
+export function Provider({ provider, step, client, place, card, onAttempt, onVerify, onUse }: {
   provider: ProviderAccess; step: AuthProgress | undefined; client: EngineClient; place?: string; card?: boolean;
+  onAttempt?(pending: boolean): void; onVerify?(state: "busy" | "saved" | "failed"): void; onUse?(): void;
 }) {
   const request = useRequest(client);
   const [key, setKey] = useState("");
@@ -119,7 +120,11 @@ export function Provider({ provider, step, client, place, card }: {
     refocus();
     if (connected === expected.current || request.error) expected.current = undefined;
   }, [connected, signingIn, askKey, request.busy, request.error]);
-  const change = (command: "login" | "logout") => { expected.current = command === "login"; void request.run({ type: command, provider: provider.id }); };
+  const change = async (command: "login" | "logout") => {
+    expected.current = command === "login";
+    if (command === "login") onAttempt?.(true);
+    if (!await request.run({ type: command, provider: provider.id })) onAttempt?.(false);
+  };
   useEffect(() => {
     if (replacing) field.current?.focus();
     else if (leaving.current && !askKey) {
@@ -128,9 +133,13 @@ export function Provider({ provider, step, client, place, card }: {
     }
   }, [replacing, askKey]);
   const saveKey = async () => {
+    if (request.busy) return;
     leaving.current = true;
-    if (await request.run({ type: "set_key", provider: provider.id, key })) { expected.current = true; setKey(""); setReplacing(false); }
+    onVerify?.("busy");
+    const saved = await request.run({ type: "set_key", provider: provider.id, key, ...(onVerify ? { onboard: true as const } : {}) });
+    if (saved) { expected.current = true; setKey(""); setReplacing(false); }
     else leaving.current = false;
+    onVerify?.(saved ? "saved" : "failed");
   };
   return (
     <div class={`provider ${card ? "card-like" : "row-like"} ${card && provider.connection !== "none" ? "on" : ""} ${card && idle && !askKey && step?.state !== "failed" && !request.error ? "pick" : ""} ${askKey || signingIn ? "open" : ""}`} role="group" aria-labelledby={nameId}>
@@ -145,12 +154,14 @@ export function Provider({ provider, step, client, place, card }: {
           </div>
         </div>
         {!card && place && <span class="pill plain">Global · {place}</span>}
+        {onUse && provider.connection !== "none" && !askKey && !signingIn && <button class="btn primary" onClick={onUse}>Use this provider</button>}
         {/* Un Ollama donné par l'environnement ne se déconnecte pas ici. */}
         {(provider.method === "oauth" || (provider.method === "local" && provider.connection !== "environment")) && <button class="btn" ref={opener} disabled={signingIn ? step?.state === "done" : request.busy}
           onClick={event => {
             // « Sign in » devient « Cancel » sous le pointeur : le second clic d'un double-clic n'annule pas ce que le premier a lancé.
             if (event.detail > 1) return;
-            if (signingIn) void request.run({ type: "login_cancel" }); else change(connected ? "logout" : "login");
+            if (signingIn) { onAttempt?.(false); void request.run({ type: "login_cancel" }); }
+            else void change(connected ? "logout" : "login");
           }}>
           {signingIn ? "Cancel" : connected ? "Disconnect" : step?.state === "failed" ? "Try again" : provider.method === "local" ? "Connect" : "Sign in"}
         </button>}
@@ -165,7 +176,7 @@ export function Provider({ provider, step, client, place, card }: {
           <input id={input} ref={field} class="field grow-wide" type="password" autocomplete="off" spellcheck={false} value={key} placeholder={`Paste your ${keys[provider.id]?.name ?? "API key"}`}
             onInput={event => setKey(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter" && key.trim()) void saveKey(); }} />
           <button class="btn primary" disabled={!key.trim() || request.busy} onClick={saveKey}>{request.busy ? "Verifying…" : "Verify"}</button>
-          <button class="btn" onClick={() => { leaving.current = true; setReplacing(false); setKey(""); }}>Cancel</button>
+          <button class="btn" disabled={request.busy} onClick={() => { leaving.current = true; setReplacing(false); setKey(""); }}>Cancel</button>
           {keys[provider.id] && <a class="link provider-create" href={keys[provider.id]!.url} target="_blank" rel="noopener noreferrer">Create a key</a>}
         </div>
       )}

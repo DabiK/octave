@@ -12,10 +12,10 @@ export function Welcome({ onStart, onIntroduction }: { onStart(): void; onIntrod
         <span class="brand-small">Octave</span>
         <h1 class="welcome-title" ref={heading} tabIndex={-1}>The agent writes its own orchestra.</h1>
         <div class="welcome-body">
-          <p>Octave gives an agent one tool: a Python session that stays open. It works there, starts other agents from there, and checks what they bring back.</p>
+          <p>Ask Octave to explore a project, fix a bug or check your work. Start with one message.</p>
           <div class="welcome-actions">
-            <button class="btn primary large" onClick={onStart}>Set up Octave</button>
-            <button class="btn large" onClick={onIntroduction}>See how it works</button>
+            <button class="btn primary large" onClick={onStart}>Get started</button>
+            <button class="btn large" onClick={onIntroduction}>Take a tour</button>
           </div>
           <p class="sub">Python and Bash run with your account’s permissions. Use Octave on projects you trust.</p>
         </div>
