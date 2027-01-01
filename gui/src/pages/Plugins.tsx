@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { catalog, categories, type Listing } from "../../../src/plugins/catalog.ts";
+import { discover, categories } from "../../../src/plugins/catalog.ts";
 import { previousSetup } from "../../../src/plugins/previous.ts";
 import contextIcon from "../assets/context7.svg";
 import { Pending, Refusal } from "../components/bots/parts.tsx";
@@ -42,11 +42,12 @@ export function Plugins({ bots, session, bot, close }: Props) {
   </div></div>;
 }
 
-function Mark({ id }: { id: Listing["id"] }) {
+function Mark({ id }: { id: typeof discover[number]["id"] }) {
   if (id === "context7") return <img width="42" height="42" alt="" src={contextIcon} />;
   return <span class={`plugin-mark ${id}`} aria-hidden="true">
     <svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
-      {id === "microsoft_learn" ? <path d="M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1zM12 6v14" />
+      {id === "jira" ? <path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 7 2 2 4-5m-6 9h10m-2-6h2" />
+        : id === "microsoft_learn" ? <path d="M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1zM12 6v14" />
         : <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" />}
     </svg>
   </span>;
@@ -56,7 +57,7 @@ function Discover({ bots, data, show }: { bots: BotsStore; data: Library; show(i
   const act = useBotAct(bots, "profile/discover");
   const [query, search] = useState("");
   const [group, filter] = useState<string>("All");
-  const items = catalog.filter(item => (group === "All" || group === item.category) &&
+  const items = discover.filter(item => (group === "All" || group === item.category) &&
     [item.name, item.description, item.publisher, item.category].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   const locked = data.storage === "locked" || data.storage === "damaged";
   const add = async (id: string) => {
@@ -71,13 +72,13 @@ function Discover({ bots, data, show }: { bots: BotsStore; data: Library; show(i
     <Refusal act={act} />
     <div class="plugin-grid">{items.map(({ id, name, description, publisher, source }) => {
       const existing = data.plugins.find(p => p.id === id);
-      const conflict = existing && !existing.publicPreset;
+      const conflict = existing && !existing.publicPreset && !!existing.mcp;
       return <article class="sheet" key={id} aria-label={name}>
         <div class="plugin-head"><Mark id={id} /><div><h3>{name}</h3>
           <a class="sub" href={source} target="_blank" rel="noopener noreferrer">{publisher} ↗</a></div></div>
         <p>{description}</p>
         <div class="plugin-actions">
-          <span class="sub">{conflict ? "Name used by a custom plugin" : "Free · No account"}</span>
+          <span class="sub">{conflict ? "Name used by a custom plugin" : id === "jira" ? "Atlassian account" : "Free · No account"}</span>
           {existing ? <button class="btn" aria-label={conflict ? `Review custom plugin ${id}` : `Manage ${name}`} onClick={() => show(id)}>{conflict ? "Review" : "Manage"}</button>
             : <button class="btn primary" aria-label={`Add ${name}`} disabled={!!act.busy || locked} onClick={() => void add(id)}>Add</button>}
         </div>
@@ -86,7 +87,7 @@ function Discover({ bots, data, show }: { bots: BotsStore; data: Library; show(i
     {!items.length ? <div class="plugin-empty" role="status">
       <p>{query.trim() ? "No matching plugins." : `No plugins in ${group} yet.`}</p>
       <button class="btn" onClick={() => { search(""); filter("All"); }}>Show all plugins</button>
-    </div> : <p class="plugin-info sub">Adding opens setup. Nothing is sent until you approve the connection. Free usage limits apply.</p>}
+    </div> : <p class="plugin-info sub">Adding opens setup. Nothing is sent until you approve the connection. Provider limits apply.</p>}
   </>;
 }
 

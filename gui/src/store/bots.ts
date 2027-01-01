@@ -165,6 +165,7 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
       catch (cause) { throw cause instanceof TypeError ? new Error(reason(cause)) : cause; }
       finally { if (halted) { stopping.delete(halted); if (!answer) void read(halted); } }
       // Pendant le QR ou le consentement OAuth, seule la confirmation change la fiche du bot.
+      if (request.action === "plugin-jira" && !(answer as BotAnswer<"plugin-jira">).done) return answer;
       if (READS.has(request.action) || (request.action === "plugin-mail-authorization" && !(answer as BotAnswer<"plugin-mail-authorization">).done) || request.action === "authorize" || (request.action === "authorization" && !(answer as BotAnswer<"authorization">).done)) return answer;
       state.change++;
       // Refresh the plugin list without caching credentials or waiting for an unrelated bot detail read.

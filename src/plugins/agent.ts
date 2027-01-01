@@ -5,12 +5,14 @@ import type { PluginTool } from "./types.ts";
 
 function card(id: string, tool: PluginTool) {
   const name = `plugins.${id}.${tool.name}`;
+  const jira = id === "jira" && (tool.name === "get_issue" && tool.original === "getJiraIssue" ||
+    tool.name === "my_open_issues" && tool.original === "searchJiraIssuesUsingJql");
   const args = tool.fields.filter(f => f.required).map(f => {
-    const value = f.type === "string" ? `'${f.choices?.[0] ?? (f.name === "query" && tool.example || "text")}'` : f.type === "boolean" ? "True" : "1";
+    const value = f.type === "string" ? `'${f.choices?.[0] ?? ((f.name === "query" || jira && f.name === "key") && tool.example || "text")}'` : f.type === "boolean" ? "True" : "1";
     return `${f.name}=${value}`;
   });
   return { name, signature: tool.signature, description: tool.description, usage: `await ${name}(${args.join(", ")})`,
-    fr: id === "gmail" ? "chercher rechercher des messages dans mes mails" : name.includes("note") ? "chercher rechercher retrouver une note dans mes notes" : "" };
+    fr: jira ? tool.name === "get_issue" ? "lire résumer un ticket Jira par clé" : "retrouver rechercher mes tickets Jira ouverts" : id === "gmail" ? "chercher rechercher des messages dans mes mails" : name.includes("note") ? "chercher rechercher retrouver une note dans mes notes" : "" };
 }
 
 /** Le moteur principal connaît le dossier de son propre bot. Jamais de secret du service dans le noyau. */

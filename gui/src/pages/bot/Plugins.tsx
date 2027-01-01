@@ -3,6 +3,7 @@ import { Fields, Refusal, Switch } from "../../components/bots/parts.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
 import type { Plugin, PluginResult, PluginTool } from "../../protocol/bots.ts";
 import type { PluginDesk as Desk } from "../Plugins.tsx";
+import { PluginJira } from "./PluginJira.tsx";
 import { PluginMail } from "./PluginMail.tsx";
 import { ServerReview } from "./PluginReview.tsx";
 
@@ -30,6 +31,7 @@ export function PluginCard({ desk, plugin, refresh, focus }: Card & { focus?: bo
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (focus) heading.current?.focus(); }, [focus]);
   const { id, label, enabled, blocked, mcp } = plugin;
+  const jira = id === "jira" && !mcp && desk.target.id === "profile";
   const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${id}/access`);
   const toggle = async (on: boolean) => {
     if (!await act.run("toggle", { action: "plugin-toggle", bot: desk.target.id, plugin: id, enabled: on, revision: plugin.revision })) refresh();
@@ -45,7 +47,8 @@ export function PluginCard({ desk, plugin, refresh, focus }: Card & { focus?: bo
       </div>
       <p class="sub">Source: {plugin.source}</p>
       <p>{plugin.access}</p>
-      {id !== "gmail" && blocked !== undefined && <p class="bad-text" role="alert">Blocked: {blocked || "Access denied."}</p>}
+      {jira && <PluginJira desk={desk} plugin={plugin} refresh={refresh} />}
+      {!jira && id !== "gmail" && blocked !== undefined && <p class="bad-text" role="alert">Blocked: {blocked || "Access denied."}</p>}
       {id === "gmail" && !blocked && <p class="sub">Search with <bdi>{plugin.account}</bdi>. Turning search off keeps the connection.</p>}
       {id === "gmail" && <PluginMail key={version} account={plugin.account} bots={desk.bots} bot={desk.target.id} refresh={refresh} />}
       {mcp && <ServerReview key={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} />}
@@ -116,6 +119,7 @@ function Parameter({ field, value, search, change, friendly }: { friendly: boole
 function TryTool({ desk, plugin, tool, refresh }: Card & { tool: PluginTool }) {
   const friendly = plugin.publicPreset && plugin.mcp?.allowedTools !== undefined;
   const [values, setValues] = useState(() => tool.fields.map(field => {
+    if (!plugin.mcp && plugin.id === "jira") return tool.example;
     if (friendly && field.name === "libraryName") return "Preact";
     if (friendly && field.name === "libraryId") return "/preactjs/preact";
     return initialValue(field, tool.example);

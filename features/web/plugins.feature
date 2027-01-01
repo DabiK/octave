@@ -47,3 +47,26 @@ Fonctionnalité: Les plugins sans bot
     Alors le catalogue de plugins est accessible
     Quand je ferme les plugins
     Alors la session est de nouveau au repos
+
+  @jira
+  Scénario: vérifier Jira Cloud sans donner automatiquement accès à mes tickets
+    Étant donné Octave ouvert sans projet
+    Et le vrai service des bots
+    Et une connexion Jira simulée
+    Quand j'ouvre l'interface sans projet
+    Et j'ouvre les plugins globaux
+    Et je choisis la catégorie de plugins « Productivity »
+    Alors seul le plugin « Jira Cloud » est proposé
+    Quand j'ajoute le plugin « Jira Cloud » du catalogue
+    Alors le plugin « Jira Cloud » attend mon accord pour la connexion
+    Et le plugin « Jira Cloud » ne peut pas être activé
+    Quand je confirme la connexion Jira sur le site de démonstration
+    Alors les plugins indiquent « Demo · octave-demo.atlassian.net »
+    Quand j'active le plugin « Jira Cloud »
+    Alors les plugins indiquent « No sessions have access »
+    Quand j'explore les outils du plugin « Jira Cloud »
+    Et je consulte le ticket Jira de démonstration
+    Alors les plugins indiquent « Keep drafts when offline »
+    Quand je déconnecte Jira Cloud
+    Alors le plugin « Jira Cloud » ne peut pas être activé
+    Et le plugin « Jira Cloud » attend mon accord pour la connexion

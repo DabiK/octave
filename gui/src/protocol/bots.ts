@@ -139,6 +139,7 @@ const readers: { [A in Action]: Read<BotAnswer<A>> } = {
   "plugin-mail-authorize": shape<BotAnswer<"plugin-mail-authorize">>({ id: text }),
   "plugin-mail-authorization": shape<BotAnswer<"plugin-mail-authorization">>({ url: maybe(text), done: maybe(only(true)) }),
   "plugin-mail-reuse": nothing, "plugin-mail-disconnect": nothing,
+  "plugin-jira": shape<BotAnswer<"plugin-jira">>({ attempt: maybe(text), launch: maybe(text), done: maybe(only(true)) }),
   "plugin-install": nothing, "plugin-grant": nothing,
   plugins, "plugin-unlock": plugins, "plugin-import": plugins, "plugin-remove": plugins, "plugin-inspect": plugins, "plugin-toggle": plugins,
   "plugin-tools": shape<BotAnswer<"plugin-tools">>({ tools }),

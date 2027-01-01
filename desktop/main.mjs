@@ -246,7 +246,7 @@ app.on("web-contents-created", (_event, contents) => {
   // target=_blank (liens du fil, page de connexion) : navigateur du système pour une adresse web, jamais une fenêtre Electron.
   contents.setWindowOpenHandler(({ url }) => {
     const target = externalLink(url);
-    if (target) shell.openExternal(target).catch(() => fail(`Could not open in the browser: ${target}`));
+    if (target) shell.openExternal(target).catch(() => fail("Could not open the link in your browser."));
     return { action: "deny" };
   });
 });

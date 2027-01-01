@@ -596,7 +596,7 @@ export class Bots {
     finally {
       // Les consentements du profil doivent aussi réveiller les autres fenêtres sans bot.
       this.changed(typeof request?.action === "string" && request.action.startsWith("plugin-") &&
-        !["plugin-tools", "plugin-call", "plugin-mail", "plugin-mail-authorize"].includes(request.action));
+        !(request.action === "plugin-jira" && request.operation === "poll") && !["plugin-tools", "plugin-call", "plugin-mail", "plugin-mail-authorize"].includes(request.action));
     }
   }
 
@@ -606,6 +606,11 @@ export class Bots {
       case "plugin-mail": case "plugin-mail-authorize": case "plugin-mail-authorization": case "plugin-mail-reuse": case "plugin-mail-disconnect":
         if (request.bot !== "profile") return refuse("Select the local profile.");
         return this.profile().mail.request(request);
+      case "plugin-jira": {
+        const reply = await this.profile().jira(request);
+        if (request.operation === "poll" && reply.done) this.changed(true);
+        return reply;
+      }
       case "plugin-install": case "plugin-grant": return this.profile().change(request);
       case "plugins": case "plugin-unlock": case "plugin-import": case "plugin-inspect": case "plugin-remove": case "plugin-toggle": case "plugin-tools": case "plugin-call":
         if (request.bot === "profile") return this.profile().request(request, connected);

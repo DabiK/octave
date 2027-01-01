@@ -43,3 +43,9 @@
   .plugin-tabs span { font-size: 11px; }
   .plugin-filters button { padding-inline: 9px; }
 }
+.plugin-mark.jira { color: #fff; background: #2458b6; }
+.jira-setup { display: grid; gap: 12px; justify-items: start; overflow-wrap: anywhere; }
+.jira-setup .plugin-actions { width: 100%; }
+.jira-setup a.btn { text-decoration: none; }
+.jira-consent { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
+.jira-consent input { flex: none; margin-top: 3px; }

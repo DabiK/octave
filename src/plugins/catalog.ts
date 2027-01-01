@@ -17,5 +17,12 @@ export const catalog: Listing[] = [
     source: "https://developers.openai.com/learn/docs-mcp", url: "https://developers.openai.com/mcp", tools: ["search_openai_docs"] },
 ];
 
+// Les connexions authentifiées ont leur propre contrôle d’accès, jamais addPublic.
+export const discover = [...catalog, {
+  id: "jira", name: "Jira Cloud", publisher: "Atlassian", category: "Productivity",
+  description: "Find your open issues and read a ticket by key. One site, read only.",
+  source: "https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/",
+} as const];
+
 // Les deux outils intégrés restent configurables dans les options avancées, hors de Discover.
-export const installable = new Set(["gmail", "notes", ...catalog.map(item => item.id)]);
+export const installable = new Set(["gmail", "notes", ...discover.map(item => item.id)]);
