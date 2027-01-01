@@ -135,7 +135,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
             <div class="provider row-like"><div class="provider-head">
               <div class="grow-wide"><label class="provider-name" for="defaut-effort">Default effort</label><div class="sub">For future sessions.</div></div>
               <span class="pill plain">Global · {settings.storage}</span>
-              <EffortSelect id="defaut-effort" value={settings.defaults.effort ?? ""} levels={EFFORT_CHOICES} empty="Original setting (max)" disabled={request.busy || !live} onChange={effort => request.run({ type: "set_default", effort })} />
+              <EffortSelect id="defaut-effort" value={settings.defaults.effort ?? ""} levels={EFFORT_CHOICES} empty="Original setting (medium)" disabled={request.busy || !live} onChange={effort => request.run({ type: "set_default", effort })} />
             </div></div>
             {/* Un moteur plus ancien ne publie pas cet advisor et refuserait de l'enregistrer. */}
             {originalAdvisor && (

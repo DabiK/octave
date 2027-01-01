@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
 import { ensurePrivateDirectory, privateEntry, publishPrivate } from "./private-entry.ts";
 import { setTimeout as delay } from "node:timers/promises";
@@ -33,6 +33,31 @@ export function hasModelAuth(directory: string): boolean {
   } catch (error) { if (error instanceof ModelAuthDirectoryError) throw error; throw storageError(); }
 }
 
+function readCredentials(root: string): Record<string, Credential> {
+  const authPath = join(root, "auth.json");
+  try {
+    checkDirectory(root);
+    privateEntry(authPath, false);
+    const data: unknown = JSON.parse(readFileSync(authPath, "utf8"));
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw storageError();
+    for (const value of Object.values(data)) {
+      if (!value || typeof value !== "object" || !("type" in value) ||
+        (value.type !== "api_key" && value.type !== "oauth")) throw storageError();
+    }
+    return data as Record<string, Credential>;
+  } catch { throw storageError(); }
+}
+
+/** Pi reçoit un nouveau client à chaque connexion ChatGPT directe et le garde au renouvellement.
+ * Son empreinte locale lie une présélection à la connexion, sans publier d’identifiant dans les réglages. */
+export function chatGPTConnection(directory: string): string | undefined {
+  try {
+    const stored = readCredentials(authRoot(directory)).openai;
+    if (stored?.type === "oauth" && typeof stored.clientId === "string" && stored.clientId)
+      return createHash("sha256").update(stored.clientId).digest("hex");
+  } catch { /* Pas de présélection si le stockage est indisponible. */ }
+}
+
 /** Les deux connexions ChatGPT, seules visibles en mode ChatGPT. */
 export const CHATGPT_LOGINS: readonly string[] = ["openai", "openai-codex"];
 /** Champs publics des identifiants. Pi range avec la connexion Copilot les modèles du compte : les masquer effacerait leur nom partout. */
@@ -65,19 +90,9 @@ Promise<{ credentials: CredentialStore; account(provider: string): string | unde
       if (values.length) onSecrets(values);
     };
     const read = (): Record<string, Credential> => {
-      try {
-        checkDirectory(root);
-        privateEntry(authPath, false);
-        const data: unknown = JSON.parse(readFileSync(authPath, "utf8"));
-        if (!data || typeof data !== "object" || Array.isArray(data)) throw storageError();
-        for (const value of Object.values(data)) {
-          if (!value || typeof value !== "object" || !("type" in value) ||
-            (value.type !== "api_key" && value.type !== "oauth")) throw storageError();
-        }
-        const credentials = data as Record<string, Credential>;
-        report(credentials);
-        return credentials;
-      } catch { throw storageError(); }
+      const credentials = readCredentials(root);
+      report(credentials);
+      return credentials;
     };
     const write = (data: Record<string, Credential>) => {
       const temporary = join(root, `auth-${randomUUID()}.tmp`);

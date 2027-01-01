@@ -129,7 +129,7 @@ export function App(props: Props) {
   // La bienvenue ne se propose qu'une fois : remise à plus tard, elle ne couvre pas la session suivante, servie par un autre moteur.
   const offered = useRef(false);
   // Cette proposition ne suit pas la personne dans un autre moteur.
-  const [setupGeneration, setSetupGeneration] = useState<number>();
+  const [setup, setSetup] = useState<{ generation: number; override?: string }>();
   // Repère montré dans la première session. Gardé ici : lancer cette session depuis l'accueil change de moteur.
   const [tip, setTip] = useState<TipNumber>();
   // L'introduction couvre la page ; la fermer rend celle qu'on a quittée.
@@ -296,7 +296,12 @@ export function App(props: Props) {
       <WakeNames.Provider value={wakeNames}>
       <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} owner={owner} botPage={botPage} botTools={botTools} botOpener={botOpener || botMenu} botMenu={botMenu} route={route} home={home} homeError={homeError} readHome={readHome}
         onboarding={onboarding} setOnboarding={start => setSignIn(start && { generation, start })}
-        offered={offered} homeReady={!launcher || listing?.source === launcher || !!homeError} justSetUp={setupGeneration === generation} onSetUp={() => { setSetupGeneration(generation); setTip(1); if (launcher) openHome(); }}
+        offered={offered} homeReady={!launcher || listing?.source === launcher || !!homeError} justSetUp={setup?.generation === generation ? setup : undefined} onSetUp={() => {
+          // Distinguer le choix de session du défaut dès la connexion, avant tout changement de compte.
+          const settings = store.state.settings;
+          setSetup({ generation, override: settings?.model !== settings?.defaults.model ? settings?.model : undefined });
+          setTip(1); if (launcher) openHome();
+        }}
         tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(before.current)}
         servers={servers} left={left} onHome={openHome} />
       </WakeNames.Provider>
@@ -324,7 +329,7 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, wait
   /** Bot dont l'adresse montre la conversation, avec de quoi remplir l'en-tête ; `botPage` tient sa place tant qu'elle n'est pas ouverte. */
   bot?: BotSummary; botPage?: ComponentChildren; botTools?: ComponentChildren; botOpener?: ComponentChildren; /** Accès aux bots quand la barre latérale n'a pas la place. */ botMenu?: ComponentChildren;
   fileDrafts: Map<string, FileDraft>;
-  route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding?: OnboardingStep; setOnboarding(start: OnboardingStep | undefined): void; offered: { current: boolean }; homeReady: boolean; justSetUp: boolean; onSetUp(): void;
+  route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding?: OnboardingStep; setOnboarding(start: OnboardingStep | undefined): void; offered: { current: boolean }; homeReady: boolean; justSetUp?: { override?: string }; onSetUp(): void;
   tip?: TipNumber; setTip(tip: TipNumber | undefined): void; onIntroduction(): void; onCloseIntroduction(): void;
 }) {
   useStore(store.page);

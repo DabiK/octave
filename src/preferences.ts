@@ -1,3 +1,4 @@
+import { chatGPTConnection } from "./model-auth.ts";
 import { parseEnv } from "node:util";
 import { requireSupportedSandbox, sandboxAtStartup, sandboxProfile, type SandboxProfile } from "./child-sandbox.ts";
 import { ensurePrivateDirectory } from "./private-entry.ts";
@@ -41,9 +42,18 @@ function known({ onboarded, childSandbox, model, effort, advisor, compactAt, com
     ...(favorites.length ? { favoriteModels: favorites } : {}) };
 }
 
+type ChatGPTSelection = { connection: string; model: string };
+function effective(directory: string, data: Record<string, unknown>): Preferences {
+  const preferences = known(data);
+  const selection = data.chatGPTSelection as Partial<ChatGPTSelection> | undefined;
+  if (selection?.connection && typeof selection.model === "string" && selection.connection === chatGPTConnection(directory))
+    preferences.model = selection.model;
+  return preferences;
+}
+
 /** Un fichier absent ou illisible vaut « aucune préférence » : il ne doit jamais empêcher un lancement. */
 export function readPreferences(directory: string): Preferences {
-  try { return known(stored(directory)); } catch { return {}; }
+  try { return effective(directory, stored(directory)); } catch { return {}; }
 }
 
 /** Le service réutilise parfois un moteur sans lancer de CLI. Vérifier aussi le contexte de l’appelant. */
@@ -61,9 +71,12 @@ export function checkConnectionSandbox(settings: string, environment: NodeJS.Pro
  * Écriture atomique dans le dossier privé des réglages. Une valeur vide retire la préférence, le reste du fichier est gardé tel quel :
  * un moteur ancien n'efface pas les réglages d'un plus récent. Lève plutôt que de remplacer un fichier illisible, modifié à la main.
  */
-export function writePreferences(directory: string, change: Preferences): Preferences {
+export function writePreferences(directory: string, change: Preferences, selection?: ChatGPTSelection): Preferences {
   if (process.platform === "win32") ensurePrivateDirectory(directory);
   const next: Record<string, unknown> = { ...stored(directory), ...change };
+  // Le modèle ordinaire reste le repli sûr, y compris pour un lecteur ancien. Un choix manuel délie la présélection.
+  if (selection) next.chatGPTSelection = selection;
+  else if (Object.hasOwn(change, "model")) delete next.chatGPTSelection;
   if (change.compactTarget !== undefined) delete next.compactAt;
   if (change.compactAt !== undefined) delete next.compactTarget;
   for (const [name, value] of Object.entries(change)) if (Array.isArray(value) ? !value.length : !value && !(name === "modelRetries" && value === 0)) delete next[name];
@@ -73,5 +86,5 @@ export function writePreferences(directory: string, change: Preferences): Prefer
     writeFileSync(temporary, JSON.stringify(next), { flag: "wx", mode: 0o600 });
     renameSync(temporary, path(directory));
   } finally { try { unlinkSync(temporary); } catch { /* Déjà renommé. */ } }
-  return known(next);
+  return effective(directory, next);
 }

@@ -9,7 +9,7 @@ import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
-import { DEFAULT_MODEL, EFFORT_LEVELS, SUGGESTED_MODELS, createModelAccess } from "./models.ts";
+import { DEFAULT_MODEL, EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, SUGGESTED_MODELS, createModelAccess } from "./models.ts";
 import { OLLAMA_CONTEXT } from "./ollama.ts";
 import { checkConnectionSandbox, readPreferences } from "./preferences.ts";
 import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirectory } from "./model-auth.ts";
@@ -57,7 +57,7 @@ moonshotai uses MOONSHOT_API_KEY, kimi-coding KIMI_API_KEY, minimax MINIMAX_API_
 For local models, start Ollama and use /login ollama. OLLAMA_HOST sets its address (default 127.0.0.1:11434) and connects it without a login. OCTAVE_OLLAMA_CONTEXT sets the context window to load, in tokens (default ${OLLAMA_CONTEXT}).
 Chat starts without a key so you can use /login. Authentication is required before any call. Octave loads .env.local if present.
 In python_repl, use await task.models(), h = await task.spawn('task', name='analysis', model='provider/model'), await task.wait(h, timeout=1).
-By default, the main agent and all children request max reasoning. Use /effort in chat to adjust it. Effective effort depends on the model. At spawn, omit thinking to inherit it or set another level.
+By default, the main agent and all children request medium reasoning. Use /effort in chat to adjust it. Effective effort depends on the model. At spawn, omit thinking to inherit it or set another level.
 OCTAVE_MAX_CONCURRENT_CHILDREN=${LIMITS.concurrent} and OCTAVE_MAX_CHILDREN=${LIMITS.children} set the limits on concurrent child agents and on launches per request. Output uses the native model/provider limit. The harness sets no call cap or global timeout. Press Ctrl-C to stop.`;
 
 async function main(): Promise<void> {
@@ -171,10 +171,12 @@ async function main(): Promise<void> {
   }
   // Un modèle préféré disparu du catalogue ne doit pas empêcher le lancement.
   try { if (preferences.model) access.resolve(preferences.model, { requireAuth: false }); } catch { delete preferences.model; }
+  const resumedModel = resumeBase?.transcript.model;
+  const chatGPTChoice = [resumedModel, preferences.model].find(id => id?.match(/^openai(-codex)?\//));
   let selector = chatGPT
-    ? (resumeBase?.transcript.model.match(/^openai(-codex)?\//) ? resumeBase.transcript.model : SUGGESTED_MODELS.openai)
+    ? chatGPTChoice ?? SUGGESTED_MODELS.openai
     : parsed.model || process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || preferences.model || DEFAULT_MODEL;
-  let effort: ModelThinkingLevel = parsed.effort ?? resumeBase?.transcript.effort ?? (EFFORT_LEVELS.find(level => level === preferences.effort) ?? "max");
+  let effort: ModelThinkingLevel = parsed.effort ?? resumeBase?.transcript.effort ?? (EFFORT_LEVELS.find(level => level === preferences.effort) ?? REQUESTED_THINKING_LEVEL);
   let advisor = resumeBase?.transcript.advisor ?? preferences.advisor;
   let invalidModel: string | undefined;
   if (serve) {
@@ -309,6 +311,7 @@ async function main(): Promise<void> {
     if (chat) await runChat(session, { input: process.stdin, output: process.stdout, diagnostics: process.stderr,
       terminal, signal: controller.signal, onInterrupt: cancel, ui, createSession, modelAccess: access, authStorageNotice,
       verifyAccess: terminal ? access.verifyAccess : undefined,
+      initialChatGPT: chatGPT && !resumedModel && !preferences.model,
       onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; advisor = current.advisor; } });
     else if (serve) {
       const engineLog = log!;
@@ -331,7 +334,7 @@ async function main(): Promise<void> {
       hub!.bindProviderUsage(() => access.readProviderUsage());
       hub!.bindBranches(coordinated);
       hub!.bindControl(createEngineControl({ access, sandbox, routingHome: homedir(), session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
-        defaultSelector: chatGPT ? SUGGESTED_MODELS.openai : process.env.PI_MODEL?.trim(), check }));
+        defaultSelector: parsed.model || process.env.PI_MODEL?.trim() || resumedModel, check }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;
         throw new AgentRunError(`Could not start the engine${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);

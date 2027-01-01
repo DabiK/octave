@@ -154,7 +154,7 @@ test("un agent Claude exécute Python et délègue à un worker Claude", { timeo
   const blocks = resent.messages.flatMap(message => typeof message.content === "string" ? [] : message.content);
   assert.deepEqual(["thinking", "tool_use", "tool_result"].map(type => blocks.filter(block => block.type === type).length), [1, 1, 1], "tout l'historique est renvoyé");
   assert.equal(blocks.find(block => block.type === "thinking")?.signature, "c2lnbmF0dXJl", "la réflexion signée est renvoyée telle quelle");
-  assert.equal(resent.messages.at(-1)?.output_config?.effort, "max");
+  assert.equal(resent.messages.at(-1)?.output_config?.effort, "medium");
   // Octave ajoute des rappels passagers et compacte : sans `drop_block`, Anthropic refuse une réflexion dont le contexte précédent a changé.
   assert.deepEqual((resent.thinking as { block_binding?: unknown }).block_binding, { prefix_mismatch_behavior: "drop_block" });
   const usage = access.providerUsage().providers.find(provider => provider.id === "anthropic")?.models[0];

@@ -263,6 +263,26 @@ await task.finish(dict(status='done', artifact=row.artifact, checks=[], remainin
   assert.match(output, /set another level with thinking= at spawn\./);
 });
 
+test("ChatGPT reprend le choix OpenAI enregistré sans sonder le catalogue ni envoyer la clé", t => {
+  const f = fixture(t);
+  f.env.OPENAI_API_KEY = "fixture-key";
+  writeFileSync(f.authFile, JSON.stringify({ openai: oauth }), { mode: 0o600 });
+  writeFileSync(join(f.auth, "preferences.json"), JSON.stringify({ model: "openai/gpt-6.3-astra", effort: "low" }));
+  const result = f.cli(["--chat", "--chatgpt"], `
+    globalThis.fetch = async (input, init) => {
+      const request = requestOf(input, init);
+      assert.equal(request.method, "POST");
+      assert.equal(request.headers.get("authorization"), ${JSON.stringify("Bearer " + oauth.access)});
+      const body = await request.json();
+      assert.equal(body.model, "gpt-6.3-astra");
+      assert.equal(body.reasoning.effort, "low");
+      return respond("Choix conservé");
+    };
+  `, "bonjour\n/exit\n");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Choix conservé/);
+});
+
 test("choisir Astra 6.3 dans le chat avec l’abonnement ChatGPT", t => {
   const catalog = createModelAccess();
   for (const provider of ["openai", "openai-codex"]) {
@@ -278,7 +298,7 @@ test("choisir Astra 6.3 dans le chat avec l’abonnement ChatGPT", t => {
       const body = await request.json();
       assert.equal(body.model, "gpt-6.3-astra");
       const update = body.input.findLast(item => item.type === "configuration_update");
-      assert.equal((update ?? body).reasoning.effort, "max");
+      assert.equal((update ?? body).reasoning.effort, "medium");
       return respond("Astra 6.3 confirmé");
     };
   `, "/model openai/gpt-6.3-astra\nbonjour\n/exit\n");

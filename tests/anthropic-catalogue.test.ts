@@ -9,7 +9,8 @@ for (const [id, name] of [["claude-opus-5-6", "Claude Opus 5.6"], ["claude-opus-
     const model = access.resolve(selector);
     assert.deepEqual([model.provider, model.id, model.name], ["anthropic", id, name]);
     assert.ok(access.list({ configuredOnly: true }).includes(model), "le modèle est proposé dès que la clé est là");
-    assert.equal(thinkingPolicy(model).effectiveThinkingLevel, "max");
+    assert.equal(thinkingPolicy(model, "max").effectiveThinkingLevel, "max");
+    assert.equal(thinkingPolicy(model).effectiveThinkingLevel, "medium");
     // Sans clé, c'est l'accès qui manque, pas le modèle.
     assert.throws(() => createModelAccess().resolve(selector), /ANTHROPIC_API_KEY is missing/);
   });

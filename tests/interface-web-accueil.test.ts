@@ -482,7 +482,7 @@ test("une nouvelle session démarre sur le modèle et l'effort choisis, sinon su
   const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet"), auth = join(root, "auth"), envFile = join(root, ".env.local");
   mkdirSync(project);
   // Défauts annoncés : options du moteur, PI_MODEL de l'environnement puis du fichier, préférences, réglage d'origine.
-  assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: DEFAULT_MODEL, effort: "max" });
+  assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: DEFAULT_MODEL, effort: "medium" });
   writePreferences(auth, { model: "openai/gpt-4.1", effort: "low" });
   assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: "openai/gpt-4.1", effort: "low" });
   writeFileSync(envFile, "PI_MODEL=gpt-4.1-mini\n");
@@ -492,7 +492,7 @@ test("une nouvelle session démarre sur le modèle et l'effort choisis, sinon su
   assert.deepEqual(sessionDefaults({ flags: ["--model", "openai/gpt-4o-mini", "--effort", "high"], environment: { PI_MODEL: "openai/gpt-4o" }, settings: auth }),
     { model: "openai/gpt-4o-mini", effort: "high" });
   writePreferences(auth, { model: "openai/modele-inexistant", effort: "énorme" });
-  assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: DEFAULT_MODEL, effort: "max" }, "une préférence inconnue ne s'annonce pas");
+  assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: DEFAULT_MODEL, effort: "medium" }, "une préférence inconnue ne s'annonce pas");
   assert.deepEqual(parseHome({ folders: [], sessions: [], live: [], defaults: { model: "openai/gpt-4o", effort: "high" } })?.defaults, { model: "openai/gpt-4o", effort: "high" });
   assert.equal(parseHome({ folders: [], sessions: [], live: [], defaults: { model: 3 } })?.defaults, undefined);
 

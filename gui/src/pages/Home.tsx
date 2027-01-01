@@ -76,7 +76,7 @@ const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
  */
 export function Home({ launcher: active, client, home: current, settings: currentSettings, error: currentError, onRefresh, justSetUp, onConnect, onSandbox, servers = [] }: {
   servers?: SavedServer[];
-  launcher: Launcher; client: EngineClient; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp: boolean; onConnect(): void; onSandbox(): void;
+  launcher: Launcher; client: EngineClient; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp?: { override?: string }; onConnect(): void; onSandbox(): void;
 }) {
   const enabled = servers.filter(server => server.enabled && !server.root);
   const [host, choose] = useState(unfinished?.host ?? "");
@@ -99,7 +99,9 @@ export function Home({ launcher: active, client, home: current, settings: curren
   const [message, setMessage] = useState(unfinished?.message ?? "");
   const opening = useRef<{ first: string; next: string } | undefined>(undefined);
   const [selectedId, setModel] = useState(unfinished?.model);
-  const model = selectedId ?? (justSetUp && !host ? currentSettings?.model : undefined) ?? "";
+  // Une présélection suit la connexion. Seul un choix distinct est transmis et restauré avec le brouillon.
+  const launchModel = selectedId ?? (!host ? justSetUp?.override : undefined);
+  const model = launchModel ?? (!host && (justSetUp || !home?.defaults && settings?.defaults.onboarded) ? settings?.defaults.model : undefined) ?? "";
   const [effort, setEffort] = useState(unfinished?.effort ?? "");
   const [menu, setMenu] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -107,11 +109,9 @@ export function Home({ launcher: active, client, home: current, settings: curren
   const attachments = useAttachments(!!busy, "home");
   useLayoutEffect(() => {
     const first = opening.current?.first;
-    // Le modèle affiché après connexion peut différer du défaut conservé par le lanceur.
-    const chosen = selectedId ?? (justSetUp && !host ? model || undefined : undefined);
-    const keep = first || message || attachments.files.length || chosen !== undefined || effort;
-    saveHome(keep ? { host, folder, message, model: chosen, effort } : undefined, first);
-  }, [host, folder, message, selectedId, justSetUp, model, effort, attachments.files]);
+    const keep = first || message || attachments.files.length || launchModel !== undefined || effort;
+    saveHome(keep ? { host, folder, message, model: launchModel, effort } : undefined, first);
+  }, [host, folder, message, launchModel, effort, attachments.files]);
   const [failure, setFailure] = useState<string>();
   const picker = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -179,7 +179,7 @@ export function Home({ launcher: active, client, home: current, settings: curren
     setMessage(""); setBusy("new"); setFailure(undefined);
     input.current?.focus();
     try {
-      await launcher.open(target, { message, attachments: attachments.files, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+      await launcher.open(target, { message, attachments: attachments.files, ...(launchModel ? { model: launchModel } : {}), ...(effort ? { effort } : {}),
         onOpened(sessionId) {
           if (!sessionId && draft.next) throw new Error("This launcher cannot transfer your draft. Your text is still here.");
           keepDraft(sessionId, draft.next, launcher.host);

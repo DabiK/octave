@@ -4,6 +4,7 @@ import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import type { Locator } from "playwright";
 import { expect } from "playwright/test";
+import { homeLauncher } from "../support/home-launcher.ts";
 import { HomePanel } from "../pages/home.ts";
 import { OnboardingPage } from "../pages/onboarding.ts";
 import { SessionList } from "../pages/session-list.ts";
@@ -15,6 +16,16 @@ const home = (world: OctaveWorld) => new HomePanel(world.app.page);
 
 const PROFILES: Record<string, string> = { "None (local)": "local", "Gondolin VM": "gondolin" };
 
+Given("une clé d'environnement OpenAI qui reprend la main à la déconnexion de ChatGPT", function (this: OctaveWorld) {
+  const control = controlOf(this);
+  control.logout = async provider => {
+    if (provider !== "openai") throw new Error("ChatGPT attendu");
+    control.connections.openai = "environment";
+    control.defaults.model = "openai/gpt-essai-pro";
+    homeLauncher(this).defaults = { model: control.defaults.model, effort: "medium" };
+  };
+});
+
 Given("un moteur dont aucun fournisseur n'est connecté", function (this: OctaveWorld) {
   bindControl(this, "openai/gpt-essai", {});
 });
@@ -24,7 +35,7 @@ Given("un moteur réglé sur le modèle {texte}, avec seulement HF_TOKEN dans l'
 });
 
 Given("un moteur réglé sur le modèle {texte}, sans aucun fournisseur connecté", function (this: OctaveWorld, model: string) {
-  bindControl(this, model, {});
+  bindControl(this, model, {}).effort = "medium";
 });
 
 Given("une sandbox locale dont l'image Alpine manque", function (this: OctaveWorld) {

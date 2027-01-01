@@ -25,7 +25,7 @@ for (const subagents of ["enabled", "disabled"] as const) test(`hook réellement
   let main = 0, summaries = 0, sessionId: string | undefined;
   const inputs: string[] = [], purposes: unknown[] = [], inspections: unknown[] = [];
   const stream: StreamFn = (model, context, options) => {
-    assert.equal(options?.reasoning, "max");
+    assert.equal(options?.reasoning, "high");
     if (options?.sessionId?.endsWith(":compaction")) {
       summaries++;
       assert.equal(options.maxTokens, 1000);

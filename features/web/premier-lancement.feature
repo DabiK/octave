@@ -19,7 +19,7 @@ Fonctionnalité: Premier lancement d'Octave
     Et l'accueil affiche le modèle modifiable, le quota et les droits locaux
     Quand je reviens à la session de la page
     Et je rouvre la page après le premier lancement
-    Alors la zone de saisie montre le modèle « gpt-essai » et l'effort « Max »
+    Alors la zone de saisie montre le modèle « gpt-essai » et l'effort « Medium »
 
   Scénario: quitter la visite rend la bienvenue et le clavier
     Étant donné un moteur dont aucun fournisseur n'est connecté
@@ -206,6 +206,32 @@ Fonctionnalité: Premier lancement d'Octave
     Et j'ouvre les réglages
     Et j'ouvre l'accueil
     Alors l'accueil annonce le modèle « gpt-essai-pro » et l'effort « High »
+    Et le premier message de l'accueil commence par « Read the README »
+
+  Scénario: revenir des réglages après déconnexion ne reporte pas le modèle de l’abonnement sur la clé
+    Étant donné un moteur dont aucun fournisseur n'est connecté
+    Et une clé d'environnement OpenAI qui reprend la main à la déconnexion de ChatGPT
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je termine le premier lancement avec ChatGPT
+    Et je choisis la piste « Explain this project »
+    Et j'ouvre les réglages des fournisseurs
+    Et je clique sur « Disconnect » pour ChatGPT dans les réglages
+    Alors les réglages montrent ChatGPT « Key from environment »
+    Quand j'ouvre l'accueil
+    Alors l'accueil annonce le modèle « gpt-essai-pro » et l'effort « Default · Medium »
+    Et le premier message de l'accueil commence par « Read the README »
+    Quand je lance la session depuis l'accueil
+    Alors la zone de saisie montre le modèle « gpt-essai-pro » et l'effort « Medium »
+    Et le fil montre un message commençant par « Read the README »
+
+  Scénario: recharger un brouillon ne fige pas une présélection automatique sur un autre accès
+    Étant donné un moteur dont aucun fournisseur n'est connecté
+    Quand j'ouvre l'interface pour un premier lancement
+    Et je termine le premier lancement avec ChatGPT
+    Et je choisis la piste « Explain this project »
+    Et un lanceur qui annonce pour une nouvelle session le modèle « gpt-essai-pro » et l'effort « Medium »
+    Et je recharge l'accueil
+    Alors l'accueil annonce le modèle « Default · gpt-essai-pro » et l'effort « Default · Medium »
     Et le premier message de l'accueil commence par « Read the README »
 
   Scénario: recharger le premier brouillon garde le modèle de la connexion

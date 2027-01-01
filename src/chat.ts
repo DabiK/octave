@@ -11,7 +11,7 @@ import { inspectPython, inspectPythonValue } from "./chat-python.ts";
 import { terminalText } from "./chat-cells.ts";
 import { connectProvider, disconnectProvider } from "./chat-connect.ts";
 import type { ConnectAccess } from "./chat-connect.ts";
-import { EFFORT_LEVELS, LOGIN_PROVIDERS, SUGGESTED_MODELS, saveCheckedKey } from "./models.ts";
+import { CHATGPT_MODEL, EFFORT_LEVELS, LOGIN_PROVIDERS, suggestedModel, saveCheckedKey } from "./models.ts";
 import type { ManagedModelAccess } from "./models.ts";
 
 
@@ -28,6 +28,7 @@ export interface ChatOptions {
   /** Called after the previous session has fully closed. Reattach UI/log observers here. */
   createSession?: (signal: AbortSignal) => Promise<AgentSession>;
   modelAccess?: ManagedModelAccess;
+  initialChatGPT?: boolean;
   verifyAccess?: ManagedModelAccess["verifyAccess"];
   authStorageNotice?: string;
   onConfigurationChange?: (session: AgentSession) => void;
@@ -66,11 +67,13 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
     saveKey: (provider, key) => saveCheckedKey(access, provider, key, options.signal),
     forget: provider => access.forget(provider, options.signal) };
   const accessible = (current: AgentSession) => { try { access?.resolve(`${current.agent.state.model.provider}/${current.agent.state.model.id}`); return true; } catch { return false; } };
-  const suggested = (provider: string) => (SUGGESTED_MODELS as Record<string, string>)[provider];
+  let initialChatGPT = options.initialChatGPT;
+  const suggested = (provider: string) => suggestedModel(provider,
+    new Set(access!.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`)));
   const pickModel = (selected?: string) => options.ui!.chooseModel(access!.list({ configuredOnly: true }), `${session.agent.state.model.provider}/${session.agent.state.model.id}`, undefined, selected);
   const setModel = async (selected: string | undefined) => {
     if (!selected) return;
-    session.configure({ model: selected }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
+    session.configure({ model: selected }); initialChatGPT = false; options.onConfigurationChange?.(session); options.ui?.setSession(session);
     const policy = session.thinking;
     note(`Model: ${session.agent.state.model.provider}/${session.agent.state.model.id} · effort ${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? `\n${policy.thinkingLimitation}` : ""}`);
     await checkAccess();
@@ -134,8 +137,13 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
             const current = () => session.agent.state.model;
             if (name === "/login") {
               if (!terminal || !options.ui) throw new AgentRunError("/login requires the interactive TUI. Run npm run chat in a terminal.");
+              const initial = initialChatGPT && !session.agent.state.messages.length && !accessible(session);
               const provider = await connectProvider(options.ui, connect, arg, options.signal);
-              if (provider === current().provider) await checkAccess();
+              if (provider === "openai" && initial) {
+                initialChatGPT = false;
+                if (await access?.initialChatGPT?.(options.signal)) await setModel(CHATGPT_MODEL);
+                else await checkAccess();
+              } else if (provider === current().provider) await checkAccess();
               // Le modèle courant n'a toujours pas d'accès : le choix suivant est celui d'un modèle, sans commande à deviner.
               else if (provider && !accessible(session)) await setModel(await pickModel(suggested(provider)));
             } else if (terminal && options.ui) {

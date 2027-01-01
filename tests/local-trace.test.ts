@@ -69,7 +69,7 @@ test("offline native transport: persistent cells, raw/captured/tool/payload boun
     const session = await AgentSession.start({ ...access, stream: (model, context, options) => {
       contexts.push(structuredClone(context));
       return access.stream(model, context, options);
-    } }, selector, undefined, { cwd: root, onTrace, onAgent(agent) {
+    } }, selector, undefined, { cwd: root, effort: "max", onTrace, onAgent(agent) {
       agent.subscribe(event => { if (event.type === "tool_execution_end") outputs.push(structuredClone(event)); });
     } });
     const answer = await session.run(`offline fixture ${secret}`);
@@ -267,7 +267,7 @@ test("trace flag is opt-in and sidecar bypasses process stdout cap without affec
       assert.equal(parsed.answer, "A");
       const levelEvents = result.stdout.trim().split("\n").map(line => JSON.parse(line)).filter(e => ["agent", "call"].includes(e.type));
       assert.equal(levelEvents.length, 4);
-      assert.ok(levelEvents.every(e => e.requestedThinkingLevel === "max" && e.effectiveThinkingLevel === "max" && e.thinkingLimitation === null));
+      assert.ok(levelEvents.every(e => e.requestedThinkingLevel === "medium" && e.effectiveThinkingLevel === "high" && /medium.*unavailable/.test(e.thinkingLimitation)));
       metrics.push({ ...parsed.metrics, sessionIds: [] });
       streams.push(result.stdout);
       if (enabled) {
