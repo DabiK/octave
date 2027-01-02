@@ -12,49 +12,50 @@ Nothing is installed or contacted before you agree. Once you do:
 - Every session on this computer can use the plugin, unless you keep it to one.
 
 > [!WARNING]
-> Octave does not ask before each call. Once you turn on a function that can change something, the agent can use it without another question. "Only read" is the publisher's word: Octave cannot check it.
+> Octave does not ask before each call. Once you turn on a function that can change something, the agent can use it without another question. "Only reads" is the publisher's word: Octave cannot check it.
 
 ## Add a plugin
 
 Open **Plugins**, above **Settings** in the sidebar. The **Discover** tab is the catalogue. It is not the [Discover](discover.md) setting, which searches Octave's own functions.
 
-![The Discover tab of the Plugins page: a field to search or paste, the categories, and cards such as Linear, Chrome DevTools and Cloudflare Docs, each with what it needs.](../images/plugins-dark.webp)
+![The Discover tab of the Plugins page: a field to search or paste, the button Open mcp.json, then twelve plugins in four groups, Projects, Code, Web and Research, each with what it needs.](../images/plugins-dark.webp)
 
-1. Choose a card, or paste in the search field what a publisher gives you: a web address, a command such as `npx some-server`, or an `mcp.json`.
+1. Choose a plugin, or paste in the search field what a publisher gives you: a web address, a command such as `npx some-server`, or an `mcp.json`.
 2. Click **Connect** or **Add**. A window shows the address Octave will contact, or the program it will run.
 3. If you came from an open session, choose under **Use it in**: **Every session on this computer**, or that session only.
 4. Click **Connect**, **Install** or **Start**. Some plugins then ask for a key, or send you to their site to sign in.
-5. The window says that the plugin is ready. Under **Can change something**, tick only what you need and click **Turn on**. To change nothing, click **Done** or **Later**.
+5. The window says that the plugin is ready. Under **Can change something**, tick only what you need and click **Turn on**. To leave them off, click **Done** or **Later**.
 
 ![The window Add Chrome DevTools: the command it will run, a reminder that the program can read your files, the choice between every session and the open one, then Cancel and Install.](../images/plugin-install-dark.webp "Nothing has run yet.")
 
-Each card says what it needs:
+Each plugin says what it needs:
 
-| On the card | Plugins |
+| What it says | Plugins |
 | --- | --- |
-| **No account** | Context7, Microsoft Learn, OpenAI Docs, Cloudflare Docs, AWS Knowledge, Exa, Hugging Face |
-| **Your account** | Linear, Notion, Sentry |
-| **Needs an API key** | Brave Search, which also runs on this computer |
-| **Runs on this computer** | Chrome DevTools, Playwright, PubMed, arXiv |
-| **Atlassian account** | [Jira Cloud](#connect-jira-cloud) |
+| **Your account** | Linear, Notion, Sentry, Supabase, [Jira Cloud](#connect-jira-cloud) |
+| **Needs a token** | GitHub. The window links to the page where you create one: give it only the access you need. |
+| **Runs on this computer** | Playwright, Chrome DevTools, PubMed, arXiv |
+| **No account** | Context7, Exa |
 
-With an online plugin, requests go to its publisher, who may set limits or charge for them. A plugin that runs on this computer contacts the services it needs.
+The name after **by** is the publisher, which is not always the service itself. With an online plugin, requests go to its publisher, who may set limits or charge for them. A plugin that runs on this computer contacts the services it needs.
 
-To protect your keys, Octave needs macOS, or Linux with a Secret Service keyring and `/usr/bin/secret-tool`. On Windows, only the cards Context7, Microsoft Learn and OpenAI Docs can be added.
+To protect your keys, Octave needs macOS, or Linux with a Secret Service keyring and `/usr/bin/secret-tool`. On Windows, only Context7 can be added.
 
 > [!CAUTION]
 > A plugin that runs on this computer is a program with your permissions. It is not in the [sandbox](sandbox.md). Add only programs you trust. When you sign in, approve Octave only on the site named in the window.
 
 ## Choose what it can do, and for whom
 
-The **Installed** tab shows each plugin, with what is wrong and the button that fixes it.
+The **Installed** tab has one line for each plugin: who can use it, how many functions are on, and a switch. If something is wrong, the line says why, with a button such as **Sign in** or **Try again**. Click a line to open it.
 
-![The card of Context7, with its two functions that only read, then the switches under Who can use this: on for the open session, off for every session and for the bot Nova.](../images/plugin-access-dark.webp)
+![Context7 open in the Installed tab: on only in one session and off for the bot Nova, its two functions that only read, a form to try one, then Technical details and Remove.](../images/plugin-access-dark.webp)
 
-- **Functions** turns each function on or off. Click **Save choices**.
-- **Who can use this?** has a switch for every session. Turn it off to choose among the open ones.
-- **Explore tools** lets you try a function yourself. It is a real call.
-- **Turn off** stops the plugin for everyone. **Remove** also deletes its settings and keys from this computer.
+- **Who can use it**: **Every session**, or **Only some**, with a switch for each open session.
+- **What it can do**: click a function to turn it on or off. The change applies at once, even for a function that can change something. At least one stays on.
+- **Try it** runs a function yourself. It is a real call.
+- **Remove** stops the plugin and deletes its settings and keys from this computer.
+
+The switch of the line stops the plugin for everyone and keeps its settings. When you turn it back on, the window opens again and asks for your agreement, except for Jira and Gmail. The functions you had chosen come back on, including those that can change something.
 
 Only the main agent of a session can use a plugin, during a turn you started. Workers and forks cannot.
 
@@ -62,7 +63,7 @@ A [bot](../bots/create-a-bot.md) has its own switch. It never gets the functions
 
 After a restart, the plugins you left on come back, with their access for every session. Jira does not, nor do programs whose version Octave cannot check, such as those started with `bunx`, `pipx` or `uv`: turn them on again. Access given to one session or one bot ends when it closes, when Octave's service restarts or when you turn the plugin off.
 
-A function that its publisher changed stays off until you choose it again. An `npx` or `uvx` program keeps the version you accepted: to update it, click **Turn off**, then **Turn on**.
+A function that its publisher changed stays off until you choose it again. An `npx` or `uvx` program keeps the version you accepted: to update it, turn the plugin off, then on.
 
 ## Use it in a session
 
@@ -93,11 +94,11 @@ Octave can read your Jira issues. It cannot create, edit or comment.
 
 You need macOS, or Linux with the keyring above. Your organization must allow Atlassian's MCP server.
 
-1. In **Plugins → Discover**, click **Add** on **Jira Cloud**.
-2. Tick the approval and click **Connect**, then **Open Atlassian ↗**.
+1. In **Plugins → Discover**, click **Connect** on **Jira Cloud**.
+2. Under **Account**, tick the approval and click **Connect**, then **Open Atlassian ↗**.
 3. In the browser of the same computer, choose **one** site and accept. You have three minutes.
-4. Back in Octave, the card shows **Connected as**, with your name and your site. Turn the plugin on.
-5. Under **Who can use this?**, allow your session. Until then, no session has access. Bots cannot use Jira.
+4. Back in Octave, you see **Connected as**, with your name and your site. Turn the plugin on with its switch.
+5. Under **Who can use it**, allow your session. Until then, no session has access. Bots cannot use Jira.
 
 The agent then has two functions:
 
@@ -112,7 +113,7 @@ After a restart, turn Jira back on. **Disconnect**, then **Confirm disconnect**,
 
 ## Write your own mcp.json
 
-Paste the file in the search field, or click **choose an mcp.json file**:
+Paste the file in the search field, or click **Open mcp.json** to choose it:
 
 ```json title="mcp.json"
 {
