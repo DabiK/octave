@@ -167,6 +167,13 @@ test("Two servers of one file never share an identifier, and a file that gives a
   assert.equal(args.at(-1), "Authorization:${AUTH}"); assert.equal(values.AUTH, "Bearer abcd1234efgh"); assert.ok(secrets.includes("abcd1234efgh"));
 });
 
+test("An example key is asked for, even when the publisher keeps the prefix of its keys", () => {
+  const asked = (value: string) => parseConfig(JSON.stringify({ mcpServers: { demo: { command: "npx", args: ["-y", "demo"], env: { DEMO_API_KEY: value } } } }))[0]!.review.inputs;
+  for (const value of ["ntn_****", "tvly-YOUR_API_KEY", "fc-YOUR_API_KEY", "ghp_xxxxxxxxxxxx", "glpat-xxxxxxxxxxxxxxxxxxxx", "xoxb-your-bot-token", "sk-ant-xxx", "xxx-xxx", "{API_KEY}", "{{API_KEY}}", "YOUR_API_KEY", "<token>"])
+    assert.deepEqual(asked(value), ["env:DEMO_API_KEY"], value);
+  for (const value of ["ntn_5f2c9a81b7", "ghp_a8Xxxx4kQ2", "$ecret-word", "{\"a\":1}", "max-xl", "prod_yourself"]) assert.deepEqual(asked(value), [], value);
+});
+
 test("The agreement shows the settings that come with a server, by name only", () => {
   const file = (server: object) => JSON.stringify({ mcpServers: { git: server } }), also = (server: object) => readPaste(file(server))[0]!.also;
   assert.equal(also({ command: "uvx", args: ["mcp-server-git"], cwd: "/tmp/work", env: { HTTPS_PROXY: "http://proxy.example:8080", GIT_CODE: "abcd1234" } }), "Works in /tmp/work. Sets HTTPS_PROXY, GIT_CODE.");
