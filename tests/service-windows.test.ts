@@ -1,14 +1,16 @@
 // Comportements Windows vérifiables hors ligne, sans toucher au registre de la personne ni ouvrir de dialogue.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { runBotCommand } from "../bin/bot.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { runServiceCommand, type ServiceRuntime } from "../bin/service.ts";
-import { nodeCommand, parentRunning } from "../desktop/rules.mjs";
+import { launcherProcess, nodeCommand, parentRunning } from "../desktop/rules.mjs";
 import { Engines, reopenEnvironment } from "../gui/server/launch.ts";
 import { createFolderPicker } from "../gui/server/pick-folder.ts";
 import { privateServiceDirectory, publishService, serviceEnvironment } from "../gui/server/service-client.ts";
@@ -124,4 +126,21 @@ test("Windows : arrêter un bot malgré une demande de VM, sans jamais lancer le
   stopping = false;
   assert.equal(await run("stop"), 0);
   assert.deepEqual(actions, ["list", "stop"]);
+});
+
+test("le lanceur survit à la fenêtre, pour finir une mise à jour et la rouvrir", { timeout: 30_000 }, async t => {
+  // Windows tue avec l'app les processus qu'elle lance sans les détacher : le bouton de mise à jour s'arrêtait là.
+  assert.equal(launcherProcess("win32").detached, true);
+  assert.equal(launcherProcess("darwin").detached, false, "ailleurs, le terminal garde la main sur lui");
+  const folder = mkdtempSync(join(tmpdir(), "octave lanceur ")), proof = join(folder, "fini");
+  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+  writeFileSync(join(folder, "lanceur.mjs"), `import { writeFileSync } from "node:fs";
+    process.once("disconnect", () => setTimeout(() => { writeFileSync(${JSON.stringify(proof)}, ""); process.exit(0); }, 1500)); process.send("prêt");`);
+  writeFileSync(join(folder, "fenetre.mjs"), `import { spawn } from "node:child_process";
+    import { launcherProcess } from ${JSON.stringify(new URL("../desktop/rules.mjs", import.meta.url).href)};
+    spawn(process.execPath, [${JSON.stringify(join(folder, "lanceur.mjs"))}], { ...launcherProcess(), stdio: ["ignore", "ignore", "inherit", "ipc"] }).once("message", () => process.exit(0));`);
+  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+  assert.equal(spawnSync(process.execPath, [join(folder, "fenetre.mjs")], { env, stdio: "ignore", timeout: 15_000 }).status, 0);
+  for (let i = 0; !existsSync(proof) && i < 100; i++) await sleep(100);
+  assert.ok(existsSync(proof), "le lanceur a fini son travail après la fermeture de la fenêtre");
 });

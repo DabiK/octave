@@ -199,6 +199,12 @@ export function nodeCommand(env, exists, platform = process.platform) {
   throw new Error("Node.js was not found. Set OCTAVE_NODE to the full path of node.exe.");
 }
 
+/**
+ * Le lanceur finit après la fenêtre : il se détache du service, ou installe une mise à jour puis rouvre l'app. Windows tue avec un
+ * processus Node ou Electron ceux qu'il n'a pas détachés. La fermeture du canal IPC prévient le lanceur, même si la fenêtre s'arrête net.
+ */
+export const launcherProcess = (platform = process.platform) => ({ windowsHide: true, detached: platform === "win32" });
+
 /** Windows conserve le PID du parent après sa sortie : il faut vérifier le processus lui-même. */
 export function parentRunning(pid, platform = process.platform) {
   if (process.ppid !== pid) return false;

@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { bundledEnvironment, bundledNode, externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, parentRunning, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, windowFrame, workFolder } from "./rules.mjs";
+import { bundledEnvironment, bundledNode, externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, launcherProcess, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, parentRunning, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, windowFrame, workFolder } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -95,7 +95,7 @@ function readInstalled() {
 
 /** Le lien passe par le canal IPC. Sa fermeture prévient le lanceur si la fenêtre disparaît. OCTAVE_WINDOW_DIALOGS dit au lanceur que cette fenêtre sait poser ses questions. */
 function startLauncher({ node, launch, folder, args, env }) {
-  launcher = spawn(node, [launch, ...args], { cwd: folder, windowsHide: true, env: { ...env, OCTAVE_WINDOW_DIALOGS: "1" }, stdio: ["ignore", "ignore", finder ? "pipe" : "inherit", "ipc"] });
+  launcher = spawn(node, [launch, ...args], { cwd: folder, ...launcherProcess(), env: { ...env, OCTAVE_WINDOW_DIALOGS: "1" }, stdio: ["ignore", "ignore", finder ? "pipe" : "inherit", "ipc"] });
   // Sans terminal, la dernière erreur du lanceur explique la fermeture.
   let reason;
   if (launcher.stderr) createInterface({ input: launcher.stderr }).on("line", line => {

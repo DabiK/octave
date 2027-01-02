@@ -13,7 +13,7 @@ import { _electron } from "playwright";
 import { currentRelease, sameRelease } from "../../gui/server/release.ts";
 import { readService, serviceDirectory, serviceStatus, stopService } from "../../gui/server/service-client.ts";
 
-const executablePath = process.env.OCTAVE_TEST_APP, MINUTES = 15;
+const executablePath = process.env.OCTAVE_TEST_APP, MINUTES = 6;
 
 test("le bouton de mise à jour ferme l'app installée, la remplace et la rouvre sur le même fil", { skip: !executablePath && "demande une installation jetable (OCTAVE_TEST_APP)", timeout: (MINUTES + 5) * 60_000 }, async t => {
   const home = executablePath.replace(/[\\/]desktop[\\/]out[\\/].*$/, ""), stamp = () => JSON.parse(readFileSync(join(home, ".harness-state/octave-version.json"), "utf8")).commit;
@@ -63,6 +63,7 @@ test("le bouton de mise à jour ferme l'app installée, la remplace et la rouvre
   const deadline = Date.now() + MINUTES * 60_000;
   let status;
   while (Date.now() < deadline && !(status = await serviceStatus(readService(directory)).catch(() => undefined))?.windows) await sleep(500);
+  if (status?.windows !== 1) t.diagnostic(`Not reopened: version ${stamp().slice(0, 10)}, lock ${existsSync(join(home, ".harness-state/octave-update.lock"))}, service ${status ? "running" : "absent"}, files ${readdirSync(home).join(" ")}`);
   assert.equal(status?.windows, 1, "l'app rouvre sa fenêtre");
   assert.equal(stamp().slice(0, 10), target, "la préparation de la nouvelle version a réussi");
   assert.ok(sameRelease(status.release, currentRelease(status.release.home)), "le service rouvert est celui de la nouvelle version");

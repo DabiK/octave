@@ -128,7 +128,9 @@ Let running work finish, then use either one:
 
 On Windows, close Octave's windows and run `octave service stop` before `octave update`.
 
-Octave downloads the latest published version, checks it, then replaces its own files. Your keys, settings and sessions stay. In the app, the download happens before the window closes, so a lost connection changes nothing. If a part is missing, `octave update` adds it, even without a new version. If something goes wrong, run the installer again: it repairs the same folder.
+On a Windows clone installed before version 0.1.0, **Update and restart** closes the app without updating it. Run `octave update` once instead. If it says that an update is already in progress, delete `.harness-state\octave-update.lock` in the clone first.
+
+Octave downloads the latest published version, checks it, then replaces its own files. Your keys, settings and sessions stay. In the app, the download happens before the window closes, so a failed download changes nothing. If a part is missing, `octave update` adds it, even without a new version. If something goes wrong, run the installer again: it repairs the same folder.
 
 A clone follows `main` instead. Its update refuses to run if you changed files in the folder or left the `main` branch. It tells you what to do and changes nothing. If you move the clone or install another version of Node.js, run `scripts/install.sh` again: the command remembers both paths.
 
