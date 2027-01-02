@@ -25,6 +25,7 @@ Octave gives a Pi agent one tool, `python_repl`, and lets it delegate to workers
 - Never log secrets, Python output, shared state values or private reasoning. Log names, versions, sizes, counters and bounded, redacted excerpts (`excerpt`) of messages and cell code.
 - Never read global Pi or Codex authentication.
 - Every fix or feature needs an offline regression test that failed before the change.
+- `docs/site/` is the published user documentation, in English (https://octave.iamdabi.com/docs/). When a change affects a command, an option or a screen, update its pages and pictures in the same PR, as `docs/site/README.md` explains. Retaking pictures needs the private `octave-site` repository. Without access, list the outdated pictures in the PR. The French pages in `docs/` stay separate and are still maintained.
 - Use English for application text, model instructions, built-in help and code identifiers. Preserve the user's language in replies. Keep French documentation and commit messages in French.
 - Use `type: phrase à l'infinitif` for commits (`feat`, `fix`, `docs`, `test`, `bench`, `chore`). Keep one subject per commit.
 
