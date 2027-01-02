@@ -48,7 +48,6 @@ export class PluginsPage {
     await popup.close();
     return text;
   }
-  details(plugin: string, name: RegExp): Locator { return this.plugin(plugin).locator("summary").filter({ hasText: name }); }
   /** Les groupes du catalogue, dans l'ordre de lecture. */
   async shelves(): Promise<[string, string][]> {
     return Promise.all((await this.root.getByRole("region").filter({ has: this.page.getByRole("article") }).all()).map(async shelf =>
@@ -56,6 +55,31 @@ export class PluginsPage {
   }
   offer(name: string): Locator { return this.root.getByRole("article", { name, exact }); }
   add(name: string): Locator { return this.offer(name).getByRole("button", { name: new RegExp(`^(Add|Connect) ${name}$`) }); }
+  /** Le nom d'un plugin installé ouvre et referme sa fiche. Celle d'un bot reste ouverte. */
+  fold(name: string): Locator { return this.plugin(name).getByRole("heading", { level: 3 }).getByRole("button", { name, exact }); }
+  get opened(): Locator { return this.root.getByRole("heading", { level: 3 }).getByRole("button", { expanded: true }); }
+  async open(name: string): Promise<void> { if (await this.fold(name).getAttribute("aria-expanded") === "false") await this.fold(name).click(); }
+  /** Un clic à l'endroit où l'état est écrit, comme une personne, quel que soit l'élément qui le reçoit. */
+  async clickState(name: string): Promise<void> {
+    const { x, y, width, height } = (await this.plugin(name).locator(".plugin-state").first().boundingBox())!;
+    await this.page.mouse.click(x + width / 2, y + height / 2);
+  }
+  botSwitches(plugin: string): Locator { return this.plugin(plugin).getByRole("switch", { name: new RegExp(`^Allow ${plugin} for Bot · `) }); }
+  picker(plugin: string): Locator { return this.plugin(plugin).getByRole("combobox", { name: "Function", exact }); }
+  /** Chaque relecture de la liste attend ce temps ; le reste répond normalement. */
+  async delayList(ms: number): Promise<void> {
+    await this.page.route("**/api/bots", async route => {
+      if (route.request().postDataJSON()?.action === "plugins") await new Promise(done => { setTimeout(done, ms); });
+      await route.continue().catch(() => {});
+    });
+  }
+  /** La réponse du service au prochain choix de fonctions. */
+  saved() { return this.page.waitForResponse(reply => reply.url().endsWith("/api/bots") && reply.request().postDataJSON()?.action === "plugin-connect"); }
+  state(name: string): Locator { return this.plugin(name).locator(".plugin-top"); }
+  /** Les fonctions d'une fiche : celles qui lisent seulement, puis les autres. */
+  functions(plugin: string, group: "Only reads" | "Can change something"): Locator { return this.plugin(plugin).getByRole("group", { name: group, exact }); }
+  tool(plugin: string, name: string): Locator { return this.plugin(plugin).getByRole("checkbox", { name, exact }); }
+  scopeOf(plugin: string, name: "Every session" | "Only some"): Locator { return this.plugin(plugin).getByRole("group", { name: `Who can use ${plugin}`, exact }).getByRole("button", { name, exact }); }
   /** Un serveur commencé à la main, pas encore ajouté ; le curseur quitte le champ. */
   async draftServer(name: string): Promise<void> {
     await this.advanced.click();
@@ -66,7 +90,8 @@ export class PluginsPage {
   get address() { return this.field("Server URL · HTTPS or HTTP on loopback"); }
   /** Une nouvelle adresse commencée dans la fiche d'un serveur, pas encore enregistrée. */
   async draftAddress(name: string, url: string): Promise<void> {
-    await this.details(name, /^Technical details/).click();
+    await this.open(name);
+    await this.pluginButton(name, "Technical details").click();
     await this.pluginButton(name, "Edit").click();
     await this.address.fill(url);
   }
@@ -88,16 +113,18 @@ export class PluginsPage {
     return this.plugin("Jira Cloud").getByRole("link", { name: /Open Atlassian/ }).getAttribute("href");
   }
   async readJira() {
-    await this.root.getByRole("form", { name: "Try Jira Cloud get_issue" }).getByRole("button", { name: "Test tool" }).click();
+    await this.run("Jira Cloud", "get_issue");
   }
   async disconnectJira() {
     await this.pluginButton("Jira Cloud", "Disconnect").click();
     await this.pluginButton("Jira Cloud", "Confirm disconnect").click();
   }
   /** Une session ouverte ailleurs que dans cette page. */
-  otherSession(plugin: string): Locator { return this.plugin(plugin).getByRole("switch", { name: new RegExp(`^Allow ${plugin} for (?!This session|every session|Bot)`) }); }
+  otherSession(plugin: string): Locator { return this.plugin(plugin).getByRole("switch", { name: new RegExp(`^Allow ${plugin} for (?!This session|Bot)`) }); }
   async run(plugin: string, tool: string): Promise<void> {
-    await this.root.getByRole("form", { name: `Try ${plugin} ${tool}`, exact }).getByRole("button", { name: "Test tool", exact }).click();
+    await this.open(plugin);
+    await this.picker(plugin).selectOption(tool);
+    await this.root.getByRole("form", { name: `Try ${plugin} ${tool}`, exact }).getByRole("button", { name: "Run", exact }).click();
   }
   pluginChoice(name: string, choice: RegExp): Locator { return this.plugin(name).getByRole("checkbox", { name: choice }); }
   plugin(name: string): Locator { return this.root.getByRole("region", { name, exact }); }

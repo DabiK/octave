@@ -156,7 +156,7 @@ function Ready({ mark, plugin, name, example, asks, ask, busy, error, save, done
 }
 
 /** Des cases, une par fonction : son nom lisible, puis ce que l'éditeur en dit. */
-export function Choices({ title, tools, picked, pick, busy }: { title: string; tools: PluginTool[]; picked: string[]; pick(names: string[]): void; busy: boolean }) {
+function Choices({ title, tools, picked, pick, busy }: { title: string; tools: PluginTool[]; picked: string[]; pick(names: string[]): void; busy: boolean }) {
   const names = tools.map(tool => tool.name), all = names.every(name => picked.includes(name));
   return <fieldset class="plugin-choices" disabled={busy}><legend>{title}</legend>
     {tools.length > 3 && <button type="button" class="link" onClick={() => pick(all ? picked.filter(name => !names.includes(name)) : [...new Set([...picked, ...names])])}>{all ? "Clear all" : `Select all ${tools.length}`}</button>}

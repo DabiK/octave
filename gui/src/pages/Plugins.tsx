@@ -46,7 +46,7 @@ export function Plugins({ bots, session, bot, close, ask }: Props) {
     {/* Un service qui ne répond plus se dit au-dessus : ce qui est ouvert ou en cours de saisie reste. */}
     {(error || !data || stale || !recipient) && <Pending error={error} onRetry={again} />}
     {data && !stale && recipient && (mine
-      ? <Installed key={target} desk={{ bots, target: recipient, sessions: data.sessions ?? [], current: session }} data={data} refresh={again} focus={focus} connect={connect} />
+      ? <Installed key={target} desk={{ bots, target: recipient, sessions: data.sessions ?? [], current: session }} data={data} refresh={again} focus={focus} connect={connect} browse={() => setMine(false)} />
       : <Discover bots={bots} data={data} show={id => { select(id); setMine(true); }} connect={connect} pasted={pasted} paste={paste} />)}
     {wanted && data && <PluginConnect key={wanted.name} bots={bots} wanted={wanted} session={data.sessions?.find(item => item.id === session)} ask={ask}
       close={added => {
@@ -133,13 +133,17 @@ function Proposed({ item, data, show, add, busy, locked }: { item: Offer; data: 
   </article>;
 }
 
-function Installed({ desk, data, refresh, focus, connect }: { desk: PluginDesk; data: Library; refresh(): void; focus?: string; connect(wanted: Wanted): void }) {
+function Installed({ desk, data, refresh, focus, connect, browse }: { browse(): void; desk: PluginDesk; data: Library; refresh(): void; focus?: string; connect(wanted: Wanted): void }) {
   const [add, setAdd] = useState<"form" | "json">();
   const profile = desk.target.id === local.id;
   const act = useBotAct(desk.bots, `${desk.target.id}/plugins/advanced`);
-  const installed = data.installed ?? [];
-  const visible = data.plugins.filter(p => !profile || p.mcp || installed.includes(p.id) || p.enabled || p.account);
-  const pending = previousSetup.filter(item => profile && installed.includes(item.id) && !visible.some(p => p.id === item.id));
+  const visible = shown(data, profile);
+  // Une fiche ouverte à la fois. Celle qu'on vient d'ajouter s'ouvre d'elle-même.
+  const [open, unfold] = useState(focus);
+  // Avant l'affichage : plus tard, cela rouvrirait une fiche que la personne vient de refermer.
+  useLayoutEffect(() => { if (focus) unfold(focus); }, [focus]);
+  const install = async (plugin: "gmail" | "notes") => { if (await act.run(plugin, { action: "plugin-install", bot: "profile", plugin })) unfold(plugin); };
+  const pending = previousSetup.filter(item => profile && installed(data).includes(item.id) && !visible.some(p => p.id === item.id));
   const locked = data.storage === "locked" || data.storage === "damaged";
   // Un serveur absent peut revenir pendant que la page est ouverte : la relire tant qu'on l'attend. Une saisie en cours reste.
   const away = data.plugins.some(returning);
@@ -149,25 +153,25 @@ function Installed({ desk, data, refresh, focus, connect }: { desk: PluginDesk; 
     return () => clearInterval(timer);
   }, [away]);
   return <div class="plugin-shelf">
-    <p class="plugin-intro">{profile ? <>Turn a plugin off, choose its functions and who can use it.{!!desk.bots.state.bots.length && " To manage a bot’s own plugins, select it above."}</>
-      : `Only ${desk.target.name} can use these tools. Existing connections, permissions and approvals stay with this bot.`}</p>
+    {!profile && <p class="plugin-intro">Only {desk.target.name} can use these tools. Existing connections, permissions and approvals stay with this bot.</p>}
     {data.cleanup && <p role="alert">Vault key cleanup pending. Check your system vault before restarting.</p>}
-    {data.storage === "saved" && <p class="sub">Settings, keys and sign-ins are encrypted on this computer. Their key is in the system vault.</p>}
     {data.storage === "locked" ? <Unlock desk={desk} recoverable={data.recoverable !== false} /> : data.storage === "damaged" ?
       <p class="bad-text" role="alert">Imported settings are damaged or not private. No imported servers will run.</p>
       : null}
-    {!visible.length && !pending.length && <p class="bot-none">No plugins installed. Add one from Discover.</p>}
+    {!visible.length && !pending.length && <div class="plugin-empty"><p>No plugins installed.</p>{profile && <button type="button" class="btn primary" onClick={browse}>Find one</button>}</div>}
     {!locked && pending.map(item => <Preset key={item.id} desk={desk} first={data.storage === "new"} item={item} />)}
-    {visible.sort((a,b) => Number(b.id === focus) - Number(a.id === focus)).map(plugin => <PluginCard key={plugin.id} desk={desk} plugin={plugin} refresh={refresh} focus={plugin.id === focus} connect={connect} />)}
+    {visible.map(plugin => <PluginCard key={plugin.id} desk={desk} plugin={plugin} refresh={refresh} focus={plugin.id === focus} connect={connect}
+      open={!profile || open === plugin.id} toggle={profile ? () => unfold(open === plugin.id ? undefined : plugin.id) : undefined} />)}
+    {data.storage === "saved" && <p class="plugin-info sub">Keys and sign-ins are encrypted on this computer.</p>}
     <details class="plugin-advanced">
       <summary>Advanced</summary>
       {profile && !visible.some(p => p.id === "gmail") && <div class="plugin-actions">
         <span class="sub">Gmail search needs a Google desktop client JSON file or a connected bot.</span>
-        <button class="btn" disabled={!!act.busy} onClick={() => void act.run("gmail", { action: "plugin-install", bot: "profile", plugin: "gmail" })}>Set up Gmail</button>
+        <button class="btn" disabled={!!act.busy} onClick={() => void install("gmail")}>Set up Gmail</button>
       </div>}
       {profile && !visible.some(p => p.id === "notes") && <div class="plugin-actions">
         <span class="sub">Try a search with fictional notes on this device.</span>
-        <button class="btn" disabled={!!act.busy} onClick={() => void act.run("notes", { action: "plugin-install", bot: "profile", plugin: "notes" })}>Add Notes demo</button>
+        <button class="btn" disabled={!!act.busy} onClick={() => void install("notes")}>Add Notes demo</button>
       </div>}
       <Refusal act={act} />
       {!locked && (add ? <PluginEditor desk={desk} first={data.storage === "new"} raw={add === "json"} close={() => setAdd(undefined)} />
