@@ -3,9 +3,9 @@
 //   <root>/app                 Octave. .venv, .harness-state et .env.local y restent d'une version à l'autre.
 //   <root>/runtime/<id>        Node et uv, hors de app : sous Windows, un programme en marche bloque son dossier.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { BUNDLE, bundleOf, KEPT, nodeIn, runtimeOf } from "./bundle.ts";
+import { BUNDLE, bundleOf, INCOMPLETE, KEPT, move, placeRuntime, REFUSED, RUNTIME_NAME } from "./bundle.ts";
 import { findInPath, lockUpdate, shellQuote, UpdateRefusal, withNode } from "./update.ts";
 
 const windows = process.platform === "win32";
@@ -13,16 +13,6 @@ const ASIDE = ".harness-state/previous";
 const present = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 /** Un fichier encore ouvert (service, antivirus) reste jusqu'à la prochaine mise à jour : rien n'en dépend. */
 const discard = (path: string) => { try { rmSync(path, { recursive: true, force: true, maxRetries: 3 }); } catch { /* La prochaine fois. */ } };
-
-/** Un antivirus tient parfois un fichier un instant. */
-function move(from: string, to: string) {
-  for (let attempt = 0; ; attempt++) {
-    try { return renameSync(from, to); } catch (error) {
-      if (!windows || attempt >= 10 || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
-    }
-  }
-}
 
 /** Le dossier est-il à nous ? Une copie Git ou les fichiers de quelqu'un d'autre ne sont jamais remplacés. */
 export function checkDestination(app: string): void {
@@ -54,7 +44,25 @@ export function replaceApp(app: string, fresh: string): void {
     discard(root);
     throw new UpdateRefusal("Octave is still running, so its files could not be replaced. Nothing changed. Close its windows, run octave service stop, then try again.");
   }
+  keepSandbox(aside, app);
   discard(root);
+}
+
+/**
+ * Linux : là où le système refuse l'isolation aux comptes ordinaires, la personne a donné ce programme d'Electron à root. Le même
+ * fichier, à l'octet près, est repris tel quel de l'ancienne version : elle n'a pas à le refaire à chaque mise à jour.
+ */
+const sandboxOf = (app: string) => join(app, `desktop/out/Octave-linux-${process.arch}/chrome-sandbox`);
+function keepSandbox(aside: string, app: string) {
+  const old = sandboxOf(aside), fresh = sandboxOf(app);
+  try { if (statSync(old).uid === 0 && statSync(fresh).uid !== 0 && readFileSync(old).equals(readFileSync(fresh))) renameOver(old, fresh); } catch { /* Autre système, ou illisible : sandboxNote le dira. */ }
+}
+const renameOver = (from: string, to: string) => { rmSync(to); move(from, to); };
+/** Ce qui manque pour ouvrir la fenêtre là où AppArmor restreint les espaces de noms (Ubuntu depuis 23.10). */
+export function sandboxNote(app: string, restricted = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"): string | undefined {
+  const file = sandboxOf(app);
+  try { if (readFileSync(restricted, "utf8").trim() !== "1" || statSync(file).uid === 0) return; } catch { return; }
+  return `This system keeps the app window from opening until you allow its sandbox once:\n  sudo chown root ${shellQuote(file)} && sudo chmod 4755 ${shellQuote(file)}`;
 }
 
 const MARKER = "octave-harness-command";
@@ -86,19 +94,21 @@ export function checkLauncher(path: string, app: string, force = false): void {
 export interface InstallOptions { root: string; /** Dossier extrait : app/ et, s'il n'est pas déjà rangé, runtime/. */ stage: string; say(line: string): void; environment: NodeJS.ProcessEnv;
   update?: boolean; force?: boolean; skip?: readonly string[]; /** Remplacé dans les tests. */ prepare?(app: string, node: string, args: string[]): number }
 
-/** Rend le code du bilan : 1 si un élément manque encore, Octave étant déjà en place. */
+/** Rend 0, ou INCOMPLETE si le bilan signale un manque, Octave étant déjà en place. */
 export function installRelease({ root, stage, say, environment, update = false, force = false, skip = [], prepare }: InstallOptions): number {
   const app = join(root, "app"), fresh = join(stage, "app"), bundle = bundleOf(fresh);
   if (!bundle) throw new Error("The downloaded version is incomplete.");
-  const runtime = runtimeOf(app, bundle), node = nodeIn(runtime);
   // Sous Windows, scripts/get.ps1 écrit la commande : PowerShell seul connaît l'encodage que cmd.exe attend.
   const launcher = update || windows ? undefined : join(resolve(environment.OCTAVE_BIN_DIR?.trim() || join(environment.HOME ?? "", ".local/bin")), "octave");
   checkDestination(app);
   if (launcher) checkLauncher(launcher, app, force);
+  // Avant le verrou, qui part de ce dossier pour vérifier à qui appartiendront les fichiers.
+  mkdirSync(app, { recursive: true });
   // À la mise à jour, `octave update` ou la fenêtre tient déjà le verrou.
   const unlock = update ? undefined : lockUpdate(app);
+  let node;
   try {
-    if (!existsSync(node)) { mkdirSync(dirname(runtime), { recursive: true }); rmSync(runtime, { recursive: true, force: true }); move(join(stage, "runtime"), runtime); }
+    node = placeRuntime(stage, app, bundle);
     replaceApp(app, fresh);
     if (launcher) {
       mkdirSync(dirname(launcher), { recursive: true });
@@ -110,13 +120,16 @@ export function installRelease({ root, stage, say, environment, update = false, 
   const args = [...(update ? [] : ["--retenir"]), ...skip];
   const code = prepare ? prepare(app, node, args) : spawnSync(node, [join(app, "bin/prepare.ts"), ...args], { cwd: app, env: withNode(node, environment), stdio: "inherit" }).status ?? 1;
   // Les outils d'avant, sauf ceux de ce processus et de celui qui l'a lancé : ils partiront à la prochaine mise à jour.
-  const busy = [process.execPath, environment.OCTAVE_NODE ?? ""].map(path => resolve(path)), tools = dirname(runtime);
-  for (const name of readdirSync(tools)) if (name !== bundle.runtime && !busy.some(path => path.startsWith(join(tools, name)))) discard(join(tools, name));
+  const busy = [process.execPath, environment.OCTAVE_NODE ?? ""].map(path => resolve(path)), tools = join(root, "runtime");
+  for (const name of readdirSync(tools)) if (RUNTIME_NAME.test(name) && name !== bundle.runtime && !busy.some(path => path.startsWith(join(tools, name)))) discard(join(tools, name));
   // Un téléchargement interrompu (terminal fermé) laisse son dossier ; celui d'une autre installation en cours est récent.
   for (const name of readdirSync(root)) if (name.startsWith(".stage-") && Date.now() - statSync(join(root, name)).mtimeMs > 24 * 3600_000) discard(join(root, name));
-  if (launcher && !(environment.PATH ?? "").split(":").includes(dirname(launcher)))
-    say(`Add this line to ~/.zshrc or ~/.bashrc, then open a new terminal:\n  export PATH=${shellQuote(dirname(launcher))}:"$PATH"`);
-  return code;
+  const note = skip.includes("--sans-bureau") ? undefined : sandboxNote(app);
+  if (note) say(note);
+  const first = launcher && findInPath("octave", environment.PATH);
+  if (first && first !== launcher) say(`Another octave command comes first on PATH: ${first}. Run ${shellQuote(launcher)}, or put ${shellQuote(dirname(launcher))} first in PATH.`);
+  else if (launcher && !first) say(`Add this line to ~/.zshrc or ~/.bashrc, then open a new terminal:\n  export PATH=${shellQuote(dirname(launcher))}:"$PATH"`);
+  return code === 0 ? 0 : INCOMPLETE;
 }
 
 /** La micro-VM demande QEMU hors des Mac Apple Silicon. Une première installation ne doit pas échouer pour une option. */
@@ -128,6 +141,8 @@ export function defaultSkip(platform: string, arch: string, path: string | undef
 if (import.meta.main) {
   const args = process.argv.slice(2), flags = new Set<string>(), values = new Map<string, string>(), skip: string[] = [];
   const names: Record<string, string> = { "--skip-gondolin": "--sans-gondolin", "--skip-chromium": "--sans-chromium", "--skip-desktop": "--sans-bureau" };
+  // Ctrl+C arrête la préparation en cours, jamais un remplacement à moitié fait ni le rangement qui suit.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {});
   try {
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!;
@@ -145,6 +160,6 @@ if (import.meta.main) {
     process.exitCode = installRelease({ root: resolve(root), stage: resolve(stage), say: line => console.log(line), environment: process.env, update, force: flags.has("--force"), skip });
   } catch (error) {
     console.error(`[error] ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = error instanceof UpdateRefusal ? 3 : 1;
+    process.exitCode = error instanceof UpdateRefusal ? REFUSED : 1;
   }
 }

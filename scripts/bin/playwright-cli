@@ -4,4 +4,10 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ -n "${OCTAVE_PLAYWRIGHT_PIPE:-}" ]; then
   exec "$root/.venv/Scripts/python.exe" -I -B "$root/python/harness_browser.py" "$@"
 fi
-exec node "$root/scripts/bin/playwright.mjs" "$@"
+# Une version téléchargée apporte son Node : la machine peut n'en avoir aucun.
+node=node
+if [ -f "$root/octave-runtime" ]; then
+  own=${root%/*}/runtime/$(cat "$root/octave-runtime")/bin/node
+  [ ! -x "$own" ] || node=$own
+fi
+exec "$node" "$root/scripts/bin/playwright.mjs" "$@"

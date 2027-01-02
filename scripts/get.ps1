@@ -71,7 +71,7 @@ param([switch]$SkipChromium, [switch]$SkipDesktop, [switch]$NoPath, [switch]$NoS
 
         # A running node.exe locks its folder: put it in its final place before using it.
         $id = (Get-Content -LiteralPath "$stage\octave\app\octave-runtime" -TotalCount 1).Trim()
-        if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*$') { throw 'The downloaded version is incomplete.' }
+        if ($id -notmatch '^node-[0-9.]+-uv-[0-9.]+-win32-x64$') { throw 'The downloaded version is incomplete.' }
         $runtime = Join-Path $root "runtime\$id"
         if (-not (Test-Path -LiteralPath "$runtime\node.exe")) {
             [void][IO.Directory]::CreateDirectory((Join-Path $root 'runtime'))
@@ -83,9 +83,9 @@ param([switch]$SkipChromium, [switch]$SkipDesktop, [switch]$NoPath, [switch]$NoS
         if ($SkipChromium) { $options += '--skip-chromium' }
         if ($SkipDesktop) { $options += '--skip-desktop' }
         & "$runtime\node.exe" "$stage\octave\app\bin\install-release.ts" @options
-        # Exit 1 after the files are in place: the report names what is still missing. Keep a working command.
-        $incomplete = $LASTEXITCODE -ne 0
-        if ($incomplete -and ($LASTEXITCODE -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $app 'octave-release.json')))) { Check 'Octave setup' }
+        # Exit 4: Octave is in place and the report names what is still missing. Keep a working command.
+        $incomplete = $LASTEXITCODE -eq 4
+        if (-not $incomplete) { Check 'Octave setup' }
     } finally {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }

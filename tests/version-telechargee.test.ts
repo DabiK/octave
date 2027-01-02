@@ -1,23 +1,25 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { bundleOf, ownNode } from "../bin/bundle.ts";
-import { checkDestination, checkLauncher, defaultSkip, launcherText, replaceApp } from "../bin/install-release.ts";
+import { checkDestination, checkLauncher, defaultSkip, installRelease, launcherText, replaceApp, sandboxNote } from "../bin/install-release.ts";
 import { defaultPrepareSteps } from "../bin/prepare.ts";
 import { archiveName, releaseBase } from "../bin/release-download.ts";
-import { checkDesktopUpdate, installationVersion, recordInstallation, UpdateIncomplete, UpdateRefusal, updateOctave } from "../bin/update.ts";
+import { checkDesktopUpdate, installationVersion, lockUpdate, recordInstallation, UpdateIncomplete, UpdateRefusal, updateOctave } from "../bin/update.ts";
+import { agentPath, agentPlist, moveAgentNode } from "../bin/login-agent.ts";
+import { followNode } from "../bin/service.ts";
 import { bundledEnvironment, bundledNode } from "../desktop/rules.mjs";
 import { packagedApp } from "../desktop/state.mjs";
 import { googleApp, hasGoogleApp } from "../src/plugins/google-app.ts";
 
 const repository = join(import.meta.dirname, ".."), posix = { skip: process.platform === "win32", timeout: 60_000 };
-const commit = (letter: string) => letter.repeat(40);
+const commit = (letter: string) => letter.repeat(40), tools = (version: number) => `node-24.0.${version}-uv-0.10.2-${process.platform}-${process.arch}`;
 
 function temporary(t: TestContext): string {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "octave-telecharge-")));
@@ -28,19 +30,19 @@ function write(home: string, files: Record<string, string>) {
   for (const [name, text] of Object.entries(files)) { mkdirSync(dirname(join(home, name)), { recursive: true }); writeFileSync(join(home, name), text); }
 }
 /** Une copie téléchargée déjà en place, réduite à son identité. */
-function bundle(app: string, letter: string, files: Record<string, string>, runtime = "node-1") {
+function bundle(app: string, letter: string, files: Record<string, string>, runtime = tools(1)) {
   write(app, { ...files, "package.json": JSON.stringify({ version: `1.0.${letter}`, type: "module" }), "octave-runtime": `${runtime}\n` });
   write(app, { "octave-release.json": JSON.stringify({ version: `1.0.${letter}`, commit: commit(letter), entries: [...readdirSync(app).filter(name => !name.startsWith(".")), "octave-release.json"] }) });
 }
 
 /** Publie une version comme la CI : les vrais programmes d'installation, une préparation qui note seulement ses options. */
-function publish(folder: string, letter: string, { files = {}, runtime = "node-1", code = 0 }: { files?: Record<string, string>; runtime?: string; code?: number } = {}) {
-  const work = mkdtempSync(join(folder, "travail-")), app = join(work, "octave/app"), tools = join(work, "octave/runtime/bin"), out = join(folder, "publication");
+function publish(folder: string, letter: string, { files = {}, runtime = tools(1), code = 0 }: { files?: Record<string, string>; runtime?: string; code?: number } = {}) {
+  const work = mkdtempSync(join(folder, "travail-")), app = join(work, "octave/app"), bin = join(work, "octave/runtime/bin"), out = join(folder, "publication");
   for (const name of ["bin/bundle.ts", "bin/install-release.ts", "bin/release-download.ts", "bin/update.ts", "desktop/rules.mjs", "src/infra/platform.ts"]) cpSync(join(repository, name), join(app, name));
-  bundle(app, letter, { ...files,
+  bundle(app, letter, {
     "bin/octave.ts": `console.log(${JSON.stringify(`version ${letter}`)}, process.argv.slice(2).join(" "), process.env.OCTAVE_HOME);`,
-    "bin/prepare.ts": `import { appendFileSync } from "node:fs"; appendFileSync(".harness-state/preparation", process.argv.slice(2).join(" ") + "\\n"); process.exitCode = ${code};` }, runtime);
-  mkdirSync(tools, { recursive: true }); symlinkSync(process.execPath, join(tools, "node"));
+    "bin/prepare.ts": `import { appendFileSync } from "node:fs"; appendFileSync(".harness-state/preparation", process.argv.slice(2).join(" ") + "\\n"); process.exitCode = ${code};`, ...files }, runtime);
+  mkdirSync(bin, { recursive: true }); symlinkSync(process.execPath, join(bin, "node"));
   mkdirSync(out, { recursive: true });
   const archive = join(out, archiveName());
   assert.equal(spawnSync("tar", ["-czf", archive, "-C", work, "octave"]).status, 0);
@@ -50,7 +52,8 @@ function publish(folder: string, letter: string, { files = {}, runtime = "node-1
 }
 function machine(folder: string, url: string) {
   const root = join(folder, "Octave de l'essai"), home = join(folder, "maison");
-  const env = { PATH: process.env.PATH, HOME: home, OCTAVE_RELEASE_URL: url, OCTAVE_INSTALL_DIR: root };
+  // Une langue en UTF-8 : le bash 3.2 de macOS y prend les lettres accentuées pour la suite d'un nom de variable.
+  const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL: "en_US.UTF-8", HOME: home, OCTAVE_RELEASE_URL: url, OCTAVE_INSTALL_DIR: root };
   return { root, app: join(root, "app"), launcher: join(home, ".local/bin/octave"), env,
     install: (...args: string[]) => spawnSync("sh", [join(repository, "scripts/get.sh"), ...args], { encoding: "utf8", env }) };
 }
@@ -61,6 +64,8 @@ test("la commande d'installation pose la version publiée et une commande octave
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Octave 1\.0\.a is in /);
   assert.match(result.stdout, /export PATH=/, "son dossier n'est pas dans le PATH : dire quoi ajouter");
+  const other = join(folder, "gnu"); write(other, { octave: "" }); chmodSync(join(other, "octave"), 0o755);
+  assert.match(spawnSync("sh", [join(repository, "scripts/get.sh")], { encoding: "utf8", env: { ...env, PATH: `${other}:${env.PATH}` } }).stdout, /Another octave command comes first on PATH: .*gnu\/octave/);
   const octave = spawnSync(launcher, ["doctor", "un mot"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
   assert.equal(octave.stdout.trim(), `version a doctor un mot ${app}`, octave.stderr);
   assert.match(readFileSync(join(app, ".harness-state/preparation"), "utf8"), /^--retenir .*--sans-chromium/);
@@ -109,12 +114,12 @@ test("octave update remplace une version téléchargée par la dernière publié
   const folder = temporary(t), url = publish(folder, "a", { files: { "src/retire.ts": "", "ancien/fichier": "" } }), { root, app, launcher, env, install } = machine(folder, url);
   assert.equal(install().status, 0);
   write(app, { ".env.local": "CLE=1" });
-  const said: string[] = [], options = { home: app, say: (line: string) => { said.push(line); }, environment: { ...env, PATH: process.env.PATH } };
+  const said: string[] = [], options = { home: app, say: (line: string) => { said.push(line); }, environment: env };
   assert.deepEqual(checkDesktopUpdate(options), { before: commit("a"), target: commit("a") });
   updateOctave(options);
   assert.match(said.join("\n"), /Already up to date \(aaaaaaa\)/);
 
-  publish(folder, "b", { runtime: "node-2", files: { "src/neuf.ts": "" } });
+  publish(folder, "b", { runtime: tools(2), files: { "src/neuf.ts": "" } });
   const plan = checkDesktopUpdate(options);
   assert.deepEqual(plan, { before: commit("a"), target: commit("b") });
   assert.throws(() => updateOctave({ ...options, plan: { ...plan, before: commit("c") } }), UpdateRefusal);
@@ -124,15 +129,19 @@ test("octave update remplace une version téléchargée par la dernière publié
   assert.match(said.at(-1)!, /aaaaaaa → bbbbbbb/);
   assert.deepEqual([existsSync(join(app, "src/neuf.ts")), existsSync(join(app, "src/retire.ts")), existsSync(join(app, "ancien"))], [true, false, false]);
   assert.equal(readFileSync(join(app, ".env.local"), "utf8"), "CLE=1");
-  assert.deepEqual(readdirSync(join(root, "runtime")), ["node-2"], "l'ancien Node ne sert plus");
-  assert.equal(ownNode(app), join(root, "runtime/node-2/bin/node"));
+  assert.deepEqual(readdirSync(join(root, "runtime")), [tools(2)], "l'ancien Node ne sert plus");
+  assert.equal(ownNode(app), join(root, "runtime", tools(2), "bin/node"));
   assert.match(spawnSync(launcher, [], { encoding: "utf8" }).stdout, /^version b/, "la commande déjà posée suit la nouvelle version");
   assert.deepEqual(readdirSync(root).sort(), ["app", "runtime"]);
   assert.equal(existsSync(join(app, ".harness-state/octave-update.lock")), false);
 
   // Un élément manquant se dit, la nouvelle version restant en place.
-  publish(folder, "d", { runtime: "node-2", code: 1 });
+  publish(folder, "d", { runtime: tools(2), code: 1 });
   assert.throws(() => updateOctave(options), UpdateIncomplete);
+  assert.equal(bundleOf(app)?.commit, commit("d"));
+  // Une version qui ne sait pas s'installer n'est jamais annoncée comme en place.
+  publish(folder, "e", { runtime: tools(2), files: { "bin/install-release.ts": "process.exit(1);" } });
+  assert.throws(() => updateOctave(options), error => !(error instanceof UpdateIncomplete) && /could not be installed.*Run the Octave installer again/.test((error as Error).message));
   assert.equal(bundleOf(app)?.commit, commit("d"));
   // Hors ligne : rien ne bouge.
   rmSync(join(folder, "publication"), { recursive: true });
@@ -154,12 +163,12 @@ test("un remplacement qui échoue en route remet l'ancienne version entière", t
 
 test("l'identité d'une version téléchargée : ignorée dans un dépôt Git, refusée si elle vise les fichiers de la machine", t => {
   const folder = temporary(t), identity = (entries: string[]) => write(folder, { "octave-release.json": JSON.stringify({ version: "1", commit: commit("a"), entries }) });
-  write(folder, { "octave-runtime": "node-1" }); identity(["bin"]);
+  write(folder, { "octave-runtime": tools(1) }); identity(["bin"]);
   assert.equal(bundleOf(folder)?.commit, commit("a"));
   for (const entries of [[], [".env.local"], [".venv"], [".."], ["../autre"], ["a/b"]]) { identity(entries); assert.equal(bundleOf(folder), undefined, entries.join()); }
-  identity(["bin"]); write(folder, { "octave-runtime": "../ailleurs" });
-  assert.equal(bundleOf(folder), undefined);
-  write(folder, { "octave-runtime": "node-1", ".git/HEAD": "" });
+  identity(["bin"]);
+  for (const name of ["../ailleurs", "node-1", "donnees"]) { write(folder, { "octave-runtime": name }); assert.equal(bundleOf(folder), undefined, name); }
+  write(folder, { "octave-runtime": tools(1), ".git/HEAD": "" });
   assert.equal(bundleOf(folder), undefined);
 });
 
@@ -187,10 +196,11 @@ test("la fenêtre ouverte sans terminal trouve le Node livré à côté de la ve
 
 test("sous Linux, l'app livrée avec une version téléchargée est reconnue ; un dépôt n'en attend pas", t => {
   const desktop = join(temporary(t), "desktop"), out = join(desktop, "out/Octave-linux-x64");
-  assert.equal(packagedApp(desktop, "linux", "x64").state, "unsupported");
   const code = { "main.mjs": "1", "rules.mjs": "2", "preload.cjs": "3", "icon/octave.png": "4" };
   write(desktop, { ...code, "package.json": JSON.stringify({ devDependencies: { electron: "45.0.0" } }) });
   write(join(out, "resources/app"), code); write(out, { Octave: "", version: "45.0.0\n" });
+  assert.equal(packagedApp(desktop, "linux", "x64").state, "unsupported", "un dépôt garde l'Electron de développement, même après npm run package");
+  write(dirname(desktop), { "octave-release.json": "{}" });
   assert.deepEqual(packagedApp(desktop, "linux", "x64"), { state: "current", binary: join(out, "Octave") });
 });
 
@@ -217,4 +227,77 @@ test("la micro-VM n'est demandée d'office que là où elle peut marcher", t => 
 test("les scripts d'installation publiés restent lisibles partout : sh strict, PowerShell en ASCII", () => {
   assert.equal(spawnSync("sh", ["-n", join(repository, "scripts/get.sh")]).status ?? 0, 0);
   assert.match(readFileSync(join(repository, "scripts/get.ps1"), "latin1"), /^[\x00-\x7f]*$/, "irm | iex peut lire le script dans une autre page de codes");
+});
+
+test("l'installation n'efface que ses propres outils d'un dossier runtime déjà là", posix, t => {
+  const folder = temporary(t), { root, install } = machine(folder, publish(folder, "a", { runtime: tools(2) }));
+  write(root, { "runtime/ma-base/donnees.db": "à moi", "runtime/node-22/garde": "à moi", [`runtime/${tools(1)}/vieux`]: "" });
+  assert.equal(install().status, 0);
+  assert.deepEqual(readdirSync(join(root, "runtime")).sort(), ["ma-base", "node-22", tools(2)].sort());
+  assert.equal(readFileSync(join(root, "runtime/ma-base/donnees.db"), "utf8"), "à moi");
+});
+
+test("une mise à jour coupée se reprend : verrou d'un processus disparu, dossier à moitié remplacé", posix, t => {
+  const folder = temporary(t), { app, install } = machine(folder, publish(folder, "a")), lock = join(app, ".harness-state/octave-update.lock");
+  const dead = spawnSync("sh", ["-c", "echo $$"], { encoding: "utf8" }).stdout;
+  write(app, { ".harness-state/octave-update.lock": dead });
+  lockUpdate(app)();
+  assert.equal(existsSync(lock), false);
+  // Vivant, ou illisible : on n'y touche pas.
+  for (const owner of [`${process.pid}\n`, "", "abc", "-1"]) { writeFileSync(lock, owner); assert.throws(() => lockUpdate(app), /already in progress/, owner); assert.equal(readFileSync(lock, "utf8"), owner); }
+  writeFileSync(lock, dead);
+  write(app, { "src/reste.ts": "", ".harness-state/previous/1/src/a.ts": "", ".env.local": "CLE=1" });
+  assert.throws(() => updateOctave({ home: app, say: () => {}, environment: {} }), /is incomplete.*Run the Octave installer again/);
+  writeFileSync(lock, dead);
+  assert.equal(install().status, 0);
+  assert.equal(bundleOf(app)?.commit, commit("a"));
+  assert.equal(readFileSync(join(app, ".env.local"), "utf8"), "CLE=1");
+});
+
+test("un bilan incomplet garde Octave en place et le dit par son propre code", t => {
+  const folder = temporary(t), root = join(folder, "o"), stage = join(folder, "stage"), node = process.platform === "win32" ? "node.exe" : "bin/node";
+  bundle(join(stage, "app"), "a", { "bin/octave.ts": "" }); write(join(stage, "runtime"), { [node]: "" });
+  const said: string[] = [], run = (code: number) => installRelease({ root, stage, say: line => { said.push(line); }, environment: { HOME: folder, PATH: "" }, prepare: () => code });
+  assert.equal(run(1), 4);
+  assert.equal(bundleOf(join(root, "app"))?.commit, commit("a"));
+  assert.ok(existsSync(join(root, "runtime", tools(1), node)));
+});
+
+test("sous Linux, l'installation dit comment ouvrir la fenêtre là où le système l'empêche, et seulement là", t => {
+  const folder = temporary(t), app = join(folder, "app"), rule = join(folder, "regle");
+  write(app, { [`desktop/out/Octave-linux-${process.arch}/chrome-sandbox`]: "" });
+  assert.equal(sandboxNote(app, rule), undefined, "système sans cette règle");
+  writeFileSync(rule, "0\n"); assert.equal(sandboxNote(app, rule), undefined);
+  writeFileSync(rule, "1\n"); assert.match(sandboxNote(app, rule)!, /sudo chown root .*chrome-sandbox && sudo chmod 4755 /);
+  assert.equal(sandboxNote(folder, rule), undefined, "installé sans la fenêtre");
+});
+
+test("le démarrage à l'ouverture de session suit le nouveau Node d'une version téléchargée, sans lancer le service ni toucher à celui d'une autre copie", t => {
+  const folder = temporary(t), calls: string[][] = [], agents = { directory: join(folder, "agents"), uid: 501, launchctl: (args: string[]) => { calls.push(args); return { status: 0, stderr: "" }; } };
+  const command = (node: string, home = "/o/l'app & moi") => ({ program: [node, `${home}/bin/octave.ts`, "service", "start"], environment: { HARNESS_AUTH_DIR: "/reglages" }, log: "/log" });
+  moveAgentNode(agents, command("/neuf/node"));
+  assert.equal(existsSync(agents.directory), false, "rien n'était posé");
+  mkdirSync(agents.directory); writeFileSync(agentPath(agents), agentPlist(command("/vieux/node")));
+  moveAgentNode(agents, command("/autre/node", "/autre"));
+  assert.equal(readFileSync(agentPath(agents), "utf8"), agentPlist(command("/vieux/node")));
+  moveAgentNode(agents, { ...command("/neuf/node"), environment: {} });
+  assert.equal(readFileSync(agentPath(agents), "utf8"), agentPlist(command("/neuf/node")), "les réglages choisis restent");
+  assert.deepEqual(calls, []);
+
+  let value: string | undefined = String.raw`"C:\O\runtime\vieux\node.exe" "C:\O\app\bin\service.ts" --windows-login "C:\reglages"`;
+  const written: (string | undefined)[] = [], login = { read: () => value, write: (next: string | undefined) => { value = next; written.push(next); } };
+  const windows = { home: String.raw`C:\O\app`, node: String.raw`C:\O\runtime\neuf\node.exe`, environment: {}, directory: folder, say: () => {}, login };
+  followNode(windows); followNode(windows);
+  assert.deepEqual(written, [String.raw`"C:\O\runtime\neuf\node.exe" "C:\O\app\bin\service.ts" --windows-login "C:\reglages"`]);
+  for (value of [undefined, String.raw`"C:\x\node.exe" "C:\autre\bin\service.ts" --windows-login`]) followNode(windows);
+  assert.equal(written.length, 1);
+});
+
+test("le navigateur de l'agent se lance avec le Node livré, sans Node sur la machine", posix, t => {
+  const folder = temporary(t), app = join(folder, "app");
+  bundle(app, "a", { "scripts/bin/playwright.mjs": "console.log('lancé', process.argv.slice(2).join());" });
+  cpSync(join(repository, "scripts/bin/playwright-cli"), join(app, "scripts/bin/playwright-cli"));
+  const bin = join(folder, "runtime", tools(1), "bin"); mkdirSync(bin, { recursive: true }); symlinkSync(process.execPath, join(bin, "node"));
+  const result = spawnSync(join(app, "scripts/bin/playwright-cli"), ["open", "x"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+  assert.equal(result.stdout.trim(), "lancé open,x", result.stderr);
 });

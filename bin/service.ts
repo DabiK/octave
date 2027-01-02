@@ -11,7 +11,8 @@ import { disableUnit, enableUnit, heldByUnit, lingerNote, unitCommand, unitLaunc
 import type { BootUnits } from "../gui/server/boot-unit.ts";
 import { SERVICE_ENTRY, ServiceBusy, ensureService, privateServiceDirectory, readOpenSessions, readService, serviceDirectory, serviceEnvironment, serviceStatus, stopService, stopSession, writeOpenSessions } from "../gui/server/service-client.ts";
 import type { ServiceInfo, ServiceSession, ServiceStatus } from "../gui/server/service-client.ts";
-import { agentState, disableAgent, enableAgent } from "./login-agent.ts";
+import { ownNode } from "./bundle.ts";
+import { agentState, disableAgent, enableAgent, moveAgentNode } from "./login-agent.ts";
 import type { AgentCommand, LoginAgents } from "./login-agent.ts";
 import { parseServiceArgs } from "./octave.ts";
 
@@ -215,6 +216,16 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
   return 0;
 }
 
+/** Après la mise à jour d'une version téléchargée : le démarrage à l'ouverture de session, s'il est posé pour elle, suit son nouveau Node. Sous Linux, l'unité est réécrite au redémarrage du service. */
+export function followNode(runtime: ServiceRuntime): void {
+  if (runtime.agents) moveAgentNode(runtime.agents, agentCommand(runtime));
+  const previous = runtime.login?.read(), script = ` "${win32.join(runtime.home, "bin/service.ts")}" --windows-login`, at = previous?.toLowerCase().indexOf(script.toLowerCase()) ?? -1;
+  if (at > 0 && /^"[^"]+\.exe"$/i.test(previous!.slice(0, at))) {
+    const next = `"${runtime.node}"${previous!.slice(at)}`;
+    if (next !== previous && next.length <= 260) runtime.login!.write(next);
+  }
+}
+
 /** Après `octave update` : une ligne si un service de l'ancienne version tourne encore, sinon rien. */
 export async function previousServiceNote({ home, directory, release }: Pick<ServiceRuntime, "home" | "directory" | "release">): Promise<string | undefined> {
   const service = await current(directory).catch(() => undefined);
@@ -232,15 +243,18 @@ if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
       args.splice(0, args.length, "start");
     }
     const directory = serviceDirectory();
+    const runtime = (node: string): ServiceRuntime => ({ home, node, environment: process.env, say, directory,
+      ...(process.platform === "win32" ? { login: windowsLogin() } : {}),
+      ...(process.platform === "darwin" ? { agents: { directory: join(homedir(), "Library", "LaunchAgents"), uid: process.getuid!(),
+        launchctl: (args: string[]) => { const { status, stderr } = spawnSync("/bin/launchctl", args, { encoding: "utf8" }); return { status, stderr: stderr ?? "" }; } } } : {}), units: userUnits() });
     if (args[0] === "--after-update") {
+      const own = ownNode(home);
+      if (own) followNode(runtime(own));
       const note = await previousServiceNote({ home, directory });
       if (note) say(note);
     // Lancé par l'unité systemd : ce processus devient le service, avec l'environnement neutre qu'il a partout ailleurs.
     } else if (args[0] === "--foreground" && process.platform !== "win32") process.execve!(process.execPath, [process.execPath, SERVICE_ENTRY, "--reopen"], serviceEnvironment(process.env));
-    else process.exitCode = await runServiceCommand(args, { home, node: process.execPath, environment: process.env, say, directory,
-      ...(process.platform === "win32" ? { login: windowsLogin() } : {}),
-      ...(process.platform === "darwin" ? { agents: { directory: join(homedir(), "Library", "LaunchAgents"), uid: process.getuid!(),
-        launchctl: (args: string[]) => { const { status, stderr } = spawnSync("/bin/launchctl", args, { encoding: "utf8" }); return { status, stderr: stderr ?? "" }; } } } : {}), units: userUnits() });
+    else process.exitCode = await runServiceCommand(args, runtime(process.execPath));
   } catch (error) {
     process.stderr.write(`[error] ${error instanceof Error ? error.message : "Command failed."}\n`);
     process.exitCode = 1;

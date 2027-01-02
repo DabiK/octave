@@ -25,6 +25,8 @@ export function Updates({ updates, launcher }: { updates: UpdatesStore; launcher
           {version && !version.installed && !version.release && <p class="sub">No successful setup recorded. Showing the local checkout.</p>}
           {version?.installed && version.head && !version.release && version.installed !== version.head &&
             <p class="sub">The checkout is at {short(version.head)}. The installed version shows the last successful setup.</p>}
+          {version?.release && version.head && version.installed !== version.head &&
+            <p class="sub">Version {short(version.head)} is in place, but its setup did not finish. Run <code>octave update</code> in a terminal to see what is missing.</p>}
           {version?.dirty && <p class="sub">Local changes detected. Commit or stash tracked changes in the Octave repository before updating.</p>}
         </div>
         <div class="provider row-like">

@@ -15,7 +15,7 @@ import { packagedApp } from "../desktop/state.mjs";
 import { googleApp } from "../src/plugins/google-app.ts";
 
 /** Rien de ceci ne sert une fois Octave installé. */
-const LEFT_OUT = /^(?:\.agents|\.github|assets|benchmark-results|features|showcase|tests|docs\/(?:research|site|validation)|tools\/(?!discovery\/)[^/]+)(?:\/|$)|^(?:cucumber\.mjs|\.gitignore|\.gitattributes)$/;
+const LEFT_OUT = /^(?:\.github|assets|benchmark-results|features|showcase\/(?!factory\/cases\/)[^/]+|tests|docs\/(?:research|site|validation)|tools\/(?!discovery\/)[^/]+)(?:\/|$)|^(?:cucumber\.mjs|\.gitignore|\.gitattributes)$/;
 
 const home = resolve(import.meta.dirname, ".."), out = resolve(process.argv[2] ?? "distribution"), windows = process.platform === "win32";
 const output = (command: string, args: string[]) => {
@@ -25,6 +25,9 @@ const output = (command: string, args: string[]) => {
 };
 const scratch = mkdtempSync(join(tmpdir(), "octave-release-")), app = join(scratch, "octave/app"), runtime = join(scratch, "octave/runtime");
 try {
+  // Retiré aussitôt de l'environnement : ni npm ni les scripts des dépendances n'ont à le voir.
+  const client = process.env.GOOGLE_CLIENT_JSON?.trim();
+  delete process.env.GOOGLE_CLIENT_JSON;
   const env = withNode(process.execPath, process.env);
   const commit = output("git", ["rev-parse", "HEAD"]).trim(), { version } = JSON.parse(output("git", ["show", "HEAD:package.json"])) as { version: string };
   if (output("git", ["status", "--porcelain", "--untracked-files=no"])) throw new Error("Commit your changes first: a release is named after its commit.");
@@ -55,14 +58,16 @@ try {
   }
   const uvVersion = /\d+\.\d+\.\d+/.exec(output(uv, ["--version"]))![0];
 
-  if (process.env.GOOGLE_CLIENT_JSON?.trim()) writeFileSync(join(app, "google-client.json"), process.env.GOOGLE_CLIENT_JSON, { mode: 0o600 });
-  writeFileSync(join(app, RUNTIME), `node-${process.versions.node}-uv-${uvVersion}\n`);
+  if (client) writeFileSync(join(app, "google-client.json"), client, { mode: 0o600 });
+  writeFileSync(join(app, RUNTIME), `node-${process.versions.node}-uv-${uvVersion}-${process.platform}-${process.arch}\n`);
   writeFileSync(join(app, BUNDLE), `${JSON.stringify({ version, commit, entries: [...readdirSync(app), BUNDLE] })}\n`);
 
   // Ce que l'installation vérifiera chez la personne, vérifié ici d'abord.
   if (bundleOf(app)?.commit !== commit) throw new Error("This version would not be recognized once installed.");
   if (pageState(app) !== "current") throw new Error("The web page would look outdated once installed.");
   if (packagedApp(join(app, "desktop")).state !== "current") throw new Error("The desktop app would look outdated once installed.");
+  // agent-resources.ts ne dit rien d'un guide absent.
+  for (const guide of ["shared-repl", "playwright-cli"]) if (!existsSync(join(app, ".agents/skills", guide, "SKILL.md"))) throw new Error(`The ${guide} guide is missing from this version.`);
   // Un fichier Google invalide s'arrête ici, pas chez les personnes : googleApp le refuse.
   const google = !!googleApp(scratch, app);
 

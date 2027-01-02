@@ -2,12 +2,12 @@
 // `octave update` : avance rapide de main sur sa branche amont, puis dépendances, et bin/prepare.ts (ce qui manque, puis bilan).
 // Les refus sont décidés par les codes de sortie de git, jamais par ses messages. Les fichiers non suivis, ignorés compris
 // (.env.local), ne sont jamais touchés : git refuse lui-même une avance rapide qui en écraserait un.
-import { bundleOf, nodeIn, runtimeOf } from "./bundle.ts";
+import { bundleOf, INCOMPLETE, placeRuntime, REFUSED } from "./bundle.ts";
 import { createsUserOwnedFiles, gitExecutable } from "../src/infra/platform.ts";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 
 /** Refus expliqué : rien n'a été modifié, le message dit quoi faire. */
@@ -124,12 +124,25 @@ export function lockUpdate(home: string): () => void {
   requireUserOwnership(home);
   const file = join(home, ".harness-state/octave-update.lock");
   mkdirSync(dirname(file), { recursive: true });
-  try { writeFileSync(file, `${process.pid}\n`, { flag: "wx" }); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    throw new UpdateRefusal(`An Octave update is already in progress. If it was interrupted, remove ${file} after checking that it has stopped.`);
+  for (let first = true; ; first = false) {
+    try { writeFileSync(file, `${process.pid}\n`, { flag: "wx" }); return () => unlinkSync(file); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (!first || !abandoned(file)) throw new UpdateRefusal(`An Octave update is already in progress. If it was interrupted, remove ${file} after checking that it has stopped.`);
+    }
   }
-  return () => unlinkSync(file);
+}
+
+/** Ctrl+C, terminal fermé ou coupure : le processus nommé n'existe plus, son verrou est retiré. */
+function abandoned(file: string): boolean {
+  const aside = `${file}.${process.pid}`, owner = (path: string) => { try { return Number(readFileSync(path, "utf8")); } catch { return NaN; } }, pid = owner(file);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return false; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false; }
+  try { renameSync(file, aside); } catch { return false; }
+  // Une autre reprise a pu passer entre la lecture et le renommage : son verrou lui est rendu.
+  if (owner(aside) !== pid) { renameSync(aside, file); return false; }
+  unlinkSync(aside);
+  return true;
 }
 
 function revision(home: string): string | undefined {
@@ -183,6 +196,8 @@ function inspectUpdate(options: UpdateOptions, desktop: boolean) {
   };
 
   if (desktop && !existsSync(join(home, ".git"))) throw new UpdateRefusal("Updates require a Git checkout of Octave.");
+  // Remplacement coupé en route, ou dossier copié sans son dépôt : jamais le Git d'un dossier parent.
+  if (!existsSync(join(home, ".git"))) throw new UpdateRefusal(`${home} is incomplete, or was copied without its Git repository. Run the Octave installer again: it keeps your settings and keys.`);
   const branch = git("symbolic-ref", "--short", "-q", "HEAD");
   if (branch.error) throw new Error("Git not found. Install Git and rerun octave update.");
   if (branch.status !== 0) throw new UpdateRefusal(`octave update requires main. ${home} has a detached HEAD. Run git -C ${where} switch main and rerun octave update.`);
@@ -252,12 +267,11 @@ function applyRelease(options: UpdateOptions): void {
     say("Downloading the new version of Octave…");
     const stage = published(options, ["fetch", target, folder]).stage!, fresh = bundleOf(join(stage, "app"));
     if (fresh?.commit !== target) throw new UpdateRefusal("The downloaded version is incomplete. Nothing was installed. Try again.");
-    // La nouvelle version s'installe elle-même, avec son Node : celui d'ici, sauf s'il a changé.
-    const own = nodeIn(runtimeOf(home, fresh)), node = existsSync(own) ? own : nodeIn(join(stage, "runtime"));
-    const result = spawnSync(node, [join(stage, "app/bin/install-release.ts"), "--update", "--root", dirname(home), "--stage", stage, ...skip], { cwd: dirname(home), env: environment, stdio: "inherit", windowsHide: true });
-    if (result.status === 3) throw new UpdateRefusal("The new version was not installed.");
-    if (result.error) throw new Error(`Could not start the new version (${result.error.message}).`);
-    return result.status ?? 1;
+    // La nouvelle version s'installe elle-même, avec son Node.
+    const result = spawnSync(placeRuntime(stage, home, fresh), [join(stage, "app/bin/install-release.ts"), "--update", "--root", dirname(home), "--stage", stage, ...skip], { cwd: dirname(home), env: environment, stdio: "inherit", windowsHide: true });
+    if (result.status === REFUSED) throw new UpdateRefusal("The new version was not installed.");
+    if (result.status !== 0 && result.status !== INCOMPLETE) throw new Error(`The new version could not be installed${result.error ? ` (${result.error.message})` : ""}. Run the Octave installer again: it keeps your settings and keys.`);
+    return result.status;
   });
   steps.service();
   const after = bundleOf(home)?.commit, done = after === before || !after ? "Octave is up to date" : `Octave is up to date: ${short(before)} → ${short(after)}`;

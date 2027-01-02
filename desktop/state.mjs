@@ -28,9 +28,10 @@ export function dependenciesReady(desktop) {
 
 /** L'app « Octave » empaquetée pour cette machine : à jour, périmée ou absente. Sous Linux, seule une version téléchargée en a une. */
 export function packagedApp(desktop, platform = process.platform, arch = process.arch) {
-  const out = join(desktop, "out", `Octave-${platform}-${arch}`);
+  const out = join(desktop, "out", `Octave-${platform}-${arch}`), native = platform === "darwin" || platform === "win32";
+  if (!native && !existsSync(join(desktop, "..", "octave-release.json"))) return { state: "unsupported" };
   const binary = platform === "win32" ? join(out, "Octave.exe") : platform === "darwin" ? join(out, "Octave.app", "Contents", "MacOS", "Octave") : join(out, "Octave");
-  if (!existsSync(binary)) return { state: platform === "darwin" || platform === "win32" ? "absent" : "unsupported" };
+  if (!existsSync(binary)) return { state: native ? "absent" : "unsupported" };
   const copied = platform !== "darwin" ? join(out, "resources/app") : join(out, "Octave.app", "Contents", "Resources", "app");
   const pinned = json(join(desktop, "package.json"))?.devDependencies?.electron;
   const same = APP_FILES.every(file => existsSync(join(copied, file)) && existsSync(join(desktop, file))

@@ -53,7 +53,7 @@ jobs:
         env:
           GOOGLE_CLIENT_JSON: ${{ github.event_name != 'pull_request' && secrets.GOOGLE_CLIENT_JSON || '' }}
         run: node scripts/build-release.ts distribution
-      # L'archive suivante ne diffère que par son numéro de commit : de quoi essayer une vraie mise à jour.
+      # L'archive suivante change de commit et de dossier de Node : une vraie mise à jour, avec ce qui bloque Windows.
       - name: Prepare a local release and the one after it
         shell: bash
         run: |
@@ -64,6 +64,8 @@ jobs:
             const fs = require("node:fs"), file = "essai/suite/octave/app/octave-release.json";
             const next = { ...JSON.parse(fs.readFileSync(file)), commit: "f".repeat(40) };
             fs.writeFileSync(file, JSON.stringify(next));
+            const runtime = "essai/suite/octave/app/octave-runtime";
+            fs.writeFileSync(runtime, fs.readFileSync(runtime, "utf8").replace(/-uv-[\d.]+/, "-uv-99.0.0"));
             fs.writeFileSync("essai/b/latest.json", JSON.stringify({ version: next.version, commit: next.commit }));'
           cp "distribution/$archive" distribution/latest.json essai/a/
           tar -czf "essai/b/$archive" -C essai/suite octave
@@ -84,16 +86,17 @@ jobs:
           "$octave" doctor
           "$octave" update
           app=$(echo "$OCTAVE_INSTALL_DIR"/app/desktop/out/Octave-*)
-          if [ "$RUNNER_OS" = macOS ]; then
-            OCTAVE_TEST_APP="$app/Octave.app/Contents/MacOS/Octave" "$node" --test desktop/test/windows-smoke.test.mjs
-          else
-            # Ubuntu 24.04 refuse l'isolation d'Electron aux comptes ordinaires, sauf pour un programme à root.
-            sudo chown root "$app/chrome-sandbox" && sudo chmod 4755 "$app/chrome-sandbox"
-            OCTAVE_TEST_APP="$app/Octave" xvfb-run -a "$node" --test desktop/test/windows-smoke.test.mjs
-          fi
+          window() {
+            if [ "$RUNNER_OS" = macOS ]; then OCTAVE_TEST_APP="$app/Octave.app/Contents/MacOS/Octave" "$node" --test desktop/test/windows-smoke.test.mjs
+            else OCTAVE_TEST_APP="$app/Octave" xvfb-run -a "$node" --test desktop/test/windows-smoke.test.mjs; fi
+          }
+          # Ubuntu 24.04 refuse l'isolation d'Electron aux comptes ordinaires : la commande que l'installation affiche, une seule fois.
+          if [ "$RUNNER_OS" = Linux ]; then sudo chown root "$app/chrome-sandbox" && sudo chmod 4755 "$app/chrome-sandbox"; fi
+          window
           OCTAVE_RELEASE_URL="file://$PWD/essai/b" "$octave" update
           grep -q ffffffffffffffffffffffffffffffffffffffff "$OCTAVE_INSTALL_DIR/app/octave-release.json"
           "$octave" doctor
+          window
 
       - name: Install, open and update it without Node, npm or uv (Windows PowerShell)
         if: runner.os == 'Windows'
@@ -119,6 +122,8 @@ jobs:
           $env:OCTAVE_RELEASE_URL = "$releases/b"
           & $octave update
           if ($LASTEXITCODE) { throw 'Update failed' }
+          & $node --test desktop/test/windows-smoke.test.mjs
+          if ($LASTEXITCODE) { throw 'The window failed after the update' }
           if (-not (Select-String -Quiet -SimpleMatch ('f' * 40) "$env:OCTAVE_INSTALL_DIR\app\octave-release.json")) { throw 'Not updated' }
           & $octave doctor
           if ($LASTEXITCODE) { throw 'Doctor failed after the update' }

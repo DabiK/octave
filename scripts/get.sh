@@ -17,7 +17,7 @@ Usage: install.sh [--skip-gondolin] [--skip-chromium] [--skip-desktop] [--force]
   --skip-chromium  Skip the browser the agent uses to check web pages.
   --skip-desktop   Skip the app window. You keep the terminal.
   --force          Replace an octave command that launches another copy.
-Environment: OCTAVE_INSTALL_DIR (default ~/.local/share/octave), OCTAVE_BIN_DIR (default ~/.local/bin).
+Environment: OCTAVE_INSTALL_DIR (default ~/.local/share/octave-app), OCTAVE_BIN_DIR (default ~/.local/bin).
 EOF
 }
 
@@ -40,7 +40,8 @@ main() {
 
   base=${OCTAVE_RELEASE_URL:-https://github.com/DabiK/octave/releases/latest/download}
   case $base in https://*|file://*) ;; *) fail "OCTAVE_RELEASE_URL must start with https:// or file://." ;; esac
-  root=${OCTAVE_INSTALL_DIR:-$HOME/.local/share/octave}
+  # Pas ~/.local/share/octave : GNU Octave y range ses propres données.
+  root=${OCTAVE_INSTALL_DIR:-$HOME/.local/share/octave-app}
   case $root in /*) ;; *) root=$PWD/$root ;; esac
   [ ! -e "$root/app/.git" ] || fail "$root/app is a Git checkout of Octave. Set OCTAVE_INSTALL_DIR to another folder."
 
@@ -54,7 +55,7 @@ main() {
   download -sS -o "$stage/SHA256SUMS" "$base/SHA256SUMS" || fail "could not reach the Octave releases. Check your connection and try again."
   expected=$(awk -v name="$name" '$2 == name || $2 == "*" name { print $1; exit }' "$stage/SHA256SUMS")
   [ -n "$expected" ] || fail "no version is published for $platform $arch."
-  echo "Downloading Octave for $platform $arch…"
+  echo "Downloading Octave for $platform $arch..."
   download --progress-bar -o "$stage/$name" "$base/$name" || fail "the download stopped. Try again."
   [ "$($sum "$stage/$name" | awk '{ print $1 }')" = "$expected" ] || fail "the downloaded file does not match its published checksum. Nothing was installed. Try again."
   tar -xzf "$stage/$name" -C "$stage" || fail "could not unpack the download. Check the free space on this disk."

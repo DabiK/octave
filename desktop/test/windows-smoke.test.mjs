@@ -60,6 +60,8 @@ test("Electron natif : ouvrir un projet, saisir un brouillon hors ligne et retro
   });
   async function launch(firstRun) {
     app = await _electron.launch({ executablePath, env, args, timeout: 60_000 });
+    // Sans ses dernières lignes, une fenêtre qui se ferme toute seule ne dit pas pourquoi. La fenêtre y masque déjà la clé de son lien.
+    app.process().stderr?.on("data", text => { for (const line of String(text).split("\n")) if (line.trim()) t.diagnostic(`[app] ${line.slice(0, 300)}`); });
     assert.equal(await app.evaluate(({ app }) => app.isPackaged), Boolean(packaged));
     t.diagnostic("Desktop process started");
     const page = await app.firstWindow({ timeout: 45_000 });

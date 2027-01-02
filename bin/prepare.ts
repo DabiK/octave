@@ -33,6 +33,8 @@ export const internalOption = (option: string) => aliases.get(option) ?? option;
 const publicOption = (option: string) => [...aliases].find(([, value]) => value === option)?.[0] ?? option;
 const installer = process.platform === "win32" ? "scripts/install.ps1" : "scripts/install.sh";
 /** Une version téléchargée n'a rien à reconstruire sur place : son installateur la repose entière. */
+/** Une machine qui a téléchargé Octave n'a pas forcément npm : octave update refait ce qui manque, même sans nouvelle version. */
+const script = (home: string, name: string) => bundleOf(home) ? "run octave update" : `run cd ${shellQuote(home)} && npm run ${name}`;
 const reinstall = (home: string) => bundleOf(home) ? "run the Octave installer again" : `rerun ${shellQuote(home)}/${installer}`;
 export const SKIP_LIST = "--skip-gondolin, --skip-chromium and --skip-desktop";
 
@@ -111,13 +113,13 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
   try { runner = `${RUNNER}@${runnerVersion(home)}`; } catch { /* Gondolin absent de node_modules : la version suivra le verrou. */ }
   const actions: Record<string, string> = {
     platform: "Gondolin requires macOS or Linux on ARM64 or x86-64. Subagents cannot run in a microVM on this machine",
-    project: `run cd ${where} && npm run setup:python`,
-    guest: `run cd ${where} && npm run setup:gondolin`,
-    image: `run cd ${where} && npm run setup:gondolin`,
+    project: script(home, "setup:python"),
+    guest: script(home, "setup:gondolin"),
+    image: script(home, "setup:gondolin"),
     // La commande que la préparation a tentée, pour la relancer et voir pourquoi elle échoue.
-    vmm: krun ? `run cd ${where} && npm install --no-save --include=optional ${runner}`
+    vmm: krun ? bundleOf(home) ? reinstall(home) : `run cd ${where} && npm install --no-save --include=optional ${runner}`
       : `install QEMU manually using ${qemuCommand(probe.platform, probe.arch)}`,
-    uv: "install uv (https://docs.astral.sh/uv/) and add its directory to PATH",
+    uv: bundleOf(home) ? reinstall(home) : "install uv (https://docs.astral.sh/uv/) and add its directory to PATH",
   };
   const lines: ReadinessLine[] = [];
   if (probe.platform === "win32" && probe.userOwned === false) lines.push({ label: "Private file ownership", state: "missing",
@@ -148,7 +150,7 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
     action: bundleOf(home) ? reinstall(home) : `run cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, or ${reinstall(home)}` });
   else {
     lines.push({ label: window, state: "ready" });
-    const repack = `run cd ${where} && npm --prefix desktop run package`;
+    const repack = bundleOf(home) ? reinstall(home) : `run cd ${where} && npm --prefix desktop run package`;
     if (desktop.packaged === "current") lines.push({ label: app, state: "ready" });
     else if (desktop.packaged !== "unsupported") lines.push(built ? { label: app, state: "missing", action: `packaging failed. To retry, ${repack}` }
       : { label: app, state: "warning",
@@ -157,7 +159,7 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
   const chromium = "Chromium (web tests and agent browser)";
   if (probe.chromium()) lines.push({ label: chromium, state: "ready" });
   else if (!wanted.chromium) lines.push({ label: chromium, state: "skipped", action: "--skip-chromium" });
-  else lines.push({ label: chromium, state: "missing", action: `run cd ${where} && npm run setup:browser` });
+  else lines.push({ label: chromium, state: "missing", action: script(home, "setup:browser") });
   return lines;
 }
 
@@ -237,7 +239,7 @@ export async function prepareOctave(home: string, wanted: Wanted, steps: Prepare
   }
   const lines = await readiness(home, wanted, probe, true);
   // Un ancien .venv qui répond encore ne valide pas une nouvelle recette qui vient d’échouer.
-  if (pythonFailed) lines.push({ label: "Python setup", state: "missing", action: `run cd ${shellQuote(home)} && npm run setup:python` });
+  if (pythonFailed) lines.push({ label: "Python setup", state: "missing", action: script(home, "setup:python") });
   return lines;
 }
 
@@ -376,10 +378,10 @@ export async function runPrepare(args: readonly string[], home: string, run: Pre
   const lines = args.includes("--bilan") ? await readiness(home, wanted, probe) : await prepareOctave(home, wanted, run.steps(), probe, run.say);
   if (args.includes("--bilan")) {
     // The saved choice does not imply Ollama is running. Doctor never contacts the model.
-    const where = shellQuote(home);
+    const how = (name: string) => bundleOf(home) ? "open Settings → Discover in the app" : `run cd ${shellQuote(home)} && npm run ${name}:discovery`;
     run.say(discoveryEnabled(home)
-      ? `Discover is enabled for new sessions. Ollama availability is unchecked. To disable it, run cd ${where} && npm run disable:discovery.`
-      : `Discover is off. To enable it with local Ollama (~622 MB model if missing), run cd ${where} && npm run setup:discovery.`);
+      ? `Discover is enabled for new sessions. Ollama availability is unchecked. To disable it, ${how("disable")}.`
+      : `Discover is off. To enable it with local Ollama (~622 MB model if missing), ${how("setup")}.`);
   }
   run.say(formatReadiness(lines));
   if (readinessFailed(lines)) return 1;

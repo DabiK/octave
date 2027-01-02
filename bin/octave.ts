@@ -53,7 +53,7 @@ export const usage = `Usage: octave [--gui [options] | bot | plugins | move | se
                             its open sessions (off by default)
       kill                  Last resort: end it now without saving
       --force interrupts running turns
-  octave update             Fast-forward main, run npm ci, install missing components and report status
+  octave update             Install the latest version, add missing components and report status
   octave doctor             Check which components are ready or missing without installing anything
       --skip-gondolin, --skip-chromium, --skip-desktop    Skip the Gondolin microVM, Playwright Chromium
       or the desktop app
