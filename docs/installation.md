@@ -2,9 +2,46 @@
 
 [Présentation](../README.fr.md) · [Guide](guide.md) · [Serveur](serveur.md)
 
-Les quatre commandes de départ sont dans le [README](../README.fr.md#démarrage). Cette page donne le détail.
+La commande de départ est dans le [README](../README.fr.md#démarrage). Cette page donne le détail.
 
-## Windows natif
+## Version téléchargée
+
+```sh
+curl -fsSL https://github.com/DabiK/octave/releases/latest/download/install.sh | sh
+```
+
+```powershell
+irm https://github.com/DabiK/octave/releases/latest/download/install.ps1 | iex
+```
+
+Le script télécharge l’archive de cette machine depuis la dernière [version publiée](https://github.com/DabiK/octave/releases/latest), compare son empreinte SHA-256 à celle de `SHA256SUMS`, puis la laisse s’installer. Une empreinte différente arrête tout avant la moindre écriture. Ni Git, ni Node, ni uv ne sont nécessaires sous macOS et Linux ; sous Windows, WinGet installe Git pour Windows s’il manque, car l’agent se sert de Git Bash. Python, Chromium et la micro-VM sont préparés sur place.
+
+| Dossier | Contenu |
+| --- | --- |
+| `~/.local/share/octave/app` (Windows : `%LOCALAPPDATA%\Octave\app`) | Octave, ses dépendances, la page et la fenêtre déjà construites. `.venv`, `.harness-state` et `.env.local` y restent d’une version à l’autre. |
+| `…/octave/runtime/node-…-uv-…` | Node, npm et uv livrés avec la version. Hors de `app`, parce que Windows bloque le dossier d’un programme en marche. |
+| `~/.local/bin/octave` (Windows : `app\.harness-state\bin\octave.cmd`) | La commande. Elle relit le nom du dossier de Node à chaque lancement. |
+
+- **Options.** `… | sh -s -- --skip-chromium`, et de même `--skip-desktop`, `--skip-gondolin` et `--force`. Sous Windows, `-SkipChromium`, `-SkipDesktop`, `-NoPath` et `-NoShortcut`.
+- **Autre dossier.** `OCTAVE_INSTALL_DIR` pour Octave, `OCTAVE_BIN_DIR` pour la commande (macOS et Linux). Le script refuse un dépôt Git et tout dossier qu’il n’a pas créé, et ne remplace jamais la commande d’un autre programme.
+- **Micro-VM.** Sans QEMU, hors Mac Apple Silicon, elle est laissée de côté au lieu de faire échouer l’installation. Installez QEMU et relancez la commande pour l’ajouter.
+- **Mise à jour.** `octave update` et **Settings → Updates** suivent les versions publiées. La nouvelle version se télécharge et se vérifie à côté, puis prend la place de l’ancienne par des renommages. Si un fichier résiste, tout revient à sa place. Relancer la commande d’installation répare une copie abîmée.
+- **Signature.** L’archive n’est pas signée par Apple ni Microsoft. macOS ne contrôle que les apps venues d’un navigateur, pas celles qu’une commande a posées.
+- **Linux.** Ubuntu 23.10 et suivants refusent par défaut l’isolation des fenêtres Electron aux programmes installés dans un dossier personnel. Si `octave --gui` s’arrête en citant `chrome-sandbox`, donnez ce fichier à root, `sudo chown root FICHIER && sudo chmod 4755 FICHIER` avec le chemin affiché, à refaire après chaque mise à jour. Ou gardez le terminal.
+- **Essayer sans publier.** `OCTAVE_RELEASE_URL=file:///dossier` remplace GitHub, pour l’installation comme pour la mise à jour.
+
+### Publier une version
+
+`.github/workflows/release.yml` fabrique les archives avec `scripts/build-release.ts` sur Mac (Apple Silicon et Intel), Linux et Windows x64. Sur chaque machine, il installe l’archive sans Node ni npm accessibles, ouvre la fenêtre, puis passe à une version suivante simulée. Il ne publie qu’à partir d’une étiquette, et seulement si les quatre essais réussissent.
+
+```sh
+npm version patch -m "chore: publier la version %s"
+git push origin main --follow-tags
+```
+
+Le lancer à la main (`gh workflow run release.yml`) fabrique et essaie sans rien publier. Si le secret `GOOGLE_CLIENT_JSON` existe dans le dépôt GitHub, son contenu devient `google-client.json` dans l’archive : voir [les plugins Google](plugins-google.md).
+
+## Windows natif, depuis les sources
 
 Windows 11 x64, PowerShell 5.1 ou ultérieur et un disque local NTFS. Ni WSL, ni QEMU, ni VM. Utilisez un terminal **non administrateur** et votre compte habituel. Prévoyez une connexion pour installer les outils, Python, Electron et Chromium. Le script et l’app ne sont pas signés : vérifiez leur provenance. `-ExecutionPolicy Bypass` ne vaut que pour ce processus, ne modifiez pas la politique de votre machine.
 

@@ -4,7 +4,7 @@ Octave affiche son [interface](interface-web.md) dans une fenêtre Electron. Les
 
 ## Installer
 
-Sous Windows, [le script PowerShell](installation.md#windows-natif) installe `desktop/out/Octave-win32-x64/Octave.exe` et crée un raccourci dans le menu Démarrer. Sous macOS et Linux, `scripts/install.sh` installe la fenêtre avec le reste ([Démarrage](../README.fr.md#démarrage)), et `octave update` la refait quand `desktop/` change. Ensuite, depuis le dossier de travail :
+[La commande d’installation](installation.md#version-téléchargée) apporte la fenêtre déjà construite. Depuis les sources, sous Windows, [le script PowerShell](installation.md#windows-natif-depuis-les-sources) installe `desktop/out/Octave-win32-x64/Octave.exe` et crée un raccourci dans le menu Démarrer. Sous macOS et Linux, `scripts/install.sh` installe la fenêtre avec le reste ([Démarrage](../README.fr.md#démarrage)), et `octave update` la refait quand `desktop/` change. Ensuite, depuis le dossier de travail :
 
 ```bash
 octave --gui
@@ -138,11 +138,11 @@ Chaque session ouverte garde un moteur et son Python en mémoire. À partir de h
 
 ### Mettre à jour depuis la fenêtre
 
-À l’ouverture, puis toutes les heures, la fenêtre compare votre copie à `main` sur GitHub. Si une nouvelle version existe, une icône de téléchargement apparaît en bas à droite de la barre latérale, même repliée. Une fenêtre de moins de 860 pixels masque la barre et donc l’icône. Un clic vérifie de nouveau, puis demande confirmation. Si une session exécute un tour, Octave le signale et n’installe rien : recommencez quand le tour est fini. Une vérification automatique qui échoue (hors ligne, copie modifiée) ne montre rien, recommence une fois cinq minutes plus tard, puis attend l’heure suivante ; lancez-la depuis les réglages pour lire la raison.
+À l’ouverture, puis toutes les heures, la fenêtre compare votre copie à la dernière version publiée sur GitHub, ou à `main` pour un clone. Si une nouvelle version existe, une icône de téléchargement apparaît en bas à droite de la barre latérale, même repliée. Une fenêtre de moins de 860 pixels masque la barre et donc l’icône. Un clic vérifie de nouveau, puis demande confirmation. Si une session exécute un tour, Octave le signale et n’installe rien : recommencez quand le tour est fini. Une vérification automatique qui échoue (hors ligne, copie modifiée) ne montre rien, recommence une fois cinq minutes plus tard, puis attend l’heure suivante ; lancez-la depuis les réglages pour lire la raison.
 
 Dans **Settings → Updates**, le numéro de version et les dix premiers caractères du commit identifient la dernière installation réussie. `scripts/install.sh` et `octave update` écrivent ces deux informations dans `.harness-state/octave-version.json` après le bilan, jamais lors d’un simple `octave doctor`. Si ce fichier manque, Octave indique la version de la copie locale et le précise.
 
-**Check for updates** récupère `main` de `github.com/DabiK/octave` sans modifier les fichiers de travail. Comme pour `octave update`, la copie doit être sur `main`, sans modification suivie, et pouvoir avancer sans fusion. Le bureau exige que `main` suive `origin/main` sur ce dépôt GitHub. Fermez les autres fenêtres et les sessions du terminal, puis choisissez **Update and restart**. Une boîte du système vous demande de confirmer le commit. Le service refuse de s’arrêter si un tour est en cours ou si une autre fenêtre est ouverte.
+**Check for updates** lit la dernière version publiée. Dans un clone, il récupère `main` de `github.com/DabiK/octave` sans modifier les fichiers de travail. Comme pour `octave update`, la copie doit être sur `main`, sans modification suivie, et pouvoir avancer sans fusion. Le bureau exige que `main` suive `origin/main` sur ce dépôt GitHub. Fermez les autres fenêtres et les sessions du terminal, puis choisissez **Update and restart**. Une boîte du système vous demande de confirmer le commit. Le service refuse de s’arrêter si un tour est en cours ou si une autre fenêtre est ouverte.
 
 Le service sauvegarde et ferme les sessions. Le lanceur attend la sortie de l’app, applique le commit confirmé avec les étapes de `octave update`, puis rouvre Octave. Les sessions reviennent si le service [démarre avec la machine](#démarrer-avec-la-machine-sous-linux) ; sinon, reprenez-les dans la barre latérale. Si l’installation échoue après la fermeture, lancez `octave update` dans un terminal pour voir le diagnostic et réessayer.
 

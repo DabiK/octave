@@ -2,7 +2,7 @@
 
 [Présentation](../README.fr.md) · [Guide](guide.md) · [Exemple complet](exemples.md#une-usine-logicielle--du-ticket-à-la-mr-fusionnée)
 
-Cette isolation est **expérimentale**. Sous [Windows natif](installation.md#windows-natif), seule l’exécution locale sans isolation est disponible. Les sous-agents restent actifs par défaut. Une demande explicite de VM ou de `authorize=` n’est jamais convertie en exécution locale.
+Cette isolation est **expérimentale**. Sous [Windows natif](installation.md#version-téléchargée), seule l’exécution locale sans isolation est disponible. Les sous-agents restent actifs par défaut. Une demande explicite de VM ou de `authorize=` n’est jamais convertie en exécution locale.
 
 L’agent principal reste local. Sur un Mac compatible, [l’installation standard](installation.md) choisit Gondolin pour les sous-agents d’un nouveau profil après un test réussi. Sinon, sans choix explicite, les sous-agents restent locaux. Pour isoler les enfants de `task.spawn`, `task.run` et `task.fork` avec [Gondolin](https://github.com/earendil-works/gondolin), ouvrez **Settings → Subagent sandbox** dans la page web. `scripts/install.sh` et `octave update` ont déjà préparé Gondolin (moteur de VM, Python Linux invité et image Alpine), sauf avec `--skip-gondolin`.
 

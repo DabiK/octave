@@ -18,7 +18,7 @@ The first lists what is installed or missing. The second shows the background se
 
 ### The shell does not find `octave`
 
-Open a new terminal first. If it still fails, `~/.local/bin` is not in your `PATH`. Run `scripts/install.sh` again from Octave's folder: it prints the line to add. On Windows, close and reopen PowerShell.
+Open a new terminal first. If it still fails, `~/.local/bin` is not in your `PATH`. Run [the installer](../start-here/install.md) again: it prints the line to add. On Windows, close and reopen PowerShell.
 
 ### Another program starts when you type `octave`
 
@@ -158,7 +158,7 @@ The machine has no screen, as on a server. Use `octave` in the terminal, or open
 
 ### `Electron window missing.` or `Electron window disabled.`
 
-Run `scripts/install.sh` again without `--skip-desktop`.
+Run [the installer](../start-here/install.md) again without `--skip-desktop`.
 
 ### `Lost connection to the engine.`
 

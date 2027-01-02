@@ -12,7 +12,7 @@ Trois plugins de Discover, joints aux [serveurs MCP de Google](https://developer
 
 ## L’app Google
 
-Google n’inscrit pas une application à la volée : Octave présente la sienne. C’est un client OAuth de type **Desktop app**, téléchargé en JSON et placé dans `~/.harness/google-client.json` (ou dans le dossier désigné par `HARNESS_AUTH_DIR`). Sans ce fichier, le groupe Google n’apparaît pas dans Discover. Aucun redémarrage : la page relit le dossier.
+Google n’inscrit pas une application à la volée : Octave présente la sienne. C’est un client OAuth de type **Desktop app**, téléchargé en JSON et placé dans `~/.harness/google-client.json` (ou dans le dossier désigné par `HARNESS_AUTH_DIR`). À défaut, Octave prend celui livré avec la [version téléchargée](installation.md#version-téléchargée), à la racine de son dossier. Sans aucun des deux, le groupe Google n’apparaît pas dans Discover. Aucun redémarrage : la page relit le dossier.
 
 Dans le projet Google Cloud de l’app :
 
@@ -21,7 +21,15 @@ Dans le projet Google Cloud de l’app :
 3. Dans **Audience**, ajouter les comptes autorisés tant que l’app est en test.
 4. Dans **Clients**, créer un client **Desktop app** et télécharger son JSON.
 
-**Ce fichier ne va jamais dans le dépôt, qui est public.** Google ne tient pas le secret d’une app de bureau pour une preuve d’identité, puisqu’il se trouve chez chaque personne. Il ne donne accès à aucun compte. Le publier laisserait pourtant n’importe qui se présenter sous le nom de l’app et consommer ses quotas. La façon de le remettre aux autres personnes qui installent Octave reste à décider.
+**Ce fichier ne va jamais dans le dépôt, qui est public.** Google ne tient pas le secret d’une app de bureau pour une preuve d’identité, puisqu’il se trouve chez chaque personne. Il ne donne accès à aucun compte. Le publier laisserait pourtant n’importe qui se présenter sous le nom de l’app et consommer ses quotas. 
+
+**Le remettre à ceux qui installent Octave.** La CI le glisse dans les versions téléchargées, depuis un secret du dépôt GitHub. Chaque personne n’a plus qu’à cliquer sur **Connect**. Le secret ne passe que dans l’étape de fabrication, jamais dans une PR ni dans les journaux. Une personne déterminée peut le retrouver dans l’archive, comme dans toute app de bureau : elle n’y gagne aucun accès à un compte. Pour le poser ou le changer, puis publier une nouvelle version :
+
+```sh
+gh secret set GOOGLE_CLIENT_JSON -R DabiK/octave < ~/.harness/google-client.json
+```
+
+Un clone n’a pas ce fichier : chacun y met le sien.
 
 Limites de Google : en mode test, 100 comptes ajoutés à la main, un avertissement avant l’accord et un accès à redonner tous les sept jours. Une app publiée sans vérification est limitée à 100 nouveaux comptes en tout.
 
