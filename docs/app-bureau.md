@@ -144,7 +144,7 @@ Dans **Settings → Updates**, le numéro de version et les dix premiers caract�
 
 **Check for updates** lit la dernière version publiée. Dans un clone, il récupère `main` de `github.com/DabiK/octave` sans modifier les fichiers de travail. Comme pour `octave update`, la copie doit être sur `main`, sans modification suivie, et pouvoir avancer sans fusion. Le bureau exige que `main` suive `origin/main` sur ce dépôt GitHub. Fermez les autres fenêtres et les sessions du terminal, puis choisissez **Update and restart**. Une boîte du système vous demande de confirmer le commit. Le service refuse de s’arrêter si un tour est en cours ou si une autre fenêtre est ouverte.
 
-Le service sauvegarde et ferme les sessions. Le lanceur attend la sortie de l’app, applique le commit confirmé avec les étapes de `octave update`, puis rouvre Octave. Les sessions reviennent si le service [démarre avec la machine](#démarrer-avec-la-machine-sous-linux) ; sinon, reprenez-les dans la barre latérale. Si l’installation échoue après la fermeture, lancez `octave update` dans un terminal pour voir le diagnostic et réessayer.
+Une version téléchargée arrive, vérifiée, avant toute fermeture : si le réseau manque, la fenêtre reste ouverte et le dit. Le service sauvegarde ensuite et ferme les sessions. Le lanceur attend la sortie de l’app, applique le commit confirmé avec les étapes de `octave update`, puis rouvre Octave. Les sessions reviennent si le service [démarre avec la machine](#démarrer-avec-la-machine-sous-linux) ; sinon, reprenez-les dans la barre latérale. Si l’installation échoue après la fermeture, lancez `octave update` dans un terminal pour voir le diagnostic et réessayer.
 
 ### Après une mise à jour
 
@@ -253,6 +253,8 @@ Les essais tournent fenêtre cachée : `OCTAVE_DESKTOP_HIDDEN=1`, réservée aux
 ```bash
 npm --prefix desktop run essai:visible
 ```
+
+`desktop/test/mise-a-jour.test.mjs` clique sur **Update and restart** dans une app installée, puis attend sa réouverture sur le même fil avec la nouvelle version. Il met vraiment à jour l’installation que désigne `OCTAVE_TEST_APP` : à réserver à une copie jetable. La CI le lance sur chaque système avant de publier.
 
 ## Limites de la v1
 

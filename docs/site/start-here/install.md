@@ -21,7 +21,7 @@ One command downloads Octave ready to use, checks the download and adds the comm
 
 If your shell does not find `octave`, the installer has printed a line that adds `~/.local/bin` to your `PATH`. Add it to your shell's configuration file and open a new terminal.
 
-On Ubuntu, the installer also prints a `sudo` command that lets the app window open. Run it once. An update asks for it again only when the window itself changes. The terminal works without it.
+On Ubuntu, the installer also prints a `sudo` command that lets the app window open. Run it once. If the window stops opening after an update, `octave doctor` shows the command again. The terminal works without it.
 
 On Linux, only 64-bit Intel and AMD machines have a ready-made version. On ARM, [install from the source](#install-from-the-source).
 
@@ -128,7 +128,7 @@ Let running work finish, then use either one:
 
 On Windows, close Octave's windows and run `octave service stop` before `octave update`.
 
-Octave downloads the latest published version, checks it, then replaces its own files. Your keys, settings and sessions stay. If a part is missing, `octave update` adds it, even without a new version. If something goes wrong, run the installer again: it repairs the same folder.
+Octave downloads the latest published version, checks it, then replaces its own files. Your keys, settings and sessions stay. In the app, the download happens before the window closes, so a lost connection changes nothing. If a part is missing, `octave update` adds it, even without a new version. If something goes wrong, run the installer again: it repairs the same folder.
 
 A clone follows `main` instead. Its update refuses to run if you changed files in the folder or left the `main` branch. It tells you what to do and changes nothing. If you move the clone or install another version of Node.js, run `scripts/install.sh` again: the command remembers both paths.
 

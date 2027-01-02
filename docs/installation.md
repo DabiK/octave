@@ -27,12 +27,12 @@ Le script télécharge l’archive de cette machine depuis la dernière [version
 - **Micro-VM.** Sans QEMU, hors Mac Apple Silicon, elle est laissée de côté au lieu de faire échouer l’installation. Installez QEMU et relancez la commande pour l’ajouter.
 - **Mise à jour.** `octave update` et **Settings → Updates** suivent les versions publiées. La nouvelle version se télécharge et se vérifie à côté, puis prend la place de l’ancienne par des renommages. Si un fichier résiste, tout revient à sa place. Relancer la commande d’installation répare une copie abîmée ou une mise à jour coupée. Un élément qui manque (Python, Chromium, micro-VM) se refait avec `octave update`, même sans nouvelle version.
 - **Signature.** L’archive n’est pas signée par Apple ni Microsoft. macOS ne contrôle que les apps venues d’un navigateur, pas celles qu’une commande a posées.
-- **Linux.** Seule l’architecture x64 est publiée ; sur ARM, installez [depuis les sources](../README.fr.md#installer-depuis-les-sources). Ubuntu, depuis la 23.10, refuse l’isolation des fenêtres Electron aux programmes d’un dossier personnel : l’installation affiche alors la commande `sudo` qui autorise `chrome-sandbox`. Elle reste valable après une mise à jour, sauf si Electron change de version. Sans elle, le terminal fonctionne.
+- **Linux.** Seule l’architecture x64 est publiée ; sur ARM, installez [depuis les sources](../README.fr.md#installer-depuis-les-sources). Ubuntu, depuis la 23.10, refuse l’isolation des fenêtres Electron aux programmes d’un dossier personnel : l’installation affiche alors la commande `sudo` qui autorise `chrome-sandbox`. Elle reste valable après une mise à jour, sauf si Electron change de version : `octave doctor` la réaffiche alors. Sans elle, le terminal fonctionne.
 - **Essayer sans publier.** `OCTAVE_RELEASE_URL=file:///dossier` remplace GitHub, pour l’installation comme pour la mise à jour.
 
 ### Publier une version
 
-`.github/workflows/release.yml` fabrique les archives avec `scripts/build-release.ts` sur Mac (Apple Silicon et Intel), Linux et Windows x64. Sur chaque machine, il installe l’archive sans Node ni npm accessibles, ouvre la fenêtre, puis passe à une version suivante simulée. Il ne publie qu’à partir d’une étiquette, et seulement si les quatre essais réussissent.
+`.github/workflows/release.yml` fabrique les archives avec `scripts/build-release.ts` sur Mac (Apple Silicon et Intel), Linux et Windows x64. Sur chaque machine, il installe l’archive sans Node ni npm accessibles, ouvre la fenêtre, passe à une version suivante simulée avec le bouton **Update and restart**, puis revient à la première avec `octave update`. Les deux chemins changent aussi de Node. Il ne publie qu’à partir d’une étiquette, et seulement si les quatre essais réussissent.
 
 ```sh
 npm version patch -m "chore: publier la version %s"
