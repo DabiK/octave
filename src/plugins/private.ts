@@ -20,8 +20,8 @@ export function secret(name: string, value: string, header = false): boolean {
   if (!/key$/i.test(name)) return secretName.test(name);
   return accessKey.test(name) || dense(value, 12) || header && !plainKey(name);
 }
-// Les documentations d'éditeur laissent un exemple à remplacer : le demander au lieu de l'envoyer.
-export const placeholder = /^(?:|<.*>|\[.*\]|x{3,}|\*{3,}|\.{3}|(?:your|insert|replace|enter|paste)[\s_-].*|my[\s_-].*(?:key|token|secret|password)|.*[\s_-]here|.*\.\.\.|.*…|changeme)$/i;
+// Les documentations d'éditeur laissent un exemple à remplacer, parfois derrière le vrai préfixe de leurs clés (`ntn_****`) : le demander au lieu de l'envoyer.
+export const placeholder = /^(?:|<.*>|\[.*\]|\{{1,2}[\w .-]+\}{1,2}|(?:[a-z\d]{1,8}[-_]){0,3}(?:x{3,}|\*{3,}|your[\s_-].*)|\.{3}|(?:insert|replace|enter|paste)[\s_-].*|my[\s_-].*(?:key|token|secret|password)|.*[\s_-]here|.*\.\.\.|.*…|changeme)$/i;
 /** Une valeur demandée à la personne. */
 export const reference = /\$\{((?:input:|env:)?[a-zA-Z_][\w.-]{0,63})\}/g;
 
