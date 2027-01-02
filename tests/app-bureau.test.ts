@@ -110,6 +110,7 @@ test("la fenêtre transmet au lanceur les options de npm run gui et trouve node 
   assert.deepEqual(windowArgs(["/Electron", "--inspect=0", "--remote-debugging-port=0", app, "--cwd", "/projet", "--effort", "low"], true),
     { folder: "/projet", launcher: ["--effort", "low"] }, "options de Playwright avant le chemin de l'app");
   assert.deepEqual(windowArgs(["/Octave", "-psn_0_1234", "--inspect=0", "--user-data-dir=/tmp/profil", "--compaction", "off"], false), { launcher: ["--compaction", "off"] }, "app empaquetée");
+  assert.deepEqual(windowArgs(["/Octave", "--no-sandbox", "--disable-gpu", "--ozone-platform=wayland", "--compaction", "off"], false), { launcher: ["--compaction", "off"] }, "options de Chromium courantes sous Linux");
   assert.deepEqual(windowArgs(["/Octave", "--port", "4100"], false), { launcher: ["--port", "4100"] });
   for (const argv of [["/Octave", "--cwd"], ["/Octave", "--cwd", "--resume"], ["/Octave", "--cwd", "/a", "--cwd", "/b"]])
     assert.throws(() => windowArgs(argv, false), /--cwd/, argv.join(" "));

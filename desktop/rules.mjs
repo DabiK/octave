@@ -40,8 +40,8 @@ export function removedGuiOption(arg) {
   return arg === "--navigateur" || arg === "--no-open" || arg === "--link-json";
 }
 
-/** Options de Chromium, Node ou Playwright (débogage, profil), et numéro de processus du Finder sur les anciens macOS. */
-const FOREIGN = /^(--(inspect(-brk|-port)?|remote-debugging-(port|pipe)|user-data-dir)(=.*)?|-psn_.*)$/;
+/** Options de Chromium, Node ou Playwright (débogage, profil, affichage sous Linux), déjà lues par Electron, et numéro de processus du Finder sur les anciens macOS. */
+const FOREIGN = /^(--(inspect(-brk|-port)?|remote-debugging-(port|pipe)|user-data-dir|no-sandbox|disable-gpu|ozone-platform(-hint)?)(=.*)?|-psn_.*)$/;
 
 /**
  * macOS : pas de barre de titre. Ses boutons se posent sur la page, à la hauteur du titre de la session, et Electron annonce leur
