@@ -73,9 +73,9 @@ param([switch]$SkipChromium, [switch]$SkipDesktop, [switch]$NoPath, [switch]$NoS
         $id = (Get-Content -LiteralPath "$stage\octave\app\octave-runtime" -TotalCount 1).Trim()
         if ($id -notmatch '^node-[0-9.]+-uv-[0-9.]+-win32-x64$') { throw 'The downloaded version is incomplete.' }
         $runtime = Join-Path $root "runtime\$id"
-        if (-not (Test-Path -LiteralPath "$runtime\node.exe")) {
+        if ('node.exe', 'npm.cmd', 'uv.exe' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $runtime $_)) }) {
             [void][IO.Directory]::CreateDirectory((Join-Path $root 'runtime'))
-            # Left by an interrupted installation: set aside, deleted with the temporary folder.
+            # Left incomplete by an interrupted installation: set aside, deleted with the temporary folder.
             if (Test-Path -LiteralPath $runtime) { [IO.Directory]::Move($runtime, "$stage\incomplete-runtime") }
             [IO.Directory]::Move("$stage\octave\runtime", $runtime)
         }

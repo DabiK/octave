@@ -7,7 +7,7 @@ import { basename, dirname, join, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentRelease, sameRelease } from "../gui/server/release.ts";
 import type { Release } from "../gui/server/release.ts";
-import { disableUnit, enableUnit, heldByUnit, lingerNote, unitCommand, unitLauncher, unitState, userUnits } from "../gui/server/boot-unit.ts";
+import { disableUnit, enableUnit, heldByUnit, lingerNote, moveUnitNode, unitCommand, unitLauncher, unitState, userUnits } from "../gui/server/boot-unit.ts";
 import type { BootUnits } from "../gui/server/boot-unit.ts";
 import { SERVICE_ENTRY, ServiceBusy, ensureService, privateServiceDirectory, readOpenSessions, readService, serviceDirectory, serviceEnvironment, serviceStatus, stopService, stopSession, writeOpenSessions } from "../gui/server/service-client.ts";
 import type { ServiceInfo, ServiceSession, ServiceStatus } from "../gui/server/service-client.ts";
@@ -216,8 +216,9 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
   return 0;
 }
 
-/** Après la mise à jour d'une version téléchargée : le démarrage à l'ouverture de session, s'il est posé pour elle, suit son nouveau Node. Sous Linux, l'unité est réécrite au redémarrage du service. */
-export function followNode(runtime: ServiceRuntime): void {
+/** Après l'installation d'une version téléchargée : le démarrage automatique, s'il est posé pour elle, suit son nouveau Node. L'ancien va disparaître. */
+export async function followNode(runtime: ServiceRuntime): Promise<void> {
+  if (runtime.units) await moveUnitNode(runtime.units, unitCommand(runtime));
   if (runtime.agents) moveAgentNode(runtime.agents, agentCommand(runtime));
   const previous = runtime.login?.read(), script = ` "${win32.join(runtime.home, "bin/service.ts")}" --windows-login`, at = previous?.toLowerCase().indexOf(script.toLowerCase()) ?? -1;
   if (at > 0 && /^"[^"]+\.exe"$/i.test(previous!.slice(0, at))) {
@@ -249,7 +250,7 @@ if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
         launchctl: (args: string[]) => { const { status, stderr } = spawnSync("/bin/launchctl", args, { encoding: "utf8" }); return { status, stderr: stderr ?? "" }; } } } : {}), units: userUnits() });
     if (args[0] === "--after-update") {
       const own = ownNode(home);
-      if (own) followNode(runtime(own));
+      if (own) try { await followNode(runtime(own)); } catch { say("Octave could not update how it starts automatically. Run octave service enable again if you use it."); }
       const note = await previousServiceNote({ home, directory });
       if (note) say(note);
     // Lancé par l'unité systemd : ce processus devient le service, avec l'environnement neutre qu'il a partout ailleurs.

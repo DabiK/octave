@@ -104,7 +104,7 @@ export function createGondolinSetup(dependencies: Partial<SetupDependencies> = {
   function prerequisites(): SandboxCheck[] {
     return [
       { id: "platform", label: "Supported platform", ok: supported, detail: "Requires macOS or Linux on ARM64 or x86-64." },
-      { id: "project", label: "Project Python (dill)", ok: deps.exists(paths.dill), detail: "Run npm run setup:python." },
+      { id: "project", label: "Project Python (dill)", ok: deps.exists(paths.dill), detail: "Run octave update." },
     ];
   }
   async function diagnose() {

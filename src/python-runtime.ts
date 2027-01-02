@@ -253,7 +253,7 @@ export class PythonRuntime {
     };
     const abort = () => stop(signal?.reason instanceof Error ? signal.reason : new DOMException("Python startup canceled.", "AbortError"));
     const late = () => stop(new PythonStartError(child.readyTimeoutMs === undefined
-      ? "Python: timed out waiting for ready. Run npm run setup:python."
+      ? "Python: timed out waiting for ready. Run octave update to repair Python."
       : `Python: not ready after ${seconds(timeout)} s, including sandbox startup.`, timeout, runtime.stderrChars));
     // L'hôte a pu passer ce délai à charger ses propres modules : lire d'abord ce que Python a déjà répondu.
     let expired: ReturnType<typeof setImmediate> | undefined;

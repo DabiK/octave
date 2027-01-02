@@ -5,8 +5,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { BUNDLE, bundleOf, INCOMPLETE, KEPT, move, placeRuntime, REFUSED, RUNTIME_NAME } from "./bundle.ts";
-import { findInPath, lockUpdate, shellQuote, UpdateRefusal, withNode } from "./update.ts";
+import { BUNDLE, bundleOf, discardStages, INCOMPLETE, KEPT, move, placeRuntime, REFUSED, RUNTIME, RUNTIME_NAME, sandboxOf } from "./bundle.ts";
+import { defaultSteps, findInPath, lockUpdate, shellQuote, UpdateRefusal, withNode } from "./update.ts";
 
 const windows = process.platform === "win32";
 const ASIDE = ".harness-state/previous";
@@ -18,8 +18,13 @@ const discard = (path: string) => { try { rmSync(path, { recursive: true, force:
 export function checkDestination(app: string): void {
   if (!present(app)) return;
   if (present(join(app, ".git"))) throw new UpdateRefusal(`${app} is a Git checkout of Octave. Update it with octave update, or choose another folder with OCTAVE_INSTALL_DIR.`);
-  if (!bundleOf(app) && !present(join(app, ASIDE)) && readdirSync(app).some(name => !KEPT.has(name)))
+  if (!bundleOf(app) && !damaged(app) && !present(join(app, ASIDE)) && readdirSync(app).some(name => !KEPT.has(name)))
     throw new UpdateRefusal(`${app} already exists and was not created by this installer. Choose another folder with OCTAVE_INSTALL_DIR. Nothing was replaced.`);
+}
+
+/** Une version téléchargée dont le fichier d'identité a été perdu ou abîmé : ses autres marques suffisent à la réparer. */
+function damaged(app: string): boolean {
+  try { return RUNTIME_NAME.test(readFileSync(join(app, RUNTIME), "utf8").trim()) && present(join(app, "bin/install-release.ts")); } catch { return false; }
 }
 
 /** Remplace les fichiers de la version précédente, et seulement eux. Au premier échec, tout revient à sa place. */
@@ -52,18 +57,11 @@ export function replaceApp(app: string, fresh: string): void {
  * Linux : là où le système refuse l'isolation aux comptes ordinaires, la personne a donné ce programme d'Electron à root. Le même
  * fichier, à l'octet près, est repris tel quel de l'ancienne version : elle n'a pas à le refaire à chaque mise à jour.
  */
-const sandboxOf = (app: string) => join(app, `desktop/out/Octave-linux-${process.arch}/chrome-sandbox`);
 function keepSandbox(aside: string, app: string) {
   const old = sandboxOf(aside), fresh = sandboxOf(app);
-  try { if (statSync(old).uid === 0 && statSync(fresh).uid !== 0 && readFileSync(old).equals(readFileSync(fresh))) renameOver(old, fresh); } catch { /* Autre système, ou illisible : sandboxNote le dira. */ }
+  try { if (statSync(old).uid === 0 && statSync(fresh).uid !== 0 && readFileSync(old).equals(readFileSync(fresh))) renameOver(old, fresh); } catch { /* Autre système, ou illisible : le bilan le dira. */ }
 }
 const renameOver = (from: string, to: string) => { rmSync(to); move(from, to); };
-/** Ce qui manque pour ouvrir la fenêtre là où AppArmor restreint les espaces de noms (Ubuntu depuis 23.10). */
-export function sandboxNote(app: string, restricted = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"): string | undefined {
-  const file = sandboxOf(app);
-  try { if (readFileSync(restricted, "utf8").trim() !== "1" || statSync(file).uid === 0) return; } catch { return; }
-  return `This system keeps the app window from opening until you allow its sandbox once:\n  sudo chown root ${shellQuote(file)} && sudo chmod 4755 ${shellQuote(file)}`;
-}
 
 const MARKER = "octave-harness-command";
 /** Le Node est relu à chaque lancement : une mise à jour n'a pas à toucher cette commande. La fenêtre de bureau y lit OCTAVE_HOME. */
@@ -74,7 +72,7 @@ OCTAVE_HOME='${app.replaceAll("'", "'\\''")}'
 OCTAVE_NODE="\${OCTAVE_HOME%/*}/runtime/$(cat "$OCTAVE_HOME/octave-runtime" 2>/dev/null)/bin/node"
 export OCTAVE_HOME OCTAVE_NODE
 if [ ! -x "$OCTAVE_NODE" ] || [ ! -f "$OCTAVE_HOME/bin/octave.ts" ]; then
-  echo "octave: this installation is incomplete ($OCTAVE_HOME). Run the Octave installer again." >&2
+  echo "octave: this installation is incomplete ($OCTAVE_HOME). Run the Octave installer again with OCTAVE_INSTALL_DIR set to \${OCTAVE_HOME%/app}." >&2
   exit 1
 fi
 exec "$OCTAVE_NODE" "$OCTAVE_HOME/bin/octave.ts" "$@"
@@ -122,10 +120,9 @@ export function installRelease({ root, stage, say, environment, update = false, 
   // Les outils d'avant, sauf ceux de ce processus et de celui qui l'a lancé : ils partiront à la prochaine mise à jour.
   const busy = [process.execPath, environment.OCTAVE_NODE ?? ""].map(path => resolve(path)), tools = join(root, "runtime");
   for (const name of readdirSync(tools)) if (RUNTIME_NAME.test(name) && name !== bundle.runtime && !busy.some(path => path.startsWith(join(tools, name)))) discard(join(tools, name));
-  // Un téléchargement interrompu (terminal fermé) laisse son dossier ; celui d'une autre installation en cours est récent.
-  for (const name of readdirSync(root)) if (name.startsWith(".stage-") && Date.now() - statSync(join(root, name)).mtimeMs > 24 * 3600_000) discard(join(root, name));
-  const note = skip.includes("--sans-bureau") ? undefined : sandboxNote(app);
-  if (note) say(note);
+  discardStages(root);
+  // Avec le nouveau Node, après le rangement : l'ancien n'existe peut-être plus, et le démarrage automatique le désigne encore.
+  defaultSteps(app, node, environment).service();
   const first = launcher && findInPath("octave", environment.PATH);
   if (first && first !== launcher) say(`Another octave command comes first on PATH: ${first}. Run ${shellQuote(launcher)}, or put ${shellQuote(dirname(launcher))} first in PATH.`);
   else if (launcher && !first) say(`Add this line to ~/.zshrc or ~/.bashrc, then open a new terminal:\n  export PATH=${shellQuote(dirname(launcher))}:"$PATH"`);

@@ -44,7 +44,7 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     else if (type === "install-update" && !installing && info && window && OCTAVE_WINDOW_DIALOGS === "1") {
       const plan = (message as { plan: UpdatePlan }).plan;
       let quitting = false;
-      installing = installAndRestart({ directory, info, window, plan, cwd, environment, args: process.argv.slice(2),
+      installing = installAndRestart({ directory, info, window, plan, cwd, environment, args: process.argv.slice(2), signal: closed.signal,
         quit: () => { quitting = true; tell({ type: "update-exit" }); },
       }).catch(error => {
         if (quitting) reportUpdateFailure();

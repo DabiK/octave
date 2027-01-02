@@ -1,13 +1,14 @@
 // Le lanceur Node survit à Electron pour pouvoir remplacer même l’app empaquetée et ses dépendances.
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { join } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { closePrivateHelper } from "../../src/windows-private.ts";
 import { parentRunning } from "../../desktop/rules.mjs";
-import { ownNode } from "../../bin/bundle.ts";
-import { lockUpdate, type UpdatePlan } from "../../bin/update.ts";
+import { bundleOf, ownNode } from "../../bin/bundle.ts";
+import { lockUpdate, UpdateRefusal, type UpdatePlan } from "../../bin/update.ts";
 import { HOME } from "./release.ts";
 import { lastView, readService, serviceStatus, stopService, withoutResume } from "./service-client.ts";
 import type { ServiceInfo } from "./service-client.ts";
@@ -16,11 +17,33 @@ interface Restart {
   directory: string; info: ServiceInfo; window: string; plan: UpdatePlan;
   cwd: string; environment: NodeJS.ProcessEnv; args: string[];
   quit(): void;
+  /** La personne ferme la fenêtre pendant le téléchargement : elle renonce. */
+  signal: AbortSignal;
+}
+
+/**
+ * Une version téléchargée pèse des centaines de Mo : elle arrive, vérifiée, tant que la fenêtre est encore ouverte pour dire un échec.
+ * Un clone n'a rien à préparer ici. `discard` efface le dossier, que la mise à jour ait eu lieu ou non.
+ */
+export async function downloadFirst(home: string, plan: UpdatePlan, environment: NodeJS.ProcessEnv, signal: AbortSignal): Promise<{ plan: UpdatePlan; discard(): void }> {
+  if (!bundleOf(home) || plan.target === plan.before) return { plan, discard() {} };
+  signal.throwIfAborted();
+  const folder = mkdtempSync(join(dirname(home), ".stage-")), discard = () => { try { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); } catch { /* Une prochaine mise à jour. */ } };
+  try {
+    const child = spawn(process.execPath, [join(home, "bin/release-download.ts"), "fetch", plan.target, folder], { cwd: home, windowsHide: true, env: environment, stdio: ["ignore", "pipe", "ignore"], signal });
+    let text = "";
+    child.stdout.setEncoding("utf8").on("data", part => { text += part; });
+    await once(child, "close");
+    let reply: { stage?: unknown; error?: unknown } = {};
+    try { reply = JSON.parse(text); } catch { /* Arrêté net. */ }
+    if (typeof reply.stage !== "string") throw new UpdateRefusal(typeof reply.error === "string" ? reply.error : "The download stopped. Nothing was installed. Try again.");
+    return { plan: { ...plan, stage: reply.stage }, discard };
+  } catch (error) { discard(); throw error; }
 }
 
 /** Sans force ni liste de tours à interrompre : le service revérifie l’activité et les fenêtres au moment de l’arrêt. */
 export async function installAndRestart(options: Restart): Promise<void> {
-  const { directory, info, window, plan, cwd, environment, args } = options;
+  const { directory, info, window, cwd, environment, args, signal } = options;
   if (info.release.home !== HOME) throw new Error("The background service is running from another copy of Octave. Restart it first.");
   const parent = process.ppid;
   let view: string | undefined;
@@ -28,10 +51,13 @@ export async function installAndRestart(options: Restart): Promise<void> {
   const release = await lockfile.lock(directory, { lockfilePath: join(directory, "start.lock"), stale: 10_000 });
   try {
     const unlock = lockUpdate(HOME);
-    try { await replaceInstallation(); } finally { unlock(); }
+    try {
+      const { plan, discard } = await downloadFirst(HOME, options.plan, environment, signal);
+      try { signal.throwIfAborted(); await replaceInstallation(plan); } finally { discard(); }
+    } finally { unlock(); }
   } finally { await release(); }
 
-  async function replaceInstallation() {
+  async function replaceInstallation(plan: UpdatePlan) {
     const status = await serviceStatus(info);
     if (!status || status.stopping || readService(directory)?.instance !== info.instance || !await stopService(directory, info, { unused: window, reopen: false }))
       throw new Error("The background service did not stop. No update was installed.");
@@ -40,7 +66,7 @@ export async function installAndRestart(options: Restart): Promise<void> {
     for (let i = 0; parentRunning(parent) && i < 200; i++) await sleep(50);
     if (parentRunning(parent) || readService(directory)) throw new Error("Octave is still running.");
     closePrivateHelper();
-    const child = spawn(process.execPath, [join(HOME, "bin/desktop-update.ts"), "apply", plan.before, plan.target],
+    const child = spawn(process.execPath, [join(HOME, "bin/desktop-update.ts"), "apply", plan.before, plan.target, ...(plan.stage ? [plan.stage] : [])],
       { cwd: HOME, windowsHide: true, env: { ...environment, GIT_TERMINAL_PROMPT: "0" }, stdio: "ignore" });
     const [code] = await once(child, "exit");
     if (code !== 0) throw new Error("The installation did not complete.");

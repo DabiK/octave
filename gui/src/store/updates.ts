@@ -91,7 +91,7 @@ export function createUpdatesStore(app: DesktopUpdates | undefined): UpdatesStor
           // Le service de cette machine, même si la page montre une session d'un serveur. Sans réponse, il refusera lui-même de s'arrêter.
           const home = await (launcher?.at?.("") ?? launcher)?.home().catch(() => undefined), running = home?.running?.length ?? 0;
           if (running) return running === 1 ? "1 session is running a turn. Update once it finishes." : `${running} sessions are running a turn. Update once they finish.`;
-          set({ busy: "Waiting for confirmation and restart…" });
+          set({ busy: state.version?.release ? "Once you confirm, Octave downloads the new version, then restarts. This can take a few minutes…" : "Waiting for confirmation and restart…" });
           const result = await app.install();
           return "error" in result ? result.error : "";
         });

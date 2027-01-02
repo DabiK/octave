@@ -4,12 +4,12 @@
 // Lancé en processus séparé après une mise à jour : c'est le code tout juste récupéré qui décide quoi préparer.
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dependenciesReady, packagedApp } from "../desktop/state.mjs";
 import type { PackagedState } from "../desktop/state.mjs";
-import { bundleOf } from "./bundle.ts";
+import { bundleOf, installAgain, sandboxOf } from "./bundle.ts";
 import { pageState } from "./page.ts";
 import { createsUserOwnedFiles, projectPython } from "../src/infra/platform.ts";
 import { discoveryEnabled } from "../src/discovery-config.ts";
@@ -35,7 +35,7 @@ const installer = process.platform === "win32" ? "scripts/install.ps1" : "script
 /** Une version téléchargée n'a rien à reconstruire sur place : son installateur la repose entière. */
 /** Une machine qui a téléchargé Octave n'a pas forcément npm : octave update refait ce qui manque, même sans nouvelle version. */
 const script = (home: string, name: string) => bundleOf(home) ? "run octave update" : `run cd ${shellQuote(home)} && npm run ${name}`;
-const reinstall = (home: string) => bundleOf(home) ? "run the Octave installer again" : `rerun ${shellQuote(home)}/${installer}`;
+const reinstall = (home: string) => bundleOf(home) ? installAgain(home) : `rerun ${shellQuote(home)}/${installer}`;
 export const SKIP_LIST = "--skip-gondolin, --skip-chromium and --skip-desktop";
 
 export interface Wanted { gondolin: boolean; chromium: boolean; desktop: boolean }
@@ -70,6 +70,8 @@ export interface Probe {
   chromium(): boolean;
   /** Fenêtre de bureau : dépendances de desktop/ avec le binaire d'Electron, et app « Octave » empaquetée (macOS). */
   desktop(): { dependencies: boolean; packaged: PackagedState };
+  /** Ce que la personne doit autoriser elle-même pour que la fenêtre s'ouvre. */
+  blockedWindow?(): string | undefined;
 }
 
 /** Étapes qui installent ; remplaçables dans les tests. Chacune lève une erreur qui dit ce qui a échoué. */
@@ -308,13 +310,20 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
   };
 }
 
+/** Ce qui manque pour ouvrir la fenêtre livrée là où AppArmor restreint les espaces de noms (Ubuntu depuis 23.10). Un nouvel Electron le redemande. */
+export function sandboxNote(app: string, restricted = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"): string | undefined {
+  const file = sandboxOf(app);
+  try { if (readFileSync(restricted, "utf8").trim() !== "1" || statSync(file).uid === 0) return; } catch { return; }
+  return `This system keeps the app window from opening until you allow its sandbox once:\n  sudo chown root ${shellQuote(file)} && sudo chmod 4755 ${shellQuote(file)}`;
+}
+
 export async function defaultProbe(home: string, node: string, environment: NodeJS.ProcessEnv): Promise<Probe> {
   const { createGondolinSetup } = await import("../src/infra/gondolin-setup.ts");
   const setup = createGondolinSetup();
   const userOwned = createsUserOwnedFiles(home);
   return { platform: process.platform, arch: process.arch, userOwned, sandbox: () => setup.status(), page: () => pageState(home),
     firstSandbox: { profile: join(homedir(), ".harness"), environment, test: async () => (await setup.test("gondolin", new AbortController().signal)).ok },
-    chromium: () => chromiumReady(home, node, environment),
+    chromium: () => chromiumReady(home, node, environment), blockedWindow: () => sandboxNote(home),
     desktop: () => {
       const packaged = packagedApp(join(home, "desktop")).state;
       // Une version téléchargée n'apporte que l'app, pas l'Electron de développement.
@@ -384,6 +393,8 @@ export async function runPrepare(args: readonly string[], home: string, run: Pre
       : `Discover is off. To enable it with local Ollama (~622 MB model if missing), ${how("setup")}.`);
   }
   run.say(formatReadiness(lines));
+  const note = wanted.desktop ? probe.blockedWindow?.() : undefined;
+  if (note) run.say(note);
   if (readinessFailed(lines)) return 1;
   if (!args.includes("--bilan")) {
     if (remember && wanted.gondolin) await firstSandbox(home, probe, run.say);

@@ -2,7 +2,7 @@
 // `octave update` : avance rapide de main sur sa branche amont, puis dépendances, et bin/prepare.ts (ce qui manque, puis bilan).
 // Les refus sont décidés par les codes de sortie de git, jamais par ses messages. Les fichiers non suivis, ignorés compris
 // (.env.local), ne sont jamais touchés : git refuse lui-même une avance rapide qui en écraserait un.
-import { bundleOf, INCOMPLETE, placeRuntime, REFUSED } from "./bundle.ts";
+import { bundleOf, discardStages, INCOMPLETE, installAgain, placeRuntime, REFUSED } from "./bundle.ts";
 import { createsUserOwnedFiles, gitExecutable } from "../src/infra/platform.ts";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
@@ -110,7 +110,7 @@ export function defaultSteps(home: string, node: string, environment: NodeJS.Pro
   };
 }
 
-export interface UpdatePlan { before: string; target: string }
+export interface UpdatePlan { before: string; target: string; /** Version téléchargée : déjà extraite ici, avant la fermeture de la fenêtre. */ stage?: string }
 const STAMP = ".harness-state/octave-version.json";
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const packageVersion = (home: string) => JSON.parse(readFileSync(join(home, "package.json"), "utf8")).version as string;
@@ -197,7 +197,7 @@ function inspectUpdate(options: UpdateOptions, desktop: boolean) {
 
   if (desktop && !existsSync(join(home, ".git"))) throw new UpdateRefusal("Updates require a Git checkout of Octave.");
   // Remplacement coupé en route, ou dossier copié sans son dépôt : jamais le Git d'un dossier parent.
-  if (!existsSync(join(home, ".git"))) throw new UpdateRefusal(`${home} is incomplete, or was copied without its Git repository. Run the Octave installer again: it keeps your settings and keys.`);
+  if (!existsSync(join(home, ".git"))) throw new UpdateRefusal(`${home} is incomplete, or was copied without its Git repository. To repair it, ${installAgain(home)}: it keeps your settings and keys.`);
   const branch = git("symbolic-ref", "--short", "-q", "HEAD");
   if (branch.error) throw new Error("Git not found. Install Git and rerun octave update.");
   if (branch.status !== 0) throw new UpdateRefusal(`octave update requires main. ${home} has a detached HEAD. Run git -C ${where} switch main and rerun octave update.`);
@@ -243,6 +243,7 @@ export function updateOctave(options: UpdateOptions): void {
 
 /** À côté de app, donc sur le même disque : la mise en place n'est qu'une suite de renommages. */
 function inScratch<T>({ home }: UpdateOptions, work: (folder: string) => T): T {
+  discardStages(dirname(home));
   const folder = mkdtempSync(join(dirname(home), ".stage-"));
   try { return work(folder); } finally { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); }
 }
@@ -263,17 +264,16 @@ function applyRelease(options: UpdateOptions): void {
   const steps = { ...defaultSteps(home, options.node ?? process.execPath, environment), ...options.steps };
   const prepared = inScratch(options, folder => {
     const target = plan?.target ?? published(options, ["latest", folder]).commit!;
-    if (target === before) { say(`Already up to date (${short(before)}).`); return steps.prepare(skip); }
-    say("Downloading the new version of Octave…");
-    const stage = published(options, ["fetch", target, folder]).stage!, fresh = bundleOf(join(stage, "app"));
+    if (target === before) { say(`Already up to date (${short(before)}).`); const code = steps.prepare(skip); steps.service(); return code; }
+    if (!plan?.stage) say("Downloading the new version of Octave…");
+    const stage = plan?.stage ?? published(options, ["fetch", target, folder]).stage!, fresh = bundleOf(join(stage, "app"));
     if (fresh?.commit !== target) throw new UpdateRefusal("The downloaded version is incomplete. Nothing was installed. Try again.");
-    // La nouvelle version s'installe elle-même, avec son Node.
+    // La nouvelle version s'installe elle-même, avec son Node, et prévient le service.
     const result = spawnSync(placeRuntime(stage, home, fresh), [join(stage, "app/bin/install-release.ts"), "--update", "--root", dirname(home), "--stage", stage, ...skip], { cwd: dirname(home), env: environment, stdio: "inherit", windowsHide: true });
     if (result.status === REFUSED) throw new UpdateRefusal("The new version was not installed.");
-    if (result.status !== 0 && result.status !== INCOMPLETE) throw new Error(`The new version could not be installed${result.error ? ` (${result.error.message})` : ""}. Run the Octave installer again: it keeps your settings and keys.`);
+    if (result.status !== 0 && result.status !== INCOMPLETE) throw new Error(`The new version could not be installed${result.error ? ` (${result.error.message})` : ""}. To repair it, ${installAgain(home)}: it keeps your settings and keys.`);
     return result.status;
   });
-  steps.service();
   const after = bundleOf(home)?.commit, done = after === before || !after ? "Octave is up to date" : `Octave is up to date: ${short(before)} → ${short(after)}`;
   if (prepared !== 0) throw new UpdateIncomplete(`${done}. The report shows a missing component. Follow the instructions above, then run octave doctor.`);
   say(`${done}.`);

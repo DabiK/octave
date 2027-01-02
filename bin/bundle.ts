@@ -1,6 +1,7 @@
 // Octave téléchargé tout prêt (GitHub Releases), sans dépôt Git : ce que son fichier d'identité en dit.
 // Sans node_modules : l'installation et la mise à jour le lisent avant que quoi que ce soit soit en place.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { bundledNode } from "../desktop/rules.mjs";
 
@@ -29,6 +30,8 @@ export function bundleOf(home: string): Bundle | undefined {
   } catch { return; }
 }
 
+/** Linux : le programme d'Electron qui isole ses pages. */
+export const sandboxOf = (app: string) => join(app, `desktop/out/Octave-linux-${process.arch}/chrome-sandbox`);
 /** Le Node d'un dossier d'outils ; npm, npx, uv et uvx sont à côté. */
 export const nodeIn = (runtime: string, platform = process.platform) => platform === "win32" ? join(runtime, "node.exe") : join(runtime, "bin/node");
 export const runtimeOf = (home: string, bundle: Bundle) => join(dirname(home), "runtime", bundle.runtime);
@@ -43,9 +46,28 @@ export function move(from: string, to: string) {
 }
 /** Range le Node extrait à sa place définitive, puis rend son chemin. Avant de s'en servir : sous Windows, un programme en marche bloque son dossier. */
 export function placeRuntime(stage: string, app: string, bundle: Bundle): string {
-  const runtime = runtimeOf(app, bundle), node = nodeIn(runtime);
-  if (!existsSync(node)) { mkdirSync(dirname(runtime), { recursive: true }); rmSync(runtime, { recursive: true, force: true }); move(join(stage, "runtime"), runtime); }
-  return node;
+  const runtime = runtimeOf(app, bundle), fresh = join(stage, "runtime");
+  mkdirSync(dirname(runtime), { recursive: true });
+  // Absent : scripts/get.ps1 l'a déjà rangé.
+  if (existsSync(fresh)) complete(fresh, runtime);
+  return nodeIn(runtime);
+}
+/** Un dossier déjà là, du même nom donc des mêmes versions, ne reçoit que ce qui lui manque. */
+function complete(from: string, to: string) {
+  if (!existsSync(to)) move(from, to);
+  else if (lstatSync(from).isDirectory()) for (const name of readdirSync(from)) complete(join(from, name), join(to, name));
+}
+
+/** Dossiers de téléchargement laissés par un terminal fermé. Celui d'une autre installation en cours est récent. */
+export function discardStages(root: string) {
+  for (const name of readdirSync(root)) if (/^\.stage-[A-Za-z0-9]{6}$/.test(name)) try {
+    if (Date.now() - statSync(join(root, name)).mtimeMs > 24 * 3600_000) rmSync(join(root, name), { recursive: true, force: true });
+  } catch { /* La prochaine fois. */ }
+}
+/** La réparation d'une version téléchargée, à faire au même endroit. */
+export function installAgain(home: string): string {
+  const root = dirname(home), usual = process.platform === "win32" ? join(process.env.LOCALAPPDATA ?? "", "Octave") : join(homedir(), ".local/share/octave-app");
+  return `run the Octave installer again${root === usual ? "" : ` with OCTAVE_INSTALL_DIR set to ${root}`}`;
 }
 /** Le Node livré avec cette copie, ou `undefined` pour une copie Git. */
 export const ownNode = (home: string) => bundleOf(home) && bundledNode(home, path => readFileSync(path, "utf8"), existsSync);
