@@ -114,13 +114,30 @@ test("Jira fails closed before reading data or sharing a rejected connection", a
   await assert.rejects(fetch(callback)); assert.equal(profile.vault.size, 0);
   state.fault = "rejected-revoke";
   await assert.rejects((await begin()).complete(), /Also revoke access/);
-  for (const fault of ["write", "schema", "sites", "denied", "plain"]) {
+  for (const [fault, told] of [["write", /Sign-in declined/], ["schema", /Atlassian changed/], ["sites", /2 sites.*only one/], ["two-urls", /2 sites/], ["no-site", /no Jira site/], ["stale", /refused to search.*connect again/],
+    ["denied", /refused to search/], ["broken", /refused to search/], ["plain", /could not read.*your open issues/]] as const) {
     state.fault = fault; state.calls = []; state.revoked = [];
-    await assert.rejects((await begin()).complete(), /Sign-in declined|verify Jira search/);
+    await assert.rejects((await begin()).complete(), told);
     assert.equal((await view()).account, undefined); await assert.rejects(toggle(true));
     assert.deepEqual(state.revoked.sort(), [state.access, state.refresh]);
-    if (fault !== "denied" && fault !== "plain") assert.ok(!state.calls.includes("searchJiraIssuesUsingJql"));
+    if (!["denied", "broken", "stale", "plain"].includes(fault)) assert.ok(!state.calls.includes("searchJiraIssuesUsingJql"));
     assert.equal(profile.vault.size, 0);
+  }
+  state.fault = "";
+  // Une panne ou un refus du serveur n'est pas une réponse illisible : le geste à faire n'est pas le même.
+  for (const [status, told] of [[401, /refused this connection/], [403, /refused this connection/], [429, /limiting requests/], [503, /having a problem/]] as const) {
+    state.status = status; await assert.rejects((await begin()).complete(), told);
+  }
+  assert.equal((await view()).account, undefined);
+});
+
+test("Jira connects an ordinary person, whatever their name or site address", async t => {
+  const { state, begin, view, disconnect } = await setup(t);
+  for (const [name, url, structured] of [["\u0639\u0644\u06cc\u200c\u0631\u0636\u0627", "https://octave-demo.jira.com", false], ["Ada \u{1f469}\u200d\u{1f4bb}", "https://octave-demo.atlassian.net/", true]] as const) {
+    Object.assign(state, { name, url, structured });
+    await (await begin()).complete();
+    assert.equal((await view()).account, `${name} · ${structured ? "octave-demo.atlassian.net" : "octave-demo.jira.com"}`);
+    await disconnect();
   }
 });
 
@@ -142,10 +159,10 @@ test("Jira CLI: rotating refresh, identity and schema binding, no credentials, r
   const call = async () => askBots(profile.info, { action: "plugin-call", bot, session, plugin,
     tool: "my_open_issues", revision: (await tools())[0]!.revision!, args: {} });
   state.account = "another"; state.calls = [];
-  await assert.rejects(call()); assert.ok(!state.calls.includes("searchJiraIssuesUsingJql"));
+  await assert.rejects(call(), /no longer the one you connected/); assert.ok(!state.calls.includes("searchJiraIssuesUsingJql"));
   state.account = "demo:42";
   for (const fault of ["schema", "echo", "plain", "overflow"]) {
-    state.fault = fault; await assert.rejects(call(), error => !String(error).includes("demo-private"));
+    state.fault = fault; await assert.rejects(call(), error => !String(error).includes("demo-private") && /could not read|changed the Jira functions/.test(String(error)));
   }
   state.fault = ""; state.delay = 300; state.calls = [];
   const request = assert.rejects(call());
@@ -155,6 +172,29 @@ test("Jira CLI: rotating refresh, identity and schema binding, no credentials, r
   await assert.rejects(disconnect(), /Disconnected locally/);
   assert.equal((await view()).account, undefined); assert.equal(profile.vault.size, 0);
   assert.deepEqual(state.revoked.sort(), [state.access, state.refresh]);
+});
+
+test("Jira reads what Atlassian really sends, in every known shape", async t => {
+  const { profile, session, state, connect, grant, tools } = await setup(t);
+  await connect(); await grant(true);
+  const [search, read] = await tools();
+  const call = async (tool: typeof search, args: Record<string, string> = {}) =>
+    (await askBots(profile.info, { action: "plugin-call", bot, session, plugin, tool: tool!.name, revision: tool!.revision!, args })).result.text!.join("\n");
+  for (const flat of [false, true]) {
+    state.flat = flat;
+    assert.match(await call(search), /^TEAM-42 · Improve offline mode\nIn progress$/);
+    assert.match(await call(read, { key: "TEAM-42" }), /Keep drafts/);
+  }
+  state.flat = false; state.remaining = 5;
+  assert.match(await call(search), /TEAM-42[\s\S]*More of your open issues match/);
+  // Un ticket ordinaire : émoji composé, retours à la ligne de Windows, espace invisible. Un secret collé dedans est masqué, pas le ticket.
+  state.summary = "Fix \u{1f469}\u200d\u{1f4bb} login\u200b"; state.notes = "\r\n\r\nSteps\u202e\u{e0069}\u{e0067}\u2060\u200c\u200d\u200c\npassword: hunter2-demo";
+  assert.match(await call(search), /Fix \u{1f469}\u200d\u{1f4bb} login\n/u);
+  const ticket = await call(read, { key: "TEAM-42" });
+  assert.match(ticket, /Steps\npassword: \[REDACTED\]/); assert.doesNotMatch(ticket, /hunter2|\r|(?!\u200d\u{1f4bb})\p{Cf}|mcp-app-v2/u);
+  state.fault = "denied"; await assert.rejects(call(read, { key: "TEAM-9999" }), /did not return TEAM-9999.*connect it again/);
+  state.fault = "plain"; await assert.rejects(call(search), /could not read/);
+  state.fault = ""; state.status = 401; await assert.rejects(call(search), /refused this connection/);
 });
 
 test("A profile import named jira is never an Atlassian connection", async t => {

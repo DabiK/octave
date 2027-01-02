@@ -107,7 +107,7 @@ mine = await plugins.jira.my_open_issues()
 ticket = await plugins.jira.get_issue(key="SHOP-42")
 ```
 
-The first returns your 10 most recently updated open issues. The second gives the title, status and description of an issue you can see on that site, without the comments.
+The first returns up to 10 of your open issues, the most recently updated first. Atlassian sometimes sends only five: the answer then says that some are missing. The second gives the title, status and description of an issue you can see on that site, without the comments.
 
 After a restart, turn Jira back on. **Disconnect**, then **Confirm disconnect**, removes the connection. Check [your connected apps](https://id.atlassian.com/manage-profile/apps) on the Atlassian side too.
 

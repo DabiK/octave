@@ -10,7 +10,7 @@ import type { PluginTool } from "./types.ts";
 import type { PluginVault } from "./vault.ts";
 
 export const jiraTools: PluginTool[] = [
-  { name: "my_open_issues", original: "searchJiraIssuesUsingJql", description: "Find my 10 most recently updated open Jira issues on the connected site.", signature: "()", example: "", fields: [] },
+  { name: "my_open_issues", original: "searchJiraIssuesUsingJql", description: "Find up to 10 of my open Jira issues on the connected site, most recently updated first.", signature: "()", example: "", fields: [] },
   { name: "get_issue", original: "getJiraIssue", description: "Read a Jira issue by key on the connected site, for example TEAM-42.", signature: "(*, key: str)", example: "TEAM-42",
     fields: [{ name: "key", original: "key", type: "string", required: true }] },
 ];
@@ -71,12 +71,13 @@ export class Jira {
         task.link = link; message = "Sign-in declined or incomplete. Check loopback access and Jira read/search consent.";
       });
       task.link = undefined;
-      message = "Could not verify Jira search. Select exactly one Jira Cloud site, check read and search permissions, and try again.";
+      message = "Atlassian did not answer in time. Check your network, then connect again.";
       const { who } = await readJira(auth, signal);
       signal.throwIfAborted(); task.connection = { who, auth };
-    } catch {
+    } catch (error) {
       if (auth && !await revoke(auth)) task.revokeFailed = true;
-      task.link = undefined; task.error = message;
+      // Avant la connexion, l'étape suffit. Après, la lecture dit elle-même ce qui a manqué.
+      task.link = undefined; task.error = auth && error instanceof AgentRunError ? error.message : message;
     }
   }
   private async clear() {

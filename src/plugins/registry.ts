@@ -240,7 +240,7 @@ export class PluginRegistry {
     const { id, draft, revision } = row;
     if (row.jira) return { id, revision, label: "Jira Cloud", source: "Atlassian MCP · OAuth 2.1", account: row.jira.account,
       enabled: enabled(row) && this.granted(row), blocked: row.jira.blocked,
-      access: "Find your 10 most recently updated open issues and read any issue you can access by key. One site, read only." };
+      access: "Find up to 10 of your open issues, most recently updated first, and read any issue you can access by key. One site, read only." };
     if (draft) return { id, revision, label: row.publicItem && "name" in row.publicItem ? row.publicItem.name : this.title(draft), publicPreset: !!row.publicItem,
       source: row.publicItem ? "publisher" in row.publicItem ? row.publicItem.publisher : "Previously added · Check compatibility" : `Imported MCP · ${draft.review.transport}`, enabled: enabled(row),
       access: this.legacy ? "Only tools you approve for this bot." : "Choose tools, then grant access separately.", blocked: draft.blocked,
@@ -494,6 +494,8 @@ export class PluginRegistry {
         }
       }
     } catch (error) {
+      // La lecture sait ce qui a manqué. Une réponse arrivée après un retrait d'accès ne dit rien.
+      if (row.jira && error instanceof ToolFailure && current()) throw error;
       if (row.jira) return refuse("Check the Jira key and connection, then try again. If access changed, disconnect and reconnect.");
       if (row.id === "gmail" || !current()) return refuse("Search failed or the access changed. Review Plugins.");
       if (error instanceof ReviewRequired) {

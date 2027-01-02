@@ -26,7 +26,7 @@ const maxReply = 16 * 1024 * 1024, maxText = 200_000, maxImages = 8 * 1024 * 102
 export const shape = (tool: PluginTool) => [tool.original, tool.name, !!tool.writes, tool.fields.map(f => [f.original, f.name, f.type, f.required, f.choices ?? null])];
 
 /** Texte affichable : ni séquence de terminal, ni caractère de contrôle, ni valeur privée connue. */
-function readable(text: string, secrets: readonly string[]): string {
+export function readable(text: string, secrets: readonly string[]): string {
   let value = text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r\n?/g, "\n").replace(/[\p{Cs}\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/gu, "");
   for (const secret of secrets) if (secret) value = value.replaceAll(secret, "[REDACTED]");
   return maskCredentialPatterns(value);
