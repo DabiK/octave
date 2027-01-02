@@ -21,6 +21,11 @@ function desktop(world: OctaveWorld, updates: FakeUpdates, clock = false): void 
 
 Given("une fenêtre de bureau avec une mise à jour disponible", function (this: OctaveWorld) { desktop(this, new FakeUpdates(true)); });
 Given("une fenêtre de bureau à jour dont on peut avancer l'horloge", function (this: OctaveWorld) { desktop(this, new FakeUpdates(false), true); });
+Given("une fenêtre de bureau téléchargée avec une nouvelle version publiée", function (this: OctaveWorld) {
+  const updates = new FakeUpdates(true);
+  updates.release = true;
+  desktop(this, updates);
+});
 Given("une fenêtre de bureau qui ne joint pas GitHub", function (this: OctaveWorld) {
   const updates = new FakeUpdates(true);
   updates.refusal = "Could not fetch main from GitHub.";
@@ -33,6 +38,10 @@ When("j'ouvre les mises à jour dans les réglages", async function (this: Octav
 });
 Then("la version installée indique {texte}", async function (this: OctaveWorld, version: string) {
   await expect(settings(this).updates).toContainText(version);
+});
+Then("les réglages suivent les versions publiées, sans parler de branche ni de copie Git", async function (this: OctaveWorld) {
+  await expect(settings(this).updates).toContainText("Published versions.");
+  await expect(settings(this).updates).not.toContainText(/main branch|checkout/);
 });
 When("je vérifie les mises à jour d’Octave", async function (this: OctaveWorld) {
   await settings(this).checkUpdates.click();

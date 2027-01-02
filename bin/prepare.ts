@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dependenciesReady, packagedApp } from "../desktop/state.mjs";
 import type { PackagedState } from "../desktop/state.mjs";
+import { bundleOf } from "./bundle.ts";
 import { pageState } from "./page.ts";
 import { createsUserOwnedFiles, projectPython } from "../src/infra/platform.ts";
 import { discoveryEnabled } from "../src/discovery-config.ts";
@@ -31,6 +32,8 @@ const aliases = new Map([
 export const internalOption = (option: string) => aliases.get(option) ?? option;
 const publicOption = (option: string) => [...aliases].find(([, value]) => value === option)?.[0] ?? option;
 const installer = process.platform === "win32" ? "scripts/install.ps1" : "scripts/install.sh";
+/** Une version téléchargée n'a rien à reconstruire sur place : son installateur la repose entière. */
+const reinstall = (home: string) => bundleOf(home) ? "run the Octave installer again" : `rerun ${shellQuote(home)}/${installer}`;
 export const SKIP_LIST = "--skip-gondolin, --skip-chromium and --skip-desktop";
 
 export interface Wanted { gondolin: boolean; chromium: boolean; desktop: boolean }
@@ -134,15 +137,15 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
   // octave --gui la reconstruit au lancement.
   const page = "Web interface", state = probe.page();
   lines.push(state === "current" ? { label: page, state: "ready" }
-    : state === "stale" && built ? { label: page, state: "missing", action: `the build failed. Run octave --gui to rebuild and see the error, then rerun ${where}/${installer}` }
+    : state === "stale" && built ? { label: page, state: "missing", action: `the build failed. Run octave --gui to rebuild and see the error, then ${reinstall(home)}` }
     : state === "stale" ? { label: page, state: "warning", action: "outdated. Running octave --gui will rebuild it on startup" }
-    : { label: page, state: "missing", action: `run octave --gui to build on startup, or rerun ${where}/${installer}` });
+    : { label: page, state: "missing", action: bundleOf(home) ? reinstall(home) : `run octave --gui to build on startup, or ${reinstall(home)}` });
   // La fenêtre de bureau : nécessaire à octave --gui. L'app « Octave » attend ses dépendances : une
   // seule ligne à corriger quand elles manquent.
   const window = "Desktop window (Electron)", app = probe.platform === "win32" ? "Octave app (Octave.exe)" : "Octave app (name and icon in the Dock)", desktop = probe.desktop();
   if (!wanted.desktop) lines.push({ label: window, state: "skipped", action: "--skip-desktop" });
   else if (!desktop.dependencies) lines.push({ label: window, state: "missing",
-    action: `run cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, or rerun ${where}/${installer}` });
+    action: bundleOf(home) ? reinstall(home) : `run cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, or ${reinstall(home)}` });
   else {
     lines.push({ label: window, state: "ready" });
     const repack = `run cd ${where} && npm --prefix desktop run package`;
@@ -285,10 +288,15 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
       if (!findInPath("uv", env.PATH)) throw new Error("uv not found in PATH. Install it (https://docs.astral.sh/uv/) or add its directory to PATH and try again");
       run(node, [join(home, "scripts/setup-python.ts")], options, "Python setup failed");
     },
-    page: () => run(node, [join(home, "bin/page.ts"), "--force"], options, "Web page build failed"),
+    page: () => {
+      // Livrée construite, sans les outils pour la refaire.
+      if (!bundleOf(home)) run(node, [join(home, "bin/page.ts"), "--force"], options, "Web page build failed");
+      else if (pageState(home) !== "current") throw new Error("the web page of this version is damaged. Run the Octave installer again");
+    },
     gondolin: () => npm(["run", "--silent", "setup:gondolin"], "npm run setup:gondolin failed"),
     browser: () => npm(["run", "--silent", "setup:browser"], "npm run setup:browser failed"),
     desktop: () => {
+      if (bundleOf(home)) throw new Error("the app of this version is damaged. Run the Octave installer again");
       // --include=dev : Electron est une dépendance de développement, qu'un NODE_ENV=production écarterait.
       npm(["--prefix", "desktop", "ci", "--no-audit", "--no-fund", "--include=dev"], "npm --prefix desktop ci failed");
       // npm ci pose le paquet electron sans son binaire, qu'il télécharge à son premier require : ici plutôt qu'au premier octave --gui.
@@ -305,7 +313,11 @@ export async function defaultProbe(home: string, node: string, environment: Node
   return { platform: process.platform, arch: process.arch, userOwned, sandbox: () => setup.status(), page: () => pageState(home),
     firstSandbox: { profile: join(homedir(), ".harness"), environment, test: async () => (await setup.test("gondolin", new AbortController().signal)).ok },
     chromium: () => chromiumReady(home, node, environment),
-    desktop: () => ({ dependencies: dependenciesReady(join(home, "desktop")), packaged: packagedApp(join(home, "desktop")).state }) };
+    desktop: () => {
+      const packaged = packagedApp(join(home, "desktop")).state;
+      // Une version téléchargée n'apporte que l'app, pas l'Electron de développement.
+      return { dependencies: bundleOf(home) ? packaged === "current" : dependenciesReady(join(home, "desktop")), packaged };
+    } };
 }
 
 const usage = `Usage: node bin/prepare.ts [--report] [--remember] [--skip-gondolin] [--skip-chromium] [--skip-desktop]
@@ -359,7 +371,7 @@ export async function runPrepare(args: readonly string[], home: string, run: Pre
   const given = args.filter(arg => (SKIP_OPTIONS as readonly string[]).includes(arg)), remember = args.includes("--retenir");
   if (remember) rememberSkip(home, given);
   const kept = remember ? [] : rememberedSkip(home), skip = [...new Set([...kept, ...given])];
-  if (kept.length > 0) run.say(`Saved installation options: ${kept.map(publicOption).join(" ")}. To clear them, rerun ${shellQuote(home)}/${installer} without those options.`);
+  if (kept.length > 0) run.say(`Saved installation options: ${kept.map(publicOption).join(" ")}. To clear them, ${reinstall(home)} without those options.`);
   const wanted = wantedFrom(skip), probe = await run.probe();
   const lines = args.includes("--bilan") ? await readiness(home, wanted, probe) : await prepareOctave(home, wanted, run.steps(), probe, run.say);
   if (args.includes("--bilan")) {
@@ -385,7 +397,7 @@ if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1]) === fi
     process.exitCode = await runPrepare(process.argv.slice(2), home, {
       // Après une installation --offline sans dépendances, ou un npm ci interrompu (npm écrit ce fichier en finissant) : le bilan ne peut pas charger Gondolin.
       missing: () => existsSync(join(home, "node_modules/.package-lock.json")) ? undefined
-        : `Missing dependencies (${join(home, "node_modules")}). Rerun ${shellQuote(home)}/${installer}.`,
+        : `Missing dependencies (${join(home, "node_modules")}). ${reinstall(home).replace(/^r/, "R")}.`,
       probe: () => defaultProbe(home, process.execPath, process.env),
       steps: () => defaultPrepareSteps(home, process.execPath, process.env),
       say: line => console.log(line),

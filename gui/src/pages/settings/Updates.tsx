@@ -12,7 +12,7 @@ export function Updates({ updates, launcher }: { updates: UpdatesStore; launcher
   useEffect(() => { void ask(updates.read()); }, [updates]);
   const installed = version?.installed ?? version?.head;
   const status = !update ? "" : available ? `Update available · ${short(update.target)}`
-    : version?.installed ? "Octave is up to date." : "The checkout matches main. Install it to record this version.";
+    : version?.installed ? "Octave is up to date." : version?.release ? "This is the latest version. Its setup did not finish. Install it again to complete it." : "The checkout matches main. Install it to record this version.";
   return (
     <section aria-labelledby="updates-title">
       <h2 class="settings-heading" id="updates-title">Updates</h2>
@@ -22,14 +22,14 @@ export function Updates({ updates, launcher }: { updates: UpdatesStore; launcher
             <div class="provider-name grow-wide">Installed version</div>
             {version && <span class="mono">Octave {version.version}{installed && ` · ${short(installed)}`}</span>}
           </div>
-          {version && !version.installed && <p class="sub">No successful setup recorded. Showing the local checkout.</p>}
-          {version?.installed && version.head && version.installed !== version.head &&
+          {version && !version.installed && !version.release && <p class="sub">No successful setup recorded. Showing the local checkout.</p>}
+          {version?.installed && version.head && !version.release && version.installed !== version.head &&
             <p class="sub">The checkout is at {short(version.head)}. The installed version shows the last successful setup.</p>}
           {version?.dirty && <p class="sub">Local changes detected. Commit or stash tracked changes in the Octave repository before updating.</p>}
         </div>
         <div class="provider row-like">
           <div class="provider-head">
-            <div class="grow-wide"><div class="provider-name">GitHub · DabiK/octave</div><div class="sub">Updates from the main branch. Checked every hour.</div></div>
+            <div class="grow-wide"><div class="provider-name">GitHub · DabiK/octave</div><div class="sub">{version?.release ? "Published versions" : "Updates from the main branch"}. Checked every hour.</div></div>
             <button class={`btn ${available ? "" : "primary"}`} disabled={!!busy} onClick={() => ask(updates.check())}>Check for updates</button>
           </div>
           <div role="status" class="sub">{busy || status}</div>

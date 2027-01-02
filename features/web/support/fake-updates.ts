@@ -9,6 +9,8 @@ export class FakeUpdates {
   target: string;
   /** Raison d'une vérification impossible : hors ligne, copie modifiée… */
   refusal?: string;
+  /** Copie téléchargée, sans dépôt Git. */
+  release = false;
   /** Vérifications terminées, et confirmations d'installation montrées à la personne, qui les annule toutes. */
   checks = 0;
   confirmations = 0;
@@ -31,7 +33,7 @@ export class FakeUpdates {
     this.busy = true;
     try {
       await new Promise(done => setTimeout(done, 30));
-      if (action === "version") return { version: "0.1.0", installed: INSTALLED, head: INSTALLED, dirty: false };
+      if (action === "version") return { version: "0.1.0", installed: INSTALLED, head: INSTALLED, dirty: false, ...(this.release ? { release: true } : {}) };
       if (action === "install") { this.confirmations++; return { cancelled: true }; }
       this.checks++;
       return this.refusal ? { error: this.refusal } : { before: INSTALLED, target: this.target };

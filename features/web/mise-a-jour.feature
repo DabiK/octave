@@ -11,6 +11,13 @@ Fonctionnalité: Mise à jour d’Octave depuis la barre latérale et les régla
     Alors la version installée indique « Octave 0.1.0 · aaaaaaaaaa »
     Et les réglages proposent la mise à jour « bbbbbbbbbb »
 
+  Scénario: une copie téléchargée suit les versions publiées
+    Étant donné une fenêtre de bureau téléchargée avec une nouvelle version publiée
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les mises à jour dans les réglages
+    Alors les réglages suivent les versions publiées, sans parler de branche ni de copie Git
+    Et les réglages proposent la mise à jour « bbbbbbbbbb »
+
   Scénario: dans un navigateur les réglages renvoient à la commande sans proposer de redémarrage
     Étant donné l'interface ouverte sur la session
     Quand j'ouvre les mises à jour dans les réglages

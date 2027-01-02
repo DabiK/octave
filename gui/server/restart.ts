@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { closePrivateHelper } from "../../src/windows-private.ts";
 import { parentRunning } from "../../desktop/rules.mjs";
+import { ownNode } from "../../bin/bundle.ts";
 import { lockUpdate, type UpdatePlan } from "../../bin/update.ts";
 import { HOME } from "./release.ts";
 import { lastView, readService, serviceStatus, stopService, withoutResume } from "./service-client.ts";
@@ -44,8 +45,10 @@ export async function installAndRestart(options: Restart): Promise<void> {
     const [code] = await once(child, "exit");
     if (code !== 0) throw new Error("The installation did not complete.");
   }
-  const app = spawn(process.execPath, [join(HOME, "desktop/start.mjs"), ...withoutResume(args)], {
-    cwd, detached: true, windowsHide: true, stdio: "ignore", env: { ...environment, OCTAVE_RESTART_VIEW: view, OCTAVE_HOME: HOME, OCTAVE_NODE: process.execPath },
+  // Une version téléchargée apporte son Node, parfois plus récent que celui-ci.
+  const node = ownNode(HOME) ?? process.execPath;
+  const app = spawn(node, [join(HOME, "desktop/start.mjs"), ...withoutResume(args)], {
+    cwd, detached: true, windowsHide: true, stdio: "ignore", env: { ...environment, OCTAVE_RESTART_VIEW: view, OCTAVE_HOME: HOME, OCTAVE_NODE: node },
   });
   await once(app, "spawn");
   app.unref();

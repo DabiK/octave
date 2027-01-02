@@ -155,6 +155,22 @@ export function finderEnvironment(env, user, installed, exists) {
   return { ...env, ...(node ? { OCTAVE_NODE: node } : {}), PATH: [...new Set(folders.filter(Boolean))].join(delimiter) };
 }
 
+/** Le Node livré avec une version téléchargée (bin/bundle.ts), rangé à côté d'elle. Absent d'une copie Git. */
+export function bundledNode(home, read, exists, platform = process.platform) {
+  let id;
+  try { id = read(join(home, "octave-runtime")).trim(); } catch { return undefined; }
+  if (!/^[\w.-]+$/.test(id) || /^\.+$/.test(id)) return undefined;
+  const node = join(dirname(home), "runtime", id, ...(platform === "win32" ? ["node.exe"] : ["bin", "node"]));
+  return exists(node) ? node : undefined;
+}
+
+/** App d'une version téléchargée ouverte sans la commande octave (menu Démarrer) : son Node, et npx et uvx en dernier recours pour les plugins. */
+export function bundledEnvironment(env, node, platform = process.platform) {
+  const path = Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH";
+  const [folder, separator] = platform === "win32" ? [win32.dirname(node), ";"] : [dirname(node), ":"];
+  return { ...env, OCTAVE_NODE: node, [path]: [env[path], folder].filter(Boolean).join(separator) };
+}
+
 /**
  * Le dépôt d'Octave : OCTAVE_HOME (exportée par la commande octave), sinon le dossier parent qui contient desktop/ et le lanceur,
  * sinon celui de la commande installée (app déplacée dans /Applications).

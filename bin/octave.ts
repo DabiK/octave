@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { removedGuiOption } from "../desktop/rules.mjs";
 import { windowAvailable } from "../desktop/state.mjs";
 import { CONNECTORS } from "../src/connectors/index.ts";
+import { bundleOf } from "./bundle.ts";
 import { ensurePage } from "./page.ts";
 import { SKIP_LIST, SKIP_OPTIONS, internalOption, rememberedSkip } from "./prepare.ts";
 import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFallback } from "./update.ts";
@@ -253,7 +254,7 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
     if (window !== "ready") {
       say(window === "headless"
         ? "Electron requires a graphical display (DISPLAY or WAYLAND_DISPLAY). Run octave to use the terminal."
-        : `Electron window ${window === "skipped" ? "disabled" : "missing"}. Rerun ${shellQuote(home)}/scripts/${process.platform === "win32" ? "install.ps1" : "install.sh"} without --skip-desktop.`);
+        : `Electron window ${window === "skipped" ? "disabled" : "missing"}. ${bundleOf(home) ? "Run the Octave installer again" : `Rerun ${shellQuote(home)}/scripts/${process.platform === "win32" ? "install.ps1" : "install.sh"}`} without --skip-desktop.`);
       return 1;
     }
     runtime.ensurePage(home, say, node);

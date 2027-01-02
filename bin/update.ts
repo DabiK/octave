@@ -1,11 +1,13 @@
+// Une version téléchargée (bin/bundle.ts) suit les versions publiées ; une copie Git suit main, comme ci-dessous.
 // `octave update` : avance rapide de main sur sa branche amont, puis dépendances, et bin/prepare.ts (ce qui manque, puis bilan).
 // Les refus sont décidés par les codes de sortie de git, jamais par ses messages. Les fichiers non suivis, ignorés compris
 // (.env.local), ne sont jamais touchés : git refuse lui-même une avance rapide qui en écraserait un.
+import { bundleOf, nodeIn, runtimeOf } from "./bundle.ts";
 import { createsUserOwnedFiles, gitExecutable } from "../src/infra/platform.ts";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 
 /** Refus expliqué : rien n'a été modifié, le message dit quoi faire. */
@@ -131,6 +133,8 @@ export function lockUpdate(home: string): () => void {
 }
 
 function revision(home: string): string | undefined {
+  const bundle = bundleOf(home);
+  if (bundle) return bundle.commit;
   if (!existsSync(join(home, ".git"))) return undefined;
   const head = spawnSync(gitExecutable(), ["-C", home, "rev-parse", "--verify", "HEAD"], { cwd: home, encoding: "utf8" }).stdout?.trim();
   return head && commitId.test(head) ? head : undefined;
@@ -154,13 +158,15 @@ export function installationVersion(home: string) {
       version = stamp.version;
     }
   } catch { /* Installation antérieure au tampon ou copie de développement. */ }
-  const dirty = !!head && spawnSync(gitExecutable(), ["-C", home, "status", "--porcelain", "--untracked-files=no"], { cwd: home, encoding: "utf8" }).stdout !== "";
-  return { version, installed, head, dirty };
+  const dirty = !!head && !bundleOf(home) && spawnSync(gitExecutable(), ["-C", home, "status", "--porcelain", "--untracked-files=no"], { cwd: home, encoding: "utf8" }).stdout !== "";
+  return { version, installed, head, dirty, ...(bundleOf(home) ? { release: true } : {}) };
 }
 
 /** Le bureau ne suit ni une branche de test ni le dépôt d'un autre projet. */
 export function checkDesktopUpdate(options: UpdateOptions): UpdatePlan {
   requireUserOwnership(options.home);
+  const bundle = bundleOf(options.home);
+  if (bundle) return { before: bundle.commit, target: inScratch(options, folder => published(options, ["latest", folder]).commit!) };
   const { before, target } = inspectUpdate(options, true);
   return { before, target };
 }
@@ -217,7 +223,46 @@ export function updateOctave(options: UpdateOptions): void {
   // Le bureau tient déjà le verrou dans le processus qui attend le redémarrage.
   if (options.plan) requireUserOwnership(options.home);
   const unlock = options.plan ? undefined : lockUpdate(options.home);
-  try { applyUpdate(options); } finally { unlock?.(); }
+  try { if (bundleOf(options.home)) applyRelease(options); else applyUpdate(options); } finally { unlock?.(); }
+}
+
+/** À côté de app, donc sur le même disque : la mise en place n'est qu'une suite de renommages. */
+function inScratch<T>({ home }: UpdateOptions, work: (folder: string) => T): T {
+  const folder = mkdtempSync(join(dirname(home), ".stage-"));
+  try { return work(folder); } finally { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); }
+}
+
+/** bin/release-download.ts répond une ligne : la version publiée, le dossier extrait, ou une phrase qui dit ce qui a échoué. */
+function published({ home, node = process.execPath, environment = process.env }: UpdateOptions, args: string[]): { version?: string; commit?: string; stage?: string } {
+  const result = spawnSync(node, [join(home, "bin/release-download.ts"), ...args], { cwd: home, env: environment, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const reply = JSON.parse(result.stdout);
+    if (typeof reply.error !== "string") return reply;
+    throw new UpdateRefusal(reply.error);
+  } catch (error) { throw error instanceof UpdateRefusal ? error : new UpdateRefusal("Could not check the Octave releases. Try again."); }
+}
+
+function applyRelease(options: UpdateOptions): void {
+  const { home, say, environment = process.env, plan, skip = [] } = options, before = bundleOf(home)!.commit;
+  if (plan && (plan.before !== before || !commitId.test(plan.target))) throw new UpdateRefusal("This Octave installation changed. Check for updates again.");
+  const steps = { ...defaultSteps(home, options.node ?? process.execPath, environment), ...options.steps };
+  const prepared = inScratch(options, folder => {
+    const target = plan?.target ?? published(options, ["latest", folder]).commit!;
+    if (target === before) { say(`Already up to date (${short(before)}).`); return steps.prepare(skip); }
+    say("Downloading the new version of Octave…");
+    const stage = published(options, ["fetch", target, folder]).stage!, fresh = bundleOf(join(stage, "app"));
+    if (fresh?.commit !== target) throw new UpdateRefusal("The downloaded version is incomplete. Nothing was installed. Try again.");
+    // La nouvelle version s'installe elle-même, avec son Node : celui d'ici, sauf s'il a changé.
+    const own = nodeIn(runtimeOf(home, fresh)), node = existsSync(own) ? own : nodeIn(join(stage, "runtime"));
+    const result = spawnSync(node, [join(stage, "app/bin/install-release.ts"), "--update", "--root", dirname(home), "--stage", stage, ...skip], { cwd: dirname(home), env: environment, stdio: "inherit", windowsHide: true });
+    if (result.status === 3) throw new UpdateRefusal("The new version was not installed.");
+    if (result.error) throw new Error(`Could not start the new version (${result.error.message}).`);
+    return result.status ?? 1;
+  });
+  steps.service();
+  const after = bundleOf(home)?.commit, done = after === before || !after ? "Octave is up to date" : `Octave is up to date: ${short(before)} → ${short(after)}`;
+  if (prepared !== 0) throw new UpdateIncomplete(`${done}. The report shows a missing component. Follow the instructions above, then run octave doctor.`);
+  say(`${done}.`);
 }
 
 function applyUpdate(options: UpdateOptions): void {

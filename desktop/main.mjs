@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, parentRunning, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, windowFrame, workFolder } from "./rules.mjs";
+import { bundledEnvironment, bundledNode, externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, parentRunning, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, windowFrame, workFolder } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -81,7 +81,9 @@ function prepare() {
   const folder = windows && finder && options.folder === undefined ? undefined : workFolder(options.folder, process.cwd());
   if (folder !== undefined && (!existsSync(folder) || !statSync(folder).isDirectory())) throw new Error(`Working folder not found: ${folder}`);
   // Comme start.mjs, qui ne passe pas par ici : les clés du dépôt, jamais celles du dossier courant.
-  const env = finder && !windows ? { OCTAVE_ENV_FILE: join(home, ".env.local"), ...finderEnvironment(process.env, homedir(), installed, existsSync) } : process.env;
+  const own = bundledNode(home, path => readFileSync(path, "utf8"), existsSync);
+  const env = finder && !windows ? { OCTAVE_ENV_FILE: join(home, ".env.local"), ...finderEnvironment(process.env, homedir(), own ? { node: own } : installed, existsSync) }
+    : own && !process.env.OCTAVE_NODE?.trim() ? bundledEnvironment(process.env, own) : process.env;
   return { home, node: nodeCommand(env, existsSync), launch: join(home, "gui/server/launch.ts"), env,
     ...(folder === undefined ? { folder: homedir(), args: ["--choose-folder", ...options.launcher] } : { folder, args: options.launcher }) };
 }
@@ -191,7 +193,7 @@ ipcMain.handle("octave:updates", async (event, action) => {
     }
     if (action !== "install" || !checked) return { error: "Check for updates first." };
     const choice = await ask({ type: "question", message: `Install Octave ${checked.target.slice(0, 10)} and restart?`,
-      detail: "Octave will save and close idle sessions, quit, install from GitHub main and reopen. The last local thread, if available, opens without running a turn. Other sessions stay in the sidebar. Copy unsent drafts first: they won’t be available if the port changes. Close other windows and terminal sessions first. The update may take several minutes.",
+      detail: "Octave will save and close idle sessions, quit, install the version from GitHub and reopen. The last local thread, if available, opens without running a turn. Other sessions stay in the sidebar. Copy unsent drafts first: they won’t be available if the port changes. Close other windows and terminal sessions first. The update may take several minutes.",
       buttons: ["Update and restart", "Cancel"], defaultId: 1, cancelId: 1 });
     if (choice !== 0 || quitting || !launcher?.connected) return { cancelled: true };
     return await new Promise(done => {

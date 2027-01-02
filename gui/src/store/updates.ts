@@ -3,7 +3,7 @@
 import type { Launcher } from "../protocol/launcher.ts";
 import type { Subscription } from "./store.ts";
 
-export interface Version { version: string; installed?: string; head?: string; dirty: boolean }
+export interface Version { version: string; installed?: string; head?: string; dirty: boolean; /** Version téléchargée, sans dépôt Git. */ release?: boolean }
 export interface Update { before: string; target: string }
 interface Failure { error: string }
 export interface DesktopUpdates {
