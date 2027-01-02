@@ -16,7 +16,13 @@ on:
       - bin/bundle.ts
       - bin/install-release.ts
       - bin/release-download.ts
+      - bin/prepare.ts
+      - bin/update.ts
+      - bin/desktop-update.ts
+      - gui/server/restart.ts
+      - desktop/*.mjs
       - desktop/package-lock.json
+      - desktop/test/mise-a-jour.test.mjs
 
 permissions:
   contents: read
@@ -32,7 +38,7 @@ jobs:
       matrix:
         os: [macos-15, macos-15-intel, ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,16 +93,21 @@ jobs:
           "$octave" update
           app=$(echo "$OCTAVE_INSTALL_DIR"/app/desktop/out/Octave-*)
           window() {
-            if [ "$RUNNER_OS" = macOS ]; then OCTAVE_TEST_APP="$app/Octave.app/Contents/MacOS/Octave" "$node" --test desktop/test/windows-smoke.test.mjs
-            else OCTAVE_TEST_APP="$app/Octave" xvfb-run -a "$node" --test desktop/test/windows-smoke.test.mjs; fi
+            if [ "$RUNNER_OS" = macOS ]; then OCTAVE_TEST_APP="$app/Octave.app/Contents/MacOS/Octave" "$node" --test "desktop/test/$1.test.mjs"
+            else OCTAVE_TEST_APP="$app/Octave" xvfb-run -a "$node" --test "desktop/test/$1.test.mjs"; fi
           }
+          installed() { grep -q ffffffffffffffffffffffffffffffffffffffff "$OCTAVE_INSTALL_DIR/app/octave-release.json"; }
           # Ubuntu 24.04 refuse l'isolation d'Electron aux comptes ordinaires : la commande que l'installation affiche, une seule fois.
           if [ "$RUNNER_OS" = Linux ]; then sudo chown root "$app/chrome-sandbox" && sudo chmod 4755 "$app/chrome-sandbox"; fi
-          window
-          OCTAVE_RELEASE_URL="file://$PWD/essai/b" "$octave" update
-          grep -q ffffffffffffffffffffffffffffffffffffffff "$OCTAVE_INSTALL_DIR/app/octave-release.json"
+          window windows-smoke
+          # Le bouton de l'app vers la version suivante, puis la commande vers la première : les deux chemins changent de Node.
+          OCTAVE_RELEASE_URL="file://$PWD/essai/b" window mise-a-jour
+          installed
           "$octave" doctor
-          window
+          window windows-smoke
+          "$octave" update
+          if installed; then echo "octave update did not replace the version"; exit 1; fi
+          "$octave" doctor
 
       - name: Install, open and update it without Node, npm or uv (Windows PowerShell)
         if: runner.os == 'Windows'
@@ -119,12 +130,16 @@ jobs:
           $env:OCTAVE_TEST_APP = "$env:OCTAVE_INSTALL_DIR\app\desktop\out\Octave-win32-x64\Octave.exe"
           & $node --test desktop/test/windows-smoke.test.mjs
           if ($LASTEXITCODE) { throw 'The window failed' }
+          function Installed { Select-String -Quiet -SimpleMatch ('f' * 40) "$env:OCTAVE_INSTALL_DIR\app\octave-release.json" }
+          # Le bouton de l'app vers la version suivante, puis la commande vers la première : les deux chemins changent de Node.
           $env:OCTAVE_RELEASE_URL = "$releases/b"
-          & $octave update
-          if ($LASTEXITCODE) { throw 'Update failed' }
+          & $node --test desktop/test/mise-a-jour.test.mjs
+          if ($LASTEXITCODE -or -not (Installed)) { throw 'The update button failed' }
           & $node --test desktop/test/windows-smoke.test.mjs
           if ($LASTEXITCODE) { throw 'The window failed after the update' }
-          if (-not (Select-String -Quiet -SimpleMatch ('f' * 40) "$env:OCTAVE_INSTALL_DIR\app\octave-release.json")) { throw 'Not updated' }
+          $env:OCTAVE_RELEASE_URL = "$releases/a"
+          & $octave update
+          if ($LASTEXITCODE -or (Installed)) { throw 'octave update failed' }
           & $octave doctor
           if ($LASTEXITCODE) { throw 'Doctor failed after the update' }
 
@@ -147,6 +162,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # Une version publiée arrive chez tout le monde : seulement ce qui est passé par main.
+      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: distribution
@@ -178,4 +196,4 @@ jobs:
 
           Already installed this way? Run `octave update`, or open **Settings → Updates**.
           EOF
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Octave ${GITHUB_REF_NAME#v}" --notes-file ../notes.md *
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Octave ${GITHUB_REF_NAME#v}" --notes-file ../notes.md *
