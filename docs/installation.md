@@ -18,16 +18,16 @@ Le script télécharge l’archive de cette machine depuis la dernière [version
 
 | Dossier | Contenu |
 | --- | --- |
-| `~/.local/share/octave/app` (Windows : `%LOCALAPPDATA%\Octave\app`) | Octave, ses dépendances, la page et la fenêtre déjà construites. `.venv`, `.harness-state` et `.env.local` y restent d’une version à l’autre. |
-| `…/octave/runtime/node-…-uv-…` | Node, npm et uv livrés avec la version. Hors de `app`, parce que Windows bloque le dossier d’un programme en marche. |
+| `~/.local/share/octave-app/app` (Windows : `%LOCALAPPDATA%\Octave\app`) | Octave, ses dépendances, la page et la fenêtre déjà construites. `.venv`, `.harness-state` et `.env.local` y restent d’une version à l’autre. |
+| `runtime/node-…-uv-…`, à côté de `app` | Node, npm et uv livrés avec la version. Hors de `app`, parce que Windows bloque le dossier d’un programme en marche. |
 | `~/.local/bin/octave` (Windows : `app\.harness-state\bin\octave.cmd`) | La commande. Elle relit le nom du dossier de Node à chaque lancement. |
 
 - **Options.** `… | sh -s -- --skip-chromium`, et de même `--skip-desktop`, `--skip-gondolin` et `--force`. Sous Windows, `-SkipChromium`, `-SkipDesktop`, `-NoPath` et `-NoShortcut`.
 - **Autre dossier.** `OCTAVE_INSTALL_DIR` pour Octave, `OCTAVE_BIN_DIR` pour la commande (macOS et Linux). Le script refuse un dépôt Git et tout dossier qu’il n’a pas créé, et ne remplace jamais la commande d’un autre programme.
 - **Micro-VM.** Sans QEMU, hors Mac Apple Silicon, elle est laissée de côté au lieu de faire échouer l’installation. Installez QEMU et relancez la commande pour l’ajouter.
-- **Mise à jour.** `octave update` et **Settings → Updates** suivent les versions publiées. La nouvelle version se télécharge et se vérifie à côté, puis prend la place de l’ancienne par des renommages. Si un fichier résiste, tout revient à sa place. Relancer la commande d’installation répare une copie abîmée.
+- **Mise à jour.** `octave update` et **Settings → Updates** suivent les versions publiées. La nouvelle version se télécharge et se vérifie à côté, puis prend la place de l’ancienne par des renommages. Si un fichier résiste, tout revient à sa place. Relancer la commande d’installation répare une copie abîmée ou une mise à jour coupée. Un élément qui manque (Python, Chromium, micro-VM) se refait avec `octave update`, même sans nouvelle version.
 - **Signature.** L’archive n’est pas signée par Apple ni Microsoft. macOS ne contrôle que les apps venues d’un navigateur, pas celles qu’une commande a posées.
-- **Linux.** Ubuntu 23.10 et suivants refusent par défaut l’isolation des fenêtres Electron aux programmes installés dans un dossier personnel. Si `octave --gui` s’arrête en citant `chrome-sandbox`, donnez ce fichier à root, `sudo chown root FICHIER && sudo chmod 4755 FICHIER` avec le chemin affiché, à refaire après chaque mise à jour. Ou gardez le terminal.
+- **Linux.** Seule l’architecture x64 est publiée ; sur ARM, installez [depuis les sources](../README.fr.md#installer-depuis-les-sources). Ubuntu, depuis la 23.10, refuse l’isolation des fenêtres Electron aux programmes d’un dossier personnel : l’installation affiche alors la commande `sudo` qui autorise `chrome-sandbox`. Elle reste valable après une mise à jour, sauf si Electron change de version. Sans elle, le terminal fonctionne.
 - **Essayer sans publier.** `OCTAVE_RELEASE_URL=file:///dossier` remplace GitHub, pour l’installation comme pour la mise à jour.
 
 ### Publier une version

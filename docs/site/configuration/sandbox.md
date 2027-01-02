@@ -44,7 +44,7 @@ The installer prepares the VM, unless you used `--skip-gondolin`. On a Mac where
 
 The choice is saved for this machine and applies to all your projects. To go back, choose **None (local)**.
 
-Without the app, run this in Octave's folder to prepare the VM:
+Without the app, [run the installer again](../start-here/install.md) without `--skip-gondolin` to prepare the VM. In a clone, you can also run:
 
 ```sh
 npm run setup:gondolin

@@ -7,7 +7,7 @@ One command downloads Octave ready to use, checks the download and adds the comm
 
 ## macOS and Linux
 
-1. Run the installer. Octave goes to `~/.local/share/octave`.
+1. Run the installer. Octave goes to `~/.local/share/octave-app`.
 
    ```sh
    curl -fsSL https://github.com/DabiK/octave/releases/latest/download/install.sh | sh
@@ -20,6 +20,10 @@ One command downloads Octave ready to use, checks the download and adds the comm
    ```
 
 If your shell does not find `octave`, the installer has printed a line that adds `~/.local/bin` to your `PATH`. Add it to your shell's configuration file and open a new terminal.
+
+On Ubuntu, the installer also prints a `sudo` command that lets the app window open. Run it once. An update asks for it again only when the window itself changes. The terminal works without it.
+
+On Linux, only 64-bit Intel and AMD machines have a ready-made version. On ARM, [install from the source](#install-from-the-source).
 
 The micro-VM that can isolate workers is ready on Apple Silicon. On Linux and Intel Macs it needs QEMU: install QEMU, then run the installer again to add it.
 
@@ -124,7 +128,7 @@ Let running work finish, then use either one:
 
 On Windows, close Octave's windows and run `octave service stop` before `octave update`.
 
-Octave downloads the latest published version, checks it, then replaces its own files. Your keys, settings and sessions stay. If something goes wrong, run the installer again: it repairs the same folder.
+Octave downloads the latest published version, checks it, then replaces its own files. Your keys, settings and sessions stay. If a part is missing, `octave update` adds it, even without a new version. If something goes wrong, run the installer again: it repairs the same folder.
 
 A clone follows `main` instead. Its update refuses to run if you changed files in the folder or left the `main` branch. It tells you what to do and changes nothing. If you move the clone or install another version of Node.js, run `scripts/install.sh` again: the command remembers both paths.
 
@@ -143,7 +147,7 @@ There is no uninstall command. Octave keeps its files in a few places, and you d
 
 | Where | What it holds |
 | --- | --- |
-| `~/.local/share/octave`, `%LOCALAPPDATA%\Octave` on Windows, or your clone | The program, its Python, its browser, and `.env.local` if you wrote keys there |
+| `~/.local/share/octave-app`, `%LOCALAPPDATA%\Octave` on Windows, or your clone | The program, its Python, its browser, and `.env.local` if you wrote keys there |
 | `~/.local/bin/octave` | The command |
 | `~/.harness` | Logins, keys, settings, and your bots with their memory |
 | `~/.octave` | Caches, temporary files, and your settings for choosing worker models |
