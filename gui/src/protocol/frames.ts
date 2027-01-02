@@ -26,8 +26,11 @@ export interface TaskResult {
   remaining: string[];
 }
 
+/** Un serveur MCP que l'agent propose : un mcp.json d'un seul serveur, sans valeur privée, et sa raison. */
+export interface PluginProposal { server: string; reason?: string }
+
 export type UserEvent =
-  | { type: "question"; id: string; text: string; options: string[] }
+  | { type: "question"; id: string; text: string; options: string[]; plugin?: PluginProposal }
   | { type: "notification"; text: string }
   | { type: "answered" | "expired"; id: string };
 
@@ -210,7 +213,8 @@ function userEvent(value: unknown): UserEvent | undefined {
   if (!isFields(value)) return;
   if (value.type === "notification" && text(value.text)) return { type: "notification", text: value.text };
   if (value.type === "question" && text(value.id) && text(value.text))
-    return { type: "question", id: value.id, text: value.text, options: texts(value.options) ? value.options : [] };
+    return { type: "question", id: value.id, text: value.text, options: texts(value.options) ? value.options : [],
+      ...(isFields(value.plugin) && text(value.plugin.server) ? { plugin: { server: value.plugin.server, ...(text(value.plugin.reason) ? { reason: value.plugin.reason } : {}) } } : {}) };
   if ((value.type === "answered" || value.type === "expired") && text(value.id)) return { type: value.type, id: value.id };
 }
 

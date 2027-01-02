@@ -179,6 +179,8 @@ d’affichage, pour qu’un double appui ne réponde pas à la question suivante
 
 Une question reste ouverte pendant le travail indépendant. La première réponse est définitive. Une reconnexion au moteur réaffiche les questions encore ouvertes. En fin de tour ou après interruption, elles expirent. Tant qu’elle est ouverte, la saisie y répond. `/steer` envoie une correction générale.
 
+Quand l’agent propose un plugin, la question donne la commande `octave plugins add` à lancer dans un autre terminal. Elle demande votre accord, puis la connexion ou la clé. Répondez ensuite que c’est fait, ou refusez.
+
 Ne fournissez aucun secret. L’agent peut réutiliser la réponse dans une cellule, l’afficher, la sauvegarder dans une variable ou la transmettre au modèle.
 
 ## Réorienter le travail en cours

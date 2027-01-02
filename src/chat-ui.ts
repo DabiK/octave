@@ -13,7 +13,7 @@ import type { AgentSession } from "./session.ts";
 import type { PythonRuntime } from "./python-runtime.ts";
 import type { PythonVariables, PythonValue, PythonValueRequest } from "./chat-python.ts";
 import { inspectPython } from "./chat-python.ts";
-import { parseAnswer, renderUserEvent } from "./user-channel.ts";
+import { parseAnswer, questionText, renderUserEvent } from "./user-channel.ts";
 import type { UserEvent } from "./user-channel.ts";
 import type { ProviderUsage } from "./provider-usage.ts";
 import { ChatCells, terminalText } from "./chat-cells.ts";
@@ -331,9 +331,10 @@ export class ChatUI {
     const main = this.view("main");
     if (event.type === "notification") main.entries.push({ kind: "note", text: clean(event.text), tone: "running" });
     else if (event.type === "question") {
-      this.questions.set(event.id, event);
+      const text = questionText(event);
+      this.questions.set(event.id, { ...event, text });
       // Une longue question est coupée dans la saisie : le fil la garde entière.
-      if (event.text.length > 240 || event.text.split("\n").length > 3) main.entries.push({ kind: "note", text: clean(event.text), tone: "needs" });
+      if (text.length > 240 || text.split("\n").length > 3) main.entries.push({ kind: "note", text: clean(text), tone: "needs" });
       this.workspace?.announce(main.key);
     } else {
       const question = this.questions.get(event.id), answer = this.answers.get(event.id);

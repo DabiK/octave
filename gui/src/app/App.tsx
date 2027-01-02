@@ -566,7 +566,7 @@ function Workspace({ engine, initialSession, store, client, launcher, bots, upda
                 </div>
               )}
               <Boundary name="Questions">
-                <Questions key={state.session?.id} state={state} live={live} onAnswer={client.answer} />
+                <Questions key={state.session?.id} state={state} live={live} onAnswer={client.answer} bots={launcher && !launcher.host && bots.state.phase !== "absent" ? bots : undefined} />
               </Boundary>
               {child ? (
                 <div class="access neutral">

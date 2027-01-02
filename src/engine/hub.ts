@@ -548,7 +548,10 @@ export class EngineHub {
   }
 
   private userFrame(event: UserEvent): EngineMessage {
-    return { type: "user", event: wireCopy(event, text => this.log.mask(text)) as UserEvent };
+    const shown = wireCopy(event, text => this.log.mask(text)) as UserEvent;
+    // Le masquage par forme prendrait `Bearer ${API_KEY}` pour une clé : la personne ne pourrait plus la remplir. Une proposition contenant une vraie valeur a déjà été refusée.
+    if (event.type === "question" && shown.type === "question" && event.plugin) shown.plugin = { ...shown.plugin, server: this.log.maskKnown(event.plugin.server) };
+    return { type: "user", event: shown };
   }
 
   /** Éphémère comme une question : masquée, jamais journalisée, renvoyée à chaque page qui arrive. */

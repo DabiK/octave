@@ -178,6 +178,9 @@ export class SessionLog {
 
   mask(text: string): string { return this.clean(text); }
 
+  /** Seulement les valeurs connues, pour un texte déjà vérifié dont les références doivent rester lisibles. */
+  maskKnown(text: string): string { return maskSecrets(text, this.secrets, "[REDACTED]"); }
+
   subscribe(listener: (event: SessionEvent) => void): () => void {
     if (!this.closed) this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };

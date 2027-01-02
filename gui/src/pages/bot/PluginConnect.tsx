@@ -15,10 +15,10 @@ import { markOf, PluginMark, type Marked } from "./PluginMark.tsx";
 export interface Wanted {
   name: string; kind: "url" | "program"; /** Adresse ou commande, sans valeur privée. */ detail: string; /** Dossier, variables et en-têtes réglés avec elle, par leur nom. */ also?: string;
   from: { json: string } | { preset: string } | { plugin: string };
-  /** Déjà réglé, pour certaines sessions seulement : le rallumer ne l'ouvre pas aux autres. */ limited?: boolean; /** D'autres sessions que celle de la page y ont accès. */ others?: boolean;
+  /** Déjà réglé, pour certaines sessions seulement : le rallumer ne l'ouvre pas aux autres. */ limited?: boolean; /** D'autres sessions que celle de la page y ont accès. */ others?: boolean; /** Demandé par la session ouverte : elle le reçoit, sans le retirer aux autres. */ joins?: boolean; /** À savoir avant d'accepter. */ note?: string;
   /** Sa fiche du catalogue, pour son logo. */ item?: Marked; needs?: "account" | "key" | "computer" | "nothing"; /** Page de l'éditeur où créer la clé. */ keyPage?: string; /** Une première demande à essayer, et les fonctions qu'elle exige. */ ask?: string; asks?: string[];
 }
-type Props = { bots: BotsStore; wanted: Wanted; /** Session ouverte à côté de la page, si elle peut s'en servir. */ session?: { id: string; name: string }; close(added?: string): void; ask(text: string): void };
+type Props = { bots: BotsStore; wanted: Wanted; /** Session ouverte à côté de la page, si elle peut s'en servir. */ session?: { id: string; name: string }; close(added?: string): void; /** Absent : la personne a déjà dit ce qu'elle voulait. */ ask?(text: string): void };
 type Step = "consent" | "values" | "signin" | "key" | "ready";
 
 const host = (address: string) => { try { return new URL(address).host; } catch { return address; } };
@@ -27,10 +27,11 @@ const fetched = (command: string) => /^(?:\S*\/)?(?:npx|uvx|bunx|pnpm|pipx|docke
 const label = (name: string) => name.replace(/^(?:env|input):/, "").replaceAll("_", " ");
 
 export function PluginConnect({ bots, wanted, session, close, ask }: Props) {
-  const { name, kind, detail, also, from, item, needs, keyPage, limited = false, others = false } = wanted;
+  const { name, kind, detail, also, from, item, needs, keyPage, limited = false, others = false, joins = false } = wanted;
   const act = useBotAct(bots, `profile/connect/${name}`);
   const [step, setStep] = useState<Step>("consent");
-  const [scope, setScope] = useState(!limited ? "all" : others || !session ? undefined : session.id);
+  const kept = joins && session ? "joined" : undefined;
+  const [scope, setScope] = useState(!limited ? "all" : others || !session ? kept : session.id);
   const [plugin, setPlugin] = useState<Plugin>();
   const [reason, setReason] = useState<string>();
   const given = useRef<Record<string, string>>({}), made = useRef<Promise<Plugin | undefined>>(Promise.resolve(undefined)), over = useRef(false), stop = useRef(new AbortController());
@@ -56,7 +57,8 @@ export function PluginConnect({ bots, wanted, session, close, ask }: Props) {
     setPlugin(entry);
     if (entry.blocked !== undefined) return;
     if (entry.mcp.missing?.some(item => !given.current[item])) { setStep("values"); return; }
-    const reply = await act.run("connect", { action: "plugin-connect", bot: "profile", plugin: entry.id, revision: entry.revision, consent: true, ...(tools ? { tools } : { bindings: given.current }), ...(scope ? { session: scope } : {}) }, stop.current.signal);
+    const reply = await act.run("connect", { action: "plugin-connect", bot: "profile", plugin: entry.id, revision: entry.revision, consent: true, ...(tools ? { tools } : { bindings: given.current }), ...(scope && scope !== "joined" ? { session: scope } : {}) }, stop.current.signal);
+    if (reply?.plugin.revision && reply.plugin.enabled && scope === "joined") await act.run("grant", { action: "plugin-grant", bot: "profile", plugin: entry.id, session: session!.id, enabled: true, revision: reply.plugin.revision });
     if (!act.here()) return;
     if (reply) { over.current = true; setPlugin(reply.plugin); setStep("ready"); return; }
     const now = await find(entry.id).catch(() => undefined);
@@ -115,12 +117,13 @@ export function PluginConnect({ bots, wanted, session, close, ask }: Props) {
       {kind === "program" ? <p>{fetched(detail) ? "Installs and runs" : "Runs"} a program on this computer. It can read your files and use the network, like any app you install.</p>
         : <p>Connects to <strong>{host(detail)}</strong>. Your requests and their content go to this service.</p>}
       <code>{detail}</code>{also && <p class="sub">{also}</p>}</div></div>
+    {wanted.note && <p class="plugin-caution">{wanted.note}</p>}
     {needs === "account" && <p class="sub">You sign in on {item?.google ? "Google" : name}’s site. Octave never sees your password.</p>}
     {keyPage && <p class="sub">{name} needs a personal token from your account. <KeyPage at={keyPage} /></p>}
     <p>Functions that only read are turned on. Those that can change something stay off until you choose them.</p>
     {session ? <fieldset class="plugin-scope-choice" disabled={!!act.busy}><legend>Use it in</legend>
       <label><input type="radio" name="scope" checked={scope === "all"} onChange={() => setScope("all")} />Every session on this computer</label>
-      {limited && others && <label><input type="radio" name="scope" checked={scope === undefined} onChange={() => setScope(undefined)} />The sessions already allowed</label>}
+      {limited && others && <label><input type="radio" name="scope" checked={scope === kept} onChange={() => setScope(kept)} />{kept ? `“${session.name}” and the sessions already allowed` : "The sessions already allowed"}</label>}
       <label><input type="radio" name="scope" checked={scope === session.id} onChange={() => setScope(session.id)} />Only “{session.name}”</label>
     </fieldset> : <p class="sub">{limited ? "Only the sessions you allow can use it. Choose them in Installed." : "Every session on this computer can use it. You can change this in Installed."}</p>}
     {act.busy === "connect" && kind === "program" && fetched(detail) && <p class="sub" role="status">The first start downloads the program. This can take a minute.</p>}

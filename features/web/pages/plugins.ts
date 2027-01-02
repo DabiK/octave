@@ -119,6 +119,7 @@ export class PluginsPage {
     await this.pluginButton("Jira Cloud", "Disconnect").click();
     await this.pluginButton("Jira Cloud", "Confirm disconnect").click();
   }
+  thisSession(plugin: string): Locator { return this.plugin(plugin).getByRole("switch", { name: new RegExp(`^Allow ${plugin} for This session`) }); }
   /** Une session ouverte ailleurs que dans cette page. */
   otherSession(plugin: string): Locator { return this.plugin(plugin).getByRole("switch", { name: new RegExp(`^Allow ${plugin} for (?!This session|Bot)`) }); }
   async run(plugin: string, tool: string): Promise<void> {

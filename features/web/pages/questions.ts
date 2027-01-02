@@ -38,6 +38,9 @@ export class QuestionsPanel {
   /** Texte de la question affichée, sans ses options ni sa réponse libre. */
   questionText(text: string): Locator { return this.question(text).getByText(text, { exact: true }); }
 
+  /** La carte d'un serveur proposé : où il mène, pourquoi, et qui le publie. */
+  get proposal(): Locator { return this.shown; }
+
   /** Bouton d'une option de la question affichée. */
   option(name: string): Locator { return this.root.getByRole("button", { name, exact: true }); }
 

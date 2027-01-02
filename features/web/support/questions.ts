@@ -22,6 +22,13 @@ export class QuestionDesk {
     return id;
   }
 
+  /** Propose un serveur comme `plugins.propose` ; son identifiant reste connu par la première ligne de la question. */
+  propose(server: string, reason?: string): string {
+    const id = this.channel.propose(server, reason), title = this.channel.pending().at(-1)!.text.split("\n")[0]!;
+    this.ids.set(title, id);
+    return title;
+  }
+
   /** Attend la réponse transmise par la page (option choisie ou réponse libre). */
   wait(text: string): Promise<string> {
     return this.channel.handle({ type: "user.wait", id: this.id(text) }, this.signal) as Promise<string>;
