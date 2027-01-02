@@ -57,6 +57,13 @@ function answer(result: CallToolResult, secrets: readonly string[]): Answer {
   return { text, ...(images.length ? { images } : {}), ...(truncated ? { truncated: true as const } : {}) };
 }
 
+/** Ce qu'un service répond en refusant un appel : souvent une réponse MCP ordinaire, parfois une erreur JSON. */
+function refusal({ message }: Error): string {
+  try {
+    const { result, error } = JSON.parse(message.slice(message.indexOf("{"))) as { result?: { content?: { text?: unknown }[] }; error?: { message?: unknown } }, said = result?.content?.[0]?.text ?? error?.message;
+    return typeof said === "string" ? said : "";
+  } catch { return ""; }
+}
 const timedOut = (error: unknown) => error instanceof McpError && error.code === ErrorCode.RequestTimeout || error instanceof DOMException && error.name === "TimeoutError";
 
 /** Une phrase utile pour la personne. Le message d'origine peut contenir une valeur privée : il est nettoyé et borné. */
@@ -64,10 +71,12 @@ function explain(error: unknown, { label, timeout, host, output, secrets, keyed,
   if (error instanceof AgentRunError) return error;
   const short = (value: string) => prose(readable(value, secrets), 400);
   if (error instanceof StreamableHTTPError) {
-    const { code } = error;
+    const { code } = error, reason = code === 403 && saved === "sign-in" ? short(refusal(error)) : "", why = reason && ` It said: ${reason}`;
     if (code === 401 && keyed) return new KeyRefused(`${host} refused the key you gave. Check it, then ${keyed === "asked" ? "enter it again" : "set up this plugin again"}.`);
     if (code === 401 && saved) return new SignInRequired(`${host} did not accept the ${saved} saved here. ${saved === "key" ? "Check the key, then paste it again." : "Sign in again."}`);
-    if (code === 403 && saved && starting) return new SignInRequired(`${host} refused access with this ${saved}. Check its permissions, or use another one.`);
+    if (code === 403 && saved && starting) return new SignInRequired(`${host} refused access with this ${saved}.${why} Check its permissions, or use another one.`);
+    // Le compte est bon, mais pas pour cet appel : se reconnecter n'y changerait rien.
+    if (code === 403 && saved === "sign-in") return new ToolFailure(`${host} refused this request with your account.${why || " Check what you allowed there."}`);
     if (code === 401) return new SignInRequired(`${host} asks you to sign in or to provide a key.`);
     if (code === 403) return new (keyed && starting ? KeyRefused : AgentRunError)(`${host} refused access. Check your key and its permissions.`);
     if (code === 404 || code === 405) return new AgentRunError(`There is no MCP server at this address on ${host}. Check the address given by the publisher.`);

@@ -489,6 +489,14 @@ test("Giving up on turning on a plugin stops it and leaves it off", async t => {
   await off();
 });
 
+test("A known server added under another name keeps that name, and the list still opens", async t => {
+  const { add, library, profile } = await setup(t);
+  for (const [name, server] of [["huggingface", { url: "https://huggingface.co/mcp" }], ["aws-docs", { url: "https://knowledge-mcp.global.api.aws" }], ["chrome-devtools-2", { command: "npx", args: ["-y", "chrome-devtools-mcp@latest"] }], ["hugging-face", { url: "https://huggingface.co/mcp" }]] as const)
+    assert.equal((await add(name, server)).label, name === "hugging-face" ? "Hugging Face" : name);
+  await profile.restart();
+  assert.ok((await library()).plugins.some(plugin => plugin.id === "huggingface"));
+});
+
 test("Editing a plugin keeps its own name and who may use it", async t => {
   const { demo, add, connect, find, gui, bot, session, library } = await setup(t);
   const replace = async (id: string, name: string, server: object) => gui({ action: "plugin-import", bot, replace: id, revision: (await find(id)).revision!, json: JSON.stringify({ mcpServers: { [name]: server } }) });

@@ -41,7 +41,7 @@ On a Mac, the installer may have turned it on for you. **Settings → Subagent s
 | The tokens of a bot's Telegram or other channel | The bot's folder, in `~/.harness` |
 | The keys and sign-ins of your [plugins](../configuration/plugins.md#where-secrets-are-kept) | `~/.harness/plugins`, encrypted |
 
-Only the plugins are **encrypted**, except the sign-in of the Gmail plugin. Octave makes the files in `~/.harness` readable by your account only, but any program you run can read them, and so can the agent.
+Only the plugins are **encrypted**, except the sign-in of the older Gmail search, under **Advanced**. Octave makes the files in `~/.harness` readable by your account only, but any program you run can read them, and so can the agent.
 
 The agent's Python gets your `PATH`, but not the other variables of your shell, such as an exported key. It can still open files.
 

@@ -9,7 +9,7 @@ import { useBotAct } from "../../hooks/use-bots.ts";
 import { plural } from "../../lib/format.ts";
 import type { Plugin, PluginTool } from "../../protocol/bots.ts";
 import type { BotsStore } from "../../store/bots.ts";
-import { PluginMark, type Marked } from "./PluginMark.tsx";
+import { markOf, PluginMark, type Marked } from "./PluginMark.tsx";
 
 /** Ce que la personne a choisi dans le catalogue, collé, ou déjà installé. */
 export interface Wanted {
@@ -115,7 +115,7 @@ export function PluginConnect({ bots, wanted, session, close, ask }: Props) {
       {kind === "program" ? <p>{fetched(detail) ? "Installs and runs" : "Runs"} a program on this computer. It can read your files and use the network, like any app you install.</p>
         : <p>Connects to <strong>{host(detail)}</strong>. Your requests and their content go to this service.</p>}
       <code>{detail}</code>{also && <p class="sub">{also}</p>}</div></div>
-    {needs === "account" && <p class="sub">You sign in on {name}’s site. Octave never sees your password.</p>}
+    {needs === "account" && <p class="sub">You sign in on {item?.google ? "Google" : name}’s site. Octave never sees your password.</p>}
     {keyPage && <p class="sub">{name} needs a personal token from your account. <KeyPage at={keyPage} /></p>}
     <p>Functions that only read are turned on. Those that can change something stay off until you choose them.</p>
     {session ? <fieldset class="plugin-scope-choice" disabled={!!act.busy}><legend>Use it in</legend>
@@ -168,7 +168,7 @@ function Choices({ title, tools, picked, pick, busy }: { title: string; tools: P
 }
 
 function SignIn({ mark, bots, plugin, name, reason, cancel, needsKey, done }: Framed & { bots: BotsStore; plugin: Plugin; name: string; reason?: string; cancel(): void; /** Relit où se connecter : une autre page, ou une clé si le service refuse les applications. */ needsKey(why: string): Promise<boolean>; done(): void }) {
-  const act = useBotAct(bots, `profile/signin/${plugin.id}`), { host: site, server } = plugin.mcp!.signIn!;
+  const act = useBotAct(bots, `profile/signin/${plugin.id}`), { host: site, server } = plugin.mcp!.signIn!, google = markOf(plugin)?.google;
   const [attempt, setAttempt] = useState<string>(), [launch, setLaunch] = useState<string>(), [opened, setOpened] = useState(false), [error, setError] = useState(reason);
   const base = { action: "plugin-signin", bot: "profile", plugin: plugin.id } as const;
   const alive = useRef(true);
@@ -206,7 +206,8 @@ function SignIn({ mark, bots, plugin, name, reason, cancel, needsKey, done }: Fr
     {opened ? <p role="status">Waiting for your approval on {site}. Octave continues on its own, there is nothing to copy back.</p>
       : <p>{name} asks for your account. You sign in on <strong>{site}</strong>, in this computer’s browser. Octave never sees your password.</p>}
     {server && <p class="plugin-caution">{server} is on another site than {site}. It will get the access you approve. Continue only if you trust both.</p>}
-    <p class="sub">Only {site} should ask you to approve Octave. If another site does, cancel. Your access is kept encrypted on this computer, and removing the plugin ends it.</p>
+    {google && <p>{google} What it reads in a session goes to the AI model you use there.</p>}
+    <p class="sub">Only {site} should ask you to approve Octave. If another site does, cancel. Your access is kept encrypted on this computer, and removing the plugin {google ? "deletes it here. To end it at Google too, remove Octave from your Google Account" : "ends it"}.</p>
     {error && <p class="bad-text" role="alert">{error}</p>}
     <Refusal act={act} />
   </Modal>;
@@ -226,6 +227,7 @@ function Key({ mark, keyPage, bots, plugin, name, reason, cancel, done }: Framed
     }}>
       {reason && <p class="bad-text" role="alert">{reason}</p>}
       <p>{keyPage ? <>{name} does not let apps sign in on their own. Create a personal token, then paste it here. <KeyPage at={keyPage} /></>
+        : markOf(plugin)?.google ? "Octave opens Google’s sign-in page only with its own Google app, and google-client.json is not in its settings folder. Add it, then start again. If you already have an access token for this service, paste it here."
         : `${site} does not let apps sign in on their own. Create a key or a personal token in your account there, then paste it here.`}</p>
       <Fields busy={!!act.busy}><label class="name">Key or token<input class="field" type="password" name="key" required autoComplete="new-password" spellcheck={false} /></label></Fields>
       <p class="sub">Octave keeps it encrypted on this computer and sends it only to {site}.</p>

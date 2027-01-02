@@ -89,6 +89,6 @@ Find the last mail from the hosting company about the database and propose an an
 - **Tokens are in clear on your disk.** They are in the bot's private folder, but any program running under your account can read them, including code the bot runs. Keep that folder out of shared backups.
 - **These rules prevent mistakes.** They do not stop an agent that a hostile text has turned against you. Use dedicated accounts and give few permissions.
 
-**Disconnect** removes the access from Octave and asks Google to cancel it. You can check at [myaccount.google.com/connections](https://myaccount.google.com/connections).
+**Disconnect** removes the access from Octave and asks Google to cancel it. Google then also cuts the [Gmail, Drive and Calendar plugins](../configuration/plugins.md#connect-gmail-drive-and-calendar) if they use the same Google Cloud project: sign in to them again. You can check at [myaccount.google.com/connections](https://myaccount.google.com/connections).
 
 [Limits and data](../reference/limits-and-data.md) says where the bot's files are.

@@ -10,7 +10,7 @@ const drawn: Record<string, ComponentChildren> = {
   exa: <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm0 0c3 4 3 10 0 14-3-4-3-10 0-14ZM4 11h14m-2 5 4 4" />,
   notes: <path d="M6 3h8l5 5v13H6zm8 0v5h5M9 13h7m-7 4h5" />,
 };
-export type Marked = { id: string; logo?: Logo };
+export type Marked = { id: string; logo?: Logo; /** Service de Google : ce que son accès permet. */ google?: string };
 
 /** Logo décoratif : le nom est toujours écrit à côté. Un serveur inconnu montre son initiale. */
 export function PluginMark({ name, item }: { name: string; item?: Marked }) {

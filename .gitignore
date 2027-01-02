@@ -9,3 +9,6 @@ __pycache__/
 *.py[cod]
 .harness-state/
 benchmark-results/
+# Apps Google : le dépôt est public.
+google-client.json
+client_secret*.json

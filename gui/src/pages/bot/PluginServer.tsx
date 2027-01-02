@@ -112,7 +112,7 @@ export function ServerFoot({ version, desk, plugin, mcp, act, refresh }: Props) 
   const hidden = [...mcp.args, mcp.url ?? ""].some(text => text.includes("••••"));
   const remove = async () => { if (!await act.run("remove", { action: "plugin-remove", confirmed: true, bot: "profile", plugin: plugin.id, revision: mcp.revision })) refresh(); };
   return <div class="plugin-foot">
-    {removing && !edit ? <Confirm text={`Remove ${plugin.label}? This stops it and deletes its settings, access and saved keys from this computer. Your data at the publisher stays.`} yes="Remove plugin" busy={!!act.busy} onYes={() => void remove()} onNo={() => ask(undefined)} />
+    {removing && !edit ? <Confirm text={`Remove ${plugin.label}? This stops it and deletes its settings, access and saved keys from this computer. Your data at the publisher stays.${mcp.signedIn && markOf(plugin)?.google ? " To end the access at Google too, go to myaccount.google.com/connections." : ""}`} yes="Remove plugin" busy={!!act.busy} onYes={() => void remove()} onNo={() => ask(undefined)} />
       : <div class="plugin-actions">
         <code class="sub"><bdi>{remote ? mcp.url?.split("?")[0] : mcp.package ?? mcp.command?.split(/[\\/]/).pop()}</bdi>{mcp.version && ` · version ${mcp.version}`}</code>
         <button type="button" class="link" aria-expanded={details || !!edit} disabled={!!edit} onClick={() => show(!details)}>Technical details</button>

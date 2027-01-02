@@ -1,6 +1,7 @@
 // Le vrai service des bots (gui/server/bots.ts) derrière la page : vraie base, vraie route `/api/bots`, vrais liens. Seuls ses moteurs
 // sont ceux des scénarios, et le modèle des passages répond toujours qu'il n'y a rien à changer.
 import { After } from "@cucumber/cucumber";
+import { fakeGoogle, giveGoogleApp } from "../../../tools/plugins/google-fixture.ts";
 import { fakeJira } from "../../../tools/plugins/jira-fixture.ts";
 import { TestVault } from "../../../tools/plugins/test-vault.ts";
 import { vendor } from "../../../tools/plugins/vendor-fixture.ts";
@@ -20,8 +21,11 @@ export class RealBots {
   /** Le coffre du système, que la personne peut refuser d'ouvrir. */
   readonly vault = new TestVault();
 
+  private readonly settings: string;
+
   constructor(world: OctaveWorld) {
     const launcher = homeLauncher(world);
+    this.settings = launcher.settings;
     this.service = new Bots({
       pluginVault: this.vault,
       // Une session ouverte à côté de la page, comme le lanceur les donne ; jamais celle d'un bot.
@@ -72,6 +76,12 @@ export class RealBots {
   }
   private jira?: ReturnType<typeof fakeJira>;
   simulateJira() { return this.jira ??= fakeJira(); }
+  private google?: ReturnType<typeof fakeGoogle>;
+  /** Octave a son app Google, et Google est fictif : aucun scénario ne joint le vrai. */
+  simulateGoogle() {
+    if (!this.google) { giveGoogleApp(this.settings); this.google = fakeGoogle(); }
+    return this.google;
+  }
   private editor?: Awaited<ReturnType<typeof vendor>> & { restore(): void };
   /** Un éditeur fictif, à son adresse locale et à la place d'Exa et de GitHub : aucun scénario ne joint un vrai service. */
   async simulateVendor() {
@@ -82,7 +92,7 @@ export class RealBots {
   }
   async close(): Promise<void> {
     try { await this.service.close(); this.service.release(); }
-    finally { this.jira?.close(); this.editor?.restore(); this.editor?.close(); }
+    finally { this.google?.close(); this.jira?.close(); this.editor?.restore(); this.editor?.close(); }
   }
 }
 

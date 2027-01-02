@@ -90,7 +90,8 @@ This is `~/.harness`. `HARNESS_AUTH_DIR` moves it. Your account alone can open i
 | `serveurs.json` | Your servers |
 | `service/` | The [background service](../how-it-works/sessions.md): its address and private token, the list of open sessions, and `service.log`, limited to 1 MiB, with steps and codes but no text of yours |
 | `bots/<id>/` | One folder for each bot: memory, goals, conversations, files waiting to leave, and the tokens of its messaging accounts, **in clear** |
-| `plugins/` | The [plugins](../configuration/plugins.md) you added, with their keys and sign-ins, encrypted, with the key in the keychain of macOS or Linux. The sign-in of the Gmail plugin is in `plugins/access/`, **in clear**. |
+| `plugins/` | The [plugins](../configuration/plugins.md) you added, with their keys and sign-ins, encrypted, with the key in the keychain of macOS or Linux. The sign-in of the older Gmail search is in `plugins/access/`, **in clear**. |
+| `google-client.json` | Your [Google app](../configuration/plugins.md#connect-gmail-drive-and-calendar), if you added one, **in clear**. |
 
 ### In Octave's own folder
 

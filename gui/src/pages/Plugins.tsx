@@ -64,7 +64,7 @@ const installed = (data: Library) => data.installed ?? [];
 const shown = (data: Library, profile: boolean) => data.plugins.filter(p => !profile || p.mcp || installed(data).includes(p.id) || p.enabled || p.account);
 const needs: Record<Popular["needs"], string> = { account: "Your account", key: "Needs a token", computer: "Runs on this computer", nothing: "No account" };
 /** Deux colonnes de même hauteur ; l'une sous l'autre sur un petit écran. */
-const columns = [["Projects", "Web"], ["Code", "Research"]].map(titles => titles.flatMap(title => shelves.filter(shelf => shelf.title === title)));
+const columns = (google?: boolean) => (google ? [["Google", "Code"], ["Projects", "Web", "Research"]] : [["Projects", "Web"], ["Code", "Research"]]).map(titles => titles.flatMap(title => shelves.filter(shelf => shelf.title === title)));
 const wantedFrom = (item: Pasted, name = item.name): Wanted => ({ name, kind: item.kind, detail: item.detail, also: item.also, from: { json: item.json } });
 
 function Discover({ bots, data, show, connect, pasted, paste }: { bots: BotsStore; data: Library; show(id: string): void; connect(wanted: Wanted): void; pasted?: Pasted[]; paste(servers?: Pasted[]): void }) {
@@ -77,7 +77,7 @@ function Discover({ bots, data, show, connect, pasted, paste }: { bots: BotsStor
   const fresh = (servers: Pasted[]) => distinct(servers, taken);
   const found = pasted ?? fresh(readPaste(query));
   const words = query.trim().toLowerCase(), match = (...texts: string[]) => texts.join(" ").toLowerCase().includes(words);
-  const proposed = columns.map(column => column.map(({ title, items }) => ({ title, items: items.filter(item => match(item.name, item.description, item.publisher, title)) })).filter(({ items }) => items.length)).filter(column => column.length);
+  const proposed = columns(data.google).map(column => column.map(({ title, items }) => ({ title, items: items.filter(item => match(item.name, item.description, item.publisher, title)) })).filter(({ items }) => items.length)).filter(column => column.length);
   /** Un collage reconnu quitte le champ : il peut contenir une clé. */
   const take = (text: string) => { const servers = fresh(readPaste(text)); if (servers.length) { paste(servers); search(""); say(undefined); } return servers.length > 0; };
   const open = async (chosen?: File) => {
@@ -165,7 +165,8 @@ function Installed({ desk, data, refresh, focus, connect, browse }: { browse(): 
     {data.storage === "saved" && <p class="plugin-info sub">Keys and sign-ins are encrypted on this computer.</p>}
     <details class="plugin-advanced">
       <summary>Advanced</summary>
-      {profile && !visible.some(p => p.id === "gmail") && <div class="plugin-actions">
+      {/* Avec l'app Google d'Octave, Gmail est dans Discover et sait lire : ne plus proposer la recherche seule. */}
+      {profile && !data.google && !visible.some(p => p.id === "gmail") && <div class="plugin-actions">
         <span class="sub">Gmail search needs a Google desktop client JSON file or a connected bot.</span>
         <button class="btn" disabled={!!act.busy} onClick={() => void install("gmail")}>Set up Gmail</button>
       </div>}

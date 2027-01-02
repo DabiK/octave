@@ -356,7 +356,7 @@ interface BotReplies extends MailReplies {
   "plugin-grant": Record<string, never>;
   "plugin-connect": { plugin: Plugin };
   "plugin-signin": { attempt?: string; /** Lien local à ouvrir dans le navigateur de cet ordinateur. */ launch?: string; done?: true };
-  plugins: { plugins: Plugin[]; installed?: string[]; sessions?: { id: string; name: string }[]; storage?: "new" | "damaged" | "locked" | "saved"; /** Faux : aucune phrase ne peut rouvrir ces réglages. */ recoverable?: boolean; cleanup?: boolean };
+  plugins: { plugins: Plugin[]; /** Octave a son app Google : Gmail, Drive et Calendar se connectent d'un clic. */ google?: true; installed?: string[]; sessions?: { id: string; name: string }[]; storage?: "new" | "damaged" | "locked" | "saved"; /** Faux : aucune phrase ne peut rouvrir ces réglages. */ recoverable?: boolean; cleanup?: boolean };
   "plugin-unlock": { plugins: Plugin[] };
   "plugin-import": { plugins: Plugin[] };
   "plugin-remove": { plugins: Plugin[] };

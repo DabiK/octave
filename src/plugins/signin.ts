@@ -10,7 +10,8 @@ import { KeyRequired } from "./failure.ts";
 import { browser, pinned } from "./oauth.ts";
 
 /** Ce que le serveur publie pour se connecter. `open` faux : il n'accepte pas une application inconnue, il faut une clé. */
-export interface Door { host: string; open: boolean; issuer: string; resource?: string; scope?: string; metadata: OAuthMetadata }
+export interface Door { host: string; open: boolean; issuer: string; resource?: string; scope?: string; metadata: OAuthMetadata;
+  /** Une app déjà enregistrée chez ce service, qui n'en inscrit pas à la volée. */ app?: { id: string; secret: string }; /** Ce qu'il faut demander en plus sur sa page. */ asks?: Record<string, string> }
 /** Gardé chiffré. Une clé fournie par la personne n'a que `id` et `access`. */
 export interface Access {
   /** Change à chaque connexion : un autre compte demande un nouvel accord. */ id: string;
@@ -93,19 +94,23 @@ function granted(base: Omit<Access, "access" | "refresh" | "expires">, tokens: O
 
 /** La personne se connecte dans son navigateur. Octave ne voit ni son mot de passe, ni la page. */
 export async function signIn(door: Door, signal: AbortSignal, ready: (link: string) => void): Promise<Access> {
-  const { metadata, issuer, resource, scope } = door, supported = metadata.token_endpoint_auth_methods_supported ?? [];
+  const { metadata, issuer, resource, scope, app, asks = {} } = door, supported = metadata.token_endpoint_auth_methods_supported ?? [];
   const local = await browser(issuer, signal, { named: metadata.authorization_response_iss_parameter_supported === true, again: true });
   try {
     const method = supported.includes("none") ? "none" : supported.includes("client_secret_post") ? "client_secret_post" : "client_secret_basic";
-    const clientInformation = await registerClient(issuer, { metadata, scope, fetchFn: pinned(metadata.registration_endpoint!, signal),
+    const clientInformation = app ? { client_id: app.id, client_secret: app.secret } : await registerClient(issuer, { metadata, scope, fetchFn: pinned(metadata.registration_endpoint!, signal),
       clientMetadata: { client_name: "Octave", redirect_uris: [local.redirectUrl], token_endpoint_auth_method: method, response_types: ["code"], grant_types: ["authorization_code", "refresh_token"] } })
       .catch(error => { signal.throwIfAborted(); if (error instanceof OAuthError) throw new KeyRequired(`${door.host} did not accept Octave as an app. Use a key from this service instead.`); return refuse(`${door.host} did not answer. Start again.`); });
     const { authorizationUrl, codeVerifier } = await startAuthorization(issuer, { metadata, clientInformation, state: local.state, redirectUrl: local.redirectUrl, scope, ...(resource ? { resource: new URL(resource) } : {}) });
+    for (const [name, value] of Object.entries(asks)) authorizationUrl.searchParams.set(name, value);
     const callback = local.receive(authorizationUrl);
     ready(local.link);
     const authorizationCode = await callback;
     const tokens = await exchangeAuthorization(issuer, { metadata, clientInformation, codeVerifier, authorizationCode, redirectUri: local.redirectUrl,
       ...(resource ? { resource: new URL(resource) } : {}), fetchFn: pinned(metadata.token_endpoint, signal) });
+    // La personne peut décocher un droit sur la page : le plugin échouerait plus tard, sans dire pourquoi.
+    const given = tokens.scope?.split(" ");
+    if (app && given && !scope?.split(" ").every(right => given.includes(right))) return refuse("Google did not give Octave every permission. Start again. Tick every box on Google's page.");
     return granted({ id: randomUUID(), issuer, resource, client: clientInformation.client_id, secret: clientInformation.client_secret,
       method: selectClientAuthMethod(clientInformation, supported), token: metadata.token_endpoint, revoke: metadata.revocation_endpoint }, tokens);
   } finally { local.close(); }

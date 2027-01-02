@@ -5,7 +5,7 @@ import { AgentRunError } from "../agent-run.ts";
 import { invoke, operations } from "../bot/actions.ts";
 import type { BotStore } from "../bot/store.ts";
 import { ensurePrivateDirectory } from "../private-entry.ts";
-import { catalog, knownName, type Listing } from "./catalog.ts";
+import { catalog, knownItem, knownName, type Listing } from "./catalog.ts";
 import { previousURLs } from "./previous.ts";
 import { bind, maxServers, namesSecret, parseConfig, type Draft } from "./config.ts";
 import { Jira, jiraTools, type JiraRequest } from "./jira.ts";
@@ -15,6 +15,7 @@ import type { PluginVault } from "./vault.ts";
 import { ConnectionLost, KeyRefused, KeyRequired, ReviewRequired, SignInRequired, ToolFailure } from "./failure.ts";
 import { findProgram, launchPath, packageName, pin } from "./launcher.ts";
 import { foreign, forget, locate, renew, signIn, withKey, type Access } from "./signin.ts";
+import { googleDoor, googleHost, googleService, type GoogleApp } from "./google.ts";
 import { automatic, fingerprint, previousTarget, reread, restored, target, type Settings } from "./saved.ts";
 import { alias, argumentsFor, renamed } from "./schema.ts";
 import type { Plugin, PluginResult, PluginTool } from "./types.ts";
@@ -60,8 +61,9 @@ export class PluginRegistry {
   private readonly ready: Promise<void>;
   private managing = false;
   /** Raccourci dans les tests. */ idleMs = 300_000;
-  constructor(source: BotStore | { store: PluginStore; mail: ProfileMail }, vault?: PluginVault) {
-    if ("mail" in source) { this.store = source.store; this.mail = source.mail; }
+  private readonly google?: () => GoogleApp | undefined;
+  constructor(source: BotStore | { store: PluginStore; mail: ProfileMail; google?(): GoogleApp | undefined }, vault?: PluginVault) {
+    if ("mail" in source) { this.store = source.store; this.mail = source.mail; this.google = source.google; }
     else this.store = this.legacy = source;
     const store = this.store;
     this.vault = vault;
@@ -235,7 +237,7 @@ export class PluginRegistry {
     return row.id !== "gmail" || ((!enabled(row) || row.gmailEpoch === this.epoch()) && (this.mail ? this.mail.available() : operations(this.legacy!).some(op => op.name === gmail.original)));
   }
   /** Un second compte du même service garde son propre nom. */
-  private title({ id, label, review }: Draft) { const name = knownName(review); return name && alias(name.toLowerCase().replaceAll(" ", "-")) === id ? name : label; }
+  private title({ id, label, review }: Draft) { const name = knownName(review); return name && alias((knownItem(review)?.key ?? name).toLowerCase().replaceAll(" ", "-")) === id ? name : label; }
   private view(row: Entry): Plugin {
     const { id, draft, revision } = row;
     if (row.jira) return { id, revision, label: "Jira Cloud", source: "Atlassian MCP · OAuth 2.1", account: row.jira.account,
@@ -262,10 +264,21 @@ export class PluginRegistry {
     this.revoke(row);
     if (row.draft && !this.closed) { row.settings.resume = false; this.save(row); }
   }
+  /** Google retire d'un coup les accès donnés à un même projet, dont le numéro ouvre l'identifiant de chaque client. Dans le doute, oui. */
+  async sharesGoogle(client: string) {
+    await this.ready;
+    return this.archive.state === "locked" || this.archive.state === "damaged" || [...this.rows.values()].some(row => googleService(this.address(row)) && row.settings.access?.client?.split("-")[0] === client.split("-")[0]);
+  }
+  private address({ draft }: Entry) { return draft?.review.transport === "http" ? draft.url ?? draft.review.url : undefined; }
   /** Ouvre le transport d'un réglage déjà accepté. */
   private async open(row: Entry, settings: Settings, controller: AbortController, installing: boolean) {
-    const { draft } = row, { connect } = await import("./mcp.ts");
+    const service = googleService(this.address(row)), { access } = settings, allowed = row.draft?.review.allowedTools;
+    // Connecté par l'app d'Octave : seulement les fonctions que ses droits prévoient. Avec son propre jeton, la personne garde tout.
+    const draft = row.draft && service && access?.client ? { ...row.draft, review: { ...row.draft.review, allowedTools: service.tools.filter(name => allowed?.includes(name) ?? true) } } : row.draft;
+    const { connect } = await import("./mcp.ts");
     const { values, secrets, args, url } = draft ? bind(draft, settings.bindings ?? {}) : { values: {}, secrets: [], args: [], url: undefined };
+    // Google montre ses fonctions à n'importe qui : sans compte, le plugin paraîtrait prêt et chaque appel échouerait.
+    if (service && !access && !Object.keys(values).some(name => name.toLowerCase() === "authorization")) throw new SignInRequired("Sign in to Google to use this plugin.");
     controller.signal.throwIfAborted();
     let launch: import("./mcp.ts").Launch | undefined;
     if (draft?.review.command) {
@@ -298,8 +311,17 @@ export class PluginRegistry {
   }
   /** Dire où se connecter, pour que la personne le voie avant d'ouvrir la page. */
   private async door(row: Entry) {
-    const address = row.draft?.review.transport === "http" ? row.draft.url ?? row.draft.review.url : undefined;
+    const address = this.address(row);
     if (!address) return;
+    const service = googleService(address);
+    if (service) {
+      // Dit avant de lire le fichier de l'app : s'il est mauvais, le bouton reste et mène à l'explication.
+      row.signIn = { host: googleHost };
+      const app = this.google?.();
+      if (app) return googleDoor(service, app);
+      row.signIn = { host: new URL(address).host, key: true };
+      return;
+    }
     const door = await locate(address, AbortSignal.timeout(15_000)).catch(() => undefined);
     const { host } = new URL(address);
     row.signIn = door?.open ? { host: door.host, ...(foreign(door.host, host) ? { server: host } : {}) } : { host, key: true };
@@ -341,6 +363,7 @@ export class PluginRegistry {
       try {
         const door = await this.door(row);
         signal.throwIfAborted();
+        if (!door && googleService(this.address(row))) return void (attempt.error = "Octave needs its Google app to sign you in. Put google-client.json back in its settings folder, then start again.");
         if (!door?.open) return void (attempt.error = `${row.signIn!.host} does not let apps sign in on their own. Create a key there and paste it here.`);
         // La personne a accepté la page qu'elle a vue, pas celle que le serveur annoncerait ensuite.
         if (row.signIn!.host !== host) return void (attempt.error = `${draft.label} now sends you to ${row.signIn!.host} to sign in. Check it, then start again.`);
@@ -503,7 +526,7 @@ export class PluginRegistry {
       } else if (error instanceof AgentRunError && !(error instanceof ToolFailure)) {
         row.problem = error.message;
         if (error instanceof KeyRefused) this.askAgain(row);
-        if (error instanceof SignInRequired) void this.track(this.door(row).then(() => {}));
+        if (error instanceof SignInRequired) void this.track(this.door(row).then(() => {}, () => {}));
       }
       throw error instanceof AgentRunError ? error : new ToolFailure("The server gave an unexpected answer. It stays connected.");
     }

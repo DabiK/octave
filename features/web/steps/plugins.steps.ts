@@ -144,6 +144,16 @@ Then("la fiche {texte} a disparu mais {texte} reste au catalogue", async functio
   await expect(plugins(this).plugin(builtin)).toBeVisible();
 });
 
+Given("l'app Google d'Octave et un Google simulé", function (this: OctaveWorld) { realBots(this).simulateGoogle(); });
+When("j'accepte Octave sur la page de Google simulée", async function (this: OctaveWorld) {
+  const link = plugins(this).dialog.getByRole("link", { name: "Open accounts.google.com ↗", exact: true });
+  expect(await realBots(this).simulateGoogle().approve((await link.getAttribute("href"))!)).toContain("Return to Octave");
+});
+Then("aucun bouton {texte} n'est proposé dans les options avancées", async function (this: OctaveWorld, name: string) {
+  await plugins(this).advanced.click();
+  await expect(plugins(this).button("Add server")).toBeVisible();
+  await expect(plugins(this).button(name)).toHaveCount(0);
+});
 Given("une connexion Jira simulée", function (this: OctaveWorld) { realBots(this).simulateJira(); });
 When("je confirme la connexion Jira sur le site de démonstration", async function (this: OctaveWorld) {
   await realBots(this).simulateJira().approve((await plugins(this).connectJira())!);

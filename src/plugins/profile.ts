@@ -11,6 +11,7 @@ import type { BotStore } from "../bot/store.ts";
 import { ensurePrivateDirectory, privateEntry } from "../private-entry.ts";
 import { installable } from "./catalog.ts";
 import { previousSetup, previousURLs } from "./previous.ts";
+import { googleApp, hasGoogleApp } from "./google-app.ts";
 import { ProfileMail } from "./mail.ts";
 import { ownerTurn, PluginRegistry, type RegistryRequest } from "./registry.ts";
 import type { Plugin } from "./types.ts";
@@ -53,6 +54,7 @@ export class ProfilePlugins {
   private readonly store: Metadata;
   private readonly registry: PluginRegistry;
   readonly mail: ProfileMail;
+  private readonly settings: string;
   private readonly sessions: () => Recipient[];
   private readonly bots: () => Legacy[];
   // Un accord donné à une session ou à un bot ne survit ni à celle-ci, ni au service, ni à une révision de l’outil.
@@ -73,9 +75,9 @@ export class ProfilePlugins {
   }
   constructor(settings: string, sessions: () => Recipient[], bots: () => Legacy[], vault?: PluginVault, gmail?: Gmail) {
     this.store = new Metadata(settings);
-    this.sessions = sessions; this.bots = bots;
-    this.mail = new ProfileMail(this.store, bots, gmail);
-    this.registry = new PluginRegistry({ store: this.store, mail: this.mail }, vault);
+    this.settings = settings; this.sessions = sessions; this.bots = bots;
+    this.mail = new ProfileMail(this.store, bots, gmail, client => this.registry.sharesGoogle(client));
+    this.registry = new PluginRegistry({ store: this.store, mail: this.mail, google: () => googleApp(settings) }, vault);
   }
   private installed() { return [...installable, ...previousURLs.keys(), ...previousSetup.map(p => p.id)].filter(id => this.store.meta(`added:${id}`) === "yes"); }
   private eligible(id: string, plugin: string) {
@@ -115,7 +117,7 @@ export class ProfilePlugins {
     this.prune();
     // Gardé à part des fonctions choisies : les revoir, ou changer un réglage, n'ouvre pas le plugin aux autres sessions.
     const limited = (p: Plugin) => this.store.meta(`limited:${p.id}`) === "yes" || !!p.mcp?.selected && this.store.meta(`everywhere:${p.id}`) === undefined;
-    return { ...result, installed: this.installed(), sessions: this.sessions(), plugins: (result.plugins as Plugin[]).map(p => ({ ...p, ...(limited(p) ? { limited: true as const } : {}),
+    return { ...result, ...(hasGoogleApp(this.settings) ? { google: true as const } : {}), installed: this.installed(), sessions: this.sessions(), plugins: (result.plugins as Plugin[]).map(p => ({ ...p, ...(limited(p) ? { limited: true as const } : {}),
       granted: [...(this.open(p.id) ? [everywhere] : []), ...[...this.grants].filter(g => g.plugin === p.id).map(g => g.session)] })) };
   }
   /** Un seul accord : vérifier le serveur, allumer ses lectures et choisir qui s’en sert. */

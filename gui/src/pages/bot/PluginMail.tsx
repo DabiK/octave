@@ -27,7 +27,7 @@ function ProfileAccount({ bots, bot, refresh, account: expected }: Props) {
         : "The original connection or permissions changed. Disconnect here before choosing an account again."}</p>
       {removing === revision
         ? <Confirm text={source ? `Stop using ${account} in this profile? The bot keeps its connection.`
-          : `Disconnect ${account}? If a bot uses the same account, only local access will be removed.`}
+          : `Disconnect ${account}? If a bot uses the same account, or a Google plugin the same Google project, only local access will be removed.`}
           yes="Disconnect Gmail" busy={!!act.busy} onNo={() => setRemoving(undefined)} onYes={async () => {
             await act.run("remove", { action: "plugin-mail-disconnect", bot: "profile", revision, confirmed: true });
             setRemoving(undefined); update();

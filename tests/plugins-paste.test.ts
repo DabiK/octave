@@ -53,6 +53,7 @@ test("A private value is used but never displayed, and two accounts can share a 
 
 test("Discover is a short list, one plugin per need, in a chosen order", () => {
   assert.deepEqual(shelves.map(({ title, items }) => [title, items.map(item => item.name)]), [
+    ["Google", ["Gmail", "Google Drive", "Google Calendar"]],
     ["Projects", ["Linear", "Notion", "Jira Cloud"]],
     ["Code", ["GitHub", "Context7", "Sentry", "Supabase"]],
     ["Web", ["Playwright", "Chrome DevTools", "Exa"]],

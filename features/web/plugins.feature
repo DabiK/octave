@@ -605,6 +605,39 @@ Fonctionnalité: Les plugins sans bot
     Quand je ferme les plugins
     Alors la session est de nouveau au repos
 
+  Scénario: connecter Gmail avec mon compte Google et savoir ce qu’Octave pourra faire
+    Étant donné le vrai service des bots
+    Et l'app Google d'Octave et un Google simulé
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Alors le catalogue propose ces plugins, sans rien d'autre :
+      | Google   | Gmail, Google Drive, Google Calendar |
+      | Code     | GitHub, Context7, Sentry, Supabase   |
+      | Projects | Linear, Notion, Jira Cloud           |
+      | Web      | Playwright, Chrome DevTools, Exa     |
+      | Research | PubMed, arXiv                        |
+    Et le plugin « Gmail » annonce « Your account » avant tout ajout
+    Quand j'ajoute le plugin « Gmail » du catalogue
+    Alors la fenêtre annonce « Connect Gmail »
+    Et la fenêtre explique « Connects to gmailmcp.googleapis.com »
+    Et la fenêtre explique « You sign in on Google’s site »
+    Quand je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « Sign in to Gmail »
+    Et la fenêtre explique « It prepares drafts only if you turn that on, and has no function to send. »
+    Et la fenêtre explique « goes to the AI model you use there »
+    Et la fenêtre ne montre pas « is on another site »
+    Quand je réponds « Continue » dans la fenêtre
+    Et j'accepte Octave sur la page de Google simulée
+    Alors la fenêtre annonce « Gmail is ready »
+    Et la fonction « create_draft », qui peut modifier quelque chose, attend mon choix
+    Et la fenêtre ne montre pas « send message »
+    Quand je réponds « Ask it now » dans la fenêtre
+    Alors la zone de saisie contient « Which emails from this week still need a reply from me? »
+    Quand j'ouvre les plugins globaux
+    Et j'ouvre mes plugins installés
+    Alors le plugin « Gmail » est « On in every session, 6 functions »
+    Et aucun bouton « Set up Gmail » n'est proposé dans les options avancées
+
   @jira
   Scénario: vérifier Jira Cloud sans donner automatiquement accès à mes tickets
     Étant donné Octave ouvert sans projet

@@ -1,6 +1,7 @@
 // Les seuls ajouts publics proposés. Le profil et l’interface partagent les mêmes destinations.
-import type { Logo } from "../connectors/logos.ts";
-import { arxivLogo, chromeLogo, githubLogo, jiraLogo, linearLogo, notionLogo, pubmedLogo, sentryLogo, supabaseLogo } from "./logos.ts";
+import { gmailLogo, type Logo } from "../connectors/logos.ts";
+import { calendar, drive, gmail, type GoogleService } from "./google.ts";
+import { arxivLogo, calendarLogo, chromeLogo, driveLogo, githubLogo, jiraLogo, linearLogo, notionLogo, pubmedLogo, sentryLogo, supabaseLogo } from "./logos.ts";
 
 export type Documentation = "context7" | "microsoft_learn" | "openai_docs";
 interface Card { id: string; name: string; publisher: string; description: string; source: string; /** Absent : la page dessine le sien, ou l’initiale. */ logo?: Logo }
@@ -28,9 +29,19 @@ export interface Popular extends Card {
   /** Ce que la personne doit avoir sous la main. */ needs: "account" | "key" | "computer" | "nothing";
   /** Où créer cette clé, sur le site de l’éditeur. */ keyPage?: string;
   /** Une première demande, telle qu’on l’écrit dans une session. */ ask: string;
+  /** Nom de l’entrée, quand celui de la fiche est déjà pris. */ key?: string;
+  /** Service de Google : proposé seulement si Octave a son app. Ce que l’accès permet, dit juste avant la page de Google. */ google?: string;
   /** Noms d’origine des fonctions que cette demande exige et qui restent éteintes tant que la personne ne les choisit pas. */ asks?: string[];
 }
 const entry = (name: string, server: object) => JSON.stringify({ mcpServers: { [name]: server } });
+/** Google exige de dire, juste avant son accord, ce que deviennent les données lues. */
+const google = (key: string, { url, tools }: GoogleService, about: string) => ({ key, publisher: "Google", needs: "account" as const, google: about, paste: entry(key, { url, allowedTools: tools }) });
+const mail: Popular = { id: "google_gmail", name: "Gmail", logo: gmailLogo, description: "Search and read your mail, prepare drafts.", ask: "Which emails from this week still need a reply from me?",
+  source: "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server", ...google("google-gmail", gmail, "Octave can search and read your mail. It prepares drafts only if you turn that on, and has no function to send.") };
+const files: Popular = { id: "google_drive", name: "Google Drive", logo: driveLogo, description: "Find your files and read them.", ask: "Find the last document I edited in Google Drive and summarize it.",
+  source: "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server", ...google("google-drive", drive, "Octave can find and read every file you can open in Drive. It cannot change, share or delete any.") };
+const agenda: Popular = { id: "google_calendar", name: "Google Calendar", logo: calendarLogo, description: "See your calendars and your events.", ask: "What is on my calendar for the next three days?",
+  source: "https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server", ...google("google-calendar", calendar, "Octave can see your calendars and your events. It cannot create or change any.") };
 const linear: Popular = { id: "linear", name: "Linear", publisher: "Linear", logo: linearLogo, needs: "account", description: "Find and update issues and projects.", ask: "Which of my Linear issues are due this week?",
   source: "https://linear.app/docs/mcp", paste: entry("linear", { url: "https://mcp.linear.app/mcp" }) };
 const notion: Popular = { id: "notion", name: "Notion", publisher: "Notion", logo: notionLogo, needs: "account", description: "Search your workspace and update pages.", ask: "Find the latest meeting notes in my Notion workspace.",
@@ -52,11 +63,12 @@ const pubmed: Popular = { id: "pubmed", name: "PubMed", publisher: "cyanheads", 
   source: "https://github.com/cyanheads/pubmed-mcp-server", paste: entry("pubmed", { command: "npx", args: ["-y", "@cyanheads/pubmed-mcp-server"] }) };
 const arxiv: Popular = { id: "arxiv", name: "arXiv", publisher: "blazickjp", logo: arxivLogo, needs: "computer", description: "Papers, abstracts and their citations.", ask: "Find recent arXiv papers on protein folding.",
   source: "https://github.com/blazickjp/arxiv-mcp-server", paste: entry("arxiv", { command: "uvx", args: ["arxiv-mcp-server"] }) };
-export const popular = [linear, notion, github, sentry, supabase, playwright, chrome, exa, pubmed, arxiv];
+export const popular = [mail, files, agenda, linear, notion, github, sentry, supabase, playwright, chrome, exa, pubmed, arxiv];
 
 /** Ce que Discover montre, dans cet ordre : une carte par besoin, et seulement ce qu’Octave sait connecter. */
 export type Offer = Popular | (typeof discover)[number];
 export const shelves: { title: string; items: Offer[] }[] = [
+  { title: "Google", items: [mail, files, agenda] },
   { title: "Projects", items: [linear, notion, jira] },
   { title: "Code", items: [github, context7, sentry, supabase] },
   { title: "Web", items: [playwright, chrome, exa] },

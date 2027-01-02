@@ -37,7 +37,7 @@ La commande pose la même question, dit que toutes les sessions auront accès au
 
 Octave ne demande pas de confirmation avant chaque appel : cocher une fonction qui modifie autorise l’agent à l’utiliser dans les sessions choisies.
 
-Les plugins propres à un **bot** gardent leur parcours antérieur (revue, choix des outils, activation) : choisir le bot dans **Installed**. Un bot ne reçoit jamais une fonction qui peut modifier quelque chose, ni la sienne ni celle d’un plugin partagé : il répond aussi à des messages venus d’ailleurs. **Gmail** et la démonstration **Notes** s’ajoutent dans **Installed → Advanced**. Pour Gmail, activer l’API dans Google Cloud et choisir le JSON d’un client de bureau ; Octave n’expose que la recherche d’identifiants. [Jira Cloud en lecture seule](plugins-jira.md) a sa propre connexion. Voir aussi [le catalogue et sa provenance](catalogue-mcp.md).
+Les plugins propres à un **bot** gardent leur parcours antérieur (revue, choix des outils, activation) : choisir le bot dans **Installed**. Un bot ne reçoit jamais une fonction qui peut modifier quelque chose, ni la sienne ni celle d’un plugin partagé : il répond aussi à des messages venus d’ailleurs. La démonstration **Notes** et l’ancienne recherche **Gmail** s’ajoutent dans **Installed → Advanced**. Cette recherche n’y est plus proposée quand Octave a [son app Google](plugins-google.md) : Gmail est alors dans **Discover**. Sans elle, activer l’API dans Google Cloud et choisir le JSON d’un client de bureau ; Octave n’expose que la recherche d’identifiants. [Jira Cloud en lecture seule](plugins-jira.md) a sa propre connexion. Voir aussi [le catalogue et sa provenance](catalogue-mcp.md).
 
 ## Utiliser un plugin depuis Python
 

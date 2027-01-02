@@ -40,8 +40,10 @@ export class ProfileMail {
   private removing = false;
   private active = new AbortController();
 
-  constructor(store: Store, bots: () => Owner[], gmail: Gmail = () => import("../connectors/gmail.ts")) {
-    this.store = store; this.bots = bots; this.gmail = gmail;
+  private readonly shared: (client: string) => Promise<boolean>;
+
+  constructor(store: Store, bots: () => Owner[], gmail: Gmail = () => import("../connectors/gmail.ts"), shared: (client: string) => Promise<boolean> = async () => false) {
+    this.store = store; this.bots = bots; this.gmail = gmail; this.shared = shared;
   }
 
   private binding(): Binding | undefined {
@@ -121,8 +123,8 @@ export class ProfileMail {
         try {
           const credentials = access(this.store, saved.ref);
           forgetAccess(this.store, saved.ref);
-          // Google peut révoquer tous les jetons du même projet. Ne pas couper un bot du même compte.
-          if (!this.usedByBot(saved.account)) await (await this.gmail()).revoke(credentials);
+          // Google peut révoquer tous les jetons du même projet. Ne pas couper un bot du même compte, ni les plugins de la même app.
+          if (!await this.needed(saved.account, credentials)) await (await this.gmail()).revoke(credentials);
         } catch { return refuse("Disconnected locally. Check Gmail access in your Google account too."); }
         finally { this.removing = false; }
       }
@@ -146,8 +148,10 @@ export class ProfileMail {
       this.store.setMeta(key, JSON.stringify(binding));
     });
   }
-  private usedByBot(account: string) {
-    return this.bots().some(({ store }) => store.get("SELECT 1 FROM integrations WHERE type = 'gmail' AND account = ? COLLATE NOCASE", account));
+  private async needed(account: string, credentials: string) {
+    let client: unknown;
+    try { ({ clientId: client } = JSON.parse(credentials)); } catch { /* Forme inconnue : rien à comparer. */ }
+    return typeof client === "string" && await this.shared(client) || this.bots().some(({ store }) => store.get("SELECT 1 FROM integrations WHERE type = 'gmail' AND account = ? COLLATE NOCASE", account));
   }
   private authorize(clientId: string, clientSecret: string) {
     if (!clientField(clientId) || !clientField(clientSecret)) return refuse("Import a Google Desktop app OAuth client JSON file.");
@@ -162,7 +166,7 @@ export class ProfileMail {
         if (!signal.aborted && url.startsWith("https://accounts.google.com/")) task.reply = { url };
       });
       if (signal.aborted) {
-        if (!this.usedByBot(account)) await api.revoke(credentials);
+        if (!await this.needed(account, credentials)) await api.revoke(credentials);
         return;
       }
       const ref = keepAccess(this.store, credentials);

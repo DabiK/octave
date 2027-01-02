@@ -131,7 +131,7 @@ const plugin = shape<Plugin>({
   id: text, revision: maybe(text), granted: maybe(strings), limited: maybe(flag), publicPreset: maybe(flag), account: maybe(text), label: text, source: text, access: text, enabled: flag, blocked: maybe(text), mcp: maybe(review),
 });
 const plugins = shape<BotAnswer<"plugins">>({
-  installed: maybe(strings), sessions: maybe(complete(shape<{ id: string; name: string }>({ id: text, name: text }))),
+  google: maybe(only(true)), installed: maybe(strings), sessions: maybe(complete(shape<{ id: string; name: string }>({ id: text, name: text }))),
   storage: maybe(word({ new: true, damaged: true, locked: true, saved: true })), cleanup: maybe(flag), recoverable: maybe(flag),
   plugins: complete(plugin) });
 const readers: { [A in Action]: Read<BotAnswer<A>> } = {

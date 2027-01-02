@@ -32,7 +32,7 @@ Each plugin says what it needs:
 
 | What it says | Plugins |
 | --- | --- |
-| **Your account** | Linear, Notion, Sentry, Supabase, [Jira Cloud](#connect-jira-cloud) |
+| **Your account** | Linear, Notion, Sentry, Supabase, [Jira Cloud](#connect-jira-cloud), and [Gmail, Google Drive and Google Calendar](#connect-gmail-drive-and-calendar) once Octave has a Google app |
 | **Needs a token** | GitHub. The window links to the page where you create one: give it only the access you need. |
 | **Runs on this computer** | Playwright, Chrome DevTools, PubMed, arXiv |
 | **No account** | Context7, Exa |
@@ -55,7 +55,7 @@ The **Installed** tab has one line for each plugin: who can use it, how many fun
 - **Try it** runs a function yourself. It is a real call.
 - **Remove** stops the plugin and deletes its settings and keys from this computer.
 
-The switch of the line stops the plugin for everyone and keeps its settings. When you turn it back on, the window opens again and asks for your agreement, except for Jira and Gmail. The functions you had chosen come back on, including those that can change something.
+The switch of the line stops the plugin for everyone and keeps its settings. When you turn it back on, the window opens again and asks for your agreement, except for Jira and the older Gmail search. The functions you had chosen come back on, including those that can change something.
 
 Only the main agent of a session can use a plugin, during a turn you started. Workers and forks cannot.
 
@@ -110,6 +110,30 @@ ticket = await plugins.jira.get_issue(key="SHOP-42")
 The first returns up to 10 of your open issues, the most recently updated first. Atlassian sometimes sends only five: the answer then says that some are missing. The second gives the title, status and description of an issue you can see on that site, without the comments.
 
 After a restart, turn Jira back on. **Disconnect**, then **Confirm disconnect**, removes the connection. Check [your connected apps](https://id.atlassian.com/manage-profile/apps) on the Atlassian side too.
+
+## Connect Gmail, Drive and Calendar
+
+Octave can search and read your mail, your files in Google Drive and your calendars. It can prepare a draft if you turn that on. It has no function to send mail, and cannot change a file or an event.
+
+Google only lets registered apps in, and Octave does not come with one. You create it once, in [Google Cloud](https://console.cloud.google.com/auth/clients), preferably in a project only for this:
+
+1. Enable the Gmail, Google Drive and Google Calendar APIs, and the MCP API of each.
+2. Configure the consent screen. While the app is in testing, add your own address as a test user.
+3. Under **Data Access**, add `gmail.readonly`, `gmail.compose`, `drive.readonly`, `calendar.calendarlist.readonly` and `calendar.events.readonly`.
+4. Create a client of type **Desktop app** and download its JSON file.
+5. Move it to `~/.harness/google-client.json`. Keep it private: do not put it in a repository.
+
+**Discover** then shows a **Google** group. Each of the three plugins has its own sign-in:
+
+1. Click **Connect**. The window says what Octave will be able to read.
+2. Click **Continue**, then open Google and choose your account. An app in testing shows a warning first.
+3. If Google shows boxes, tick them all. If one is missing, Octave keeps nothing and asks you to start again.
+
+What the agent reads goes to your model provider. While your app is in testing, Google ends the access after seven days: click **Sign in** in **Installed**.
+
+**Remove** deletes the access from this computer. Octave does not ask Google to cancel it, because that would also cut the other two. To end it there, remove the app from [your Google connections](https://myaccount.google.com/connections).
+
+For a bot that wakes up when mail arrives, see [Gmail and approvals](../bots/gmail-and-approvals.md). Use another Google Cloud project for it: disconnecting the bot cancels the access of everything that shares its project.
 
 ## Write your own mcp.json
 
