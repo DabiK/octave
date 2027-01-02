@@ -2,7 +2,7 @@
 // `octave update` : avance rapide de main sur sa branche amont, puis dépendances, et bin/prepare.ts (ce qui manque, puis bilan).
 // Les refus sont décidés par les codes de sortie de git, jamais par ses messages. Les fichiers non suivis, ignorés compris
 // (.env.local), ne sont jamais touchés : git refuse lui-même une avance rapide qui en écraserait un.
-import { bundleOf, discardStages, INCOMPLETE, installAgain, placeRuntime, REFUSED } from "./bundle.ts";
+import { bundleOf, discardStages, downloaded, INCOMPLETE, installAgain, placeRuntime, REFUSED } from "./bundle.ts";
 import { createsUserOwnedFiles, gitExecutable } from "../src/infra/platform.ts";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
@@ -197,7 +197,8 @@ function inspectUpdate(options: UpdateOptions, desktop: boolean) {
 
   if (desktop && !existsSync(join(home, ".git"))) throw new UpdateRefusal("Updates require a Git checkout of Octave.");
   // Remplacement coupé en route, ou dossier copié sans son dépôt : jamais le Git d'un dossier parent.
-  if (!existsSync(join(home, ".git"))) throw new UpdateRefusal(`${home} is incomplete, or was copied without its Git repository. To repair it, ${installAgain(home)}: it keeps your settings and keys.`);
+  if (!existsSync(join(home, ".git"))) throw new UpdateRefusal(downloaded(home) ? `${home} is incomplete. To repair it, ${installAgain(home)}: it keeps your settings and keys.`
+    : `${home} was copied without its Git repository, so it cannot be updated. Clone Octave again, or use its installer.`);
   const branch = git("symbolic-ref", "--short", "-q", "HEAD");
   if (branch.error) throw new Error("Git not found. Install Git and rerun octave update.");
   if (branch.status !== 0) throw new UpdateRefusal(`octave update requires main. ${home} has a detached HEAD. Run git -C ${where} switch main and rerun octave update.`);

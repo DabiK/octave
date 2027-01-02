@@ -147,7 +147,8 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     if (message !== shown) say(message);
     return 1;
   } finally {
-    stream.abort();
+    // Service arrêté ou page partie : un téléchargement en cours n'a plus d'objet.
+    close();
     if (installing) await installing;
     else await farewell();
     if (process.connected) process.disconnect();

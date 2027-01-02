@@ -230,7 +230,8 @@ export async function followNode(runtime: ServiceRuntime): Promise<void> {
 /** Après `octave update` : une ligne si un service de l'ancienne version tourne encore, sinon rien. */
 export async function previousServiceNote({ home, directory, release }: Pick<ServiceRuntime, "home" | "directory" | "release">): Promise<string | undefined> {
   const service = await current(directory).catch(() => undefined);
-  if (!service || sameRelease(service.status.release, release ?? currentRelease(home))) return undefined;
+  // Celui d'une autre copie n'est pas à remplacer.
+  if (!service || service.status.release.home !== (release ??= currentRelease(home)).home || sameRelease(service.status.release, release)) return undefined;
   const sessions = service.status.sessions.filter(item => !item.waiting).length;
   return `${PREVIOUS} It has ${count(sessions, "open session")}. Run octave service restart to save them and use the new one.`;
 }

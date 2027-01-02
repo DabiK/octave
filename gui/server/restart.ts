@@ -7,10 +7,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { closePrivateHelper } from "../../src/windows-private.ts";
 import { parentRunning } from "../../desktop/rules.mjs";
-import { bundleOf, ownNode } from "../../bin/bundle.ts";
+import { bundleOf, INCOMPLETE, ownNode } from "../../bin/bundle.ts";
 import { lockUpdate, UpdateRefusal, type UpdatePlan } from "../../bin/update.ts";
 import { HOME } from "./release.ts";
-import { lastView, readService, serviceStatus, stopService, withoutResume } from "./service-client.ts";
+import { lastView, readService, ServiceBusy, serviceStatus, stopService, withoutResume } from "./service-client.ts";
 import type { ServiceInfo } from "./service-client.ts";
 
 interface Restart {
@@ -52,6 +52,9 @@ export async function installAndRestart(options: Restart): Promise<void> {
   try {
     const unlock = lockUpdate(HOME);
     try {
+      // Le service le revérifie à l'arrêt ; ici, pour ne pas télécharger pour rien.
+      const now = await serviceStatus(info);
+      if (now && (now.windows > 1 || now.sessions.some(session => session.running))) throw new ServiceBusy(now.windows > 1 ? "Another window uses the background service." : "A turn is running.");
       const { plan, discard } = await downloadFirst(HOME, options.plan, environment, signal);
       try { signal.throwIfAborted(); await replaceInstallation(plan); } finally { discard(); }
     } finally { unlock(); }
@@ -69,7 +72,8 @@ export async function installAndRestart(options: Restart): Promise<void> {
     const child = spawn(process.execPath, [join(HOME, "bin/desktop-update.ts"), "apply", plan.before, plan.target, ...(plan.stage ? [plan.stage] : [])],
       { cwd: HOME, windowsHide: true, env: { ...environment, GIT_TERMINAL_PROMPT: "0" }, stdio: "ignore" });
     const [code] = await once(child, "exit");
-    if (code !== 0) throw new Error("The installation did not complete.");
+    // Nouvelle version en place, avec un élément à compléter : rouvrir, Settings → Updates le dit.
+    if (code !== 0 && code !== INCOMPLETE) throw new Error("The installation did not complete.");
   }
   // Une version téléchargée apporte son Node, parfois plus récent que celui-ci.
   const node = ownNode(HOME) ?? process.execPath;

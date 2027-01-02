@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { bundleOf, ownNode } from "../bin/bundle.ts";
+import { bundleOf, INCOMPLETE, ownNode } from "../bin/bundle.ts";
 import { checkDestination, checkLauncher, defaultSkip, installRelease, launcherText, replaceApp } from "../bin/install-release.ts";
 import { defaultPrepareSteps, sandboxNote } from "../bin/prepare.ts";
 import { archiveName, releaseBase } from "../bin/release-download.ts";
@@ -40,7 +40,7 @@ function bundle(app: string, letter: string, files: Record<string, string>, runt
 /** Publie une version comme la CI : les vrais programmes d'installation, une préparation qui note seulement ses options. */
 function publish(folder: string, letter: string, { files = {}, runtime = tools(1), code = 0 }: { files?: Record<string, string>; runtime?: string; code?: number } = {}) {
   const work = mkdtempSync(join(folder, "travail-")), app = join(work, "octave/app"), bin = join(work, "octave/runtime/bin"), out = join(folder, "publication");
-  for (const name of ["bin/bundle.ts", "bin/install-release.ts", "bin/release-download.ts", "bin/update.ts", "desktop/rules.mjs", "src/infra/platform.ts"]) cpSync(join(repository, name), join(app, name));
+  for (const name of ["bin/bundle.ts", "bin/install-release.ts", "bin/release-download.ts", "bin/update.ts", "bin/desktop-update.ts", "desktop/rules.mjs", "src/infra/platform.ts"]) cpSync(join(repository, name), join(app, name));
   bundle(app, letter, {
     "bin/octave.ts": `console.log(${JSON.stringify(`version ${letter}`)}, process.argv.slice(2).join(" "), process.env.OCTAVE_HOME);`,
     "bin/prepare.ts": `import { appendFileSync } from "node:fs"; appendFileSync(".harness-state/preparation", process.argv.slice(2).join(" ") + "\\n"); process.exitCode = ${code};`, ...files }, runtime);
@@ -141,6 +141,11 @@ test("octave update remplace une version téléchargée par la dernière publié
   publish(folder, "d", { runtime: tools(2), code: 1 });
   assert.throws(() => updateOctave(options), UpdateIncomplete);
   assert.equal(bundleOf(app)?.commit, commit("d"));
+  // Par le bouton, ce manque a son propre code : la nouvelle version est là, l'app rouvre.
+  publish(folder, "f", { runtime: tools(2), code: 1 });
+  assert.equal(spawnSync(process.execPath, [join(app, "bin/desktop-update.ts"), "apply", commit("d"), commit("f")], { env }).status, INCOMPLETE);
+  assert.equal(bundleOf(app)?.commit, commit("f"));
+  publish(folder, "d", { runtime: tools(2) }); updateOctave(options);
   // Une version qui ne sait pas s'installer n'est jamais annoncée comme en place.
   publish(folder, "e", { runtime: tools(2), files: { "bin/install-release.ts": "process.exit(1);" } });
   assert.throws(() => updateOctave(options), error => !(error instanceof UpdateIncomplete) && /could not be installed.*run the Octave installer again/.test((error as Error).message));
@@ -363,5 +368,11 @@ test("l'installation relancée fait suivre le démarrage automatique, répare se
   write(root, { [`runtime/${tools(2)}/bin/garde`]: "" }); rmSync(join(root, "runtime", tools(2), "bin/outil"));
   assert.equal(install().status, 0);
   assert.equal(bundleOf(app)?.commit, commit("b"));
+  // Coupure de courant : fichiers présents mais vides.
+  writeFileSync(join(app, "octave-runtime"), "");
+  const node = join(root, "runtime", tools(2), "bin/node"); rmSync(node); writeFileSync(node, "", { mode: 0o755 });
+  assert.equal(install().status, 0);
+  assert.equal(bundleOf(app)?.commit, commit("b"));
+  assert.equal(spawnSync(node, ["-p", "1"], { encoding: "utf8" }).stdout.trim(), "1");
   assert.deepEqual(readdirSync(join(root, "runtime", tools(2), "bin")).sort(), ["garde", "node", "outil"]);
 });

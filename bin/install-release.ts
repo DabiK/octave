@@ -5,11 +5,10 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { BUNDLE, bundleOf, discardStages, INCOMPLETE, KEPT, move, placeRuntime, REFUSED, RUNTIME, RUNTIME_NAME, sandboxOf } from "./bundle.ts";
+import { ASIDE, BUNDLE, bundleOf, discardStages, downloaded, INCOMPLETE, KEPT, move, placeRuntime, REFUSED, RUNTIME_NAME, sandboxOf } from "./bundle.ts";
 import { defaultSteps, findInPath, lockUpdate, shellQuote, UpdateRefusal, withNode } from "./update.ts";
 
 const windows = process.platform === "win32";
-const ASIDE = ".harness-state/previous";
 const present = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 /** Un fichier encore ouvert (service, antivirus) reste jusqu'à la prochaine mise à jour : rien n'en dépend. */
 const discard = (path: string) => { try { rmSync(path, { recursive: true, force: true, maxRetries: 3 }); } catch { /* La prochaine fois. */ } };
@@ -18,13 +17,8 @@ const discard = (path: string) => { try { rmSync(path, { recursive: true, force:
 export function checkDestination(app: string): void {
   if (!present(app)) return;
   if (present(join(app, ".git"))) throw new UpdateRefusal(`${app} is a Git checkout of Octave. Update it with octave update, or choose another folder with OCTAVE_INSTALL_DIR.`);
-  if (!bundleOf(app) && !damaged(app) && !present(join(app, ASIDE)) && readdirSync(app).some(name => !KEPT.has(name)))
+  if (!downloaded(app) && readdirSync(app).some(name => !KEPT.has(name)))
     throw new UpdateRefusal(`${app} already exists and was not created by this installer. Choose another folder with OCTAVE_INSTALL_DIR. Nothing was replaced.`);
-}
-
-/** Une version téléchargée dont le fichier d'identité a été perdu ou abîmé : ses autres marques suffisent à la réparer. */
-function damaged(app: string): boolean {
-  try { return RUNTIME_NAME.test(readFileSync(join(app, RUNTIME), "utf8").trim()) && present(join(app, "bin/install-release.ts")); } catch { return false; }
 }
 
 /** Remplace les fichiers de la version précédente, et seulement eux. Au premier échec, tout revient à sa place. */
