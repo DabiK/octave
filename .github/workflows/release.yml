@@ -80,15 +80,21 @@ jobs:
             fs.writeFileSync("SHA256SUMS", require("node:crypto").createHash("sha256").update(fs.readFileSync(name)).digest("hex") + "  " + name + "\n");' "$archive"); done
 
       # Les essais de la fenêtre lisent l'état du service avec le code de ce dépôt, qui passe par son Python sous Windows.
+      # À part : l'installation essayée ensuite doit télécharger le sien, comme sur une machine neuve.
       - run: npm run setup:python
         if: runner.os == 'Windows'
+        env:
+          UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}\python-essai
+          UV_CACHE_DIR: ${{ runner.temp }}\cache-essai
 
       - name: Install, open and update it without Node, npm or uv (macOS, Linux)
         if: runner.os != 'Windows'
         timeout-minutes: 25
         run: |
           node=$(command -v node)
-          export HOME="$RUNNER_TEMP/maison" OCTAVE_INSTALL_DIR="$RUNNER_TEMP/Octave essai" OCTAVE_RELEASE_URL="file://$PWD/essai/a"
+          # Un espace dans le chemin, sauf sous Linux : l'isolation de Chromium ne le supporte pas, et le bilan le dit.
+          if [ "$RUNNER_OS" = Linux ]; then folder=octave-essai; else folder="Octave essai"; fi
+          export HOME="$RUNNER_TEMP/maison" OCTAVE_INSTALL_DIR="$RUNNER_TEMP/$folder" OCTAVE_RELEASE_URL="file://$PWD/essai/a"
           export PATH=/usr/bin:/bin:/usr/sbin:/sbin
           mkdir "$HOME"
           octave="$HOME/.local/bin/octave"
@@ -99,7 +105,7 @@ jobs:
           app=$(echo "$OCTAVE_INSTALL_DIR"/app/desktop/out/Octave-*)
           window() {
             if [ "$RUNNER_OS" = macOS ]; then OCTAVE_TEST_APP="$app/Octave.app/Contents/MacOS/Octave" "$node" --test --test-force-exit "desktop/test/$1.test.mjs"
-            else OCTAVE_TEST_APP="$app/Octave" xvfb-run -a "$node" --test --test-force-exit "desktop/test/$1.test.mjs"; fi
+            else DEBUG=pw:browser OCTAVE_TEST_APP="$app/Octave" xvfb-run -a "$node" --test --test-force-exit "desktop/test/$1.test.mjs"; fi
           }
           installed() { grep -q ffffffffffffffffffffffffffffffffffffffff "$OCTAVE_INSTALL_DIR/app/octave-release.json"; }
           # Ubuntu 24.04 refuse l'isolation d'Electron aux comptes ordinaires : la commande que l'installation affiche, une seule fois.

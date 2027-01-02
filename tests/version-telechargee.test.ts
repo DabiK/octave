@@ -276,6 +276,10 @@ test("sous Linux, le bilan dit comment ouvrir la fenêtre là où le système l'
   assert.equal(sandboxNote(app, rule), undefined, "système sans cette règle");
   writeFileSync(rule, "0\n"); assert.equal(sandboxNote(app, rule), undefined);
   writeFileSync(rule, "1\n"); assert.match(sandboxNote(app, rule)!, /sudo chown root .*chrome-sandbox && sudo chmod 4755 /);
+  // Le programme d'isolation de Chromium coupe son chemin aux espaces : l'autoriser ne suffirait pas.
+  const spaced = join(folder, "mon octave/app");
+  write(spaced, { [`desktop/out/Octave-linux-${process.arch}/chrome-sandbox`]: "" });
+  assert.match(sandboxNote(spaced, rule)!, /cannot open the app window from a folder with a space.*OCTAVE_INSTALL_DIR/); assert.doesNotMatch(sandboxNote(spaced, rule)!, /sudo/);
   assert.equal(sandboxNote(folder, rule), undefined, "installé sans la fenêtre");
 });
 

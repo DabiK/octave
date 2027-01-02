@@ -21,7 +21,7 @@ One command downloads Octave ready to use, checks the download and adds the comm
 
 If your shell does not find `octave`, the installer has printed a line that adds `~/.local/bin` to your `PATH`. Add it to your shell's configuration file and open a new terminal.
 
-On Ubuntu, the installer also prints a `sudo` command that lets the app window open. Run it once. If the window stops opening after an update, `octave doctor` shows the command again. The terminal works without it.
+On Ubuntu, the installer also prints a `sudo` command that lets the app window open. Run it once. If the window stops opening after an update, `octave doctor` shows the command again. There, the window also needs an installation folder without spaces in its path. The terminal works without it.
 
 On Linux, only 64-bit Intel and AMD machines have a ready-made version. On ARM, [install from the source](#install-from-the-source).
 

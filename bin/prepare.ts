@@ -313,7 +313,11 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
 /** Ce qui manque pour ouvrir la fenêtre livrée là où AppArmor restreint les espaces de noms (Ubuntu depuis 23.10). Un nouvel Electron le redemande. */
 export function sandboxNote(app: string, restricted = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"): string | undefined {
   const file = sandboxOf(app);
-  try { if (readFileSync(restricted, "utf8").trim() !== "1" || statSync(file).uid === 0) return; } catch { return; }
+  let allowed;
+  try { if (readFileSync(restricted, "utf8").trim() !== "1") return; allowed = statSync(file).uid === 0; } catch { return; }
+  // L'isolation de Chromium relance le programme par une ligne qu'elle coupe aux espaces.
+  if (/\s/.test(file)) return `This system cannot open the app window from a folder with a space in its path (${app}). To use the window, install Octave in another folder with OCTAVE_INSTALL_DIR.`;
+  if (allowed) return;
   return `This system keeps the app window from opening until you allow its sandbox once:\n  sudo chown root ${shellQuote(file)} && sudo chmod 4755 ${shellQuote(file)}`;
 }
 
