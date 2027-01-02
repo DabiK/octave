@@ -79,8 +79,13 @@ jobs:
             const fs = require("node:fs"), name = process.argv[1];
             fs.writeFileSync("SHA256SUMS", require("node:crypto").createHash("sha256").update(fs.readFileSync(name)).digest("hex") + "  " + name + "\n");' "$archive"); done
 
+      # Les essais de la fenêtre lisent l'état du service avec le code de ce dépôt, qui passe par son Python sous Windows.
+      - run: npm run setup:python
+        if: runner.os == 'Windows'
+
       - name: Install, open and update it without Node, npm or uv (macOS, Linux)
         if: runner.os != 'Windows'
+        timeout-minutes: 25
         run: |
           node=$(command -v node)
           export HOME="$RUNNER_TEMP/maison" OCTAVE_INSTALL_DIR="$RUNNER_TEMP/Octave essai" OCTAVE_RELEASE_URL="file://$PWD/essai/a"
@@ -93,8 +98,8 @@ jobs:
           "$octave" update
           app=$(echo "$OCTAVE_INSTALL_DIR"/app/desktop/out/Octave-*)
           window() {
-            if [ "$RUNNER_OS" = macOS ]; then OCTAVE_TEST_APP="$app/Octave.app/Contents/MacOS/Octave" "$node" --test "desktop/test/$1.test.mjs"
-            else OCTAVE_TEST_APP="$app/Octave" xvfb-run -a "$node" --test "desktop/test/$1.test.mjs"; fi
+            if [ "$RUNNER_OS" = macOS ]; then OCTAVE_TEST_APP="$app/Octave.app/Contents/MacOS/Octave" "$node" --test --test-force-exit "desktop/test/$1.test.mjs"
+            else OCTAVE_TEST_APP="$app/Octave" xvfb-run -a "$node" --test --test-force-exit "desktop/test/$1.test.mjs"; fi
           }
           installed() { grep -q ffffffffffffffffffffffffffffffffffffffff "$OCTAVE_INSTALL_DIR/app/octave-release.json"; }
           # Ubuntu 24.04 refuse l'isolation d'Electron aux comptes ordinaires : la commande que l'installation affiche, une seule fois.
@@ -111,6 +116,7 @@ jobs:
 
       - name: Install, open and update it without Node, npm or uv (Windows PowerShell)
         if: runner.os == 'Windows'
+        timeout-minutes: 25
         run: |
           . ./scripts/ci-windows-owner.ps1
           $node = (Get-Command node.exe).Source
@@ -128,14 +134,14 @@ jobs:
           foreach ($command in '--help','doctor','update') { & $octave $command; if ($LASTEXITCODE) { throw "octave $command failed" } }
           if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Octave.lnk'))) { throw 'No shortcut' }
           $env:OCTAVE_TEST_APP = "$env:OCTAVE_INSTALL_DIR\app\desktop\out\Octave-win32-x64\Octave.exe"
-          & $node --test desktop/test/windows-smoke.test.mjs
+          & $node --test --test-force-exit desktop/test/windows-smoke.test.mjs
           if ($LASTEXITCODE) { throw 'The window failed' }
           function Installed { Select-String -Quiet -SimpleMatch ('f' * 40) "$env:OCTAVE_INSTALL_DIR\app\octave-release.json" }
           # Le bouton de l'app vers la version suivante, puis la commande vers la première : les deux chemins changent de Node.
           $env:OCTAVE_RELEASE_URL = "$releases/b"
-          & $node --test desktop/test/mise-a-jour.test.mjs
+          & $node --test --test-force-exit desktop/test/mise-a-jour.test.mjs
           if ($LASTEXITCODE -or -not (Installed)) { throw 'The update button failed' }
-          & $node --test desktop/test/windows-smoke.test.mjs
+          & $node --test --test-force-exit desktop/test/windows-smoke.test.mjs
           if ($LASTEXITCODE) { throw 'The window failed after the update' }
           $env:OCTAVE_RELEASE_URL = "$releases/a"
           & $octave update
