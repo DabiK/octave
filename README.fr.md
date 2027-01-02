@@ -274,6 +274,8 @@ Octave fournit des primitives, pas des politiques : les seuils, les routes et le
 
 ## Documentation
 
-La page Discover est en anglais.
+**[Lire la documentation en ligne](https://octave.iamdabi.com/docs/)**, en anglais.
+
+Les pages ci-dessous sont dans ce dépôt, en français, sauf Discover qui est en anglais.
 
 [Guide](docs/guide.md) · [Exemples](docs/exemples.md) · [Installation](docs/installation.md) · [Bots](docs/bots.md) · [App](docs/app-bureau.md) · [Terminal](docs/tui.md) · [Serveur](docs/serveur.md) · [Sandbox](docs/sandbox.md) · [Discover](docs/discovery.md) · [Dépannage](docs/guide.md#dépannage) · [Développement](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)

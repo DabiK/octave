@@ -274,6 +274,8 @@ Octave provides primitives, not policies: thresholds, routes and rules live in t
 
 ## Documentation
 
-Except for the examples and Discover, the documentation is in French.
+**[Read the documentation online](https://octave.iamdabi.com/docs/)**, in English.
+
+The pages below live in this repository. Except for the examples and Discover, they are in French.
 
 [Guide](docs/guide.md) · [Examples](docs/examples.md) · [Installation](docs/installation.md) · [Bots](docs/bots.md) · [App](docs/app-bureau.md) · [Terminal](docs/tui.md) · [Server](docs/serveur.md) · [Sandbox](docs/sandbox.md) · [Discover](docs/discovery.md) · [Troubleshooting](docs/guide.md#dépannage) · [Development](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
