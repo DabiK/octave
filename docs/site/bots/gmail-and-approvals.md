@@ -10,13 +10,13 @@ Your bot can write to you freely. What it sends elsewhere waits for your approva
 | Where the message goes | Does it wait? |
 | --- | --- |
 | **This app** | No. It arrives in **Activity** |
-| Your own linked messenger | No |
+| Your own linked messenger, [files](talk-to-a-bot.md#ask-for-a-file) included | No |
 | A webhook, such as a team channel | Yes, with **Ask me first** |
 | A Gmail draft | Yes, always |
 
 The rule is under **Settings → Messages it sends**. **Ask me first** is the default. **Send freely** lets every message to a webhook leave on its own.
 
-To add a destination, click **Add a webhook**, then give a name and an address. The bot knows the name, not the address. Octave sends the text there as JSON, in the fields `text` and `content`.
+To add a destination, click **Add a webhook**, then give a name and an address. The bot knows the name, not the address. Octave sends the text there as JSON, in the fields `text` and `content`. It sends no files there.
 
 > [!WARNING]
 > This rule covers messages sent through Octave. Nova also runs code with your permissions, and a command it runs can reach the network without asking. See [What Octave can access](../start-here/what-octave-can-access.md).

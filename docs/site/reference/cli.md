@@ -117,7 +117,23 @@ Files that Git ignores stay behind unless you name them. Your local copy is not 
 
 ## Plugins
 
-These commands are made for your scripts. They use the plugins you allowed for one conversation, and need the background service running. Set `HARNESS_AUTH_DIR` to your [profile folder](limits-and-data.md), then one of these two: `OCTAVE_PLUGIN_SESSION`, the full identifier of a session, or `OCTAVE_PLUGIN_BOT`, the identifier of a bot, which is the name of its folder in `bots/`. The agent does not use them: it has [`plugins`](python-api.md#what-you-turn-on).
+| Command | What it does |
+| --- | --- |
+| `octave plugins` | Lists your plugins, their state and how many functions are on |
+| `octave plugins add SERVER` | Adds a plugin from a web address, a command such as `npx PACKAGE`, or an `mcp.json` file |
+| `octave plugins remove ID` | Asks, then stops the plugin and deletes its settings and keys |
+
+```sh
+octave plugins add npx chrome-devtools-mcp@latest
+```
+
+`add` shows what it will contact or install, and asks first. It then asks for the values, the sign-in or the key the plugin needs. Every session on this computer gets the functions that only read. Those that can change something stay off until you turn them on in the app. If something fails, nothing is kept.
+
+Run `add` and `remove` yourself, in a terminal: they refuse to run without one, or inside a session. See [Plugins and MCP](../configuration/plugins.md).
+
+### Call a plugin from a script
+
+These commands use the plugins you allowed for one conversation, and need the background service running. Set `HARNESS_AUTH_DIR` to your [profile folder](limits-and-data.md), then one of these two: `OCTAVE_PLUGIN_SESSION`, the full identifier of a session, or `OCTAVE_PLUGIN_BOT`, the identifier of a bot, which is the name of its folder in `bots/`. The agent does not use them: it has [`plugins`](python-api.md#what-you-turn-on).
 
 | Command | What it does |
 | --- | --- |
@@ -129,8 +145,6 @@ These commands are made for your scripts. They use the plugins you allowed for o
 ```sh
 HARNESS_AUTH_DIR=~/.harness OCTAVE_PLUGIN_SESSION=2ec4d88b-5b1e-4c0a-9d57-0f6a4f0c1b2e octave plugins list
 ```
-
-See [Plugins and MCP](../configuration/plugins.md).
 
 ## Update and check
 

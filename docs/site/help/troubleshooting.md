@@ -96,12 +96,12 @@ The words after it say what happened:
 | Message | What to do |
 | --- | --- |
 | `rate limit` | Wait. If the message gives a time, try again after it. |
-| `server error`, `timeout`, `network or stream interrupted` | The provider or your network failed. Octave has already tried again when it could. Send your message again. |
+| `server error`, `timeout`, `network or stream interrupted` | The provider or your network failed. If the message says `Output started`, Octave did not try again: check what the agent already did, then ask it to continue. Otherwise, send your message again. |
 | `access denied` | Connect again, or choose another model. |
 | `quota or subscription exhausted` | Wait for your plan to renew, add credit, or use another provider. |
 | `request rejected` | The model refused the request. Try another model. |
 | `context too long` | Type `/compact`, then send a message. |
-| `unclassified error` | Check your key, your access to the model and your network. |
+| `unclassified error` | Octave did not recognize the error and did not try again. Check the provider's status and what the agent already did, then send a message. |
 
 Octave never moves to another provider by itself.
 
@@ -207,6 +207,8 @@ Create a new token with BotFather, then run `octave bot connect NAME`.
 ### A message from a bot did not leave
 
 Open the bot's activity: it may be waiting for your yes. The bot also refuses to send anything that looks like a secret: `Outgoing messages refuse passwords, keys and tokens.`
+
+For a file on Slack, the app also needs the bot scope `files:write`: add it, then reinstall the app. [Ask for a file](../bots/talk-to-a-bot.md#ask-for-a-file) lists what the bot can send.
 
 ### `Octave can keep up to 8 bots. Remove one first.`
 

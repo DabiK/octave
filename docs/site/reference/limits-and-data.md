@@ -48,8 +48,13 @@ Octave limits how many agents start, how much text the model reads and how large
 | Automations, open goals | 64, 32 | Fixed |
 | One fact in its memory | 600 characters | Fixed |
 | One message it sends | 8,000 characters | Fixed |
+| [Files it sends](../bots/talk-to-a-bot.md#ask-for-a-file) | 5 at once, 5 MiB in total, with a caption of 1,024 characters. 50 files and 20 MiB waiting to leave | Fixed |
 | [Hook](../bots/schedules-and-hooks.md) | 256 KiB for each call, 60 calls a minute, 50 events waiting | Fixed |
 | Code that links a messaging account | 10 minutes, 5 tries | Ask for a new one |
+| **Plugins** | | |
+| [Plugins](../configuration/plugins.md) you add | 40, each with 256 functions | Fixed |
+| Answer of a plugin | 200,000 characters of text, about 6 MiB of pictures | Fixed |
+| Time of a call to a plugin | 60 seconds | `timeoutMs` in its `mcp.json`, from 500 to 300,000 milliseconds |
 
 Variables go in your shell or in the `.env.local` file of Octave's folder: see [Settings and environment variables](../configuration/settings.md). Options are on the [Command line](cli.md) page.
 
@@ -84,8 +89,8 @@ This is `~/.harness`. `HARNESS_AUTH_DIR` moves it. Your account alone can open i
 | `dossiers.json`, `session-collections.json` | Recent folders, and the sessions you archived or moved to the trash |
 | `serveurs.json` | Your servers |
 | `service/` | The [background service](../how-it-works/sessions.md): its address and private token, the list of open sessions, and `service.log`, limited to 1 MiB, with steps and codes but no text of yours |
-| `bots/<id>/` | One folder for each bot: memory, goals, conversations, and the tokens of its messaging accounts, **in clear** |
-| `plugins/` | The [plugins](../configuration/plugins.md) you imported, encrypted, with the key in the keychain of macOS or Linux. The sign-in of the Gmail plugin is in `plugins/access/`, **in clear**. |
+| `bots/<id>/` | One folder for each bot: memory, goals, conversations, files waiting to leave, and the tokens of its messaging accounts, **in clear** |
+| `plugins/` | The [plugins](../configuration/plugins.md) you added, with their keys and sign-ins, encrypted, with the key in the keychain of macOS or Linux. The sign-in of the Gmail plugin is in `plugins/access/`, **in clear**. |
 
 ### In Octave's own folder
 

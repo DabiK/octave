@@ -40,7 +40,7 @@ At [api.slack.com/apps](https://api.slack.com/apps), create an app that only thi
 
 1. Turn on **Socket Mode**.
 2. In **Basic Information → App-Level Tokens**, generate a token with `connections:write`. It starts with `xapp-`.
-3. In **OAuth & Permissions**, add the bot scopes `im:history` and `chat:write`.
+3. In **OAuth & Permissions**, add the bot scopes `im:history` and `chat:write`. Add `files:write` too if you want the bot to [send you files](#ask-for-a-file). If you add it later, reinstall the app.
 4. In **App Home**, allow people to send messages to the app.
 5. In **Event Subscriptions**, subscribe to the bot event `message.im`.
 6. Install the app in the workspace. Copy the bot token, which starts with `xoxb-`.
@@ -73,6 +73,27 @@ From the terminal, use `octave bot connect Nova slack` or `octave bot connect No
 
 WhatsApp connects from the app only.
 
+## Ask for a file
+
+The bot can send files from its project to a messenger linked to you. Ask from wherever you are:
+
+```prompt
+Put last night's refused logins in a CSV file and send it to me on Telegram.
+```
+
+Once the file is written, the bot sends it with a caption:
+
+```python
+await outbox.send("Refused logins, last night", to="Telegram", files=["refused-logins.csv"])
+```
+
+It leaves without asking you. Files never go to a webhook, to Gmail or to the app.
+
+- **Size.** Up to 5 files at once, 5 MiB in total, and a caption of 1,024 characters. WhatsApp gets one message for each file.
+- **Place.** Only files in the folder the bot works in. Hidden files and links are refused.
+- **Secrets.** Octave refuses names such as `credentials.json` or `server.key`, and text that looks like a password, a key or a token. It cannot read inside archives, Office documents, most PDFs or pictures, so check what you ask for.
+- **Text from outside.** The bot cannot send a file in a turn opened by a hook, a new mail, a mention or a forwarded message, nor after it has searched or read your mail, or used a plugin, in the same turn. Ask for the file in your next message.
+
 ## Commands you can send
 
 Start with `/` on Telegram and WhatsApp, and with `!` on Slack and Discord.
@@ -93,10 +114,10 @@ Choices appear as buttons on Telegram. Elsewhere, each choice ends with a comman
 ## What does not work there
 
 - **Groups.** The bot ignores them, apart from your mentions on Slack and Discord.
-- **Pictures, voice and files.** The bot reads text only. On Telegram it tells you so. On Slack and WhatsApp, a message with a file is ignored, text included. On Discord, the bot reads your text and does not see the file.
+- **Pictures, voice and files you send.** The bot reads text only. On Telegram it tells you so. On Slack and WhatsApp, a message with a file is ignored, text included. On Discord, the bot reads your text and does not see the file.
 - **Forwarded messages.** On Telegram they are read as someone else's text, not as an order from you. Elsewhere they are ignored.
 
-A messenger sees what you write to the bot, what it answers, and its notifications with the full text of messages to approve. Do not send passwords or keys there.
+A messenger sees what you write to the bot, what it answers, the files it sends, and its notifications with the full text of messages to approve. Do not send passwords or keys there.
 
 ## Cut the access
 

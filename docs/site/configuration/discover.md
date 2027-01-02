@@ -64,4 +64,4 @@ The answers are suggestions. They give the agent no new permission.
 
 The search still works, by comparing words instead of meaning. It may find less. This is also what happens for workers in the [sandbox](sandbox.md).
 
-If you gave the session access to a [plugin](plugins.md), its tools can appear in the results too.
+If the session can use a [plugin](plugins.md), its tools can appear in the results too.

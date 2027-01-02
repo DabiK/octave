@@ -74,7 +74,7 @@ To see what was found, ask the agent: "Which skills can you load?" The `/skills`
 - Nothing from your home folder: no personal `AGENTS.md`, no personal skills.
 - Nothing above the Git root, and no link that leads out of it.
 - `CLAUDE.md` and other tools' instruction files. To reuse one, copy its content into `AGENTS.md`.
-- Plugins and MCP servers set up for other tools. Octave has [its own](../configuration/plugins.md).
+- Plugins and MCP servers set up for other tools. Octave has [its own](../configuration/plugins.md): you can paste the same `mcp.json` there.
 
 ## Keep a good workflow
 

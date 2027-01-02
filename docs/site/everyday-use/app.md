@@ -16,6 +16,8 @@ octave --gui
 
 You write in plain words. The agent writes and runs Python, and the app shows you each program.
 
+On a Mac, the window has no title bar. To move it, drag the top of the page.
+
 ## Start a session
 
 1. Click **New session** in the sidebar.

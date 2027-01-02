@@ -352,9 +352,10 @@ A bot can give work to a full Octave session, which you can open like any other.
 
 | Operation | Awaited | What the bot does with it |
 | --- | --- | --- |
-| `outbox.send(text, *, to='gui', title=None)` | yes | Ask Octave to send a message. Depending on the bot's settings, you approve it first. |
-| `outbox.status(id)` | yes | `waiting`, `sending`, `sent`, `rejected`, `failed`, or `unknown` when the sending was cut |
+| `outbox.send(text='', *, to='gui', title=None, files=None)` | yes | Ask Octave to send a message. Depending on the bot's settings, you approve it first. `files` is a list of 1 to 5 paths in the project, and `text` is then an optional caption. [Files](../bots/talk-to-a-bot.md#ask-for-a-file) go only to your linked messenger, without approval. |
+| `outbox.status(id)` | yes | `waiting`, `sending`, `sent`, `rejected`, `failed`, or `unknown` when the sending was cut. For files, `sent_files` counts the ones that left. |
 | `outbox.channels()` | yes | List the destinations you turned on |
+| `outbox.capabilities()` | yes | Read how many files each destination accepts, their size, and the permission to add. `max_files` is 0 where only text goes. |
 
 ## What you turn on
 
@@ -364,7 +365,7 @@ These names exist only after you allow them.
 | --- | --- | --- | --- |
 | `plugins.list()` | no | [A plugin](../configuration/plugins.md) allowed in the conversation | List the plugins allowed here |
 | `plugins.<id>.tools()` | no | The same | List the tools of a plugin, with signatures and examples |
-| `plugins.<id>.<tool>(…)` | yes | The same | Call a tool. Arguments are given by name. |
+| `plugins.<id>.<tool>(…)` | yes | The same | Call a tool. Arguments are given by name. The result has `.text`, a list of texts, and `.images` when the tool returns pictures. |
 | `integrations.discover(intent, *, limit=3)` | no | [Gmail](../bots/gmail-and-approvals.md) actions allowed for a bot | Search the actions allowed for this bot |
 | `integrations.call(name, **args)` | yes | The same | Ask for an action by name. Octave checks your permissions, and asks you when approval is required. |
 | `discover(intent=None, *, limit=3)` | no | [Discover](../configuration/discover.md) | Find an operation of this page from a description |

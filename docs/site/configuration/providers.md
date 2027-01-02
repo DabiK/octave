@@ -146,7 +146,9 @@ If Ollama listens somewhere else than `127.0.0.1:11434`, set `OLLAMA_HOST`.
 
 Octave tries again when the problem may pass: a rate limit, a server error, a timeout, a cut connection. It makes up to three new attempts and waits up to 60 seconds between two.
 
-It does not try again when waiting would not help: a refused key, an exhausted quota, a rejected request. The turn stops with a message such as `Provider error: quota or subscription exhausted (402).`
+It does so only before the model starts to answer. After that, the turn stops and the message says `Output started. No automatic retry.` Check what the agent already did, then ask it to continue.
+
+It does not try again either when waiting would not help: a refused key, an exhausted quota, a rejected request. The turn stops with a message such as `Provider error: quota or subscription exhausted (402).`
 
 **Octave never replaces your model with another one on its own.** Choose another model, then send a message to continue. The conversation is still there.
 

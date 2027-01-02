@@ -22,7 +22,7 @@ await memory.note("The shop is deployed on Tuesdays, never on Fridays.",
                   about="shop/delivery", kind="decision")
 ```
 
-Before each answer, Octave gives the bot up to five memories close to your message. The search compares words, not meaning, so name things the way you usually do. You can change the number in **Settings → Memories recalled**.
+Before each answer, Octave gives the bot up to five memories close to your message. The search compares words, not meaning, so name things the way you usually do. Name the project too: when no memory is close, Octave may still recall a decision that forbids something there. You can change the number in **Settings → Memories recalled**.
 
 ![The bot Nova: its conversation on the left, and on the right its 30 memories drawn as an octopus, one arm per subject, above a goal it proposes.](../images/bot-dark.webp "Each arm is a subject. What waits for your decision comes right below.")
 
