@@ -141,7 +141,11 @@ After a restart, turn Jira back on. **Disconnect**, then **Confirm disconnect**,
 
 Octave can search and read your mail, your files in Google Drive and your calendars. It can prepare a draft if you turn that on. It has no function to send mail, and cannot change a file or an event.
 
-Google only lets registered apps in, and Octave does not come with one. You create it once, in [Google Cloud](https://console.cloud.google.com/auth/clients), preferably in a project only for this:
+Google only lets registered apps in. If **Discover** shows a **Google** group, your copy of Octave comes with one: go to [the sign-in](#sign-in-with-google). A copy installed from the source never does.
+
+### Use your own Google app
+
+You create it once, in [Google Cloud](https://console.cloud.google.com/auth/clients), preferably in a project only for this. Octave uses it instead of the one it came with.
 
 1. Enable the Gmail, Google Drive and Google Calendar APIs, and the MCP API of each.
 2. Configure the consent screen. While the app is in testing, add your own address as a test user.
@@ -149,13 +153,15 @@ Google only lets registered apps in, and Octave does not come with one. You crea
 4. Create a client of type **Desktop app** and download its JSON file.
 5. Move it to `~/.harness/google-client.json`. Keep it private: do not put it in a repository.
 
-**Discover** then shows a **Google** group. Each of the three plugins has its own sign-in:
+### Sign in with Google
+
+In the **Google** group of **Discover**, each of the three plugins has its own sign-in:
 
 1. Click **Connect**. The window says what Octave will be able to read.
 2. Click **Continue**, then open Google and choose your account. An app in testing shows a warning first.
 3. If Google shows boxes, tick them all. If one is missing, Octave keeps nothing and asks you to start again.
 
-What the agent reads goes to your model provider. While your app is in testing, Google ends the access after seven days: click **Sign in** in **Installed**.
+What the agent reads goes to your model provider. While the Google app is in testing, only its test users can sign in, and Google ends the access after seven days: click **Sign in** in **Installed**.
 
 **Remove** deletes the access from this computer. Octave does not ask Google to cancel it, because that would also cut the other two. To end it there, remove the app from [your Google connections](https://myaccount.google.com/connections).
 

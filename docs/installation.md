@@ -2,9 +2,46 @@
 
 [Présentation](../README.fr.md) · [Guide](guide.md) · [Serveur](serveur.md)
 
-Les quatre commandes de départ sont dans le [README](../README.fr.md#démarrage). Cette page donne le détail.
+La commande de départ est dans le [README](../README.fr.md#démarrage). Cette page donne le détail.
 
-## Windows natif
+## Version téléchargée
+
+```sh
+curl -fsSL https://github.com/DabiK/octave/releases/latest/download/install.sh | sh
+```
+
+```powershell
+irm https://github.com/DabiK/octave/releases/latest/download/install.ps1 | iex
+```
+
+Le script télécharge l’archive de cette machine depuis la dernière [version publiée](https://github.com/DabiK/octave/releases/latest), compare son empreinte SHA-256 à celle de `SHA256SUMS`, puis la laisse s’installer. Une empreinte différente arrête tout avant la moindre écriture. Ni Git, ni Node, ni uv ne sont nécessaires sous macOS et Linux ; sous Windows, WinGet installe Git pour Windows s’il manque, car l’agent se sert de Git Bash. Python, Chromium et la micro-VM sont préparés sur place.
+
+| Dossier | Contenu |
+| --- | --- |
+| `~/.local/share/octave-app/app` (Windows : `%LOCALAPPDATA%\Octave\app`) | Octave, ses dépendances, la page et la fenêtre déjà construites. `.venv`, `.harness-state` et `.env.local` y restent d’une version à l’autre. |
+| `runtime/node-…-uv-…`, à côté de `app` | Node, npm et uv livrés avec la version. Hors de `app`, parce que Windows bloque le dossier d’un programme en marche. |
+| `~/.local/bin/octave` (Windows : `app\.harness-state\bin\octave.cmd`) | La commande. Elle relit le nom du dossier de Node à chaque lancement. |
+
+- **Options.** `… | sh -s -- --skip-chromium`, et de même `--skip-desktop`, `--skip-gondolin` et `--force`. Sous Windows, `-SkipChromium`, `-SkipDesktop`, `-NoPath` et `-NoShortcut`.
+- **Autre dossier.** `OCTAVE_INSTALL_DIR` pour Octave, `OCTAVE_BIN_DIR` pour la commande (macOS et Linux). Le script refuse un dépôt Git et tout dossier qu’il n’a pas créé, et ne remplace jamais la commande d’un autre programme.
+- **Micro-VM.** Sans QEMU, hors Mac Apple Silicon, elle est laissée de côté au lieu de faire échouer l’installation. Installez QEMU et relancez la commande pour l’ajouter.
+- **Mise à jour.** `octave update` et **Settings → Updates** suivent les versions publiées. La nouvelle version se télécharge et se vérifie à côté, puis prend la place de l’ancienne par des renommages. Si un fichier résiste, tout revient à sa place. Relancer la commande d’installation répare une copie abîmée ou une mise à jour coupée. Un élément qui manque (Python, Chromium, micro-VM) se refait avec `octave update`, même sans nouvelle version.
+- **Signature.** L’archive n’est pas signée par Apple ni Microsoft. macOS ne contrôle que les apps venues d’un navigateur, pas celles qu’une commande a posées.
+- **Linux.** Seule l’architecture x64 est publiée ; sur ARM, installez [depuis les sources](../README.fr.md#installer-depuis-les-sources). Ubuntu, depuis la 23.10, refuse l’isolation des fenêtres Electron aux programmes d’un dossier personnel : l’installation affiche alors la commande `sudo` qui autorise `chrome-sandbox`. Elle reste valable après une mise à jour, sauf si Electron change de version : `octave doctor` la réaffiche alors. Le chemin d’installation ne doit alors contenir aucun espace. Sans cette autorisation, le terminal fonctionne.
+- **Essayer sans publier.** `OCTAVE_RELEASE_URL=file:///dossier` remplace GitHub, pour l’installation comme pour la mise à jour.
+
+### Publier une version
+
+`.github/workflows/release.yml` fabrique les archives avec `scripts/build-release.ts` sur Mac (Apple Silicon et Intel), Linux et Windows x64. Sur chaque machine, il installe l’archive sans Node ni npm accessibles, ouvre la fenêtre, passe à une version suivante simulée avec le bouton **Update and restart**, puis revient à la première avec `octave update`. Les deux chemins changent aussi de Node. Il ne publie qu’à partir d’une étiquette, et seulement si les quatre essais réussissent.
+
+```sh
+npm version patch -m "chore: publier la version %s"
+git push origin main --follow-tags
+```
+
+Le lancer à la main (`gh workflow run release.yml`) fabrique et essaie sans rien publier. Si le secret `GOOGLE_CLIENT_JSON` existe dans le dépôt GitHub, son contenu devient `google-client.json` dans l’archive : voir [les plugins Google](plugins-google.md).
+
+## Windows natif, depuis les sources
 
 Windows 11 x64, PowerShell 5.1 ou ultérieur et un disque local NTFS. Ni WSL, ni QEMU, ni VM. Utilisez un terminal **non administrateur** et votre compte habituel. Prévoyez une connexion pour installer les outils, Python, Electron et Chromium. Le script et l’app ne sont pas signés : vérifiez leur provenance. `-ExecutionPolicy Bypass` ne vaut que pour ce processus, ne modifiez pas la politique de votre machine.
 
@@ -27,7 +64,7 @@ Windows 11 x64, PowerShell 5.1 ou ultérieur et un disque local NTFS. Ni WSL, ni
 
 **Droits.** L’agent et les sous-agents locaux exécutent Python et Git Bash avec vos droits, sans isolation du système de fichiers ou du réseau. `--subagents off` reste facultatif. Une VM explicitement demandée échoue ; pour revenir volontairement au mode local, choisissez ce profil ou définissez `$env:OCTAVE_CHILD_SANDBOX = 'local'` et redémarrez le service. Pas de filtre `authorize=` en local. La reprise contrôle le propriétaire et les ACL : n’ouvrez pas le dossier privé aux autres utilisateurs. Les dossiers redirigés, jonctions, liens et fichiers à flux NTFS supplémentaires ou chiffrés peuvent empêcher la reprise ou l’édition dans l’app. Préférez un projet local hors synchronisation cloud.
 
-**Entretien.** Fermez les fenêtres et utilisez `octave service stop` avant une réinstallation ou `octave update`, pour libérer les fichiers utilisés. L’app propose aussi **Settings → Updates**. Le script peut être relancé pour réparer l’installation, sans réinitialiser le dépôt. `-SkipDesktop` et `-SkipChromium` permettent d’omettre la fenêtre ou le navigateur ; `-NoPath` et `-NoShortcut` évitent d’ajouter le dossier de la commande au PATH utilisateur ou de créer le raccourci. `octave service enable` inscrit le démarrage à la connexion de cet utilisateur ; `disable` le retire.
+**Entretien.** Fermez les fenêtres et utilisez `octave service stop` avant une réinstallation ou `octave update`, pour libérer les fichiers utilisés. L’app propose aussi **Settings → Updates**. Le script peut être relancé pour réparer l’installation, sans réinitialiser le dépôt. `-SkipDesktop` et `-SkipChromium` permettent d’omettre la fenêtre ou le navigateur ; `-NoPath` et `-NoShortcut` évitent d’ajouter le dossier de la commande au PATH utilisateur ou de créer le raccourci. `octave service enable` inscrit le démarrage à la connexion de cet utilisateur ; `disable` le retire. Dans un clone d’avant la version 0.1.0, le bouton de **Settings → Updates** ferme l’app sans la mettre à jour : lancez une fois `octave update`, après avoir supprimé `.harness-state\octave-update.lock` s’il annonce une mise à jour déjà en cours.
 
 **Essai d’une PR.** Dans [Actions → check](https://github.com/DabiK/octave/actions/workflows/check.yml), choisissez une exécution Windows réussie et décompressez son artefact `octave-windows-x64` dans un dossier neuf. Vérifiez `source.txt` et comparez `(Get-FileHash .\install.ps1).Hash` à `install.ps1.sha256`. C’est un installateur en ligne, pas une app autonome. Lancez-le avec `-InstallDir` dans un dossier de test distinct et `-NoPath -NoShortcut` pour ne pas changer le lancement de votre installation habituelle. Une version de PR épinglée hors de `main` ne se met pas à jour par `octave update` ; repartez d’une installation `main` pour suivre les versions stables.
 

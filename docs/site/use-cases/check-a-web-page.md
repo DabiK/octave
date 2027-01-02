@@ -13,11 +13,13 @@ The installer downloads Chromium with Octave. To check, run:
 octave doctor
 ```
 
-The line **Chromium (web tests and agent browser)** tells you if it is there. If it is missing, go to the folder where Octave is installed and run:
+The line **Chromium (web tests and agent browser)** tells you if it is there. If it is missing, run:
 
 ```sh
-npm run setup:browser
+octave update
 ```
+
+If it is skipped, [run the installer again](../start-here/install.md) without `--skip-chromium`.
 
 On Linux, Chromium also needs some system libraries, which Octave does not install.
 

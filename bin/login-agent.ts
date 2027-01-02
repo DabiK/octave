@@ -63,6 +63,21 @@ export function enableAgent(agents: LoginAgents, command: AgentCommand): void {
   throw new Error(`macOS refused the login item: ${stderr.trim() || `launchctl code ${status}`}`);
 }
 
+/**
+ * Un agent déjà posé pour ce dépôt suit son Node, qui a changé de dossier. Le fichier seulement : launchd le relira à la prochaine
+ * ouverture de session, et le recharger maintenant lancerait le service.
+ */
+export function moveAgentNode(agents: LoginAgents, { program: [node, script] }: AgentCommand): void {
+  const path = agentPath(agents);
+  let text;
+  try { text = readFileSync(path, "utf8"); } catch { return; }
+  const moved = text.replace(/(<key>ProgramArguments<\/key>\s*<array>\s*<string>)[^<]*(<\/string>\s*<string>)([^<]*)/, (whole, before, between, entry) =>
+    entry === escape(script!) ? `${before}${escape(node!)}${between}${entry}` : whole);
+  if (moved === text) return;
+  const pending = `${path}.${randomUUID()}.tmp`;
+  try { writeFileSync(pending, moved, { flag: "wx", mode: 0o600 }); renameSync(pending, path); } finally { rmSync(pending, { force: true }); }
+}
+
 /** Décharge et retire l'agent. Le service en cours n'est pas touché. `false` s'il n'y avait rien à retirer. */
 export function disableAgent(agents: LoginAgents): boolean {
   const path = agentPath(agents);

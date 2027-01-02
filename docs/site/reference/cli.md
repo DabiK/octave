@@ -150,14 +150,14 @@ HARNESS_AUTH_DIR=~/.harness OCTAVE_PLUGIN_SESSION=2ec4d88b-5b1e-4c0a-9d57-0f6a4f
 
 | Command | What it does |
 | --- | --- |
-| `octave update` | Updates Octave from its `main` branch, installs what is missing, then prints a report |
+| `octave update` | Installs the latest version of Octave, adds what is missing, then prints a report |
 | `octave doctor` | Prints the same report and installs nothing. Ends with code 1 if something required is missing. |
 
 ```sh
 octave doctor
 ```
 
-Both accept `--skip-gondolin`, `--skip-chromium` and `--skip-desktop`, to leave out the micro-VM, the browser or the app window this time. `octave update` refuses to run if you changed Octave's own files.
+Both accept `--skip-gondolin`, `--skip-chromium` and `--skip-desktop`, to leave out the micro-VM, the browser or the app window this time. In a clone, `octave update` refuses to run if you changed Octave's own files.
 
 A service that was already running keeps the previous version until `octave service restart`, or until you accept the switch that `octave` offers.
 

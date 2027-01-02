@@ -44,7 +44,7 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     else if (type === "install-update" && !installing && info && window && OCTAVE_WINDOW_DIALOGS === "1") {
       const plan = (message as { plan: UpdatePlan }).plan;
       let quitting = false;
-      installing = installAndRestart({ directory, info, window, plan, cwd, environment, args: process.argv.slice(2),
+      installing = installAndRestart({ directory, info, window, plan, cwd, environment, args: process.argv.slice(2), signal: closed.signal,
         quit: () => { quitting = true; tell({ type: "update-exit" }); },
       }).catch(error => {
         if (quitting) reportUpdateFailure();
@@ -147,7 +147,8 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     if (message !== shown) say(message);
     return 1;
   } finally {
-    stream.abort();
+    // Service arrêté ou page partie : un téléchargement en cours n'a plus d'objet.
+    close();
     if (installing) await installing;
     else await farewell();
     if (process.connected) process.disconnect();

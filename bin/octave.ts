@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { removedGuiOption } from "../desktop/rules.mjs";
 import { windowAvailable } from "../desktop/state.mjs";
 import { CONNECTORS } from "../src/connectors/index.ts";
+import { bundleOf } from "./bundle.ts";
 import { ensurePage } from "./page.ts";
 import { SKIP_LIST, SKIP_OPTIONS, internalOption, rememberedSkip } from "./prepare.ts";
 import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFallback } from "./update.ts";
@@ -52,7 +53,7 @@ export const usage = `Usage: octave [--gui [options] | bot | plugins | move | se
                             its open sessions (off by default)
       kill                  Last resort: end it now without saving
       --force interrupts running turns
-  octave update             Fast-forward main, run npm ci, install missing components and report status
+  octave update             Install the latest version, add missing components and report status
   octave doctor             Check which components are ready or missing without installing anything
       --skip-gondolin, --skip-chromium, --skip-desktop    Skip the Gondolin microVM, Playwright Chromium
       or the desktop app
@@ -253,7 +254,7 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
     if (window !== "ready") {
       say(window === "headless"
         ? "Electron requires a graphical display (DISPLAY or WAYLAND_DISPLAY). Run octave to use the terminal."
-        : `Electron window ${window === "skipped" ? "disabled" : "missing"}. Rerun ${shellQuote(home)}/scripts/${process.platform === "win32" ? "install.ps1" : "install.sh"} without --skip-desktop.`);
+        : `Electron window ${window === "skipped" ? "disabled" : "missing"}. ${bundleOf(home) ? "Run the Octave installer again" : `Rerun ${shellQuote(home)}/scripts/${process.platform === "win32" ? "install.ps1" : "install.sh"}`} without --skip-desktop.`);
       return 1;
     }
     runtime.ensurePage(home, say, node);

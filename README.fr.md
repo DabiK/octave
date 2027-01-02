@@ -21,10 +21,19 @@
   <a href="#documentation">Documentation</a>
 </p>
 
-**Installation depuis le dépôt** · [Prérequis et premier démarrage](#démarrage)
+**Installer** · rien d’autre à installer avant
 
-- **Windows x64 (PowerShell)** : `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1` (sans WSL ni micro-VM).
-- **macOS et Linux** : `./scripts/install.sh` ; ajoutez `--skip-gondolin` pour ignorer la micro-VM.
+macOS et Linux :
+
+```sh
+curl -fsSL https://github.com/DabiK/octave/releases/latest/download/install.sh | sh
+```
+
+Windows, dans PowerShell :
+
+```powershell
+irm https://github.com/DabiK/octave/releases/latest/download/install.ps1 | iex
+```
 
 <p align="center">
   <picture>
@@ -205,27 +214,23 @@ D’autres cas dans les [exemples](docs/exemples.md) : une usine logicielle du t
 
 ## Démarrage
 
-### Windows x64 (PowerShell)
+### Installer
 
-Depuis le dépôt, exécutez la commande ci-dessous. Sans Git, enregistrez [install.ps1](scripts/install.ps1) seul, vérifiez son contenu et remplacez `.\scripts\install.ps1` par `.\install.ps1` dans le dossier du téléchargement. Le script propose les outils manquants via WinGet (Git avec Bash, Node.js 24+ avec npm et uv).
+La commande du haut de cette page télécharge la dernière version pour votre système, avec son Node.js et son Python, et la vérifie avant de s’en servir. Tapez ensuite `octave doctor`, puis `octave --gui` pour l’app. Sous Windows, ouvrez **Octave** dans le menu Démarrer. Utilisez un PowerShell non administrateur.
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
-```
+Isolation des sous-agents : la micro-VM est prête sur Mac Apple Silicon. Sous Linux et sur Mac Intel, installez QEMU puis relancez la commande. Sous Windows, les sous-agents locaux tournent **sans isolation**, avec vos droits.
 
-Ouvrez **Octave** dans le menu Démarrer ou relancez le terminal puis tapez `octave doctor` et `octave --gui`. Les sous-agents sont actifs **sans isolation**, avec vos droits Windows. [Installation, mises à jour et limites](docs/installation.md#windows-natif).
+### Installer depuis les sources
 
-### macOS et Linux
-
-Il vous faut macOS ou Linux avec Git, Node.js 24 ou plus récent, npm, [uv](https://docs.astral.sh/uv/) et Bash. Hors Mac Apple Silicon, installez aussi QEMU pour la micro-VM, ou lancez l’installation avec `--skip-gondolin`.
+Pour modifier le code, ou suivre chaque commit de `main`. Il faut Git, Node.js 24 ou plus récent, npm, [uv](https://docs.astral.sh/uv/) et Bash.
 
 ```sh
 git clone https://github.com/DabiK/octave.git
 cd octave
 scripts/install.sh
-octave doctor
-octave
 ```
+
+Sous Windows : `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1`. [Options d’installation et limites](docs/installation.md).
 
 ### Première session (tous systèmes)
 

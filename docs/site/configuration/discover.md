@@ -24,7 +24,7 @@ ollama rm embeddinggemma:300m
 
 ## Turn it on in the terminal
 
-Start Ollama, then run this in Octave's folder:
+This needs a [clone of Octave](../start-here/install.md#install-from-the-source). With a downloaded version, use the app. Start Ollama, then run this in Octave's folder:
 
 ```sh
 npm run setup:discovery

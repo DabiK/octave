@@ -12,6 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ensurePrivateDirectory, privateEntry, publishPrivate } from "../../src/private-entry.ts";
 import { publish } from "../../src/execution-store.ts";
+import { ownNode } from "../../bin/bundle.ts";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
 import type { BotReply, BotRequest } from "../bot-contract.ts";
 import { SESSION_ID } from "../session-id.ts";
@@ -125,9 +126,11 @@ export function serviceEnvironment(environment: NodeJS.ProcessEnv, platform: Nod
     return { ...env, PATH: [dirname(process.execPath), system, root, win32.join(system, "WindowsPowerShell", "v1.0"), win32.join(system, "OpenSSH"),
       win32.join(programs, "Git", "cmd")].join(";") };
   }
+  const own = ownNode(fileURLToPath(new URL("../..", import.meta.url)));
   const kept = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LANGUAGE", "TZ", "__CF_USER_TEXT_ENCODING", "HARNESS_AUTH_DIR", ...DISPLAY_VARIABLES];
   return { ...Object.fromEntries(Object.entries(environment).filter(([name, value]) => value !== undefined && (kept.includes(name) || name.startsWith("LC_")))),
-    PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" };
+    // Le Node d'une version téléchargée en dernier recours, pour npx et uvx : la machine peut n'en avoir aucun.
+    PATH: ["/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", ...(own ? [dirname(own)] : [])].join(":") };
 }
 
 /** L'écran où s'ouvre la fenêtre de choix de dossier, sous Linux. */

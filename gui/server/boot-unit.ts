@@ -91,19 +91,30 @@ export function unitState(units: BootUnits, command: UnitCommand): "on" | "stale
   return text.startsWith(MARKER) && settings(text) === settings(wanted) && entry !== undefined && (entry === command.program[1] || !existsSync(entry)) ? "stale" : "other";
 }
 
+/** L'unité écrite pour cette copie suit son Node, qui a changé de dossier. Ses réglages restent, et le service en cours n'est pas touché. */
+export async function moveUnitNode(units: BootUnits, { program: [node, script] }: UnitCommand): Promise<void> {
+  const text = written(units);
+  if (!text?.startsWith(MARKER) || entryOf(text) !== script) return;
+  const moved = text.replace(/^ExecStart="(?:[^"\\]|\\.)*"/m, () => `ExecStart=${quote(node!)}`);
+  if (moved === text) return;
+  replaceUnit(units, moved);
+  await units.run("systemctl", ["--user", "daemon-reload"]);
+}
+
 const lingerCommand = (units: BootUnits) => `sudo loginctl enable-linger ${units.user}`;
 /** Ce qui manque encore pour démarrer sans connexion ouverte. */
 export const lingerNote = (units: BootUnits) => units.lingering() ? undefined
   : `This account's programs stop when it logs out. Run ${lingerCommand(units)}`;
 
+function replaceUnit(units: BootUnits, text: string): void {
+  const path = unitPath(units), pending = `${path}.${randomUUID()}.tmp`;
+  try { writeFileSync(pending, text, { flag: "wx", mode: 0o600 }); renameSync(pending, path); }
+  finally { rmSync(pending, { force: true }); }
+}
+
 /** Écrit l'unité, puis la fait relire et, si demandé, inscrire par systemd. S'il refuse, la précédente est rendue. */
 async function putUnit(units: BootUnits, command: UnitCommand, { enable = false, tries = 1 } = {}): Promise<void> {
-  const path = unitPath(units), previous = written(units);
-  const write = (text: string) => {
-    const pending = `${path}.${randomUUID()}.tmp`;
-    try { writeFileSync(pending, text, { flag: "wx", mode: 0o600 }); renameSync(pending, path); }
-    finally { rmSync(pending, { force: true }); }
-  };
+  const path = unitPath(units), previous = written(units), write = (text: string) => replaceUnit(units, text);
   const systemctl = async (args: string[], left = 1): Promise<void> => {
     const { status, stderr } = await units.run("systemctl", ["--user", ...args]);
     if (status === 0) return;

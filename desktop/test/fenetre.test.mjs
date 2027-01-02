@@ -186,7 +186,7 @@ function disposableHome(box) {
   const home = join(box.root, "octave"), source = dirname(desktop);
   // Copie jetable : vrai lanceur et vrai service, doublures pour l’installation et l’ouverture de la nouvelle app.
   for (const dir of ["desktop", "gui", "bin"]) mkdirSync(join(home, dir), { recursive: true });
-  for (const path of ["src", "node_modules", "gui/dist", "gui/session-id.ts", "desktop/rules.mjs", "bin/update.ts"])
+  for (const path of ["src", "node_modules", "gui/dist", "gui/session-id.ts", "desktop/rules.mjs", "bin/bundle.ts", "bin/update.ts"])
     symlinkSync(join(source, path), join(home, path));
   cpSync(join(source, "gui/server"), join(home, "gui/server"), { recursive: true });
   writeFileSync(join(home, "package.json"), '{"type":"module"}');

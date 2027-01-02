@@ -40,8 +40,8 @@ export function removedGuiOption(arg) {
   return arg === "--navigateur" || arg === "--no-open" || arg === "--link-json";
 }
 
-/** Options de Chromium, Node ou Playwright (débogage, profil), et numéro de processus du Finder sur les anciens macOS. */
-const FOREIGN = /^(--(inspect(-brk|-port)?|remote-debugging-(port|pipe)|user-data-dir)(=.*)?|-psn_.*)$/;
+/** Options de Chromium, Node ou Playwright (débogage, profil, affichage sous Linux), déjà lues par Electron, et numéro de processus du Finder sur les anciens macOS. */
+const FOREIGN = /^(--(inspect(-brk|-port)?|remote-debugging-(port|pipe)|user-data-dir|no-sandbox|disable-gpu|ozone-platform(-hint)?)(=.*)?|-psn_.*)$/;
 
 /**
  * macOS : pas de barre de titre. Ses boutons se posent sur la page, à la hauteur du titre de la session, et Electron annonce leur
@@ -155,6 +155,22 @@ export function finderEnvironment(env, user, installed, exists) {
   return { ...env, ...(node ? { OCTAVE_NODE: node } : {}), PATH: [...new Set(folders.filter(Boolean))].join(delimiter) };
 }
 
+/** Le Node livré avec une version téléchargée (bin/bundle.ts), rangé à côté d'elle. Absent d'une copie Git. */
+export function bundledNode(home, read, exists, platform = process.platform) {
+  let id;
+  try { id = read(join(home, "octave-runtime")).trim(); } catch { return undefined; }
+  if (!/^[\w.-]+$/.test(id) || /^\.+$/.test(id)) return undefined;
+  const node = join(dirname(home), "runtime", id, ...(platform === "win32" ? ["node.exe"] : ["bin", "node"]));
+  return exists(node) ? node : undefined;
+}
+
+/** App d'une version téléchargée ouverte sans la commande octave (menu Démarrer) : son Node, et npx et uvx en dernier recours pour les plugins. */
+export function bundledEnvironment(env, node, platform = process.platform) {
+  const path = Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH";
+  const [folder, separator] = platform === "win32" ? [win32.dirname(node), ";"] : [dirname(node), ":"];
+  return { ...env, OCTAVE_NODE: node, [path]: [env[path], folder].filter(Boolean).join(separator) };
+}
+
 /**
  * Le dépôt d'Octave : OCTAVE_HOME (exportée par la commande octave), sinon le dossier parent qui contient desktop/ et le lanceur,
  * sinon celui de la commande installée (app déplacée dans /Applications).
@@ -182,6 +198,12 @@ export function nodeCommand(env, exists, platform = process.platform) {
   }
   throw new Error("Node.js was not found. Set OCTAVE_NODE to the full path of node.exe.");
 }
+
+/**
+ * Le lanceur finit après la fenêtre : il se détache du service, ou installe une mise à jour puis rouvre l'app. Windows tue avec un
+ * processus Node ou Electron ceux qu'il n'a pas détachés. La fermeture du canal IPC prévient le lanceur, même si la fenêtre s'arrête net.
+ */
+export const launcherProcess = (platform = process.platform) => ({ windowsHide: true, detached: platform === "win32" });
 
 /** Windows conserve le PID du parent après sa sortie : il faut vérifier le processus lui-même. */
 export function parentRunning(pid, platform = process.platform) {
