@@ -14,7 +14,7 @@ import { Part } from "./PluginPart.tsx";
 import { Target } from "./PluginReview.tsx";
 
 /** Rouvrir la fenêtre d'accord pour un serveur déjà enregistré. */
-export const again = (plugin: Plugin, { sessions, current }: Desk): Wanted => ({ name: plugin.label, kind: plugin.mcp!.transport === "stdio" ? "program" : "url", from: { plugin: plugin.id }, limited: plugin.limited,
+export const again = (plugin: Plugin, { sessions, current }: Pick<Desk, "sessions" | "current">): Wanted => ({ name: plugin.label, kind: plugin.mcp!.transport === "stdio" ? "program" : "url", from: { plugin: plugin.id }, limited: plugin.limited,
   others: sessions.some(({ id }) => id !== current && plugin.granted?.includes(id)),
   also: settingsLine(plugin.mcp!), item: markOf(plugin), keyPage: knownItem(plugin.mcp!)?.keyPage,
   detail: plugin.mcp!.transport === "stdio" ? [plugin.mcp!.command, ...plugin.mcp!.args].join(" ") : plugin.mcp!.url?.split("?")[0] ?? "" });
@@ -25,6 +25,8 @@ export const returning = ({ blocked, mcp }: Plugin) => !!mcp?.waiting && blocked
 export const wantedOn = ({ enabled, mcp }: Plugin) => enabled || !!mcp?.waiting;
 /** Il ne marchera pas sans elle : un compte ou une clé à redonner. */
 const stuck = ({ enabled, mcp }: Plugin) => !!mcp?.signIn || enabled && !!mcp?.missing?.length;
+/** Allumé, et rien ne l'empêche de répondre. */
+export const works = (plugin: Plugin) => plugin.enabled && plugin.blocked === undefined && !stuck(plugin);
 /** Le seul geste qui répare ce que l'état annonce. */
 export function remedy(plugin: Plugin): string | undefined {
   const { enabled, blocked, mcp } = plugin;

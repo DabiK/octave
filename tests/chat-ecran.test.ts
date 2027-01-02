@@ -10,6 +10,7 @@ import type { ChatAgentEvent, ChatUIOptions } from "../src/chat-ui.ts";
 import type { ChatSource } from "../src/chat-source.ts";
 import { ChatTheme, formatElapsed } from "../src/chat-theme.ts";
 import { diffRows } from "../src/chat-views.ts";
+import { pluginQuestion } from "../src/plugins/proposal.ts";
 
 const TRUECOLOR = { TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "fr_FR.UTF-8" };
 const UP = "\x1b[A", DOWN = "\x1b[B", ENTER = "\r", ESCAPE = "\x1b", TAB = "\t", NEXT_TAB = "\x1b[Z", PALETTE = "\x07", LAST_CELL = "\x0f";
@@ -165,6 +166,27 @@ test("une question se répond aux flèches ou au clavier", async t => {
   await until(() => text().includes("Et la date ?"));
   press("Lundi matin", ENTER);
   assert.equal(sent.at(-1), "/answer q2 Lundi matin");
+});
+
+test("un plugin proposé par l'agent donne la commande qui l'ajoute", async t => {
+  const sent: string[] = [];
+  const { ui, text, until, press } = open(t, { onCommand: command => { sent.push(command); return true; } });
+  mission(ui);
+  // Exactement ce que le moteur envoie pour une proposition.
+  const ask = (id: string, server: string): void => ui.userEvent({ type: "question", id, ...pluginQuestion(server, "Read your invoices") });
+  ask("q1", "https://api.acme.example/mcp");
+  await until(() => /› 1 +It is connected/.test(text()));
+  assert.match(text(), /Read your invoices/);
+  assert.match(text(), /octave plugins add https:\/\/api\.acme\.example\/mcp/);
+  await delay(SETTLE);
+  press(ENTER);
+  assert.deepEqual(sent, ["/answer q1 1"]);
+  ui.userEvent({ type: "answered", id: "q1" });
+  await until(() => !text().includes("needs your answer"));
+  assert.match(text(), /Connect api\.acme\.example\?[^]*› It is connected/);
+  ask("q2", '{"mcpServers":{"acme":{"url":"https://api.acme.example/mcp","headers":{"Authorization":"Bearer ${API_KEY}"}}}}');
+  // Trop longue pour la saisie, la commande entière reste dans le fil.
+  await until(() => text().replace(/[\s│]+/g, "").includes('octavepluginsadd\'{"mcpServers":{"example-acme":{"url":"https://api.acme.example/mcp","headers":{"Authorization":"Bearer${API_KEY}"}}}}\''));
 });
 
 test("une question ne détourne ni un message commencé, ni un panneau, ni un second Entrée", async t => {

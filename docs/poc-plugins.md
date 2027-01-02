@@ -57,12 +57,23 @@ Comme elle est figée, la consigne dit quels plugins étaient allumés « when t
 
 `plugins.list()` ne charge pas les schémas. Les fonctions ne sont utilisables que pendant un tour de la personne. Si le serveur refuse une demande, l’agent reçoit son message d’erreur et le plugin reste allumé. Les résultats sont des données externes, jamais des consignes.
 
+### Proposer un plugin
+
+`plugins.propose(server, reason)` laisse l’agent demander un serveur qui manque. Il ne l’ajoute jamais lui-même.
+
+1. Le moteur lit l’adresse, la commande ou le `mcp.json` avec le même lecteur que le champ de Discover. Il refuse, avec la raison, ce qu’il ne reconnaît pas, plusieurs serveurs à la fois, un transport non pris en charge, toute valeur écrite en clair qui ressemble à une clé et ce qui serait trop long à lire sur la carte. Un long identifiant mêlant lettres et chiffres compte comme une clé : l’agent doit écrire `${NOM}` à sa place, et la personne le remplit. Les légendes du fichier sont retirées. Rien n’est enregistré ni joint.
+2. La page affiche une carte. Le nom vient de l’adresse ou de ce qui démarre vraiment, jamais de l’agent : un service du catalogue montre son nom et son éditeur, une autre adresse montre son site. Ce qui démarre sur l’ordinateur s’affiche en entier et dit toujours ce que c’est, comme « firecrawl-mcp package », « mcp/time image » ou « /home/me/server.py program » : seule une vraie adresse s’écrit seule. Si une option, un dossier de travail ou un mot laisse un doute sur ce qui démarre, la carte dit « this program ». Dossier, variables, en-têtes, paramètres de l’adresse, fonctions permises et délai s’affichent avec leurs valeurs, sur la carte puis dans la fenêtre d’un nouveau serveur, car ils peuvent décider où part une clé. La raison est annoncée comme celle de l’agent.
+3. Un clic de la personne ouvre la fenêtre d’ajout habituelle. Un serveur déjà enregistré, à la même adresse ou avec la même commande, y est rallumé ou reconnecté au lieu d’être ajouté deux fois, quel que soit le nom de sa clé. Si la proposition porte un autre réglage, ou une valeur écrite, que la page ne peut pas comparer à celle du service, la fenêtre prévient et en ajoute un second. S’il est réservé à d’autres sessions, la fenêtre propose d’y ajouter celle-ci sans le leur retirer. Un second compte du même service passe par Discover.
+4. La page répond à la question : `Connected as linear.`, `Already connected as linear.`, `Added as linear, with no function turned on yet.`, `Added as linear, but this session cannot use it.`, `Not now`, ou le texte de la personne. L’agent relit `plugins.list()` et continue dans le même tour.
+
+La réponse n’est qu’un texte : elle ne donne aucun droit. L’agent ne peut proposer que pendant un tour de la personne, dans une session lancée par l’application et avec quelqu’un pour répondre. Bots, workers et branches ne le peuvent pas.
+
 ## Ce qui est pris en charge
 
 | Cas | Comportement |
 | --- | --- |
 | Import | JSON UTF-8 de 64 Kio, `mcpServers` ou `servers`, 1 à 40 serveurs. Options inconnues refusées. Clés dupliquées refusées dans **Advanced** ; dans **Discover**, la dernière est gardée, et c’est elle qui est affichée avant l’accord. `autoApprove` non vide refusé. |
-| Programme | Nom (`npx`, `uvx`, `docker`, `node`…) ou chemin complet, sans shell. `npx` et `uvx` sont figés à la version obtenue lors de l’accord ; la mise à jour passe par un nouvel accord. Une option inconnue devant le paquet empêche de le nommer et de le figer. `cwd` et `env` facultatifs ; les variables qui changent le programme lancé ou son origine sont refusées (`PATH`, `NODE_*`, `UV_*`, `PIP_*`, `DOCKER_*`…). macOS et Linux. |
+| Programme | Nom (`npx`, `uvx`, `docker`, `node`…) ou chemin complet, sans shell. `npx` et `uvx` sont figés à la version obtenue lors de l’accord ; la mise à jour passe par un nouvel accord. Une option inconnue devant le paquet empêche de le nommer et de le figer. `cwd` et `env` facultatifs ; les variables qui changent le programme lancé ou son origine sont refusées (`PATH`, `NODE_*`, `UV_*`, `PIP_*`, `PIPX_*`, `DOCKER_*`, `XDG_*`…). macOS et Linux. |
 | Service en ligne | Streamable HTTP, en HTTPS ou sur ce poste. Paramètres d’adresse acceptés, clés masquées. Pas de redirection. **L’ancien transport SSE n’est pas pris en charge.** |
 | Compte | Découverte MCP, inscription dynamique, PKCE S256, retour sur `127.0.0.1`, renouvellement et révocation. Sans inscription dynamique, une clé ou un jeton personnel. Les points de contact annoncés doivent être sur l’hôte de l’émetteur ou un de ses sous-domaines, sinon Octave demande une clé (cas de Figma). |
 | Valeurs | `${env:NOM}`, `${NOM}`, `${input:id}` et les exemples à remplacer (`<votre clé>`, valeur vide) sont demandés à la personne. Rien n’est lu dans l’environnement du système. Une valeur que le fichier donne déjà au programme n’est pas redemandée. |

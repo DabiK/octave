@@ -469,9 +469,13 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .question { display: flex; flex-direction: column; gap: 10px; padding: 6px 14px 14px; overflow-y: auto; overscroll-behavior: contain; }
 .question .message { font-weight: 500; }
 .question .options .btn { white-space: normal; overflow-wrap: anywhere; text-align: left; padding-block: 5px; }
-.question .options .btn { background: var(--bg); }
-.question .options .btn:hover:not(:disabled) { background: var(--raised); }
+.question .options .btn:not(.primary) { background: var(--bg); }
+.question .options .btn:not(.primary):hover:not(:disabled) { background: var(--raised); }
 .question .answer .field { background: var(--bg); }
+.proposal { display: flex; align-items: flex-start; gap: 12px; }
+.proposal > div { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.proposal p, .proposal-command { margin: 0; overflow-wrap: anywhere; }
+.proposal-command { display: block; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--bg); user-select: all; }
 .question .respond:enabled { color: var(--bg); background: var(--text); }
 .options { display: flex; flex-wrap: wrap; gap: 8px; }
 .answer { display: flex; gap: 8px; }

@@ -44,6 +44,32 @@ To protect your keys, Octave needs macOS, or Linux with a Secret Service keyring
 > [!CAUTION]
 > A plugin that runs on this computer is a program with your permissions. It is not in the [sandbox](sandbox.md). Add only programs you trust. When you sign in, approve Octave only on the site named in the window.
 
+## Let the agent propose one
+
+You do not have to look for the address yourself. Ask in a session:
+
+```prompt
+Connect Linear, then list the tickets assigned to me.
+```
+
+The agent looks up what the publisher gives and proposes it. A card appears above the message field:
+
+- The name comes from the address or from what starts, never from the agent. Anything that runs on this computer says what it is, such as "firecrawl-mcp package". When the command leaves a doubt, the card says "this program".
+- The address or the command is shown in full, with every setting the agent adds. Read them: a setting can change where your key goes.
+- The reason is the agent's own.
+- The publisher is named when the service is in Octave's catalogue. Otherwise the card says so: check the address before you go on.
+
+Then choose:
+
+- **Connect**, or **Add** for a program on this computer, opens the same window as in Discover. You sign in or type the key there, never in the conversation. When you close the window, the agent goes on with its answer.
+- **Not now** adds nothing. You can also write another answer.
+
+Only you can add the plugin: the agent cannot do it alone, and never sees your key. If its turn ends while you sign in, the window stays open and the plugin is ready for your next message.
+
+A server you already have is turned back on or signed in again, not added twice. If the agent writes its own settings, such as the address of a database, Octave cannot compare them with yours: the window tells you that it adds a second one. If you kept it for other sessions, the window offers to add this one without taking it from them. To add a second account of the same service, paste it in **Discover**.
+
+In the [terminal](../everyday-use/terminal.md), the question gives the `octave plugins add` command to run in another window. [Bots](../bots/create-a-bot.md), workers, forks and sessions started with `octave --chat` cannot propose plugins.
+
 ## Choose what it can do, and for whom
 
 The **Installed** tab has one line for each plugin: who can use it, how many functions are on, and a switch. If something is wrong, the line says why, with a button such as **Sign in** or **Try again**. Click a line to open it.

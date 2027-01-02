@@ -1,12 +1,18 @@
 import { AgentRunError } from "./agent-run.ts";
+import { addCommand } from "./plugins/paste.ts";
+import { pluginQuestion, type PluginProposal } from "./plugins/proposal.ts";
 
-type Question = { type: "question"; id: string; text: string; options: string[] };
+/** `plugin` : l'agent propose ce serveur. Un client qui ne le connaît pas montre le texte et les options comme une question ordinaire. */
+type Question = { type: "question"; id: string; text: string; options: string[]; plugin?: PluginProposal };
 export type UserEvent = Question | { type: "notification"; text: string } | { type: "answered" | "expired"; id: string };
+
+/** Un terminal n'ajoute pas un plugin lui-même : il donne la commande que la personne lance à côté. */
+export const questionText = ({ text, plugin }: Question) => plugin ? `${text}\nTo connect it, run this in another terminal:\n${addCommand(plugin.server)}` : text;
 
 export function renderUserEvent(event: UserEvent): string {
   switch (event.type) {
     case "notification": return "Main agent · " + event.text;
-    case "question": return [`Question ${event.id} · ${event.text}`,
+    case "question": return [`Question ${event.id} · ${questionText(event)}`,
       ...event.options.map((option, index) => `${index + 1}. ${option}`),
       `/answer ${event.id} ${event.options.length ? "<number or text>" : "<text>"}`].join("\n");
     case "answered": return `Answer sent · ${event.id}`;
@@ -91,6 +97,19 @@ export class UserChannel {
     this.unread.clear();
   }
 
+  private open(asked: Omit<Question, "type" | "id">): string {
+    const question: Question = { type: "question", ...asked, id: "q" + ++this.next };
+    this.entries.set(question.id, { question, waiters: new Set() });
+    this.emit!(question);
+    return question.id;
+  }
+
+  /** Une question dont la réponse vient de la page, une fois le serveur ajouté par la personne. */
+  propose(server: unknown, reason: unknown): string {
+    if (!this.emit || !this.interactive) throw new AgentRunError("No one can answer here. Tell the person what to add in Plugins.");
+    return this.open(pluginQuestion(server, reason));
+  }
+
   handle(data: Record<string, unknown>, signal: AbortSignal) {
     signal.throwIfAborted();
     if (!this.emit) throw new AgentRunError("No user interface connected.");
@@ -102,10 +121,7 @@ export class UserChannel {
     if (data.type === "user.ask") {
       if (!Array.isArray(data.options) || data.options.length > 12) throw new AgentRunError("Expected a list of up to 12 options.");
       const options = data.options.map(option => text(option, 512));
-      const question: Question = { type: "question", text: text(data.text), options, id: "q" + ++this.next };
-      this.entries.set(question.id, { question, waiters: new Set() });
-      this.emit(question);
-      return question.id;
+      return this.open({ text: text(data.text), options });
     }
     const entry = this.get(data.id);
     if (data.type === "user.read" || data.type === "user.wait") this.unread.delete(entry.question.id);

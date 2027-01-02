@@ -27,6 +27,12 @@ Fonctionnalité: Lire et conduire une session depuis n'importe quel terminal
     Quand je descends d'une option et appuie sur Entrée, ou que j'écris ma réponse
     Alors la réponse part et reste dans le fil sous la question
 
+  Scénario: un plugin proposé par l'agent donne la commande qui l'ajoute
+    Étant donné un serveur proposé par l'agent, avec sa raison
+    Alors je lis son adresse et la commande à lancer dans un autre terminal, clés comprises par leur nom
+    Quand je réponds que c'est fait
+    Alors la réponse part et reste dans le fil sous la proposition
+
   Scénario: une question ne détourne ni un message commencé, ni un panneau, ni un second Entrée
     Étant donné un message commencé, un panneau actif ou le fil d'un worker à l'écran
     Quand le principal pose une question

@@ -223,7 +223,7 @@ function Handoff({ agent, onOpenAgent }: { agent: AgentInfo; onOpenAgent?: (id: 
 function QuestionHistory({ item }: { item: QuestionItem }) {
   if (item.state === "open") return null;
   const label = item.state === "answered" ? "Answer sent" : item.state === "expired" ? "Question expired without an answer" : "Question closed while offline";
-  return <div class="aside"><span class="chevron"><ChevronRight /></span>{label}: “{item.text}”</div>;
+  return <div class="aside"><span class="chevron"><ChevronRight /></span>{label}: “{item.plugin ? item.text.split("\n")[0] : item.text}”</div>;
 }
 
 function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) {

@@ -65,7 +65,9 @@ const shown = (data: Library, profile: boolean) => data.plugins.filter(p => !pro
 const needs: Record<Popular["needs"], string> = { account: "Your account", key: "Needs a token", computer: "Runs on this computer", nothing: "No account" };
 /** Deux colonnes de même hauteur ; l'une sous l'autre sur un petit écran. */
 const columns = (google?: boolean) => (google ? [["Google", "Code"], ["Projects", "Web", "Research"]] : [["Projects", "Web"], ["Code", "Research"]]).map(titles => titles.flatMap(title => shelves.filter(shelf => shelf.title === title)));
-const wantedFrom = (item: Pasted, name = item.name): Wanted => ({ name, kind: item.kind, detail: item.detail, also: item.also, from: { json: item.json } });
+export const wantedFrom = (item: Pasted, name = item.name): Wanted => ({ name, kind: item.kind, detail: item.detail, also: item.also, from: { json: item.json } });
+/** Ce que la fiche d'un service connu ajoute à la fenêtre. */
+export const listed = (item: Popular) => ({ item, needs: item.needs, keyPage: item.keyPage, ask: item.ask, asks: item.asks });
 
 function Discover({ bots, data, show, connect, pasted, paste }: { bots: BotsStore; data: Library; show(id: string): void; connect(wanted: Wanted): void; pasted?: Pasted[]; paste(servers?: Pasted[]): void }) {
   const act = useBotAct(bots, "profile/discover");
@@ -104,7 +106,7 @@ function Discover({ bots, data, show, connect, pasted, paste }: { bots: BotsStor
       <button type="button" class="link" onClick={() => { paste(undefined); search(""); }}>Back to the list</button></div> : <>
       <div class="plugin-shelves">{proposed.map(column => <div key={column[0]!.title}>{column.map(({ title, items }) => <section key={title} aria-label={title}>
         <h2>{title}</h2>
-        {items.map(item => <Proposed key={item.id} item={item} data={data} show={show} locked={locked} busy={!!act.busy} add={() => "paste" in item ? connect({ ...wantedFrom(readPaste(item.paste)[0]!, item.name), item, needs: item.needs, keyPage: item.keyPage, ask: item.ask, asks: item.asks })
+        {items.map(item => <Proposed key={item.id} item={item} data={data} show={show} locked={locked} busy={!!act.busy} add={() => "paste" in item ? connect({ ...wantedFrom(readPaste(item.paste)[0]!, item.name), ...listed(item) })
           : "url" in item ? connect({ name: item.name, item, kind: "url", detail: item.url, from: { preset: item.id }, needs: "nothing" }) : void add(item.id)} />)}
       </section>)}</div>)}</div>
       {!proposed.length ? <div class="plugin-empty" role="status">

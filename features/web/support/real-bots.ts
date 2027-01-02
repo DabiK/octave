@@ -1,5 +1,7 @@
 // Le vrai service des bots (gui/server/bots.ts) derrière la page : vraie base, vraie route `/api/bots`, vrais liens. Seuls ses moteurs
 // sont ceux des scénarios, et le modèle des passages répond toujours qu'il n'y a rien à changer.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { After } from "@cucumber/cucumber";
 import { fakeGoogle, giveGoogleApp } from "../../../tools/plugins/google-fixture.ts";
 import { fakeJira } from "../../../tools/plugins/jira-fixture.ts";
@@ -89,6 +91,17 @@ export class RealBots {
     const demo = await vendor(), original = globalThis.fetch;
     globalThis.fetch = (input, init) => original(/^https:\/\/(mcp\.exa\.ai|api\.githubcopilot\.com)\//.test(String(input)) ? demo.url : input, init);
     return this.editor = { ...demo, restore: () => { globalThis.fetch = original; } };
+  }
+  /** Les serveurs gardés dans le profil, tels que le service les relit. */
+  async saved(): Promise<string[]> {
+    const { plugins } = await this.service.request({ action: "plugins", bot: "profile" }) as { plugins: { id: string; mcp?: object }[] };
+    return plugins.filter(plugin => plugin.mcp).map(plugin => plugin.id);
+  }
+  /** Des réglages qu'aucune clé n'ouvre, posés avant que le service ne les lise. */
+  damage(): void {
+    const directory = join(this.settings, "plugins");
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeFileSync(join(directory, "plugins.enc"), "x".repeat(100), { mode: 0o600 });
   }
   async close(): Promise<void> {
     try { await this.service.close(); this.service.release(); }

@@ -1,5 +1,5 @@
 // État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
-import type { BtwStatus, BtwItem, Frame, Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, ProviderUsage, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
+import type { BtwStatus, BtwItem, Frame, Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, PluginProposal, ProviderUsage, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
 
 export type AgentStatus = "running" | "done" | "error" | "cancelled";
 export interface AgentInfo {
@@ -82,7 +82,7 @@ export type ThreadItem =
   | { kind: "delegation"; key: string; agentId: string }
   | { kind: "agent-result"; key: string; agent: AgentInfo }
   | { kind: "handoff"; key: string; agentId: string }
-  | { kind: "question"; key: string; id: string; text: string; options: string[]; state: QuestionState }
+  | { kind: "question"; key: string; id: string; text: string; options: string[]; plugin?: PluginProposal; state: QuestionState }
   | AgentUpdate
   | { kind: "widget"; key: string; id: string }
   /** Tour lancé par des widgets que l'agent a choisis pour le réveiller : ni texte ni message de la personne. */

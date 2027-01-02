@@ -32,7 +32,26 @@ class Plugins:
     _help = "plugins.list() gives enabled IDs. plugins.<id>.tools() lists signatures. Call a tool with await and keyword arguments. Results carry .text, and .images when the tool returns pictures."
 
     def __repr__(self):
-        return self._help if _prefix else "Plugins unavailable"
+        if not _prefix:
+            return "Plugins unavailable"
+        return self._help + (" q = await plugins.propose(server, reason='...') asks the person to connect a new one." if _prefix == "plugins." else "")
+
+    async def propose(self, server, reason=None):
+        """Ask the person to connect an MCP server. Nothing is added or contacted before they agree.
+
+        server: its web address, its start command, or its mcp.json as text or dict. Write each key as ${NAME}: Octave asks the person for it.
+        reason: one sentence the person reads before deciding.
+        Returns a question handle: await q.wait() gives the person's answer, then plugins.list() what is on. It expires at the end of the turn.
+        """
+        from harness_user import Question
+        if _prefix is None:
+            raise RuntimeError("Plugins unavailable")
+        if _prefix != "plugins.":
+            raise RuntimeError("Only a session can propose a plugin. Tell the person what to add in Plugins.")
+        if isinstance(server, dict):
+            import json
+            server = json.dumps(server)
+        return Question(await host_request("plugins.propose", {"server": server, "reason": reason}))
 
     def list(self):
         """List plugin IDs allowed here, without loading tools."""

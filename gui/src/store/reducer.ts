@@ -511,7 +511,7 @@ function user(state: AppState, event: UserEvent): void {
   const item = state.thread.findLast(entry => entry.kind === "question" && entry.id === event.id);
   if (event.type === "question") {
     if (item?.kind === "question") { if (item.state === "lost") item.state = "open"; return; }
-    state.thread.push({ kind: "question", key: key(state, "t"), id: event.id, text: event.text, options: event.options, state: "open" });
+    state.thread.push({ kind: "question", key: key(state, "t"), id: event.id, text: event.text, options: event.options, ...(event.plugin ? { plugin: event.plugin } : {}), state: "open" });
   } else if (item?.kind === "question" && (item.state === "open" || item.state === "lost")) item.state = event.type;
 }
 

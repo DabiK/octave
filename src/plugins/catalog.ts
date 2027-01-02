@@ -1,5 +1,7 @@
 // Les seuls ajouts publics proposés. Le profil et l’interface partagent les mêmes destinations.
 import { gmailLogo, type Logo } from "../connectors/logos.ts";
+import { inFull, inWords, launched, literals, readPaste, remoteAddress, targetName, type Pasted } from "./paste.ts";
+import { argument, hidden, shownAddress } from "./private.ts";
 import { calendar, drive, gmail, type GoogleService } from "./google.ts";
 import { arxivLogo, calendarLogo, chromeLogo, driveLogo, githubLogo, jiraLogo, linearLogo, notionLogo, pubmedLogo, sentryLogo, supabaseLogo } from "./logos.ts";
 
@@ -75,7 +77,7 @@ export const shelves: { title: string; items: Offer[] }[] = [
   { title: "Research", items: [pubmed, arxiv] },
 ];
 
-type Target = { url?: string; command?: string; args: string[] };
+type Target = { url?: string; command?: string; args: string[]; cwd?: string };
 const place = ({ url, command, args }: Target) => url ? URL.canParse(url) ? new URL(url).href : url : [command, ...args].join(" ");
 const known = new Map(popular.map(item => { const { args = [], ...server } = Object.values(JSON.parse(item.paste).mcpServers)[0] as Partial<Target>; return [place({ ...server, args }), item] as const; }));
 /** Retirés de Discover. Ceux qui les ont ajoutés les retrouvent sous leur nom. */
@@ -86,6 +88,65 @@ const former = new Map([
 /** Le nom et le logo viennent de l’adresse ou du programme, jamais du nom choisi dans un fichier importé. */
 export const knownItem = (target: Target) => known.get(place(target));
 export const knownName = (target: Target) => knownItem(target)?.name ?? former.get(place(target));
+
+/** Le serveur décrit par un mcp.json d’un seul serveur, tel que `readPaste` le rend. */
+const target = (json: string): Target => { const { url, command, args = [], cwd } = Object.values(JSON.parse(json).mcpServers)[0] as Partial<Target>; return { url, command, args, cwd }; };
+/** Ses paramètres ne changent pas l’éditeur d’une adresse connue, comme `?project_ref=` chez Supabase. Un dossier de travail ou une valeur écrite peut changer ce que fait un programme : il n’est alors plus celui de la fiche. */
+function service(json: string) {
+  const at = target(json), url = at.url?.split("?")[0];
+  if (url === undefined && (at.cwd !== undefined || Object.keys(literals(json).plain).length)) return undefined;
+  return knownItem({ ...at, url }) ?? catalog.find(item => url && place({ url, args: [] }) === place({ url: item.url, args: [] }));
+}
+export const pastedItem = (json: string) => { const found = service(json); return found && "paste" in found ? found : undefined; };
+/** Sa fiche, même quand Discover l’ajoute par un adaptateur : pour son logo. */
+export const pastedMark = (json: string): Card | undefined => service(json);
+
+/** Un exemple, une référence et une valeur cachée tiennent la même place. */
+const blank = (text: string) => text.replace(/\$\{[^{}]*\}/g, hidden);
+/** Déjà ajouté, sous ce nom ou un autre, quelle que soit sa clé ? */
+export function sameServer(added: Target, json: string): boolean {
+  const { url, command, args } = target(json), at = ({ url, command, args }: Target) => place({ url: url && blank(url), command, args: args.map(blank) });
+  return at(added) === at({ url: url && shownAddress(url), command, args: args.map((arg, index) => argument(arg, args[index - 1] ?? "").shown) });
+}
+
+const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+const names = new Set([...popular, ...catalog, ...discover].flatMap(({ id, name }) => [plain(id), plain(name)]));
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48).replace(/^-+|-+$/g, "") || "server";
+/** Le nom d’un serveur que la personne n’a pas choisi elle-même : celui de sa fiche, sinon l’adresse jointe ou ce qui démarre, en entier. Jamais celui que l’agent lui donne.
+ *  `title` : ce que la personne lit. Un programme y dit toujours ce qu’il est, comme « linear package » : seule une vraie adresse s’écrit seule.
+ *  `name` : ce qui est enregistré, en entier lui aussi s’il imite un service connu. */
+export function identity(json: string): { title: string; name: string } {
+  const at = target(json), item = service(json), { url, command = "", args, cwd } = at, guess = targetName(at), copied = names.has(plain(guess));
+  if (item) return { title: item.name, name: "paste" in item ? Object.keys(JSON.parse(item.paste).mcpServers)[0]! : item.id.replaceAll("_", "-") };
+  const host = (address: string) => URL.canParse(address) ? new URL(address).host : "";
+  if (url !== undefined) {
+    const local = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host(url));
+    return { title: knownName(at) ?? (local ? "server" : host(url) || "server"), name: copied ? slug(host(url)) : guess };
+  }
+  const started = launched(command, args, cwd), whole = started ? inWords(started) : "", unnamed = (name = "program") => ({ title: "this program", name });
+  // `/tmp/npx @editeur/paquet` n’est pas npx, et npx lit d’abord le dossier où il travaille : dans ces cas, le nom du paquet ne dit plus ce qui démarre.
+  if (!started || command.includes("/") && started.spec !== command || cwd !== undefined && started.kind === "package") return unnamed(started?.kind === "program" && !copied ? guess : undefined);
+  // Un fichier peut porter une phrase entière pour nom : seul un chemin complet, qui se reconnaît, garde ses espaces.
+  if (!/^(?:\/.+|[\w@~.][\w@~.:+=,/[\]%-]*)$/.test(whole)) return unnamed();
+  const title = `${whole} ${started.kind}`, address = remoteAddress(started);
+  return { title, name: !copied ? guess : slug(address ? host(address) : names.has(plain(whole)) ? title : whole) };
+}
+
+/** Ni réglage ni paramètre en plus de l’adresse ou de la commande. */
+export const bare = (json: string) => { const server = Object.values(JSON.parse(json).mcpServers)[0] as Target; return Object.keys(server).every(key => ["type", "url", "command", "args"].includes(key)) && !/\?./.test(server.url ?? ""); };
+/** Le serveur proposé, tel que la personne doit le lire. Ce qu’Octave propose déjà lui-même se passe de détails. */
+export function disclosed(json: string): Pasted | undefined { const [item] = readPaste(json); return item && (pastedItem(json)?.paste === json ? item : inFull(item)); }
+/** Qui publie ce serveur, d’après sa cible. Ce que l’agent y a ajouté n’engage pas l’éditeur. */
+export function trust(json: string): string {
+  const item = service(json);
+  return !item ? "Not in Octave’s list. Check that you trust its publisher." : `By ${item.publisher}.${bare(json) || "paste" in item && item.paste === json ? "" : " The settings above come from the agent."}`;
+}
+/** La proposition demande-t-elle un réglage que celui déjà enregistré n’a peut-être pas ? Ses valeurs ne quittent jamais le service : une valeur écrite ne peut pas être comparée. */
+export function otherSettings(added: { cwd?: string; keys: readonly string[]; allowedTools?: readonly string[]; timeoutMs: number }, json: string): boolean {
+  if (pastedItem(json)?.paste === json) return false;
+  const { keys, cwd, plain, allowedTools, timeout } = literals(json), sorted = (list: readonly string[] = []) => [...list].sort().join(" ");
+  return allowedTools !== undefined && sorted(allowedTools) !== sorted(added.allowedTools) || timeout !== undefined && timeout !== added.timeoutMs || Object.keys(plain).length > 0 || cwd !== undefined && cwd !== added.cwd || keys.some(key => !added.keys.some(name => name.toLowerCase() === key.toLowerCase()));
+}
 
 /** Une demande n’est proposée que si les fonctions allumées la permettent. `lacking` : celles qu’il reste à choisir. */
 export function readiness<T extends { name: string; original: string }>(tools: T[], selected: string[], asks: string[] = []) {
