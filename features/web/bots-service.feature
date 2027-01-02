@@ -94,13 +94,29 @@ Fonctionnalité: Les bots avec le vrai service
     Et les plugins indiquent « Local MCP demo »
     Et le plugin « Gmail » ne peut pas être activé
     Quand j'active le plugin « Notes »
-    Alors le plugin « Notes » propose ses outils sans lancer de recherche
-    Quand j'explore les outils du plugin « Notes »
     Alors le plugin « Notes » propose de chercher « Paris »
-    Quand je teste la recherche du plugin « Notes »
+    Quand j'essaie le plugin « Notes » avec son exemple
     Alors le plugin « Notes » trouve « Paris · Book the train on Friday. »
     Quand je désactive le plugin « Notes »
     Alors le plugin « Notes » est désactivé et ses outils sont masqués
+
+  Scénario: partager un plugin de mes sessions avec un bot, sans proposer ce qu’il a déjà
+    Étant donné un éditeur de plugins fictif
+    Quand j'ouvre les plugins globaux
+    Et je colle l'adresse de cet éditeur
+    Et je demande à ajouter « server »
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « server is ready »
+    Quand je réponds « Done » dans la fenêtre
+    Alors le plugin « server » est « On in every session, 6 functions »
+    Quand je donne « server » au bot « Iris »
+    Alors le plugin « server » est « On in every session and 1 bot, 6 functions »
+    Quand je retire « server » à toutes les sessions
+    Alors le plugin « server » est « On only for the bot “Iris”, 6 functions »
+    Quand j'ouvre la démonstration de notes dans les options avancées
+    Et j'active le plugin « Notes »
+    Alors le plugin « Notes » propose de chercher « Paris »
+    Et aucun bot n'est proposé pour « Notes »
 
   Scénario: distinguer l’accord de lancement d’un serveur local du droit d’utiliser son outil
     Quand j'ouvre les plugins globaux
@@ -110,8 +126,7 @@ Fonctionnalité: Les bots avec le vrai service
     Quand j'autorise l'inspection de « city-local »
     Alors je dois choisir les outils de « city-local » avant toute utilisation
     Quand j'accorde la recherche de villes à « city-local »
-    Et j'explore les outils du plugin « city-local »
-    Et j'essaie l'outil de « city-local » avec son exemple
+    Et j'essaie le plugin « city-local » avec son exemple
     Alors le plugin « city-local » trouve « Paris · Book the train on Friday. · stdio »
     Quand je coupe le serveur « city-local »
     Alors « city-local » attend mon accord avant le lancement

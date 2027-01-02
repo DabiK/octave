@@ -73,11 +73,11 @@ export class RealBots {
   private jira?: ReturnType<typeof fakeJira>;
   simulateJira() { return this.jira ??= fakeJira(); }
   private editor?: Awaited<ReturnType<typeof vendor>> & { restore(): void };
-  /** Un éditeur fictif, à son adresse locale et à la place d'Exa : aucun scénario ne joint un vrai service. */
+  /** Un éditeur fictif, à son adresse locale et à la place d'Exa et de GitHub : aucun scénario ne joint un vrai service. */
   async simulateVendor() {
     if (this.editor) return this.editor;
     const demo = await vendor(), original = globalThis.fetch;
-    globalThis.fetch = (input, init) => original(String(input).startsWith("https://mcp.exa.ai/") ? demo.url : input, init);
+    globalThis.fetch = (input, init) => original(/^https:\/\/(mcp\.exa\.ai|api\.githubcopilot\.com)\//.test(String(input)) ? demo.url : input, init);
     return this.editor = { ...demo, restore: () => { globalThis.fetch = original; } };
   }
   async close(): Promise<void> {

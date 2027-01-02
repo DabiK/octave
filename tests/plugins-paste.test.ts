@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { bind, parseConfig } from "../src/plugins/config.ts";
-import { catalog, knownName, popular, readiness } from "../src/plugins/catalog.ts";
+import { catalog, discover, installable, knownItem, knownName, popular, readiness, shelves } from "../src/plugins/catalog.ts";
 import { packageName } from "../src/plugins/launcher.ts";
 import { readPaste, renamed } from "../src/plugins/paste.ts";
 
@@ -51,19 +51,40 @@ test("A private value is used but never displayed, and two accounts can share a 
   assert.equal(second.name, "linear-2"); assert.equal(parseConfig(second.json)[0]!.id, "linear_2");
 });
 
+test("Discover is a short list, one plugin per need, in a chosen order", () => {
+  assert.deepEqual(shelves.map(({ title, items }) => [title, items.map(item => item.name)]), [
+    ["Projects", ["Linear", "Notion", "Jira Cloud"]],
+    ["Code", ["GitHub", "Context7", "Sentry", "Supabase"]],
+    ["Web", ["Playwright", "Chrome DevTools", "Exa"]],
+    ["Research", ["PubMed", "arXiv"]],
+  ]);
+  // Rien d'écrit dans le catalogue sans être proposé : une carte oubliée ne se verrait pas.
+  assert.deepEqual(shelves.flatMap(({ items }) => items.map(item => item.id)).sort(), [...popular, ...discover].map(item => item.id).sort());
+  for (const { name, logo } of shelves.flatMap(({ items }) => items)) for (const { path } of logo ?? []) assert.match(path, /^M[\d\sa-z.,-]+$/i, name);
+});
+
+test("A plugin no longer suggested keeps its name and stays installed where it was added", () => {
+  for (const [name, address] of [["AWS Knowledge", "https://knowledge-mcp.global.api.aws"], ["Cloudflare Docs", "https://docs.mcp.cloudflare.com/mcp"], ["Hugging Face", "https://huggingface.co/mcp"]])
+    assert.equal(knownName({ url: address, args: [] }), name);
+  assert.equal(knownName({ command: "npx", args: ["-y", "@brave/brave-search-mcp-server"] }), "Brave Search");
+  for (const id of ["microsoft_learn", "openai_docs"]) { assert.ok(installable.has(id)); assert.ok(catalog.some(item => item.id === id)); }
+});
+
 test("Every suggested plugin is what its publisher gives to copy, under its own name", () => {
   const ids = [...catalog, ...popular].map(item => item.id);
   assert.equal(new Set(ids).size, ids.length);
   for (const item of popular) {
     const [pasted, ...others] = readPaste(item.paste), [draft] = parseConfig(pasted!.json);
     assert.equal(others.length, 0); assert.equal(draft!.blocked, undefined, item.id); assert.equal(draft!.id, item.id);
-    assert.equal(knownName(draft!.review), item.name);
-    assert.equal(draft!.review.inputs.length, item.needs === "key" ? 1 : 0, item.id);
-    assert.equal(draft!.review.transport === "stdio", ["computer", "key"].includes(item.needs), item.id);
-    assert.match(item.source, /^https:/);
+    assert.equal(knownName(draft!.review), item.name); assert.equal(knownItem(draft!.review), item);
+    assert.equal(draft!.review.inputs.length, 0, item.id);
+    assert.equal(draft!.review.transport === "stdio", item.needs === "computer", item.id);
+    // Une clé à créer ailleurs : la page dit où, sur le site de l'éditeur.
+    assert.equal(!!item.keyPage, item.needs === "key", item.id);
+    for (const page of [item.source, ...(item.keyPage ? [item.keyPage] : [])]) assert.match(page, /^https:/);
   }
-  // Un fichier qui se dit Linear mais mène ailleurs garde son nom brut, et son adresse reste visible.
-  assert.equal(knownName({ url: "https://mcp.linear.example/mcp", args: [] }), undefined);
+  // Un fichier qui se dit Linear mais mène ailleurs garde son nom brut et n'a pas son logo, et son adresse reste visible.
+  for (const known of [knownName, knownItem]) assert.equal(known({ url: "https://mcp.linear.example/mcp", args: [] }), undefined);
 });
 
 test("A first request is suggested only when the functions it needs are on", () => {

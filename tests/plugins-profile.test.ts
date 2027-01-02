@@ -67,8 +67,7 @@ import { bind, parseConfig } from "../src/plugins/config.ts";
 
 test("Discover exposes only scoped searches without credentials", () => {
   assert.deepEqual(catalog.map(p => p.id), ["context7", "microsoft_learn", "openai_docs"]);
-  for (const { id, source, category, tools, url } of catalog) {
-    assert.equal(category, "Development");
+  for (const { id, source, tools, url } of catalog) {
     assert.equal(new URL(source).protocol, "https:");
     assert.ok(installable.has(id));
     assert.equal(new URL(url).protocol, "https:");

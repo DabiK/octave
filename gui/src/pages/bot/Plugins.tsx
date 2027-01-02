@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { Confirm, Fields, Refusal, Switch } from "../../components/bots/parts.tsx";
+import { ChevronDown } from "../../components/content/icons.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
 import type { Plugin, PluginResult, PluginTool } from "../../protocol/bots.ts";
 import type { PluginDesk as Desk } from "../Plugins.tsx";
 import { PluginJira } from "./PluginJira.tsx";
 import { PluginMail } from "./PluginMail.tsx";
 import type { Wanted } from "./PluginConnect.tsx";
+import { markOf, PluginMark } from "./PluginMark.tsx";
+import { Part } from "./PluginPart.tsx";
 import { ServerReview } from "./PluginReview.tsx";
-import { PluginServer, returning, serverSays } from "./PluginServer.tsx";
+import { again, Functions, remedy, returning, ServerFoot, serverSays, wantedOn } from "./PluginServer.tsx";
 
 export function Unlock({ desk, recoverable }: { desk: Desk; /** Une phrase a été choisie et peut rouvrir ces réglages. */ recoverable: boolean }) {
   const act = useBotAct(desk.bots, `${desk.target.id}/plugins/unlock`);
@@ -41,62 +45,73 @@ function Phrase({ desk, act }: { desk: Desk; act: ReturnType<typeof useBotAct> }
 }
 
 type Card = { desk: Desk; plugin: Plugin; refresh(): void };
-type Connect = (wanted: Wanted) => void;
+type Row = Card & { /** Absent : la fiche reste ouverte, comme celles d'un bot. */ toggle?(): void; open: boolean; /** On vient de l'ajouter ou de la demander : le curseur y va. */ focus: boolean; connect(wanted: Wanted): void };
 
-export function PluginCard({ desk, plugin, refresh, focus, connect }: Card & { focus?: boolean; connect: Connect }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { if (focus) heading.current?.focus(); }, [focus]);
+/** Une ligne par plugin : son état et son interrupteur se lisent sans l'ouvrir. */
+export function PluginCard({ desk, plugin, refresh, open, toggle, focus, connect }: Row) {
+  const name = useRef<HTMLButtonElement>(null), body = useId(), seen = useRef(open);
+  // Une configuration en cours d'écriture reste quand on referme la fiche.
+  if (open) seen.current = true;
+  useEffect(() => { if (focus) { name.current?.focus({ preventScroll: true }); name.current?.closest("section")?.scrollIntoView({ block: "nearest" }); } }, [focus]);
   const { id, label, enabled, blocked, mcp } = plugin;
   const profile = desk.target.id === "profile", jira = id === "jira" && !mcp && profile;
   const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${id}/access`);
-  const toggle = async (on: boolean) => {
+  const turn = async (on: boolean) => {
+    // Rallumer un serveur le relance ou le rejoint : la fenêtre redemande l'accord.
+    if (on && mcp) { connect(again(plugin, desk)); return; }
     if (!await act.run("toggle", { action: "plugin-toggle", bot: desk.target.id, plugin: id, enabled: on, revision: plugin.revision })) refresh();
   };
   // A new revision must not inherit consent, passwords, tool selections or test output.
   const version = JSON.stringify([plugin.revision, mcp?.revision, enabled, blocked, !!mcp?.tools]);
   // Le même serveur, qu'il soit joint ou non : la configuration que la personne est en train d'écrire reste quand il revient.
   const server = mcp && JSON.stringify([mcp.name, mcp.transport, mcp.command, mcp.args, mcp.cwd, mcp.url, mcp.keys, mcp.inputs, mcp.timeoutMs, mcp.allowedTools]);
+  const says = profile ? serverSays(desk, plugin) : { tone: enabled ? "on" : "off", text: enabled ? "On" : mcp?.tools ? "Inspected · Off" : returning(plugin) ? "Not connected" : "Off" } as const;
+  const on = wantedOn(plugin), fix = profile ? remedy(plugin) : undefined, note = "note" in says && says.note;
   return (
-    <section class="sheet plugin" aria-label={label}>
-      <div class="plugin-head">
-        <h3 ref={heading} tabIndex={-1}>{label}</h3>
-        <span class="sub">{act.busy ? "Working…" : mcp && profile ? serverSays(plugin) : enabled ? "On" : mcp?.tools ? "Inspected · Off" : returning(plugin) ? "Not connected" : "Off"}</span>
-        {!mcp && <Switch label={label} on={enabled} disabled={!!act.busy || (!enabled && blocked !== undefined)} onChange={toggle} />}
+    <section class={`sheet plugin plugin-item ${toggle ? "folds" : ""}`} aria-label={label}>
+      <div class="plugin-top">
+        <PluginMark name={label} item={markOf(plugin)} />
+        <div class="plugin-who">
+          <h3>{toggle ? <button type="button" ref={name} aria-expanded={open} aria-controls={body} onClick={toggle}>{label}</button> : label}</h3>
+          <div aria-live="polite"><p class={`plugin-state ${says.tone}`}>{act.busy ? "Working…" : says.text}</p>
+            {note && <p class="plugin-state bad">{note}</p>}</div>
+        </div>
+        {fix && <button type="button" class="btn plugin-fix" disabled={!!act.busy} onClick={() => connect(again(plugin, desk))}>{fix}</button>}
+        {(!mcp || profile) && <Switch label={label} on={on} disabled={!!act.busy || (!on && blocked !== undefined)} onChange={turn} />}
+        {toggle && <span class="plugin-fold" aria-hidden="true"><ChevronDown /></span>}
       </div>
-      {!(mcp && profile) && <><p class="sub">Source: {plugin.source}</p><p>{plugin.access}</p></>}
-      {jira && <PluginJira desk={desk} plugin={plugin} refresh={refresh} />}
-      {!jira && !(mcp && profile) && id !== "gmail" && blocked !== undefined && <p class="bad-text" role="alert">Blocked: {blocked || "Access denied."}</p>}
-      {id === "gmail" && !blocked && <p class="sub">Search with <bdi>{plugin.account}</bdi>. Turning search off keeps the connection.</p>}
-      {id === "gmail" && <PluginMail key={version} account={plugin.account} bots={desk.bots} bot={desk.target.id} refresh={refresh} />}
-      {mcp && profile && <PluginServer key={`server:${server}`} version={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} connect={connect} />}
-      {mcp && !profile && <ServerReview key={server} version={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} />}
-      {enabled && profile && <Access desk={desk} plugin={plugin} refresh={refresh} />}
       <Refusal act={act} />
-      {enabled && blocked === undefined && !act.busy && <Tools key={`tools:${version}`} desk={desk} plugin={plugin} refresh={refresh} />}
+      {seen.current && <div class="plugin-body" id={body} hidden={!open}>
+        {!(mcp && profile) && <Part title="What it can do"><p>{plugin.access}</p><p class="sub">Source: {plugin.source}</p>
+          {!profile && id !== "gmail" && blocked !== undefined && <p class="bad-text" role="alert">Blocked: {blocked || "Access denied."}</p>}</Part>}
+        {jira && <Part title="Account"><PluginJira desk={desk} plugin={plugin} refresh={refresh} /></Part>}
+        {id === "gmail" && <Part title="Account">{!blocked && <p class="sub">Search with <bdi>{plugin.account}</bdi>. Turning search off keeps the connection.</p>}
+          <PluginMail key={version} account={plugin.account} bots={desk.bots} bot={desk.target.id} refresh={refresh} /></Part>}
+        {enabled && profile && <Access desk={desk} plugin={plugin} refresh={refresh} />}
+        {/* En attente d'un compte, choisir une fonction rejoindrait le serveur sans passer par la fenêtre d'accord. */}
+        {enabled && profile && mcp?.tools && !mcp.signIn && <Functions desk={desk} plugin={plugin} mcp={mcp} refresh={refresh} />}
+        {mcp && !profile && <div class="plugin-foot"><ServerReview key={server} version={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} /></div>}
+        {open && enabled && blocked === undefined && !act.busy && <Try key={`tools:${version}`} desk={desk} plugin={plugin} refresh={refresh} />}
+        {mcp && profile && <ServerFoot key={`server:${server}`} version={version} desk={desk} plugin={plugin} mcp={mcp} act={act} refresh={refresh} />}
+      </div>}
     </section>
   );
 }
 
-/** Seul le bouton demande les outils. Fermer la fiche ou couper le plugin oublie la recherche et ses résultats. */
-function Tools({ desk, plugin, refresh }: Card) {
-  const [tools, setTools] = useState<PluginTool[]>();
-  const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${plugin.id}`);
-  const explore = async () => {
-    if (tools) { setTools(undefined); return; }
-    const reply = await act.run("tools", { action: "plugin-tools", bot: desk.target.id, plugin: plugin.id, revision: plugin.revision });
-    if (!act.here()) return;
-    if (reply) setTools(reply.tools); else refresh();
-  };
-  return (
-    <div>
-      <button type="button" class="btn" aria-expanded={!!tools} disabled={!!act.busy} onClick={explore}>
-        {act.busy ? "Loading tools…" : tools ? "Hide tools" : "Explore tools"}
-      </button>
-      <Refusal act={act} />
-      {tools?.length === 0 && <p class="sub">No tools available.</p>}
-      {tools?.map(tool => <TryTool key={tool.name} desk={desk} plugin={plugin} tool={tool} refresh={refresh} />)}
-    </div>
-  );
+/** Une fonction à la fois, lancée seulement par son bouton. Refermer la fiche ou couper le plugin oublie l'essai et son résultat. */
+function Try({ desk, plugin, refresh }: Card) {
+  const { mcp, revision } = plugin, act = useBotAct(desk.bots, `${desk.target.id}/plugins/${plugin.id}`);
+  const [tools, setTools] = useState<PluginTool[] | undefined>(() => mcp?.tools?.filter(tool => mcp.selected?.includes(tool.name)).map(tool => ({ ...tool, revision })));
+  const [chosen, choose] = useState<string>();
+  // Une lecture locale : la liste acceptée, sans joindre le serveur.
+  useEffect(() => { if (!tools) void act.run("tools", { action: "plugin-tools", bot: desk.target.id, plugin: plugin.id, revision }).then(reply => { if (!act.here()) return; if (reply) setTools(reply.tools); else refresh(); }); }, []);
+  const tool = tools?.find(item => item.name === chosen) ?? tools?.[0];
+  return <Part title="Try it">
+    <Refusal act={act} />
+    {tools && !tool && <p class="sub">No functions available.</p>}
+    {tool && <TryTool desk={desk} plugin={plugin} tool={tool} refresh={refresh} pick={<label class="name">Function
+      <select class="pick" value={tool.name} onChange={event => choose(event.currentTarget.value)}>{tools!.map(({ name }) => <option key={name} value={name}>{name.replaceAll("_", " ")}</option>)}</select></label>} />}
+  </Part>;
 }
 
 type Field = PluginTool["fields"][number];
@@ -139,16 +154,18 @@ function Parameter({ field, value, search, change, friendly }: { friendly: boole
   </label>;
 }
 
-function TryTool({ desk, plugin, tool, refresh }: Card & { tool: PluginTool }) {
+function TryTool({ desk, plugin, tool, refresh, pick }: Card & { tool: PluginTool; pick: ComponentChildren }) {
   const friendly = plugin.publicPreset && plugin.mcp?.allowedTools !== undefined;
-  const [values, setValues] = useState(() => tool.fields.map(field => {
+  // Une saisie par fonction : en changer ne démonte rien, le curseur reste sur le choix.
+  const [drafts, setDrafts] = useState<Record<string, string[]>>({});
+  const values = drafts[tool.name] ?? tool.fields.map(field => {
     if (!plugin.mcp && plugin.id === "jira") return tool.example;
     if (friendly && field.name === "libraryName") return "Preact";
     if (friendly && field.name === "libraryId") return "/preactjs/preact";
     return initialValue(field, tool.example);
-  }));
-  const [result, setResult] = useState<PluginResult>();
-  const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${plugin.id}/${tool.name}`);
+  });
+  const [shown, setShown] = useState<{ tool: string; result: PluginResult }>(), result = shown?.tool === tool.name ? shown.result : undefined;
+  const act = useBotAct(desk.bots, `${desk.target.id}/plugins/${plugin.id}/${tool.name}`, tool.name);
   const search = (friendly || !plugin.mcp) && tool.fields[0]?.name === "query";
   const supported = tool.fields.every(field => json(field) || ["boolean", "string", "integer", "number"].includes(field.type));
   const entries = tool.fields.map((field, index) => [field.name, argument(field, values[index]!)] as const);
@@ -156,31 +173,32 @@ function TryTool({ desk, plugin, tool, refresh }: Card & { tool: PluginTool }) {
     && entries.every(([, value], index) => value !== undefined || (!tool.fields[index]!.required && values[index] === ""));
   const run = async () => {
     if (!ready || !tool.revision) return;
-    setResult(undefined);
+    setShown(undefined);
     const args = Object.fromEntries(entries.filter(([, value]) => value !== undefined));
     const reply = await act.run("test", { action: "plugin-call", bot: desk.target.id, plugin: plugin.id, tool: tool.name, revision: tool.revision, args });
     if (!act.here()) return;
-    if (reply) setResult(reply.result); else refresh();
+    if (reply) setShown({ tool: tool.name, result: reply.result }); else refresh();
   };
+  const parameter = (field: Field, index: number) => <Parameter friendly={!!friendly} key={field.name} field={field} value={values[index]!} search={search && index === 0} change={value => {
+    setDrafts({ ...drafts, [tool.name]: values.map((before, i) => i === index ? value : before) }); setShown(undefined); if (act.error) act.clear();
+  }} />;
+  // Une fonction peut avoir des dizaines de réglages facultatifs : ils attendent qu'on les demande.
+  const optional = tool.fields.filter(field => !field.required);
   return (
-    <form aria-label={`Try ${plugin.label} ${tool.name}`} autoComplete="off" onSubmit={event => { event.preventDefault(); void run(); }}>
-      {plugin.mcp && !friendly && <p><strong>{tool.name}</strong> · Original: <code>{tool.original}</code><br /><code>{tool.signature}</code></p>}
-      <p>{tool.description}</p>
-      {plugin.mcp && <p class="sub">{friendly ? "Your search goes to the publisher. Use public information only. Results are excerpts." : tool.writes ? "This calls the server and can change something there." : "This calls the server now. Do not enter secrets."}</p>}
-      {!supported && <p class="bad-text">This tool uses an unsupported field type.</p>}
+    <form class="plugin-try" aria-label={`Try ${plugin.label} ${tool.name}`} autoComplete="off" onSubmit={event => { event.preventDefault(); void run(); }}>
       <Fields busy={!!act.busy}>
-        {tool.fields.map((field, index) => <Parameter friendly={!!friendly} key={field.name} field={field} value={values[index]!} search={search && index === 0} change={value => {
-          setValues(values.map((before, i) => i === index ? value : before)); setResult(undefined); if (act.error) act.clear();
-        }} />)}
-        {tool.fields.some((field, index) => json(field) && values[index] && entries[index]![1] === undefined) && <p class="bad-text">Write lists and objects as JSON, for example ["one", "two"].</p>}
-        <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready}>{act.busy ? "Running…" : friendly ? "Search" : search ? "Test search" : "Test tool"}</button></div>
+        {pick}
+        {tool.fields.map((field, index) => field.required && parameter(field, index))}
+        <button type="submit" class="btn" disabled={!ready}>{act.busy ? "Running…" : "Run"}</button>
+        {!!optional.length && <details class="more"><summary>Options · {optional.length}</summary><div>{tool.fields.map((field, index) => !field.required && parameter(field, index))}</div></details>}
       </Fields>
+      {tool.fields.some((field, index) => json(field) && values[index] && entries[index]![1] === undefined) && <p class="bad-text">Write lists and objects as JSON, for example ["one", "two"].</p>}
+      {!supported && <p class="bad-text">This function uses an unsupported field type.</p>}
+      <p class="sub">{tool.description}</p>
+      {plugin.mcp && <p class="sub">{friendly ? "Your search goes to the publisher. Use public information only. Results are excerpts." : tool.writes ? "This calls the server and can change something there." : "This calls the server now. Do not enter secrets."}</p>}
       <Refusal act={act} />
       {result && <Results result={result} />}
-      {!plugin.mcp && <details class="more"><summary>Tool details</summary>
-        <p>Original name: <code>{tool.original}</code></p>
-        <code>plugins.{plugin.id}.{tool.name}{tool.signature}</code>
-      </details>}
+      <details class="more"><summary>Use it from Python</summary><code>await plugins.{plugin.id}.{tool.name}{tool.signature}</code></details>
     </form>
   );
 }
@@ -202,27 +220,26 @@ function Results({ result }: { result: PluginResult }) {
 function Access({ desk, plugin, refresh }: Card) {
   const { bots, sessions, current } = desk;
   const act = useBotAct(bots, `profile/share/${plugin.id}`);
-  const granted = plugin.granted ?? [];
-  const toggle = async (session: string, enabled: boolean) => {
-    if (!plugin.revision) return;
+  const granted = plugin.granted ?? [], everywhere = granted.includes("all");
+  const allow = async (session: string, enabled: boolean) => {
+    if (!plugin.revision || act.busy) return;
     if (!await act.run("grant", { action: "plugin-grant", bot: "profile", plugin: plugin.id, session, enabled, revision: plugin.revision })) refresh();
   };
-  const everywhere = granted.includes("all");
-  const people = [...(everywhere ? [] : sessions), ...(!plugin.mcp ? [] : bots.state.bots.filter(bot => !bot.unreadable).map(bot => ({ id: bot.id, name: `Bot · ${bot.name}` })))];
-  return <div class="plugin-access">
-    <strong>Who can use this?</strong>
-    <div class="plugin-head"><span>Every session on this computer</span>
-      <Switch label={`Allow ${plugin.label} for every session`} on={everywhere} disabled={!!act.busy} onChange={enabled => void toggle("all", enabled)} /></div>
-    {!everywhere && !sessions.some(s => granted.includes(s.id)) && <p>No sessions have access.</p>}
+  const people = [...(everywhere ? [] : sessions), ...(plugin.mcp ? bots.state.bots.filter(bot => !bot.unreadable).map(bot => ({ id: bot.id, name: `Bot · ${bot.name}` })) : [])];
+  const twins = (name: string) => people.filter(item => item.name === name).length > 1;
+  return <Part title="Who can use it">
+    <div class="seg" role="group" aria-label={`Who can use ${plugin.label}`}>
+      <button type="button" class="nav-control" aria-pressed={everywhere} onClick={() => { if (!everywhere) void allow("all", true); }}>Every session</button>
+      <button type="button" class="nav-control" aria-pressed={!everywhere} onClick={() => { if (everywhere) void allow("all", false); }}>Only some</button>
+    </div>
     {!everywhere && !sessions.length && <p class="sub">Open a local session, then return here to allow it.</p>}
     {people.map(({ id, name }) => {
-      const title = id === current ? `This session · ${name}` : name;
-      return <div class="plugin-head" key={id}>
-        <span>{title} <small class="sub">{id.slice(0, 8)}</small></span>
-        <Switch label={`Allow ${plugin.label} for ${title} (${id})`} on={granted.includes(id)} disabled={!!act.busy} onChange={enabled => void toggle(id, enabled)} />
-      </div>;
+      // Deux sessions du même nom se distinguent par le début de leur identifiant.
+      const title = `${id === current ? "This session · " : ""}${name}${twins(name) ? ` (${id.slice(0, 8)})` : ""}`;
+      return <div class="plugin-person" key={id}><span>{title}</span>
+        <Switch label={`Allow ${plugin.label} for ${title}`} on={granted.includes(id)} disabled={!!act.busy} onChange={enabled => void allow(id, enabled)} /></div>;
     })}
     {!!people.length && <p class="sub">Access given to one session or bot ends when it closes or Octave restarts.</p>}
     <Refusal act={act} />
-  </div>;
+  </Part>;
 }
