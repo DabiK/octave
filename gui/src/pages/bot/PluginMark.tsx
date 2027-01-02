@@ -19,7 +19,7 @@ export function PluginMark({ name, item }: { name: string; item?: Marked }) {
     {id === "context7" ? <img width="24" height="24" alt="" src={contextIcon} />
       : logo ? <svg width="22" height="22" viewBox="0 0 24 24">{logo.map(({ color, path }) => <path key={path} d={path} style={{ fill: color === "currentColor" ? color : `color-mix(in oklab, ${color} 72%, var(--text))` }} />)}</svg>
       : drawn[id] ? <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{drawn[id]}</svg>
-      : name.slice(0, 1).toUpperCase()}
+      : name.replace(/^(?:[^\p{L}\p{N}]|(?:mcp|api|www)\.)+/u, "").slice(0, 1).toUpperCase()}
   </span>;
 }
 

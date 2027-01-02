@@ -325,7 +325,7 @@ export class AgentSession {
   private mainInstructions = (model: Model<Api>, shadowed = this.discoveryShadowed) => agentInstructions(this.profile.role, {
     ...this.profile, discovery: this.profile.discovery && !shadowed, displayChars: this.runtime.displayChars, completion: true,
     objective: this.compaction?.options.objective, resources: this.resources.prompt,
-    extension: this.options.extension?.instructions() ?? (this.plugins ? pluginGuide(this.pluginPrompt?.ids) : undefined),
+    extension: this.options.extension?.instructions() ?? (this.plugins ? pluginGuide(this.pluginPrompt?.ids, this.user.mode === "interactive") : undefined),
     coordinates: this.options.extension?.coordinates, schedules: this.events?.connected, widgetMode: this.widgets?.mode, user: this.user.mode, images: model.input.includes("image"),
     ...this.modelCards(model, this.mainAdvisor()),
   });
@@ -1136,6 +1136,12 @@ export class AgentSession {
       if (owner) throw new AgentRunError("Only the main agent can use widgets.");
       if (!this.widgets) throw new AgentRunError("Widgets are disabled. They require a GUI-launched engine with OCTAVE_WIDGETS set to a value other than off or left unset.");
       return this.widgets.handle(data, signal);
+    }
+    if (data.type === "plugins.propose") {
+      if (owner || !this.plugins || !originCell || !this.pluginTurn?.cells.has(originCell) || !this.turn.accepting || this.events?.outside.length)
+        throw new AgentRunError("Only the main agent can propose a plugin, while it answers the person.");
+      signal.throwIfAborted();
+      return this.user.propose(data.server, data.reason);
     }
     if (typeof data.type === "string" && data.type.startsWith("plugins.")) {
       const { plugins, pluginTurn } = this;

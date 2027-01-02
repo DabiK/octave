@@ -2,7 +2,7 @@
 import { isAbsolute } from "node:path";
 import { AgentRunError } from "../agent-run.ts";
 import { addSecretVariants, maskCredentialPatterns } from "../secrets.ts";
-import { argument, commandParts, hidden, keyFile, masked, placeholder, plainAddress, privateParts, plainKey, privateSegment, reference as ref, secret, secretName } from "./private.ts";
+import { argument, commandParts, dense, hidden, keyFile, masked, placeholder, plainAddress, privateParts, plainKey, privateSegment, reference as ref, secret, secretName } from "./private.ts";
 import { alias } from "./schema.ts";
 import type { PluginReview } from "./types.ts";
 
@@ -66,6 +66,8 @@ export function parseConfig(json: string, examples = true): Draft[] {
     const blocked = (reason: string) => ({ ...draft, blocked: reason });
     if (issue) return blocked(issue);
     if (!record(item)) return blocked("Expected a server object.");
+    // Une ligne glissée dans une valeur passerait pour un avis d'Octave. Refusée à l'ajout seulement.
+    if (examples && /[\p{Zl}\p{Zp}]/u.test(JSON.stringify(item))) return blocked("Remove the hidden line break from its settings.");
     if ("oauth" in item || "auth" in item) return blocked("OAuth and custom auth flows are not supported. Use headers with secret references.");
     if ("type" in item && "transport" in item) return blocked("Use either type or transport, not both.");
     const mode = "type" in item ? item.type : "transport" in item ? item.transport : "command" in item ? "stdio" : "http";
@@ -106,7 +108,7 @@ export function parseConfig(json: string, examples = true): Draft[] {
     } else {
       if (typeof item.url === "string" && item.url.includes(hidden)) return blocked("Type the hidden values again.");
       try {
-        if (!clean(item.url) || /[#@\\\s]/.test(item.url) || item.url.split("?")[0]!.includes("${")) throw new Error();
+        if (!clean(item.url) || /[#\\\s]/.test(item.url) || item.url.split("?")[0]!.includes("${")) throw new Error();
         const [base, query] = item.url.split(/\?(.*)/s), url = new URL(base!);
         if (url.username || url.password || !(url.protocol === "https:" || url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname))) throw new Error();
         const pairs = query ? query.split("&").map(pair => {
@@ -128,11 +130,10 @@ export function parseConfig(json: string, examples = true): Draft[] {
       if (stdio && /^(?:LD_|DYLD_|NODE_|PYTHON|RUBY|PERL|JAVA_|_JAVA|JDK_|BASH|ZDOTDIR|GIT_|NPM_|VSCODE_|OCTAVE_|HARNESS_|PATH$|HOME$|ENV$|SHELL$|LOGNAME$|USER$|TERM$)/i.test(k))
         return blocked("Environment settings that can change startup or load code are not supported.");
       // Ces réglages choisissent d'où vient le programme. Refusés à l'ajout ; un plugin déjà accepté avant cette règle continue.
-      if (stdio && examples && /^(?:UV|PIP|DOCKER|BUN|DENO)_/i.test(k)) return blocked(`${k} can change which program starts, so Octave does not accept it. Remove it from the settings.`);
-      const [, scheme = "", rest = v] = stdio ? [] : /^((?:Bearer|Basic|Token)\s+)(.*)$/is.exec(v) ?? [];
-      const prompt = examples && !v.includes("${") && placeholder.test(rest.trim()), name = stdio ? `env:${k}` : k.replace(/^Authorization$/i, "Authorization token").replaceAll(" ", "_");
+      if (stdio && examples && /^(?:UV|PIPX?|PNPM|DOCKER|BUN|DENO|XDG)_/i.test(k)) return blocked(`${k} can change which program starts, so Octave does not accept it. Remove it from the settings.`);
+      const [, scheme = "", rest = v] = /^((?:Bearer|Basic|Token)\s+)(.*)$/is.exec(v) ?? [];
+      const prompt = examples && !v.includes("${") && placeholder.test(rest.trim()), name = stdio ? `env:${k}${scheme && "_token"}` : k.replace(/^Authorization$/i, "Authorization token").replaceAll(" ", "_");
       const references = [...v.matchAll(ref)];
-      if (stdio && references.length && (references.length !== 1 || references[0]![0] !== v)) return blocked("Use a single reference for each environment variable.");
       const source = prompt ? name : references.map(m => m[1]).join(", ") || "literal (hidden)";
       view.sources.push(`${k} ← ${source}`);
       if (prompt) required.add(name);
@@ -157,6 +158,21 @@ export const namesSecret = (name: string) => !plainKey(name) && (secretName.test
 /** Un mot ordinaire sous un nom de secret, comme `auth=none` : le masquer partout abîmerait les réponses. */
 const ordinary = /^(?:true|false|none|null|auto|basic|bearer|oauth|\d{1,5})$/i;
 
+/** Un nom de machine, de modèle ou de dossier : des mots et des nombres séparés, pas une suite tirée au hasard. Trois morceaux comme `AB12`, tous de même longueur, forment plutôt un numéro de licence. */
+function wordy(text: string): boolean {
+  if (/^[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}(?::\d+)?$/.test(text) && !dense(text, 20) || /^[A-Z]{2,18}(?:_[A-Z]{1,18})*(?:_\d{1,8})?$/.test(text) || /^(?:https?:|[~.]{0,2}\/[^/]+\/)/.test(text)) return true;
+  const parts = text.split(/[^A-Za-z\d]+/), mixed = parts.filter(part => /\d/.test(part) && /[A-Za-z]/.test(part));
+  return (mixed.length < 3 || new Set(mixed.map(part => part.length)).size > 1) && parts.every(part => /^(?:[a-z]{0,18}(?:[A-Z][a-z]{1,18})*\d{0,8}|[A-Za-z]{1,2}\d{0,3}|\d{1,3}(?:x\d{1,3})?[A-Za-z]{1,3})$/.test(part));
+}
+/** Une valeur privée écrite en clair, là où une référence la ferait demander à la personne. Un réglage ordinaire comme un nom de modèle ou de machine n'en est pas une. */
+export function exposed({ review, values }: Draft): boolean {
+  const { command = "", cwd = "", url = "", args, keys, inputs, allowedTools = [] } = review;
+  return [command, cwd, url, ...args, ...keys, ...inputs, ...allowedTools].some(text => text.includes(hidden) || masked(text) !== text) || Object.entries(values).some(([name, value]) => {
+    const rest = value.replace(ref, "").trim(), secret = namesSecret(name) && rest === value.trim();
+    return !ordinary.test(rest) && (secret ? isPrivate(true, rest) : !wordy(rest) && (dense(rest, 16) || !/model(?:_(?:name|id))?$/i.test(name) && isPrivate(false, rest)) || masked(value) !== value || commandParts(value).length > 0);
+  });
+}
+
 /** Un programme affiche souvent la forme décodée de ce qu'il a reçu encodé. */
 const decoded = (text: string) => { try { return [text, decodeURIComponent(text)]; } catch { return [text]; } };
 
@@ -169,7 +185,9 @@ export function bind(draft: Draft, bindings: unknown) {
   if (draft.review.transport === "http" && Object.values(values).some(v => !v.trim() || v.trim() !== v || /[^\x20-\x7e]/.test(v)))
     return bad("Use printable ASCII header values without leading or trailing whitespace.");
   const args = (draft.args ?? draft.review.args).map(arg => fill(arg)), url = draft.url ?? draft.review.url;
-  const found = [...Object.entries(bindings as Record<string, string>).map(([k, v]) => [v, namesSecret(k) || !!draft.secrets?.includes(k)] as const), ...Object.entries(values).map(([k, v]) => [v, namesSecret(k)] as const)]
+  // Une réponse placée dans un réglage secret l'est aussi, même au milieu d'autre chose.
+  const held = new Set(Object.entries(draft.values).filter(([name]) => namesSecret(name)).flatMap(([, text]) => [...text.matchAll(ref)].map(match => match[1]!)));
+  const found = [...Object.entries(bindings as Record<string, string>).map(([k, v]) => [v, namesSecret(k) || held.has(k) || !!draft.secrets?.includes(k)] as const), ...Object.entries(values).map(([k, v]) => [v, namesSecret(k)] as const)]
     .flatMap(([v, secret]) => [v, v.trim(), v.replace(/^\S+\s+/, "").trim()].filter(text => isPrivate(secret, text)));
   for (const [index, arg] of args.entries()) if (draft.review.args[index] !== (draft.args ?? draft.review.args)[index]) found.push(arg, arg.replace(/^-{0,2}[\w.-]+=/, ""));
   // Un mot de passe au milieu d'une adresse ou d'un JSON reste un mot de passe, quel que soit le nom du réglage.

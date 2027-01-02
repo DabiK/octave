@@ -366,6 +366,7 @@ These names exist only after you allow them.
 | `plugins.list()` | no | [A plugin](../configuration/plugins.md) allowed in the conversation | List the plugins allowed here |
 | `plugins.<id>.tools()` | no | The same | List the tools of a plugin, with signatures and examples |
 | `plugins.<id>.<tool>(…)` | yes | The same | Call a tool. Arguments are given by name. The result has `.text`, a list of texts, and `.images` when the tool returns pictures. |
+| `plugins.propose(server, reason=None)` | yes | A session of the app, and you to answer | [Propose an MCP server](../configuration/plugins.md#let-the-agent-propose-one). `server` is its address, its start command or its `mcp.json`, with each key written `${NAME}`. Returns a question: `await q.wait()` gives your answer. Nothing is added until you agree. |
 | `integrations.discover(intent, *, limit=3)` | no | [Gmail](../bots/gmail-and-approvals.md) actions allowed for a bot | Search the actions allowed for this bot |
 | `integrations.call(name, **args)` | yes | The same | Ask for an action by name. Octave checks your permissions, and asks you when approval is required. |
 | `discover(intent=None, *, limit=3)` | no | [Discover](../configuration/discover.md) | Find an operation of this page from a description |

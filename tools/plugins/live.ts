@@ -1,4 +1,5 @@
 // Essai réel, hors des tests : vrais paquets, vrais serveurs, réseau ouvert. Profil et coffre jetables, aucun compte, aucun modèle.
+// Chaque serveur passe d'abord par la lecture de `plugins.propose` : ce qu'un agent proposerait est ce qui est ajouté.
 // node tools/plugins/live.ts [nom…]
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -6,7 +7,8 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askBots, managePlugins } from "../../gui/server/service-client.ts";
-import { readPaste, renamed } from "../../src/plugins/paste.ts";
+import { renamed } from "../../src/plugins/paste.ts";
+import { readProposal } from "../../src/plugins/proposal.ts";
 import { offlineProfile } from "./profile.ts";
 
 const work = mkdtempSync(join(tmpdir(), "octave-live-")), repository = join(work, "depot");
@@ -45,6 +47,18 @@ const trials: Record<string, Trial> = {
   linear: { paste: "https://mcp.linear.app/mcp" }, notion: { paste: "https://mcp.notion.com/mcp" }, sentry: { paste: "https://mcp.sentry.dev/mcp" },
   github: { paste: "https://api.githubcopilot.com/mcp/" }, figma: { paste: "https://mcp.figma.com/mcp" }, stripe: { paste: "https://mcp.stripe.com" },
   vercel: { paste: "https://mcp.vercel.com" }, supabase: { paste: "https://mcp.supabase.com/mcp" }, atlassian: { paste: "https://mcp.atlassian.com/v2/mcp" },
+  asana: { paste: "https://mcp.asana.com/v2/mcp" }, intercom: { paste: "https://mcp.intercom.com/mcp" }, paypal: { paste: "https://mcp.paypal.com/mcp" }, square: { paste: "https://mcp.squareup.com/mcp" },
+  webflow: { paste: "https://mcp.webflow.com/mcp" }, wix: { paste: "https://mcp.wix.com/mcp" }, neon: { paste: "https://mcp.neon.tech/mcp" }, canva: { paste: "https://mcp.canva.com/mcp" }, hubspot: { paste: "https://mcp.hubspot.com" },
+  monday: { paste: "https://mcp.monday.com/mcp" }, clickup: { paste: "https://mcp.clickup.com/mcp" }, netlify: { paste: "https://netlify-mcp.netlify.app/mcp" }, prisma: { paste: "https://mcp.prisma.io/mcp" }, posthog: { paste: "https://mcp.posthog.com/mcp" },
+  airtable: { paste: "https://mcp.airtable.com/mcp" }, slack: { paste: "https://mcp.slack.com/mcp" }, miro: { paste: "https://mcp.miro.com" }, todoist: { paste: "https://ai.todoist.net/mcp" }, granola: { paste: "https://mcp.granola.ai/mcp" },
+  tavily: { paste: "https://mcp.tavily.com/mcp" }, render: { paste: "https://mcp.render.com/mcp" }, globalping: { paste: "https://mcp.globalping.dev/mcp" }, gmail: { paste: "https://gmailmcp.googleapis.com/mcp/v1" },
+  astro: { paste: "https://mcp.docs.astro.build/mcp", call: ["search_astro_docs", { query: "content collections" }, /\w/] },
+  svelte: { paste: "https://mcp.svelte.dev/mcp", call: ["list-sections", {}, /svelte/i] },
+  gitmcp: { paste: "https://gitmcp.io/docs", call: ["match_common_libs_owner_repo_mapping", { library: "react" }, /\w/] },
+  // Programmes officiels qui demandent une clé : elle n'est lue qu'au premier appel, qui n'a pas lieu.
+  "notion-local": { paste: '{"mcpServers":{"notionApi":{"command":"npx","args":["-y","@notionhq/notion-mcp-server"],"env":{"NOTION_TOKEN":"ntn_****"}}}}', bindings: { "env:NOTION_TOKEN": "fictif-pas-une-cle" } },
+  firecrawl: { paste: '{"mcpServers":{"firecrawl-mcp":{"command":"npx","args":["-y","firecrawl-mcp"],"env":{"FIRECRAWL_API_KEY":"${FIRECRAWL_API_KEY}"}}}}', bindings: { FIRECRAWL_API_KEY: "fictif-pas-une-cle" } },
+  "github-cle": { paste: '{"servers":{"github":{"type":"http","url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ${input:github_mcp_pat}"}}},"inputs":[{"type":"promptString","id":"github_mcp_pat","description":"GitHub Personal Access Token","password":true}]}', bindings: { "input:github_mcp_pat": "fictif-pas-une-cle" } },
 };
 
 const session = randomUUID(), profile = await offlineProfile(undefined, () => [session]);
@@ -81,15 +95,26 @@ async function attempt(name: string, trial: Trial): Promise<string> {
   return row.join("  ");
 }
 
+/** Ce qu'un agent proposerait, ou la raison du refus. */
+function proposed(name: string, trial: Trial) {
+  try { return renamed(readProposal(trial.paste), id => [...ids.values()].includes(id)); }
+  catch (error) { console.log(`${name.padEnd(15)}  PROPOSITION REFUSÉE : ${reason(error)}`); return undefined; }
+}
+
 try {
-  // Les ajouts se suivent, les connexions partent six par six : la machine reste disponible.
-  for (const [name, trial] of chosen) {
-    const [pasted] = readPaste(trial.paste);
-    if (!pasted) continue;
-    const item = renamed({ ...pasted }, id => [...ids.values()].includes(id));
-    await managePlugins(profile.info, { action: "plugin-import", bot, json: item.json });
-    ids.set(name, item.name.replace(/[.-]/g, "_"));
+  // Un profil garde quarante serveurs au plus : essayer par groupes, puis retirer. Les ajouts se suivent, les connexions partent six par six : la machine reste disponible.
+  for (let from = 0; from < chosen.length; from += 30) {
+    const queue: typeof chosen = [];
+    for (const [name, trial] of chosen.slice(from, from + 30)) {
+      const item = proposed(name, trial);
+      if (!item) continue;
+      await managePlugins(profile.info, { action: "plugin-import", bot, json: item.json });
+      ids.set(name, item.name.replace(/[.-]/g, "_")); queue.push([name, trial]);
+    }
+    await Promise.all(Array.from({ length: 6 }, async () => { for (let next = queue.shift(); next; next = queue.shift()) console.log(await attempt(...next)); }));
+    for (const { id, mcp } of (await managePlugins(profile.info, { action: "plugins", bot })).plugins) {
+      const revision = mcp && (await managePlugins(profile.info, { action: "plugins", bot })).plugins.find(plugin => plugin.id === id)?.revision;
+      if (revision) await managePlugins(profile.info, { action: "plugin-remove", bot, plugin: id, revision, confirmed: true });
+    }
   }
-  const queue = [...chosen];
-  await Promise.all(Array.from({ length: 6 }, async () => { for (let next = queue.shift(); next; next = queue.shift()) console.log(await attempt(...next)); }));
 } finally { await profile.close(); rmSync(work, { recursive: true, force: true }); }

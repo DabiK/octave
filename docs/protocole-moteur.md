@@ -31,7 +31,7 @@ Un renvoi avec le même UUID et le même texte dans la session ou une reprise de
 | `error` | `reason` si le JSON ou l’identifiant est illisible ou absent. La connexion reste ouverte. |
 | `result` | `turnId`, `ok` et `text` (réponse complète masquée) ou `reason` (échec). Si le principal a fait une remise structurée, le succès inclut aussi `task` (`status`, `artifact`, `checks`, `remaining`, avec chaînes masquées). Tous les clients reçoivent le résultat. En cas d’échec, le journal contient d’abord un événement `turn_failed` avec un extrait masqué de la raison. |
 | `agent` | `agentId`, `event`. Événement Pi réduit pour la TUI, envoyé en direct après `live`. |
-| `user` | Après `live`, `event` contient une notification (`type: "notification", text`), une question (`type: "question", id, text, options`) ou sa clôture (`type: "answered"` ou `"expired"`, `id`). |
+| `user` | Après `live`, `event` contient une notification (`type: "notification", text`), une question (`type: "question", id, text, options`, et `plugin` quand l’agent propose un serveur MCP) ou sa clôture (`type: "answered"` ou `"expired"`, `id`). |
 | `trace` | `event`. Trace de session pour la TUI, envoyée en direct après `live`. |
 | `closing` | `reason`, puis fermeture du WebSocket à l’arrêt normal du moteur. |
 
@@ -93,6 +93,8 @@ Pour la compatibilité, `compactAt` est un nombre entier de jetons, 10 000 au mo
 Quand `settings.available` est faux, le moteur refuse les nouvelles demandes avec `settings.reason`. La consultation des reçus reste possible au repos. Une clé ou un jeton n’apparaît jamais dans une trame ni dans le journal : la clé reçue par `set_key` est ajoutée au masque dès son enregistrement. Après une reconnexion, l’issue d’une connexion par navigateur se lit dans la trame `settings` suivante.
 
 Les trames `user` sont éphémères et sans numéro de journal. À chaque connexion, le moteur renvoie les questions encore ouvertes après `live`. Les notifications passées ne sont pas rejouées. Un client peut répondre par un numéro d’option à partir de 1 ou un texte libre. Toutes les interfaces reçoivent la clôture avec l’identifiant. La valeur de la réponse est réservée au Python du principal. Tout contenu que l’agent affiche ou réutilise ensuite suit les règles habituelles du REPL.
+
+`plugin` contient `server`, un `mcp.json` d’un seul serveur, et `reason`, la raison de l’agent si elle existe. Le moteur a refusé toute proposition contenant une clé en clair : `server` ne porte que des références comme `${API_KEY}`, laissées lisibles pour que la personne les remplisse. Seules les valeurs secrètes connues du moteur y sont masquées. Un client qui ignore `plugin` affiche `text` et `options` comme une question ordinaire ; `text` donne déjà l’adresse, les réglages et la raison. Répondre n’ajoute rien : l’ajout passe par le service local, à la demande de la personne.
 
 Le client ignore les types de trame qu’il ne connaît pas. `event`, `live`, `ack` et `result` ont une forme stable dans la v1. `agent` et `trace` sont une extension additive à la v1. Leur contenu suit les besoins de la TUI et peut évoluer.
 
