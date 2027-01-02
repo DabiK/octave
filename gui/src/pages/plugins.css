@@ -1,63 +1,61 @@
-.plugin-space .bot-page { max-width: 1060px; padding: 30px clamp(16px, 4cqi, 52px) 90px; }
+.plugin-space .bot-page { max-width: 1004px; padding: 30px clamp(16px, 4cqi, 52px) 90px; }
 .plugin-space h1 { margin: 0 auto 0 0; font-size: 30px; font-weight: 550; letter-spacing: -.04em; }
 .plugin-intro { margin: 9px 0 14px; color: var(--muted); font-size: 15px; line-height: 1.55; }
-.plugin-tabs, .plugin-scope { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
-.plugin-tabs { padding-top: 6px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
-.plugin-tabs button { color: var(--muted); padding: 9px 4px; background: transparent; border: 0; border-bottom: 2px solid transparent; }
-.plugin-tabs button:hover { background: var(--hover); color: var(--text); }
+.plugin-tabs { display: flex; gap: 22px; margin-bottom: 24px; padding-top: 6px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.plugin-tabs button { min-height: 40px; padding: 4px 0 8px; color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.plugin-tabs button:hover { color: var(--text); }
 .plugin-tabs button[aria-pressed=true] { color: var(--text); border-bottom-color: currentColor; }
-.plugin-tabs span { margin-left: auto; }
-.plugin-search { display: flex; gap: 10px; align-items: center; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); color: var(--muted); padding: 10px 14px; }
-.plugin-search:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
-.plugin-search svg { width: 18px; height: 18px; }
-.plugin-search input[type=search] { flex: 1; min-width: 0; background: none; color: var(--text); border: none; outline: none; font: inherit; }
-.plugin-search input::placeholder { color: var(--muted); }
-.plugin-filters { display: flex; gap: 6px; flex-wrap: wrap; margin-block: 16px 22px; }
-.plugin-filters button { border: 1px solid transparent; background: transparent; border-radius: 20px; color: var(--muted); padding: 5px 12px; font-size: 13px; }
-.plugin-filters button:hover { color: var(--text); background: var(--hover); }
-.plugin-filters button[aria-pressed=true] { color: var(--bg); background: var(--text); }
-.plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(265px,100%),1fr)); gap: 14px; }
-.plugin-grid article { display: flex; flex-direction: column; gap: 16px; margin: 0; min-width: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
-.plugin-grid .plugin-head { gap: 13px; }
-.plugin-grid h3 { font-size: 16px; font-weight: 550; margin: 0; }
-.plugin-grid a { text-decoration: none; }
-.plugin-grid a:hover { text-decoration: underline; color: var(--text); }
-.plugin-mark { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px; background: var(--raised); color: var(--live); }
-.plugin-mark.openai_docs { color: var(--text); }
-.plugin-grid .plugin-actions { margin-top: auto; padding-top: 12px; background: var(--dots-top); }
-.plugin-grid .plugin-actions .sub { flex-basis: 110px; }
-.plugin-grid .btn { min-width: 66px; min-height: 36px; }
-.plugin-info { margin-top: 18px; }
-.plugin-empty { display: grid; justify-items: center; gap: 14px; padding-block: 46px; color: var(--muted); }
+.plugin-tabs .sub { margin-left: 6px; }
+.plugin-scope { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; font-size: 14px; }
 .plugin-scope select { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); padding: 9px 12px; max-width: 100%; }
-.plugin-advanced { margin-top: 22px; padding-top: 14px; background: var(--dots-top); }
-.plugin-advanced summary { cursor: pointer; width: fit-content; }
-.plugin-advanced .plugin-actions { margin-top: 14px; }
-.plugin-advanced summary:focus-visible, .plugin-grid a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.plugin-mark { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--raised); color: var(--text); font-size: 17px; font-weight: 600; letter-spacing: 0; }
+
+/* Discover : un champ, puis des lignes en deux colonnes */
+.plugin-entry { display: flex; flex-wrap: wrap; gap: 10px; }
+.plugin-entry .btn { min-height: 46px; border-radius: 12px; font-size: 14px; }
+.plugin-search { flex: 1 1 260px; min-width: 0; display: flex; gap: 10px; align-items: center; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); color: var(--muted); padding: 10px 14px; }
+.plugin-search:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
+.plugin-search svg { flex: none; width: 18px; height: 18px; }
+.plugin-search input[type=search] { flex: 1; min-width: 0; background: none; color: var(--text); border: none; outline: none; font: inherit; font-size: 15px; text-overflow: ellipsis; }
+.plugin-search input::placeholder { color: var(--muted); }
+.plugin-shelves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 36px; }
+.plugin-shelves section { margin-top: 30px; }
+.plugin-shelves h2 { margin: 0; padding-bottom: 10px; font-size: 15px; font-weight: 550; letter-spacing: 0; }
+.plugin-offer { display: flex; align-items: center; gap: 14px; padding: 15px 0; border-top: 1px solid transparent; background: var(--dots-top); font-size: 14px; line-height: 1.45; }
+.plugin-offer > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plugin-offer h3 { margin: 0; font-size: 15px; font-weight: 550; }
+.plugin-offer p { color: var(--muted); }
+.plugin-offer .sub { margin-top: 3px; }
+.plugin-offer a { color: inherit; text-decoration: none; white-space: nowrap; }
+.plugin-offer a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.plugin-offer a:focus-visible, .plugin-advanced summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.plugin-offer .btn { flex: none; min-height: 36px; min-width: 62px; font-size: 14px; }
+.btn.quiet { border-color: transparent; background: none; color: var(--muted); }
+.btn.quiet:hover:not(:disabled) { color: var(--text); }
+.plugin-info { margin-top: 20px; }
+.plugin-empty { display: grid; justify-items: center; gap: 14px; padding-block: 46px; color: var(--muted); text-align: center; }
+
 .plugin-shelf { max-width: 760px; }
 .plugin-access { display: grid; gap: 6px; padding-block: 14px; background: var(--dots-top); }
 .plugin-access .plugin-head { justify-content: space-between; }
+.plugin-advanced { margin-top: 22px; padding-top: 14px; background: var(--dots-top); }
+.plugin-advanced summary { cursor: pointer; width: fit-content; }
+.plugin-advanced .plugin-actions { margin-top: 14px; }
 .plugin-space input[type=file] { max-width: 100%; }
-@container bot (max-width: 520px) {
-  .plugin-space .bot-page { padding-top: 14px; }
-  .plugin-tabs { gap: 8px; }
-  .plugin-tabs span { font-size: 11px; }
-  .plugin-filters button { padding-inline: 9px; }
-}
-.plugin-mark.jira { color: #fff; background: #2458b6; }
+.move-dialog h2:has(.plugin-mark) { display: flex; align-items: center; gap: 14px; }
+@container bot (width < 720px) { .plugin-shelves { grid-template-columns: minmax(0, 1fr); } }
+@container bot (width < 560px) { .plugin-space .bot-page { padding-top: 14px; } }
 .jira-setup { display: grid; gap: 12px; justify-items: start; overflow-wrap: anywhere; }
 .jira-setup .plugin-actions { width: 100%; }
 .jira-setup a.btn { text-decoration: none; }
 .jira-consent { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
 .jira-consent input { flex: none; margin-top: 3px; }
-.plugin-mark.letter { color: var(--text); font-size: 18px; font-weight: 600; }
-.plugin-file { margin: 8px 2px 0; }
 .plugin-found { display: grid; justify-items: start; gap: 14px; margin-top: 20px; }
 .plugin-found .sheet { box-sizing: border-box; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin: 0; }
 .plugin-found .sheet > div { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .plugin-found h3 { font-size: 17px; margin: 0 0 3px; }
 .plugin-found p { display: flex; align-items: flex-start; gap: 7px; margin: 0; }
-.plugin-found svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.plugin-found p svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .plugin-what { display: flex; gap: 12px; padding: 14px 16px; margin: 4px 0 14px; border-radius: 12px; background: var(--bg); overflow-wrap: anywhere; }
 .plugin-what > svg { flex: none; width: 20px; height: 20px; margin-top: 2px; color: var(--muted); }
 .plugin-what p { margin: 0 0 6px; }

@@ -1,18 +1,31 @@
 # Plugins proposés dans Discover
 
-Le [catalogue](../src/plugins/catalog.ts) propose trois sortes de cartes. Les liens des éditeurs indiquent la provenance. Ouvrir la page ne télécharge ni logo ni configuration.
+Le [catalogue](../src/plugins/catalog.ts) tient en douze plugins, rangés par besoin (`shelves`). Ouvrir la page ne télécharge ni logo ni configuration.
 
-- **Serveurs courants** (`popular`) : Linear, Notion, Sentry, Chrome DevTools, Playwright, Cloudflare Docs, AWS Knowledge, Exa, Brave Search, PubMed, arXiv, Hugging Face. Une carte équivaut à coller ce que publie l’éditeur : même vérification, même accord, aucun droit de plus. Chaque carte dit ce qu’il faut avoir (compte, clé, programme local, rien).
-- **Recherches documentaires** ci-dessous, avec un adaptateur qui n’expose que les recherches prévues.
+| Groupe | Plugins |
+| --- | --- |
+| Projects | Linear, Notion, Jira Cloud |
+| Code | GitHub, Context7, Sentry, Supabase |
+| Web | Playwright, Chrome DevTools, Exa |
+| Research | PubMed, arXiv |
+
+Le choix part de ce que proposent et utilisent le plus les catalogues de Claude, Codex et Cursor, puis ne garde qu’un plugin par besoin, et seulement ceux qu’Octave sait connecter. Slack, Figma, Gmail, Google Drive, Canva et Vercel, pourtant courants, demandent une app enregistrée ou approuvée chez eux. Tout autre serveur se colle dans le champ.
+
+- **Serveurs courants** (`popular`) : une ligne équivaut à coller ce que publie l’éditeur. Même vérification, même accord, aucun droit de plus. Chaque ligne dit ce qu’il faut avoir : un compte, un jeton, un programme local ou rien. Pour GitHub, la fenêtre mène à la page où créer un jeton personnel.
+- **Context7**, avec un adaptateur qui n’expose que les recherches prévues.
 - [Jira Cloud](plugins-jira.md), avec un compte Atlassian en lecture seule.
 
-| Fournisseur | Exemple à essayer dans Explore tools | Source |
+Un plugin retiré de Discover reste chez ceux qui l’ont ajouté, avec son nom : Cloudflare Docs, AWS Knowledge, Brave Search, Hugging Face, Microsoft Learn, OpenAI Docs.
+
+## Recherches documentaires
+
+| Fournisseur | Exemple à essayer dans **Try it** | Source |
 | --- | --- | --- |
 | Context7 (Upstash) | Trouver l’identifiant de Preact, puis chercher `useEffect cleanup` pour `/preactjs/preact`. Les deux outils s’autorisent séparément. | [Serveur Context7](https://github.com/upstash/context7) |
-| Microsoft Learn | Chercher `Azure Functions HTTP trigger` pour obtenir des extraits et les adresses des guides. | [Microsoft Learn](https://learn.microsoft.com/en-us/training/support/mcp) |
-| OpenAI Docs | Chercher `function calling` pour retrouver les pages du guide de développement. Aucun appel à un modèle. | [Documentation OpenAI](https://developers.openai.com/learn/docs-mcp) |
+| Microsoft Learn, déjà ajouté | Chercher `Azure Functions HTTP trigger` pour obtenir des extraits et les adresses des guides. | [Microsoft Learn](https://learn.microsoft.com/en-us/training/support/mcp) |
+| OpenAI Docs, déjà ajouté | Chercher `function calling` pour retrouver les pages du guide de développement. Aucun appel à un modèle. | [Documentation OpenAI](https://developers.openai.com/learn/docs-mcp) |
 
-Après [activation et partage](poc-plugins.md), les mêmes recherches sont disponibles depuis une session autorisée, par exemple `await plugins.microsoft_learn.microsoft_docs_search(query="Azure Functions HTTP trigger")`. Les termes de recherche et identifiants de bibliothèques vont au fournisseur. N’envoyer que des informations publiques. Les services gratuits peuvent imposer des quotas ou changer de contrat. Aucun basculement automatique vers un service payant ou authentifié.
+Après [activation et partage](poc-plugins.md), les mêmes recherches sont disponibles depuis une session autorisée, par exemple `await plugins.context7.query_docs(libraryId="/preactjs/preact", query="useEffect cleanup")`. Les termes de recherche et identifiants de bibliothèques vont au fournisseur. N’envoyer que des informations publiques. Les services gratuits peuvent imposer des quotas ou changer de contrat. Aucun basculement automatique vers un service payant ou authentifié.
 
 ## Conditions d’ajout
 
@@ -24,4 +37,4 @@ Les profils plus anciens stockaient parfois seulement un identifiant. Les [donn�
 
 ## Visuels
 
-Le [symbole Context7](../gui/src/assets/context7.svg) provient tel quel du [dépôt Upstash](https://github.com/upstash/context7/blob/master/public/context7-icon-green.svg) (objet Git `bc73680be4c9e7a08c135c76d79a75fdc814d11f`, [licence MIT et attribution](../gui/src/assets/context7-LICENSE.txt)). Pour [Microsoft](https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks) et [OpenAI](https://openai.com/brand/), des pictogrammes originaux de lecture et de code remplacent les logos de marque. Ces services sont identifiés à titre informatif, sans affiliation.
+Le [symbole Context7](../gui/src/assets/context7.svg) provient tel quel du [dépôt Upstash](https://github.com/upstash/context7/blob/master/public/context7-icon-green.svg) (objet Git `bc73680be4c9e7a08c135c76d79a75fdc814d11f`, [licence MIT et attribution](../gui/src/assets/context7-LICENSE.txt)). Les logos de Linear, Notion, Jira, GitHub, Sentry, Supabase, Chrome, PubMed et arXiv sont des [tracés](../src/plugins/logos.ts) de [Simple Icons](https://simpleicons.org) 13.21.0 (CC0 1.0), repris sans changement. Playwright et Exa ont un pictogramme original. Un serveur inconnu montre son initiale. Dans **Installed**, le logo vient de l’adresse ou du programme, jamais du nom écrit dans un fichier importé. Les marques appartiennent à leurs propriétaires ; ces services sont identifiés à titre informatif, sans affiliation.

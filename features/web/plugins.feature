@@ -21,7 +21,7 @@ Fonctionnalité: Les plugins sans bot
     Quand je ferme les plugins
     Alors l'accueil est affiché
 
-  Scénario: filtrer les outils disponibles puis vérifier la destination avant toute connexion
+  Scénario: choisir parmi quelques plugins connus et vérifier la destination avant toute connexion
     Étant donné Octave ouvert sans projet
     Et un système réglé en sombre
     Et le vrai service des bots
@@ -29,14 +29,22 @@ Fonctionnalité: Les plugins sans bot
     Alors l'accueil est affiché
     Quand j'ouvre les plugins globaux
     Alors le catalogue de plugins est accessible
+    Et le catalogue propose ces plugins, sans rien d'autre :
+      | Projects | Linear, Notion, Jira Cloud         |
+      | Web      | Playwright, Chrome DevTools, Exa   |
+      | Code     | GitHub, Context7, Sentry, Supabase |
+      | Research | PubMed, arXiv                      |
+    Et le plugin « GitHub » annonce « Needs a token » avant tout ajout
+    Et le plugin « Playwright » annonce « Runs on this computer » avant tout ajout
     Quand je cherche le plugin « introuvable »
     Alors les plugins indiquent « No matching plugins »
-    Quand je choisis la catégorie de plugins « Development »
-    Et je cherche le plugin « Azure »
-    Alors seul le plugin « Microsoft Learn » est proposé
-    Quand j'ajoute le plugin « Microsoft Learn » du catalogue
-    Alors la fenêtre annonce « Connect Microsoft Learn »
-    Et la fenêtre explique « Connects to learn.microsoft.com »
+    Quand je cherche le plugin « database »
+    Alors seul le plugin « Supabase » est proposé
+    Quand je cherche le plugin « library »
+    Alors seul le plugin « Context7 » est proposé
+    Quand j'ajoute le plugin « Context7 » du catalogue
+    Alors la fenêtre annonce « Connect Context7 »
+    Et la fenêtre explique « Connects to mcp.context7.com »
     Quand je réponds « Cancel » dans la fenêtre
     Alors la fenêtre des plugins est fermée
     Quand j'ouvre mes plugins installés
@@ -117,6 +125,32 @@ Fonctionnalité: Les plugins sans bot
     Quand j'ouvre les plugins globaux
     Et j'ouvre mes plugins installés
     Alors le plugin « Exa » est « On · 6 functions »
+
+  Scénario: créer un jeton GitHub depuis la fenêtre d’ajout
+    Étant donné le vrai service des bots
+    Et un éditeur de plugins fictif
+    Et cet éditeur n'accepte qu'une clé
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et j'ajoute le plugin « GitHub » du catalogue
+    Alors la fenêtre annonce « Connect GitHub »
+    Et la fenêtre mène à « https://github.com/settings/personal-access-tokens/new »
+    Quand je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « GitHub needs a key »
+    Et la fenêtre mène à « https://github.com/settings/personal-access-tokens/new »
+    Quand je saisis la clé de mon compte
+    Et je réponds « Connect » dans la fenêtre
+    Alors la fenêtre annonce « GitHub is ready »
+
+  Scénario: ne pas prendre un serveur importé pour celui dont il porte le nom
+    Étant donné le vrai service des bots
+    Et l'interface ouverte sur la session
+    Quand j'ouvre les plugins globaux
+    Et j'ouvre mes plugins installés
+    Et j'importe un serveur nommé « github » qui mène ailleurs
+    Et je reviens au catalogue de plugins
+    Alors le plugin « GitHub » annonce « Name used by a custom plugin » avant tout ajout
+    Et le catalogue ne dit pas que « GitHub » est installé
 
   Scénario: donner une clé quand le service n’accepte pas la connexion automatique
     Étant donné le vrai service des bots
@@ -483,7 +517,6 @@ Fonctionnalité: Les plugins sans bot
     Et une connexion Jira simulée
     Quand j'ouvre l'interface sans projet
     Et j'ouvre les plugins globaux
-    Et je choisis la catégorie de plugins « Productivity »
     Et je cherche le plugin « Jira »
     Alors seul le plugin « Jira Cloud » est proposé
     Quand j'ajoute le plugin « Jira Cloud » du catalogue

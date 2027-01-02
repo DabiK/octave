@@ -1,4 +1,4 @@
-import { After, Given, Then, When } from "@cucumber/cucumber";
+import { After, Given, Then, When, type DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { realBots } from "../support/real-bots.ts";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -15,7 +15,6 @@ When("je ferme les plugins", async function (this: OctaveWorld) { await plugins(
 Then("le catalogue de plugins est accessible", async function (this: OctaveWorld) {
   const page = plugins(this);
   await expect(page.title).toBeVisible();
-  await expect(page.categories).toHaveText(["All", "Productivity", "Development", "Research", "Data"]);
   for (const name of ["Discover", "Installed"]) {
     const tab = page.button(name);
     await expect(tab).toBeVisible();
@@ -24,9 +23,11 @@ Then("le catalogue de plugins est accessible", async function (this: OctaveWorld
     await expect(tab).toHaveCSS("border-top-width", "0px");
   }
 });
-When("je choisis la catégorie de plugins {texte}", async function (this: OctaveWorld, name: string) {
-  await plugins(this).button(name).click();
+Then("le catalogue propose ces plugins, sans rien d'autre :", async function (this: OctaveWorld, table: DataTable) {
+  await expect(plugins(this).listings.first()).toBeVisible();
+  expect(await plugins(this).shelves()).toEqual(table.raw());
 });
+Then("le plugin {texte} annonce {texte} avant tout ajout", async function (this: OctaveWorld, name: string, text: string) { await expect(plugins(this).offer(name)).toContainText(text); });
 When("je cherche le plugin {texte}", async function (this: OctaveWorld, query: string) {
   await plugins(this).search.fill(query);
 });
@@ -47,7 +48,7 @@ Then("le plugin {texte} attend mon accord pour la connexion", async function (th
   await expect(page.pluginButton(name, "Explore tools")).toBeHidden();
 });
 When("j'ajoute le plugin {texte} du catalogue", async function (this: OctaveWorld, name: string) {
-  await plugins(this).button(`Add ${name}`).click();
+  await plugins(this).add(name).click();
 });
 Then("les plugins indiquent {texte}", async function (this: OctaveWorld, text: string) { await expect(plugins(this).root).toContainText(text); });
 When("j'ouvre mes plugins installés", async function (this: OctaveWorld) { await plugins(this).button("Installed").click(); });
@@ -192,11 +193,11 @@ When("je saisis la valeur {texte} demandée", async function (this: OctaveWorld,
 When("je saisis la clé de mon compte", async function (this: OctaveWorld) {
   const { state } = await editor(this);
   state.access = "demo-personal-key";
-  await plugins(this).value("Key").fill(state.access);
+  await plugins(this).value("Key or token").fill(state.access);
 });
 When("je saisis une clé refusée par l'éditeur", async function (this: OctaveWorld) {
   (await editor(this)).state.access = "demo-personal-key";
-  await plugins(this).value("Key").fill("demo-mistyped-key");
+  await plugins(this).value("Key or token").fill("demo-mistyped-key");
 });
 Given("cet éditeur demande un compte mais refuse les nouvelles applications", async function (this: OctaveWorld) { Object.assign((await editor(this)).state, { account: true, refuseApps: true }); });
 Given("cet éditeur fait connecter ses comptes sur un autre site", async function (this: OctaveWorld) { Object.assign((await editor(this)).state, { account: true, elsewhere: true }); });
@@ -296,3 +297,9 @@ Then("ce programme est arrêté", async function (this: OctaveWorld) {
   expect(pid).toBeGreaterThan(0);
   await expect.poll(() => { try { process.kill(pid, 0); return "running"; } catch { return "stopped"; } }).toBe("stopped");
 });
+Then("la fenêtre mène à {texte}", async function (this: OctaveWorld, url: string) { await expect(plugins(this).dialog.getByRole("link")).toHaveAttribute("href", url); });
+When("j'importe un serveur nommé {texte} qui mène ailleurs", async function (this: OctaveWorld, name: string) {
+  await plugins(this).importPlugins(JSON.stringify({ mcpServers: { [name]: { url: "https://ailleurs.example/mcp" } } }));
+  await expect(plugins(this).plugin(name)).toBeVisible();
+});
+Then("le catalogue ne dit pas que {texte} est installé", async function (this: OctaveWorld, name: string) { await expect(plugins(this).button(`Manage ${name}`)).toHaveCount(0); });

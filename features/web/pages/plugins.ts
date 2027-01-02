@@ -49,7 +49,13 @@ export class PluginsPage {
     return text;
   }
   details(plugin: string, name: RegExp): Locator { return this.plugin(plugin).locator("summary").filter({ hasText: name }); }
-  get categories(): Locator { return this.root.getByRole("group", { name: "Categories" }).getByRole("button"); }
+  /** Les groupes du catalogue, dans l'ordre de lecture. */
+  async shelves(): Promise<[string, string][]> {
+    return Promise.all((await this.root.getByRole("region").filter({ has: this.page.getByRole("article") }).all()).map(async shelf =>
+      [await shelf.getByRole("heading", { level: 2 }).innerText(), (await shelf.getByRole("article").getByRole("heading").allInnerTexts()).join(", ")]));
+  }
+  offer(name: string): Locator { return this.root.getByRole("article", { name, exact }); }
+  add(name: string): Locator { return this.offer(name).getByRole("button", { name: new RegExp(`^(Add|Connect) ${name}$`) }); }
   /** Un serveur commencé à la main, pas encore ajouté ; le curseur quitte le champ. */
   async draftServer(name: string): Promise<void> {
     await this.advanced.click();

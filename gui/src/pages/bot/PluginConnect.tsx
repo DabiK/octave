@@ -1,4 +1,5 @@
 // Ajouter ou rallumer un serveur : ce qui va se passer, un accord, puis ce qu'Octave peut faire. Une seule fenêtre du début à la fin.
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { readiness } from "../../../../src/plugins/catalog.ts";
 import { Fields, Refusal } from "../../components/bots/parts.tsx";
@@ -8,13 +9,14 @@ import { useBotAct } from "../../hooks/use-bots.ts";
 import { plural } from "../../lib/format.ts";
 import type { Plugin, PluginTool } from "../../protocol/bots.ts";
 import type { BotsStore } from "../../store/bots.ts";
+import { PluginMark, type Marked } from "./PluginMark.tsx";
 
 /** Ce que la personne a choisi dans le catalogue, collé, ou déjà installé. */
 export interface Wanted {
   name: string; kind: "url" | "program"; /** Adresse ou commande, sans valeur privée. */ detail: string; /** Dossier, variables et en-têtes réglés avec elle, par leur nom. */ also?: string;
   from: { json: string } | { preset: string } | { plugin: string };
   /** Déjà réglé, pour certaines sessions seulement : le rallumer ne l'ouvre pas aux autres. */ limited?: boolean; /** D'autres sessions que celle de la page y ont accès. */ others?: boolean;
-  needs?: "account" | "key" | "computer" | "nothing"; /** Une première demande à essayer, et les fonctions qu'elle exige. */ ask?: string; asks?: string[];
+  /** Sa fiche du catalogue, pour son logo. */ item?: Marked; needs?: "account" | "key" | "computer" | "nothing"; /** Page de l'éditeur où créer la clé. */ keyPage?: string; /** Une première demande à essayer, et les fonctions qu'elle exige. */ ask?: string; asks?: string[];
 }
 type Props = { bots: BotsStore; wanted: Wanted; /** Session ouverte à côté de la page, si elle peut s'en servir. */ session?: { id: string; name: string }; close(added?: string): void; ask(text: string): void };
 type Step = "consent" | "values" | "signin" | "key" | "ready";
@@ -25,7 +27,7 @@ const fetched = (command: string) => /^(?:\S*\/)?(?:npx|uvx|bunx|pnpm|pipx|docke
 const label = (name: string) => name.replace(/^(?:env|input):/, "").replaceAll("_", " ");
 
 export function PluginConnect({ bots, wanted, session, close, ask }: Props) {
-  const { name, kind, detail, also, from, needs, limited = false, others = false } = wanted;
+  const { name, kind, detail, also, from, item, needs, keyPage, limited = false, others = false } = wanted;
   const act = useBotAct(bots, `profile/connect/${name}`);
   const [step, setStep] = useState<Step>("consent");
   const [scope, setScope] = useState(!limited ? "all" : others || !session ? undefined : session.id);
@@ -86,12 +88,12 @@ export function PluginConnect({ bots, wanted, session, close, ask }: Props) {
   useEffect(() => leave, []);
   const cancel = () => { leave(); close(); };
   const blocked = plugin?.blocked;
-  const quit = <button type="button" class="btn" onClick={cancel}>Cancel</button>;
+  const quit = <button type="button" class="btn" onClick={cancel}>Cancel</button>, mark = <PluginMark name={name} item={item} />;
 
-  if (step === "ready" && plugin) return <Ready key={plugin.mcp!.selected?.join()} plugin={plugin} name={name} example={wanted.ask} asks={wanted.asks} ask={session && ask} busy={!!act.busy} error={<Refusal act={act} />} save={tools => void proceed(tools)} done={() => { void rest(plugin); close(plugin.id); }} />;
-  if (step === "signin" && plugin) return <SignIn bots={bots} plugin={plugin} name={name} reason={reason} cancel={cancel} needsKey={async why => { const now = await find(plugin.id).catch(() => undefined); if (!now?.mcp?.signIn) return false; setPlugin(now); if (!now.mcp.signIn.key) return false; setReason(why); setStep("key"); return true; }} done={() => { setStep("consent"); void proceed(); }} />;
-  if (step === "key" && plugin) return <Key bots={bots} plugin={plugin} name={name} reason={reason} cancel={cancel} done={() => { setStep("consent"); void proceed(); }} />;
-  if (step === "values" && plugin) return <Modal title={`${name} needs ${plugin.mcp!.missing!.length === 1 ? "a value" : "a few values"}`} onEscape={cancel} actions={<>{quit}
+  if (step === "ready" && plugin) return <Ready key={plugin.mcp!.selected?.join()} mark={mark} plugin={plugin} name={name} example={wanted.ask} asks={wanted.asks} ask={session && ask} busy={!!act.busy} error={<Refusal act={act} />} save={tools => void proceed(tools)} done={() => { void rest(plugin); close(plugin.id); }} />;
+  if (step === "signin" && plugin) return <SignIn mark={mark} bots={bots} plugin={plugin} name={name} reason={reason} cancel={cancel} needsKey={async why => { const now = await find(plugin.id).catch(() => undefined); if (!now?.mcp?.signIn) return false; setPlugin(now); if (!now.mcp.signIn.key) return false; setReason(why); setStep("key"); return true; }} done={() => { setStep("consent"); void proceed(); }} />;
+  if (step === "key" && plugin) return <Key mark={mark} keyPage={keyPage} bots={bots} plugin={plugin} name={name} reason={reason} cancel={cancel} done={() => { setStep("consent"); void proceed(); }} />;
+  if (step === "values" && plugin) return <Modal mark={mark} title={`${name} needs ${plugin.mcp!.missing!.length === 1 ? "a value" : "a few values"}`} onEscape={cancel} actions={<>{quit}
     <button type="submit" form="plugin-values" class="btn primary" disabled={!!act.busy}>{act.busy ? "Connecting…" : "Connect"}</button></>}>
     <form id="plugin-values" class="plugin-form" method="post" autoComplete="off" onSubmit={event => {
       event.preventDefault();
@@ -107,13 +109,14 @@ export function PluginConnect({ bots, wanted, session, close, ask }: Props) {
   </Modal>;
 
   const action = kind === "program" ? "plugin" in from || !fetched(detail) ? "Start" : "Install" : "Connect";
-  return <Modal title={`${kind === "program" && !("plugin" in from) ? "Add" : "Connect"} ${name}`} onEscape={cancel} actions={<>{quit}
+  return <Modal mark={mark} title={`${kind === "program" && !("plugin" in from) ? "Add" : "Connect"} ${name}`} onEscape={cancel} actions={<>{quit}
     <button type="button" class="btn primary" disabled={!!act.busy || blocked !== undefined} onClick={() => void proceed()}>{act.busy ? kind === "program" ? "Starting…" : "Connecting…" : act.error ? "Try again" : action}</button></>}>
     <div class="plugin-what">{kind === "program" ? <Laptop /> : <Cloud />}<div>
       {kind === "program" ? <p>{fetched(detail) ? "Installs and runs" : "Runs"} a program on this computer. It can read your files and use the network, like any app you install.</p>
         : <p>Connects to <strong>{host(detail)}</strong>. Your requests and their content go to this service.</p>}
       <code>{detail}</code>{also && <p class="sub">{also}</p>}</div></div>
     {needs === "account" && <p class="sub">You sign in on {name}’s site. Octave never sees your password.</p>}
+    {keyPage && <p class="sub">{name} needs a personal token from your account. <KeyPage at={keyPage} /></p>}
     <p>Functions that only read are turned on. Those that can change something stay off until you choose them.</p>
     {session ? <fieldset class="plugin-scope-choice" disabled={!!act.busy}><legend>Use it in</legend>
       <label><input type="radio" name="scope" checked={scope === "all"} onChange={() => setScope("all")} />Every session on this computer</label>
@@ -126,13 +129,17 @@ export function PluginConnect({ bots, wanted, session, close, ask }: Props) {
   </Modal>;
 }
 
-function Ready({ plugin, name, example, asks, ask, busy, error, save, done }: { plugin: Plugin; name: string; example?: string; asks?: string[]; ask?(text: string): void; busy: boolean; error: preact.ComponentChildren; save(tools: string[]): void; done(): void }) {
+type Framed = { mark: ComponentChildren };
+/** Le lien vient du catalogue, jamais d'un fichier importé ni du serveur. */
+const KeyPage = ({ at }: { at: string }) => <a href={at} target="_blank" rel="noopener noreferrer">Create one on {host(at)} ↗</a>;
+
+function Ready({ mark, plugin, name, example, asks, ask, busy, error, save, done }: Framed & { plugin: Plugin; name: string; example?: string; asks?: string[]; ask?(text: string): void; busy: boolean; error: ComponentChildren; save(tools: string[]): void; done(): void }) {
   const { tools = [], selected = [], skipped = [] } = plugin.mcp!;
   const on = tools.filter(tool => selected.includes(tool.name)), off = tools.filter(tool => !selected.includes(tool.name));
   const [picked, setPicked] = useState<string[]>([]);
   // Une demande que les fonctions allumées ne permettent pas n'est pas proposée : la fenêtre dit ce qui manque.
   const { lacking, ...ready } = readiness(tools, selected, asks), possible = example && ready.possible;
-  return <Modal title={on.length ? `${name} is ready` : `Choose what ${name} can do`} onEscape={busy ? undefined : done} actions={picked.length || !on.length
+  return <Modal mark={mark} title={on.length ? `${name} is ready` : `Choose what ${name} can do`} onEscape={busy ? undefined : done} actions={picked.length || !on.length
     ? <><button type="button" class="btn" disabled={busy} onClick={done}>{on.length ? "Skip" : "Later"}</button>
       <button type="button" class="btn primary" disabled={busy || !picked.length} onClick={() => save([...selected, ...picked])}>{busy ? "Turning on…" : `Turn on ${picked.length || ""}`.trim()}</button></>
     : ask && possible ? <><button type="button" class="btn" onClick={done}>Done</button><button type="button" class="btn primary" onClick={() => ask(example!)}>Ask it now</button></>
@@ -160,7 +167,7 @@ export function Choices({ title, tools, picked, pick, busy }: { title: string; t
   </fieldset>;
 }
 
-function SignIn({ bots, plugin, name, reason, cancel, needsKey, done }: { bots: BotsStore; plugin: Plugin; name: string; reason?: string; cancel(): void; /** Relit où se connecter : une autre page, ou une clé si le service refuse les applications. */ needsKey(why: string): Promise<boolean>; done(): void }) {
+function SignIn({ mark, bots, plugin, name, reason, cancel, needsKey, done }: Framed & { bots: BotsStore; plugin: Plugin; name: string; reason?: string; cancel(): void; /** Relit où se connecter : une autre page, ou une clé si le service refuse les applications. */ needsKey(why: string): Promise<boolean>; done(): void }) {
   const act = useBotAct(bots, `profile/signin/${plugin.id}`), { host: site, server } = plugin.mcp!.signIn!;
   const [attempt, setAttempt] = useState<string>(), [launch, setLaunch] = useState<string>(), [opened, setOpened] = useState(false), [error, setError] = useState(reason);
   const base = { action: "plugin-signin", bot: "profile", plugin: plugin.id } as const;
@@ -193,7 +200,7 @@ function SignIn({ bots, plugin, name, reason, cancel, needsKey, done }: { bots: 
     if (reply && reply.attempt) { if (alive.current) setAttempt(reply.attempt); else void bots.call({ ...base, operation: "cancel", attempt: reply.attempt }).catch(() => {}); }
   };
   const safe = launch && /^http:\/\/127\.0\.0\.1:\d+\/start\/[\w-]{43}$/.test(launch);
-  return <Modal title={opened ? "Finish in your browser" : `Sign in to ${name}`} onEscape={cancel} actions={<><button type="button" class="btn" onClick={cancel}>Cancel</button>
+  return <Modal mark={mark} title={opened ? "Finish in your browser" : `Sign in to ${name}`} onEscape={cancel} actions={<><button type="button" class="btn" onClick={cancel}>Cancel</button>
     {safe ? <a href={launch} class={`btn ${opened ? "" : "primary"}`} target="_blank" rel="noopener noreferrer" onClick={() => setOpened(true)}>{opened ? "Open the page again" : `Open ${site} ↗`}</a>
       : <button type="button" class="btn primary" disabled={!!act.busy || !!attempt} onClick={() => void start()}>{attempt || act.busy ? "Preparing…" : error ? "Start again" : "Continue"}</button>}</>}>
     {opened ? <p role="status">Waiting for your approval on {site}. Octave continues on its own, there is nothing to copy back.</p>
@@ -205,9 +212,9 @@ function SignIn({ bots, plugin, name, reason, cancel, needsKey, done }: { bots: 
   </Modal>;
 }
 
-function Key({ bots, plugin, name, reason, cancel, done }: { bots: BotsStore; plugin: Plugin; name: string; reason?: string; cancel(): void; done(): void }) {
+function Key({ mark, keyPage, bots, plugin, name, reason, cancel, done }: Framed & { keyPage?: string; bots: BotsStore; plugin: Plugin; name: string; reason?: string; cancel(): void; done(): void }) {
   const act = useBotAct(bots, `profile/key/${plugin.id}`), site = plugin.mcp!.signIn!.host;
-  return <Modal title={`${name} needs a key`} onEscape={cancel} actions={<><button type="button" class="btn" onClick={cancel}>Cancel</button>
+  return <Modal mark={mark} title={`${name} needs a key`} onEscape={cancel} actions={<><button type="button" class="btn" onClick={cancel}>Cancel</button>
     <button type="submit" form="plugin-key" class="btn primary" disabled={!!act.busy}>{act.busy ? "Saving…" : "Connect"}</button></>}>
     <form id="plugin-key" class="plugin-form" method="post" autoComplete="off" onSubmit={event => {
       event.preventDefault();
@@ -218,8 +225,9 @@ function Key({ bots, plugin, name, reason, cancel, done }: { bots: BotsStore; pl
       })();
     }}>
       {reason && <p class="bad-text" role="alert">{reason}</p>}
-      <p>{site} does not let apps sign in on their own. Create a key or a personal token in your account there, then paste it here.</p>
-      <Fields busy={!!act.busy}><label class="name">Key<input class="field" type="password" name="key" required autoComplete="new-password" spellcheck={false} /></label></Fields>
+      <p>{keyPage ? <>{name} does not let apps sign in on their own. Create a personal token, then paste it here. <KeyPage at={keyPage} /></>
+        : `${site} does not let apps sign in on their own. Create a key or a personal token in your account there, then paste it here.`}</p>
+      <Fields busy={!!act.busy}><label class="name">Key or token<input class="field" type="password" name="key" required autoComplete="new-password" spellcheck={false} /></label></Fields>
       <p class="sub">Octave keeps it encrypted on this computer and sends it only to {site}.</p>
     </form>
     <Refusal act={act} />
